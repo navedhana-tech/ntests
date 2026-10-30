@@ -870,30 +870,21 @@ class SessionManager:
 			cdp_session._lifecycle_events = deque(maxlen=50)  # Keep last 50 events
 			cdp_session._lifecycle_lock = asyncio.Lock()
 
-			# Register ONE handler per session that stores events
+			# The CDP client keeps one handler per event, shared by all targets, so each registration
+			# replaces the last. Route by session rather than closing over this target's session.
 			def on_lifecycle_event(event, session_id=None):
-				event_name = event.get('name', 'unknown')
-				event_loader_id = event.get('loaderId', 'none')
-
-				# Find which target this session belongs to
-				target_id_from_event = None
-				if session_id:
-					target_id_from_event = self.get_target_id_from_session_id(session_id)
-
-				# Check if this event is for our target
-				if target_id_from_event == cdp_session.target_id:
-					# Store event for navigations to consume
-					event_data = {
-						'name': event_name,
-						'loaderId': event_loader_id,
-						'timestamp': asyncio.get_event_loop().time(),
-					}
-					# Append is atomic in CPython
-					try:
-						cdp_session._lifecycle_events.append(event_data)
-					except Exception as e:
-						# Only log errors, not every event
-						self.logger.error(f'[SessionManager] Failed to store lifecycle event: {e}')
+				target_id_from_event = self.get_target_id_from_session_id(session_id) if session_id else None
+				event_session = self._get_session_for_target(target_id_from_event) if target_id_from_event else None
+				events = getattr(event_session, '_lifecycle_events', None)
+				if events is not None:
+					# Store event for navigations to consume. Append is atomic in CPython
+					events.append(
+						{
+							'name': event.get('name', 'unknown'),
+							'loaderId': event.get('loaderId', 'none'),
+							'timestamp': asyncio.get_event_loop().time(),
+						}
+					)
 
 			# Register the handler ONCE (this is the only place we register)
 			cdp_session.cdp_client.register.Page.lifecycleEvent(on_lifecycle_event)

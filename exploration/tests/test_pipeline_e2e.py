@@ -7,7 +7,10 @@ Unit tests cannot catch these failures because they arise between the components
 from __future__ import annotations
 
 import asyncio
+import http.server
 import sqlite3
+import threading
+import time
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +23,9 @@ from browser_use.browser.events import NavigateToUrlEvent
 from browser_use.exploration import ExplorationConfig, PersistentExplorationAgent
 from browser_use.exploration.live_page import ERROR_CAPTURE_SCRIPT, LivePageLocators, collect_page_evidence
 from browser_use.exploration.planner import ExplorationPlanner
+from browser_use.exploration.precommit import PreCommitNavigationEnforcer
 from browser_use.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate, SafetyDecisionStatus
+from browser_use.exploration.tests.benchmark_site import BenchmarkSite
 from browser_use.exploration.tests.test_server import WorkflowTestServer
 from browser_use.exploration.validator import OutcomeValidator
 from browser_use.exploration.views import (
@@ -133,6 +138,75 @@ async def test_exploration_stores_data_downstream_agents_can_use(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_redirect_to_unauthorized_host_is_stopped_on_the_wire(tmp_path):
+    outside_hits = []
+
+    class Outside(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            outside_hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+    outside = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Outside)
+    outside_url = f'http://localhost:{outside.server_address[1]}/secret'
+
+    class Inside(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header('Location', outside_url)
+            self.end_headers()
+
+    inside = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Inside)
+    for server in (outside, inside):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    session = BrowserSession(browser_profile=BrowserProfile(headless=True, user_data_dir=tmp_path / 'profile'))
+    await session.start()
+    try:
+        gate = ExplorationSafetyGate(policy=DomainPolicyConfig(authorized_hostnames=['127.0.0.1']))
+        enforcer = PreCommitNavigationEnforcer(browser_session=session, safety_gate=gate)
+        await enforcer.attach()
+        assert enforcer._interception_enabled
+
+        event = session.event_bus.dispatch(NavigateToUrlEvent(url=f'http://127.0.0.1:{inside.server_address[1]}/go'))
+        await event
+        await event.event_result(raise_if_any=False, raise_if_none=False)
+        await asyncio.sleep(0.5)
+        assert outside_hits == []
+    finally:
+        await session.kill()
+        outside.shutdown()
+        inside.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_navigation_does_not_wait_out_the_readiness_timeout(tmp_path):
+    # The delay depended on a startup race, so one browser session proves little
+    site = BenchmarkSite()
+    url = site.start()
+    try:
+        for attempt in range(4):
+            session = BrowserSession(browser_profile=BrowserProfile(headless=True, user_data_dir=tmp_path / str(attempt)))
+            await session.start()
+            try:
+                started = time.perf_counter()
+                event = session.event_bus.dispatch(NavigateToUrlEvent(url=url))
+                await event
+                await event.event_result(raise_if_any=True, raise_if_none=False)
+                assert time.perf_counter() - started < 2
+            finally:
+                await session.kill()
+    finally:
+        site.stop()
+
+
+@pytest.mark.asyncio
 async def test_live_page_evidence_and_locator_matching(tmp_path):
     server = WorkflowTestServer(host='127.0.0.1', port=0)
     server.start()
@@ -201,18 +275,62 @@ async def test_planner_returns_by_url_gives_up_and_samples_templates(tmp_path):
     planner.queue.set_state('B')
     planner.url_frontier = ['https://shop.com/new']
 
-    decisions = [await planner.select_candidate([]) for _ in range(4)]
-    assert [d.action_params.get('url') for d in decisions[:3]] == [
-        'https://shop.com/a', 'https://shop.com/a', 'https://shop.com/new',
-    ]
-    assert decisions[3].should_stop
+    decisions = [await planner.select_candidate([]) for _ in range(3)]
+    assert [d.action_params.get('url') for d in decisions[:2]] == ['https://shop.com/a', 'https://shop.com/new']
+    assert decisions[2].should_stop
 
     links = {i: SimpleNamespace(tag_name='a', attributes={'href': f'/product/{i}'}) for i in range(10)}
     links[20] = SimpleNamespace(tag_name='a', attributes={'href': 'https://evil-shop.com/x'})
+    links[21] = SimpleNamespace(tag_name='a', attributes={'href': '/delete-account'})
+    links[22] = SimpleNamespace(tag_name='a', attributes={'href': '/somewhere', 'aria-label': 'Buy now'})
+    links[23] = SimpleNamespace(tag_name='a', attributes={'href': '/logout'})
     state = SimpleNamespace(url='https://shop.com/', dom_state=SimpleNamespace(selector_map=links))
     planner._discover_frontier_urls(state, SimpleNamespace(url_full='https://shop.com/'))
     assert len(planner.url_frontier) == 3
-    assert not any('evil' in u for u in planner.url_frontier)
+    assert not any(bad in u for u in planner.url_frontier for bad in ('evil', 'delete', 'somewhere', 'logout'))
+
+    # A relative link gets judged against the page it is on
+    link = {'id': 'elem_9', 'index': 9, 'tag_name': 'a', 'ax_name': 'Product', 'attributes': {'href': '/product/9'}, 'is_interactive': True}
+    planner.state_urls['C'] = 'https://shop.com/'
+    candidate = planner.extract_candidates('C', [link])[0]
+    planner.score_candidate(candidate, [])
+    assert candidate.status == 'pending'
+
+
+@pytest.mark.asyncio
+async def test_llm_is_consulted_only_when_the_budget_is_short(tmp_path):
+    class CountingLLM:
+        calls = 0
+
+        async def ainvoke(self, *args, **kwargs):
+            CountingLLM.calls += 1
+            raise RuntimeError('fall back to the deterministic choice')
+
+    llm = CountingLLM()
+    store = WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False)
+    elements = [
+        {'id': f'elem_{i}', 'index': i, 'tag_name': 'button', 'role': 'button', 'ax_name': f'Option {i}', 'attributes': {}, 'is_interactive': True}
+        for i in range(4)
+    ]
+
+    async def choose(max_steps: int) -> None:
+        planner = ExplorationPlanner(knowledge_store=store, llm=llm, config=ExplorationConfig(max_steps=max_steps))
+        candidates = planner.score_candidates('S', planner.extract_candidates('S', elements))
+        planner.queue.enqueue(candidates)
+        await planner.select_candidate(planner.queue.get_pending_candidates('S'), current_url='https://shop.com/')
+
+    await choose(max_steps=30)
+    assert CountingLLM.calls == 0
+    await choose(max_steps=2)
+    assert CountingLLM.calls == 1
+
+    # One nav link repeated across page states is one step of work
+    planner = ExplorationPlanner(knowledge_store=store)
+    link = {'id': 'elem_1', 'index': 1, 'tag_name': 'a', 'ax_name': 'Cart', 'attributes': {'href': '/cart'}, 'is_interactive': True}
+    for state in ('A', 'B', 'C'):
+        planner.state_urls[state] = f'https://shop.com/{state}'
+        planner.queue.enqueue(planner.extract_candidates(state, [link], source_canonical_id=state))
+    assert planner._distinct_work_waiting() == 1
 
 
 def test_expected_effects_are_specific(tmp_path):

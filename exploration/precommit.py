@@ -103,10 +103,8 @@ class PreCommitNavigationEnforcer:
         """Returns optimal CDP Fetch interception patterns based on network isolation mode."""
         if getattr(self.safety_gate.policy, 'network_isolation_mode', 'document_only') == 'strict_isolation':
             return [{'urlPattern': '*', 'requestStage': 'Request'}]
-        patterns = [{'urlPattern': '*', 'requestStage': 'Request', 'resourceType': 'Document'}]
-        if getattr(self.safety_gate.policy, 'block_unauthorized_iframes', True):
-            patterns.append({'urlPattern': '*', 'requestStage': 'Request', 'resourceType': 'SubFrame'})
-        return patterns
+        # CDP has no separate iframe type: 'Document' covers main frames and iframes
+        return [{'urlPattern': '*', 'requestStage': 'Request', 'resourceType': 'Document'}]
 
     async def _enable_cdp_fetch_interception(self) -> None:
         """Enables CDP Fetch interception on root client and active sessions."""
@@ -133,8 +131,11 @@ class PreCommitNavigationEnforcer:
                 try:
                     cdp_session = await self.browser_session.get_or_create_cdp_session(focus_target, focus=False)
                     await self.setup_cdp_session_interception(cdp_session)
+                    self._interception_enabled = session_ok = bool(self._registered_session_ids)
+                    if not session_ok:
+                        logger.error("[PreCommitNavigationEnforcer] Network-level blocking could not be enabled")
                 except Exception as e:
-                    logger.debug(f"[PreCommitNavigationEnforcer] Focus session Fetch setup failed: {e}")
+                    logger.error(f"[PreCommitNavigationEnforcer] Network-level blocking is OFF: {e}")
 
         except Exception as e:
             logger.debug(f"[PreCommitNavigationEnforcer] CDP fetch interception setup encountered: {e}")
@@ -168,7 +169,8 @@ class PreCommitNavigationEnforcer:
                 self._registered_session_ids.add(session_id)
             logger.debug(f"[PreCommitNavigationEnforcer] CDP Fetch.enable active on session {session_id}")
         except Exception as e:
-            logger.debug(f"[PreCommitNavigationEnforcer] Session {session_id} Fetch setup failed: {e}")
+            # Without this, redirects and link clicks to other hosts are not stopped on the wire
+            logger.error(f"[PreCommitNavigationEnforcer] Network-level blocking is OFF for session {session_id}: {e}")
 
     def _handle_root_request_paused(self, event: Any, session_id: str | None = None) -> None:
         """Dispatches paused requests on the root client."""

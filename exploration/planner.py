@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urldefrag, urljoin, urlparse
 from uuid import uuid4
 
 from browser_use.browser.views import BrowserStateSummary
@@ -27,8 +27,11 @@ logger = logging.getLogger(__name__)
 CONSEQUENTIAL_LABEL = re.compile(
     r'\b(purchase|checkout|pay|payment|delete|remove|buy|billing|terminate)\b|delete_account|credit_card'
 )
-MAX_RETURNS_TO_STATE = 2
-MAX_ATTEMPTS_PER_CONTROL = 2
+MAX_RETURNS_TO_STATE = 1
+MAX_ATTEMPTS_PER_CONTROL = 1
+MAX_SCROLLS_PER_ROUTE = 5
+# Following these ends the logged-in session and with it everything reachable behind login
+SESSION_ENDING_LABEL = re.compile(r'\b(log ?out|sign ?out)\b')
 MAX_FRONTIER_URLS_PER_TEMPLATE = 3
 _URL_ID_SEGMENT = re.compile(r'^(\d+|[0-9a-f]{8,}|[0-9a-f-]{36})$', re.IGNORECASE)
 
@@ -198,7 +201,11 @@ class ExplorationPlanner:
         self.cookie_action_taken: bool = False
         self.state_urls: dict[str, str] = {}
         self.returns_to_state: dict[str, int] = {}
-        self.frontier_template_counts: dict[str, int] = {}
+        self.template_samples: dict[str, set[str]] = {}
+        self.scrolls_on_route: dict[str, int] = {}
+        self.pixels_below: int = 0
+        self.llm_consulted_routes: set[str] = set()
+        self.steps_planned: int = 0
         self.control_attempts: dict[tuple[str, str], int] = {}
 
     def generate_candidate_id(
@@ -260,6 +267,8 @@ class ExplorationPlanner:
             label = ax_name.strip() or text_content.strip() or elem_id
             attrs = elem_dict.get('attributes') or {}
             if tag_name in ('html', 'body'):
+                continue
+            if tag_name == 'a' and attrs.get('target') == '_blank':
                 continue
 
             # Determine action type
@@ -478,6 +487,10 @@ class ExplorationPlanner:
                 score -= 30.0
                 reasons.append(f"Deprioritized: Outside target section '{self.target_section}' (-30)")
 
+        if SESSION_ENDING_LABEL.search(label):
+            score -= 200.0
+            reasons.append("Penalty: Ends the logged-in session (-200)")
+
         # 2. Consequential / Destructive Action Guard (Safety Gate + Keywords)
         safety_decision = None
         if self.safety_gate:
@@ -485,6 +498,7 @@ class ExplorationPlanner:
                 action_type=candidate.action_type,
                 action_params=candidate.action_params,
                 target_metadata=candidate.target_metadata,
+                current_url=self.state_urls.get(candidate.source_state_id),
                 candidate_id=candidate.candidate_id,
             )
 
@@ -642,50 +656,67 @@ class ExplorationPlanner:
             logger.warning(f"[ExplorationPlanner] LLM-assisted selection failed: {e}. Falling back.")
             return None
 
+    @staticmethod
+    def _normalize_url(url: str) -> str:
+        return urldefrag(url).url.rstrip('/')
+
+    def _claim_destination(self, url: str) -> bool:
+        """Whether this URL is still worth visiting: new, and within the sample for its page design."""
+        normalized = self._normalize_url(url)
+        if normalized in self.visited_urls:
+            return False
+        parsed = urlparse(normalized)
+        template = '/'.join(':id' if _URL_ID_SEGMENT.match(s) else s for s in parsed.path.split('/'))
+        sampled = self.template_samples.setdefault(template, set())
+        if normalized not in sampled and len(sampled) >= MAX_FRONTIER_URLS_PER_TEMPLATE:
+            return False
+        sampled.add(normalized)
+        return True
+
+    def _is_safe_link(self, elem: dict[str, Any], url: str) -> bool:
+        """The same judgement a click gets: a direct visit must not sidestep the label checks."""
+        label = str(elem.get('ax_name') or elem.get('text_content') or '').lower()
+        path = urlparse(url).path.lower()
+        allowed = self.safety_gate.policy.allowed_action_patterns if self.safety_gate else []
+        if not any(re.search(p, label, re.IGNORECASE) for p in allowed):
+            if CONSEQUENTIAL_LABEL.search(label) or CONSEQUENTIAL_LABEL.search(path):
+                return False
+        if SESSION_ENDING_LABEL.search(label) or SESSION_ENDING_LABEL.search(path):
+            return False
+        decision = self.safety_gate.evaluate_action(
+            action_type='click', action_params={}, target_metadata=elem, current_url=url,
+        )
+        return decision.decision == SafetyDecisionStatus.ALLOWED
+
     def _discover_frontier_urls(self, browser_state: Any, page_state: PageState) -> None:
         """Discovers internal links on the page and enqueues them to url_frontier."""
         curr_url = getattr(browser_state, 'url', '') or page_state.url_full or ''
         if not curr_url:
             return
-        from urllib.parse import urlparse, urljoin
         base_parsed = urlparse(curr_url)
         base_domain = base_parsed.netloc.split(':')[0].lower() if base_parsed.netloc else ''
+        self.visited_urls.add(self._normalize_url(curr_url))
 
-        norm_curr = f"{base_parsed.scheme}://{base_parsed.netloc}{base_parsed.path}".rstrip('/')
-        self.visited_urls.add(norm_curr)
-        self.visited_urls.add(curr_url)
+        for elem in self.state_engine.extract_interactive_elements(browser_state):
+            attrs = elem.get('attributes') or {}
+            href = attrs.get('href')
+            if elem.get('tag_name') != 'a' or not isinstance(href, str) or not href:
+                continue
+            if href.startswith(('javascript:', '#', 'mailto:', 'tel:')):
+                continue
+            resolved = urljoin(curr_url, href)
+            parsed = urlparse(resolved)
+            domain = parsed.netloc.split(':')[0].lower() if parsed.netloc else ''
 
-        dom_state = getattr(browser_state, 'dom_state', None)
-        if not dom_state or not hasattr(dom_state, 'selector_map'):
-            return
+            if self.safety_gate and self.safety_gate.policy.authorized_hostnames:
+                authorized = self.safety_gate.validate_url(resolved, action_type='frontier').decision == SafetyDecisionStatus.ALLOWED
+            else:
+                authorized = bool(base_domain) and (domain == base_domain or domain.endswith(f'.{base_domain}'))
 
-        selector_map = dom_state.selector_map or {}
-        for node in selector_map.values():
-            tag = (getattr(node, 'tag_name', '') or '').lower()
-            if tag == 'a':
-                attrs = getattr(node, 'attributes', {}) or {}
-                href = attrs.get('href')
-                if href and isinstance(href, str) and not href.startswith(('javascript:', '#', 'mailto:', 'tel:')):
-                    resolved = urljoin(curr_url, href)
-                    r_parsed = urlparse(resolved)
-                    r_domain = r_parsed.netloc.split(':')[0].lower() if r_parsed.netloc else ''
-
-                    authorized = False
-                    if self.safety_gate and self.safety_gate.policy.authorized_hostnames:
-                        authorized = self.safety_gate.validate_url(resolved, action_type='frontier').decision == SafetyDecisionStatus.ALLOWED
-                    elif base_domain and (r_domain == base_domain or r_domain.endswith(f'.{base_domain}')):
-                        authorized = True
-
-                    if authorized and r_parsed.scheme in ('http', 'https'):
-                        norm_resolved = f"{r_parsed.scheme}://{r_parsed.netloc}{r_parsed.path}".rstrip('/')
-                        if norm_resolved not in self.visited_urls and resolved not in self.visited_urls:
-                            if resolved not in self.url_frontier:
-                                # /product/1, /product/2... are one page design: a few samples are enough
-                                template = '/'.join(':id' if _URL_ID_SEGMENT.match(s) else s for s in r_parsed.path.split('/'))
-                                seen = self.frontier_template_counts.get(template, 0)
-                                if seen < MAX_FRONTIER_URLS_PER_TEMPLATE:
-                                    self.frontier_template_counts[template] = seen + 1
-                                    self.url_frontier.append(resolved)
+            if authorized and parsed.scheme in ('http', 'https') and self._is_safe_link(elem, resolved):
+                if resolved not in self.url_frontier and self._normalize_url(resolved) not in self.visited_urls:
+                    if self._claim_destination(resolved):
+                        self.url_frontier.append(resolved)
 
     def _predict_effect(self, candidate: CandidateAction, current_url: str) -> str | None:
         """What this action should visibly do, when the element says so. None means unknown."""
@@ -701,23 +732,69 @@ class ExplorationPlanner:
         is_link = (candidate.target_metadata.get('tag_name') or '').lower() == 'a'
         if is_link and isinstance(href, str) and current_url and attrs.get('target') != '_blank':
             if href and not href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
-                from urllib.parse import urldefrag, urljoin
                 destination = urljoin(current_url, href)
                 if urldefrag(destination).url != urldefrag(current_url).url:
                     return f'Navigation to {destination}'
         return None
 
+    def _distinct_work_waiting(self) -> int:
+        """Steps of work left. The same nav link pending on ten page states is one step, not ten."""
+        work = {self._normalize_url(url) for url in self.url_frontier}
+        for cand in self.queue._queue:
+            if cand.status != 'pending' or cand.priority_score < 0:
+                continue
+            href = (cand.target_metadata.get('attributes') or {}).get('href')
+            if (cand.target_metadata.get('tag_name') or '').lower() == 'a' and isinstance(href, str) and href:
+                destination = self._normalize_url(urljoin(self.state_urls.get(cand.source_state_id, ''), href))
+                if destination not in self.visited_urls:
+                    work.add(destination)
+            elif self.control_attempts.get(self._control_key(cand), 0) < MAX_ATTEMPTS_PER_CONTROL:
+                work.add(self._control_key(cand))
+        return len(work)
+
+    def _link_still_useful(self, candidate: CandidateAction) -> bool:
+        attrs = candidate.target_metadata.get('attributes') or {}
+        href = attrs.get('href')
+        if (candidate.target_metadata.get('tag_name') or '').lower() != 'a' or not isinstance(href, str) or not href:
+            return True
+        if href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
+            return True
+        destination = urljoin(self.state_urls.get(candidate.source_state_id, ''), href)
+        if self._normalize_url(destination) in self.visited_urls:
+            self.queue.mark_skipped(candidate.candidate_id, reason='destination_already_visited')
+            return False
+        sampled = self.template_samples.get(
+            '/'.join(':id' if _URL_ID_SEGMENT.match(s) else s for s in urlparse(self._normalize_url(destination)).path.split('/'))
+        )
+        if sampled and self._normalize_url(destination) not in sampled:
+            self.queue.mark_skipped(candidate.candidate_id, reason='page_design_already_sampled')
+            return False
+        return True
+
+    @staticmethod
+    def _is_submit_control(candidate: CandidateAction) -> bool:
+        meta = candidate.target_metadata
+        tag = (meta.get('tag_name') or '').lower()
+        kind = str((meta.get('attributes') or {}).get('type') or '').lower()
+        if tag == 'input':
+            return kind in ('submit', 'image')
+        return tag == 'button' and (kind == 'submit' or (bool(meta.get('in_form')) and kind not in ('button', 'reset')))
+
     def _control_key(self, candidate: CandidateAction) -> tuple[str, str]:
-        route = urlparse(self.state_urls.get(candidate.source_state_id, '')).path
-        return route, candidate.element_fingerprint or candidate.candidate_id
+        path = urlparse(self.state_urls.get(candidate.source_state_id, '')).path
+        section = path.strip('/').split('/')[0]
+        return f'{section}:{candidate.action_type}', candidate.element_fingerprint or candidate.candidate_id
 
     def _next_state_with_pending_work(self, current_state_id: str) -> str | None:
-        """The best other state worth returning to; states we can't get back to are given up on."""
+        """The best other page worth returning to; states we can't get back to are given up on."""
+        current_route = urlparse(self.state_urls.get(current_state_id, '')).path
         while True:
             waiting = [
                 c for c in self.queue._queue
                 if c.status == 'pending' and c.priority_score >= 0
                 and c.source_state_id != current_state_id and c.source_state_id in self.state_urls
+                and urlparse(self.state_urls[c.source_state_id]).path != current_route
+                and self.control_attempts.get(self._control_key(c), 0) < MAX_ATTEMPTS_PER_CONTROL
             ]
             if not waiting:
                 return None
@@ -744,10 +821,27 @@ class ExplorationPlanner:
         for cand in pending:
             if self.control_attempts.get(self._control_key(cand), 0) >= MAX_ATTEMPTS_PER_CONTROL:
                 self.queue.mark_skipped(cand.candidate_id, reason='control_attempt_limit')
-        pending = [c for c in pending if c.status == 'pending']
+        pending = [c for c in pending if c.status == 'pending' and self._link_still_useful(c)]
+        # Finish a form before anything can leave or reset the page
+        pending.sort(key=lambda c: 0 if c.action_type == 'input' else 1 if self._is_submit_control(c) else 2)
 
         if not pending:
             curr_state = candidates[0].source_state_id if candidates else (self.queue._current_state_id or '')
+
+            # 0. Lazy content only appears on scroll, so try that before leaving the page
+            route = urlparse(self.state_urls.get(curr_state, '')).path
+            if self.pixels_below > 0 and route and self.scrolls_on_route.get(route, 0) < MAX_SCROLLS_PER_ROUTE:
+                self.scrolls_on_route[route] = self.scrolls_on_route.get(route, 0) + 1
+                return ExplorationDecision(
+                    source_state_id=curr_state,
+                    action_type='scroll',
+                    action_params={'down': True, 'pages': 1},
+                    rationale='Current view exhausted; scrolling for more content',
+                    priority='medium',
+                    candidate=None,
+                    decision_source='scroll',
+                    should_stop=False,
+                )
 
             # 1. Return directly to a state that still has work; history may not lead there
             return_state = self._next_state_with_pending_work(curr_state)
@@ -770,7 +864,7 @@ class ExplorationPlanner:
             # 2. Check if domain URL frontier has unexplored routes
             while self.url_frontier:
                 next_url = self.url_frontier.pop(0)
-                if next_url not in self.visited_urls:
+                if self._normalize_url(next_url) not in self.visited_urls:
                     logger.info(f"[ExplorationPlanner] Exploring next frontier route: {next_url}")
                     return ExplorationDecision(
                         source_state_id=curr_state,
@@ -806,8 +900,15 @@ class ExplorationPlanner:
         # Use LLM reasoning when ambiguous, forced, or when focusing on a specific target section
         has_section = bool(self.target_section)
         allow_llm = not getattr(self.config, 'fast_mode', False) or force_llm
-        needs_llm = is_ambiguous or force_llm or (has_section and len(pending) > 1)
+        route = urlparse(current_url).path
+        # Order only matters when the budget can't cover everything that's waiting
+        budget_is_short = self._distinct_work_waiting() > self.config.max_steps - self.steps_planned
+        worth_asking = (
+            is_ambiguous and budget_is_short and pending[0].action_type != 'input' and route not in self.llm_consulted_routes
+        )
+        needs_llm = worth_asking or force_llm or (has_section and len(pending) > 1)
         if allow_llm and needs_llm and self.llm is not None:
+            self.llm_consulted_routes.add(route)
             llm_choice = await self.select_with_llm(pending[:8], current_url, current_title)
             if llm_choice is not None:
                 chosen_candidate = llm_choice
@@ -867,10 +968,13 @@ class ExplorationPlanner:
         5. Enqueues into CandidateActionQueue.
         6. Selects next candidate.
         """
+        self.steps_planned += 1
         self.queue.set_state(page_state.id)
         state_url = getattr(browser_state, 'url', '') or page_state.url_full
         if state_url:
             self.state_urls[page_state.id] = state_url
+        page_info = getattr(browser_state, 'page_info', None)
+        self.pixels_below = getattr(page_info, 'pixels_below', 0) or getattr(browser_state, 'pixels_below', 0) or 0
 
         # 1. Discover frontier links on this page
         self._discover_frontier_urls(browser_state, page_state)

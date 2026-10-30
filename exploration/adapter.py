@@ -305,7 +305,7 @@ class PersistentExplorationAgent:
                 return
 
             # 4. Handle direct planner navigation / backtrack decisions
-            if not decision.candidate and decision.action_type in ('go_back', 'navigate'):
+            if not decision.candidate and decision.action_type in ('go_back', 'navigate', 'scroll'):
                 action_params = dict(decision.action_params or {})
                 try:
                     action_inst = agent.ActionModel(**{decision.action_type: action_params})

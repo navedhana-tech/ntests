@@ -104,10 +104,22 @@ class StateEngine:
                         'selector_candidates': candidates,
                         'attributes': attrs,
                         'is_interactive': True,
+                        'in_form': self._is_inside_form(node),
                     }
                 )
         assign_element_fingerprints(elements)
         return elements
+
+    @staticmethod
+    def _is_inside_form(node: Any) -> bool:
+        parent = getattr(node, 'parent_node', None)
+        for _ in range(50):
+            if parent is None:
+                return False
+            if str(getattr(parent, 'tag_name', '') or '').lower() == 'form':
+                return True
+            parent = getattr(parent, 'parent_node', None)
+        return False
 
     def extract_landmarks(self, dom_state: Any) -> list[str]:
         """Extracts landmark roles present in the DOM tree."""
