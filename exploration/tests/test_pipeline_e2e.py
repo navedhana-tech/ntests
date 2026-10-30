@@ -22,7 +22,14 @@ from browser_use.exploration.live_page import ERROR_CAPTURE_SCRIPT, LivePageLoca
 from browser_use.exploration.planner import ExplorationPlanner
 from browser_use.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate, SafetyDecisionStatus
 from browser_use.exploration.tests.test_server import WorkflowTestServer
-from browser_use.exploration.views import CandidateAction, SiteProfile
+from browser_use.exploration.validator import OutcomeValidator
+from browser_use.exploration.views import (
+    ActionAttempt,
+    CandidateAction,
+    ExplorationDecision,
+    SiteProfile,
+    ValidationOutcome,
+)
 from browser_use.knowledge import WebsiteKnowledgeStore
 
 
@@ -218,3 +225,39 @@ def test_expected_effects_are_specific(tmp_path):
     assert effect(tag_name='button', attributes={'aria-haspopup': 'dialog'}) == 'Dialog opens'
     assert effect(tag_name='button', attributes={'aria-haspopup': 'true'}) == 'Menu expands'
     assert effect(tag_name='button', attributes={}) is None
+    assert effect(tag_name='button', attributes={'aria-haspopup': 'true', 'aria-expanded': 'true'}) is None
+
+
+def test_closing_a_menu_is_not_judged_as_failing_to_expand():
+    button = SimpleNamespace(
+        tag_name='button', attributes={'aria-haspopup': 'true', 'aria-expanded': 'true'},
+        ax_node=SimpleNamespace(role='button', name='Account Menu'),
+    )
+    state = lambda nodes: SimpleNamespace(  # noqa: E731
+        url='https://shop.com/', title='Shop', dom_state=SimpleNamespace(selector_map=nodes)
+    )
+    attempt = ActionAttempt(run_id='r', source_state_id='S', action_type='click', action_params={'index': 1}, executed=True)
+    result = OutcomeValidator().validate_action(attempt, state({1: button}), state({1: button}))
+    assert result.outcome != ValidationOutcome.OUTCOME_CONTRADICTED
+
+
+def test_llm_chosen_actions_get_their_own_expectation(tmp_path):
+    agent = PersistentExplorationAgent(
+        task='explore',
+        knowledge_store=WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False),
+        config=ExplorationConfig(),
+    )
+    link = {'tag_name': 'a', 'attributes': {'href': '/cart'}}
+
+    # Pure LLM mode has no planner decision
+    assert agent._plan_and_expectation('click', 7, link, 'https://shop.com/') == (None, 'Navigation to https://shop.com/cart')
+
+    # An LLM fallback must not inherit the expectation of the action the planner had picked
+    other = CandidateAction(source_state_id='S', target_element_index=3)
+    agent._current_decision = ExplorationDecision(
+        source_state_id='S', action_type='click', candidate=other, rationale='r', expected_observable_effect='Dialog opens',
+    )
+    assert agent._plan_and_expectation('click', 7, link, 'https://shop.com/') == (None, 'Navigation to https://shop.com/cart')
+
+    # The planned action keeps it
+    assert agent._plan_and_expectation('click', 3, {}, 'https://shop.com/') == (agent._current_decision, 'Dialog opens')

@@ -696,7 +696,7 @@ class ExplorationPlanner:
         if popup == 'dialog':
             return 'Dialog opens'
         if popup in ('menu', 'true'):
-            return 'Menu expands'
+            return None if str(attrs.get('aria-expanded')).lower() == 'true' else 'Menu expands'
         href = attrs.get('href')
         is_link = (candidate.target_metadata.get('tag_name') or '').lower() == 'a'
         if is_link and isinstance(href, str) and current_url and attrs.get('target') != '_blank':

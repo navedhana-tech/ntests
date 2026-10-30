@@ -28,6 +28,7 @@ from browser_use.exploration.runner import ExplorationRunner
 from browser_use.exploration.state_engine import StateEngine
 from browser_use.exploration.views import (
     ActionAttempt,
+    CandidateAction,
     ExplorationConfig,
     ExplorationDecision,
     ExplorationSummary,
@@ -203,6 +204,27 @@ class PersistentExplorationAgent:
             await inner_get_next_action(browser_state_summary)
 
         agent._get_next_action = capturing_get_next_action
+
+    def _plan_and_expectation(
+        self,
+        action_type: str,
+        elem_index: int | None,
+        target_metadata: dict[str, Any],
+        source_url: str,
+    ) -> tuple[ExplorationDecision | None, str | None]:
+        """The planner decision behind this action, if any, and what the action should visibly do."""
+        decision = self._current_decision
+        if decision is not None:
+            planned = (
+                decision.candidate.target_element_index == elem_index
+                if decision.candidate
+                else decision.action_type == action_type
+            )
+            if planned:
+                return decision, decision.expected_observable_effect
+        # Chosen by the LLM rather than the planner: the element can still say what to expect
+        candidate = CandidateAction(action_type=action_type, source_state_id='', target_metadata=target_metadata)
+        return None, self.planner._predict_effect(candidate, source_url)
 
     async def _record_page_evidence(self, state: BrowserStateSummary) -> None:
         """Saves forms, errors and a first screenshot for this state. Must never stop exploration."""
@@ -825,11 +847,15 @@ class PersistentExplorationAgent:
                         from browser_use.knowledge.snapshot import sanitize_action_params
                         safe_action_params = sanitize_action_params(action_params, target_metadata=resolved_target_meta)
 
+                        planned_decision, expected_effect = self._plan_and_expectation(
+                            action_type, elem_idx, resolved_target_meta, step_source_state.url
+                        )
+
                         # Phase 5: Deterministic Outcome Validation
                         attempt = ActionAttempt(
                             run_id=self.runner._active_run_id or '',
                             source_state_id='',
-                            decision=self._current_decision,
+                            decision=planned_decision,
                             action_type=action_type,
                             action_params=safe_action_params,
                             candidate_id=(
@@ -846,11 +872,7 @@ class PersistentExplorationAgent:
                             attempt=attempt,
                             before_state=step_source_state,
                             after_state=after_state_to_record,
-                            expected_outcome=(
-                                self._current_decision.expected_observable_effect
-                                if self._current_decision
-                                else None
-                            ),
+                            expected_outcome=expected_effect,
                             input_value_confirmed=action_type == 'input' and self._input_value_confirmed,
                         )
 

@@ -846,6 +846,8 @@ class OutcomeValidator:
             for elem in ev_before["elements"]:
                 if elem.get("index") == elem_idx:
                     attrs = elem.get("attributes", {})
+                    if attrs.get("aria-expanded") == "true":
+                        return False  # already open: this click closes it
                     if attrs.get("aria-haspopup") in ("true", "menu") or attrs.get("aria-expanded") == "false":
                         return True
                     role = (elem.get("role") or "").lower()
