@@ -1,0 +1,220 @@
+"""
+End-to-end check of what exploration actually stores: a real browser explores the local
+test site with no LLM, then the stored data goes through the downstream agents and compiler.
+Unit tests cannot catch these failures because they arise between the components.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from browser_use.agent.downstream import AutomationTestDevelopmentAgent
+from browser_use.browser import BrowserProfile, BrowserSession
+from browser_use.browser.events import NavigateToUrlEvent
+from browser_use.exploration import ExplorationConfig, PersistentExplorationAgent
+from browser_use.exploration.live_page import ERROR_CAPTURE_SCRIPT, LivePageLocators, collect_page_evidence
+from browser_use.exploration.planner import ExplorationPlanner
+from browser_use.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate, SafetyDecisionStatus
+from browser_use.exploration.tests.test_server import WorkflowTestServer
+from browser_use.exploration.views import CandidateAction, SiteProfile
+from browser_use.knowledge import WebsiteKnowledgeStore
+
+
+class NoLLM:
+    """Fast mode must not need a model; any fallback call fails the step loudly."""
+    model = 'none'
+    provider = 'none'
+    name = 'none'
+    model_name = 'none'
+
+    async def ainvoke(self, *args, **kwargs):
+        raise RuntimeError('LLM must not be called in fast mode')
+
+
+@pytest.mark.asyncio
+async def test_exploration_stores_data_downstream_agents_can_use(tmp_path):
+    server = WorkflowTestServer(host='127.0.0.1', port=0)
+    server.start()
+    url = server.get_url('/')
+    storage = str(tmp_path / 'knowledge')
+    session = BrowserSession(browser_profile=BrowserProfile(headless=True, user_data_dir=tmp_path / 'profile'))
+    store = WebsiteKnowledgeStore(storage_dir=storage, enable_vector=False)
+    agent = PersistentExplorationAgent(
+        task=f'Go to {url} and explore',
+        llm=NoLLM(),
+        browser_session=session,
+        knowledge_store=store,
+        config=ExplorationConfig(
+            max_steps=14,
+            max_states=30,
+            storage_dir=storage,
+            enable_vector_retrieval=False,
+            enable_vector=False,
+            fast_mode=True,
+            exploration_mode='fast',
+            authorized_hostnames=['127.0.0.1'],
+        ),
+        enable_replay=False,
+        agent_kwargs={'use_judge': False, 'skip_verification': True},
+    )
+    try:
+        await agent.run(max_steps=14)
+    finally:
+        await session.kill()
+        server.stop()
+
+    conn = sqlite3.connect(f'{storage}/knowledge.db')
+    conn.row_factory = sqlite3.Row
+    steps = conn.execute(
+        """
+        SELECT v.source_state_id, v.target_state_id, t.action_type, t.action_params_json,
+               t.target_element_id, t.preconditions_json
+        FROM validation_attempts v JOIN action_transitions t ON t.id = v.transition_id
+        ORDER BY v.tested_at;
+        """
+    ).fetchall()
+    assert len(steps) >= 5, 'exploration recorded too few actions to judge'
+
+    # Each action starts on the page the previous one ended on
+    wrong_page = [
+        (a['action_type'], b['action_type'])
+        for a, b in zip(steps, steps[1:])
+        if a['target_state_id'] and a['target_state_id'] != b['source_state_id']
+    ]
+    assert not wrong_page, f'actions attributed to the wrong page: {wrong_page}'
+
+    # Only page actions are transitions
+    assert not {s['action_type'] for s in steps} & {'done', 'write_file', 'read_file', 'extract'}
+
+    # Actions on an element are linked to it, and the element belongs to the source page
+    element_steps = [s for s in steps if s['action_type'] in ('click', 'input')]
+    assert element_steps
+    for s in element_steps:
+        assert s['target_element_id'], f"unlinked {s['action_type']}: {s['action_params_json']}"
+        assert s['target_element_id'].startswith(s['source_state_id'])
+
+    # The same control on a page is bounded, even when each click looks like a new state
+    routes = dict(conn.execute('SELECT id, url_route FROM page_states;').fetchall())
+    clicks = Counter(
+        (routes[s['source_state_id']], s['preconditions_json'].split('"element_fingerprint": ')[1].split(',')[0])
+        for s in element_steps
+    )
+    assert max(clicks.values()) <= 2, f'same control acted on repeatedly: {clicks.most_common(1)}'
+
+    # Locators were checked against the live page, and a screenshot exists for each visited site state
+    validated = conn.execute("SELECT COUNT(*) FROM locator_candidates WHERE validation_status = 'validated';").fetchone()[0]
+    assert validated > 0
+    assert list(Path(storage, 'snapshots').rglob('*.png'))
+
+    # Stored locators are backed by what the page really has
+    for row in conn.execute("SELECT value, observation_id FROM locator_candidates WHERE value LIKE '%aria-label=%';"):
+        attrs = conn.execute('SELECT attributes_json FROM elements WHERE id = ?;', (row['observation_id'],)).fetchone()
+        assert attrs and 'aria-label' in attrs['attributes_json'], f"fabricated locator: {row['value']}"
+
+    # The pipeline produces live test code from a fresh run
+    website_id = agent.runner._current_website.id
+    test_agent = AutomationTestDevelopmentAgent(store=store, website_id=website_id)
+    result = test_agent.compile_test_specification(test_agent.generate_test_specification())
+    assert result.compiled_steps_count >= 1, [d.message for d in result.diagnostics][:5]
+    assert 'getBy' in result.source_code or '.locator(' in result.source_code, 'no element step compiled'
+
+
+@pytest.mark.asyncio
+async def test_live_page_evidence_and_locator_matching(tmp_path):
+    server = WorkflowTestServer(host='127.0.0.1', port=0)
+    server.start()
+    session = BrowserSession(browser_profile=BrowserProfile(headless=True, user_data_dir=tmp_path / 'profile'))
+    await session.start()
+    try:
+        await session._cdp_add_init_script(ERROR_CAPTURE_SCRIPT)
+        event = session.event_bus.dispatch(NavigateToUrlEvent(url=server.get_url('/form')))
+        await event
+        page = await session.get_current_page()
+        await page.evaluate("() => { console.error('boom'); return 1; }")
+        await page.evaluate("() => { fetch('/definitely-missing'); return 1; }")
+        await asyncio.sleep(1)
+
+        evidence = await collect_page_evidence(page)
+        assert evidence['forms'] and evidence['forms'][0]['fields']
+        assert not any('value' in field for form in evidence['forms'] for field in form['fields'])
+        assert any('boom' in e for e in evidence['errors'])
+        assert any('HTTP 404' in e and 'definitely-missing' in e for e in evidence['errors'])
+
+        live = LivePageLocators(page, server.get_url('/form'))
+        assert await live.locator('form').count() >= 1
+        assert await live.locator('xpath=html/body').count() == 1
+        assert await live.get_by_role('button').count() >= 1
+        assert await live.get_by_role('button', name='no-such-control').count() == 0
+    finally:
+        await session.kill()
+        server.stop()
+
+
+def test_site_profile_supplies_values_and_passwords_are_never_guessed(tmp_path, monkeypatch):
+    store = WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False)
+    password = {'id': 'elem_1', 'index': 1, 'tag_name': 'input', 'attributes': {'type': 'password', 'name': 'password'}, 'is_interactive': True}
+
+    assert ExplorationPlanner(knowledge_store=store).extract_candidates('S', [password]) == []
+
+    monkeypatch.setenv('SITE_PASSWORD', 'from-env')
+    profile = SiteProfile(credentials={'password': 'SITE_PASSWORD'}, field_values={'city': 'Pune'})
+    planner = ExplorationPlanner(knowledge_store=store, config=ExplorationConfig(site_profile=profile))
+    city = {'id': 'elem_2', 'index': 2, 'tag_name': 'input', 'attributes': {'name': 'city'}, 'is_interactive': True}
+    values = [c.action_params['text'] for c in planner.extract_candidates('S', [password, city])]
+    assert values == ['from-env', 'Pune']
+
+
+def test_profile_allowances_never_apply_in_production(tmp_path):
+    checkout = {'tag_name': 'button', 'role': 'button', 'ax_name': 'Checkout', 'text_content': 'Checkout'}
+    allowed = lambda env: PersistentExplorationAgent(  # noqa: E731
+        task='explore',
+        knowledge_store=WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False),
+        config=ExplorationConfig(environment=env, site_profile=SiteProfile(allowed_action_patterns=['checkout'])),
+    ).safety_gate.evaluate_action('click', {'index': 1}, checkout).decision
+    assert allowed('test') == SafetyDecisionStatus.ALLOWED
+    assert allowed('production') == SafetyDecisionStatus.BLOCKED
+
+
+@pytest.mark.asyncio
+async def test_planner_returns_by_url_gives_up_and_samples_templates(tmp_path):
+    store = WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False)
+    gate = ExplorationSafetyGate(policy=DomainPolicyConfig(authorized_hostnames=['shop.com']))
+    planner = ExplorationPlanner(knowledge_store=store, safety_gate=gate)
+    button = {'id': 'elem_1', 'index': 1, 'tag_name': 'button', 'role': 'button', 'ax_name': 'Open', 'attributes': {}, 'is_interactive': True}
+
+    planner.state_urls['A'] = 'https://shop.com/a'
+    planner.queue.set_state('A')
+    planner.queue.enqueue(planner.extract_candidates('A', [button]))
+    planner.queue.set_state('B')
+    planner.url_frontier = ['https://shop.com/new']
+
+    decisions = [await planner.select_candidate([]) for _ in range(4)]
+    assert [d.action_params.get('url') for d in decisions[:3]] == [
+        'https://shop.com/a', 'https://shop.com/a', 'https://shop.com/new',
+    ]
+    assert decisions[3].should_stop
+
+    links = {i: SimpleNamespace(tag_name='a', attributes={'href': f'/product/{i}'}) for i in range(10)}
+    links[20] = SimpleNamespace(tag_name='a', attributes={'href': 'https://evil-shop.com/x'})
+    state = SimpleNamespace(url='https://shop.com/', dom_state=SimpleNamespace(selector_map=links))
+    planner._discover_frontier_urls(state, SimpleNamespace(url_full='https://shop.com/'))
+    assert len(planner.url_frontier) == 3
+    assert not any('evil' in u for u in planner.url_frontier)
+
+
+def test_expected_effects_are_specific(tmp_path):
+    planner = ExplorationPlanner(knowledge_store=WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False))
+    effect = lambda **elem: planner._predict_effect(  # noqa: E731
+        CandidateAction(source_state_id='S', target_metadata=elem), 'https://shop.com/a'
+    )
+    assert effect(tag_name='a', attributes={'href': '/Cart'}) == 'Navigation to https://shop.com/Cart'
+    assert effect(tag_name='a', attributes={'href': '#top'}) is None
+    assert effect(tag_name='button', attributes={'aria-haspopup': 'dialog'}) == 'Dialog opens'
+    assert effect(tag_name='button', attributes={'aria-haspopup': 'true'}) == 'Menu expands'
+    assert effect(tag_name='button', attributes={}) is None
