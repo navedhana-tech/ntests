@@ -15,11 +15,19 @@ logger = logging.getLogger(__name__)
 class BugFinding(BaseModel):
     """A problem seen while using the site. Evidence is what was observed, not a judgment of intent."""
     kind: str  # 'js_error' | 'failed_request' | 'crash' | 'wrong_outcome' | 'action_failed' | 'test_failed'
-    severity: Literal['high', 'medium', 'low']
+    severity: Literal['critical', 'high', 'medium', 'low']
     title: str
     routes: list[str] = Field(default_factory=list)
     occurrences: int = 1
     evidence: list[str] = Field(default_factory=list)
+    id: str = ''
+    status: str = 'confirmed'  # 'confirmed' | 'intermittent' | 'needs review' | 'not reproduced'
+    reproduced: str = ''
+    steps: list[str] = Field(default_factory=list)
+    expected: str = ''
+    actual: str = ''
+    screenshot: str = ''
+    network: list[str] = Field(default_factory=list)
 
 
 def _classify_browser_error(text: str) -> tuple[str, str] | None:
@@ -81,5 +89,5 @@ class FunctionalBugAgent:
             if result.status not in ('passed', 'skipped'):
                 add('test_failed', 'high', f"Generated test failed: {result.title}", result.title.split(':')[0], (result.error or result.status)[:500])
 
-        order = {'high': 0, 'medium': 1, 'low': 2}
+        order = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3}
         return sorted(findings.values(), key=lambda f: (order[f.severity], -f.occurrences))

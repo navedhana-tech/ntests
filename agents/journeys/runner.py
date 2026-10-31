@@ -11,7 +11,6 @@ from typing import Any
 from pydantic import BaseModel
 
 from browser_use.agents.automation.runner import TestResult, execute_playwright
-from browser_use.agents.bug_finder.agent import BugFinding
 
 
 class JourneyCheck(BaseModel):
@@ -21,6 +20,9 @@ class JourneyCheck(BaseModel):
     expected: str
     actual: str
     route: str
+    steps: list[str] = []
+    screenshot: str = ''
+    network: list[str] = []
 
 
 def journey_config(model: Any) -> dict[str, Any]:
@@ -44,13 +46,13 @@ def journey_config(model: Any) -> dict[str, Any]:
     }
 
 
-def run_journeys(model: Any, output_dir: Path, base_url: str, env: dict[str, str]) -> tuple[list[JourneyCheck], list[TestResult]]:
+def run_journeys(model: Any, output_dir: Path, base_url: str, env: dict[str, str], attempt: int = 1) -> tuple[list[JourneyCheck], list[TestResult]]:
     """Runs every journey. Crashes and skips come back as test results, failed checks as JourneyChecks."""
     output_dir = output_dir.resolve()
     folder = output_dir / 'journeys'
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copy(Path(__file__).with_name('journeys.spec.ts'), folder / 'journeys.spec.ts')
-    results_file = output_dir / 'journey_checks.jsonl'
+    results_file = output_dir / f'journey_checks_{attempt}.jsonl'
     results_file.unlink(missing_ok=True)
     tests = execute_playwright(output_dir, base_url, {
         **env, 'QA_CONFIG': json.dumps(journey_config(model)), 'QA_RESULTS': str(results_file),
@@ -59,13 +61,6 @@ def run_journeys(model: Any, output_dir: Path, base_url: str, env: dict[str, str
     if results_file.exists():
         checks = [JourneyCheck.model_validate_json(line) for line in results_file.read_text(encoding='utf-8').splitlines() if line.strip()]
     return checks, tests
-
-
-def checks_to_findings(checks: list[JourneyCheck]) -> list[BugFinding]:
-    return [
-        BugFinding(kind='journey_failed', severity='high', title=f'{c.check}: {c.actual}'[:300], routes=[c.route], evidence=[f'Journey: {c.journey}', f'Expected: {c.expected}', f'Actual: {c.actual}'])
-        for c in checks if not c.passed
-    ]
 
 
 def execution_report(checks: list[JourneyCheck], tests: list[TestResult]) -> str:

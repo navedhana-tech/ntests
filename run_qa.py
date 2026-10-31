@@ -92,6 +92,11 @@ def main() -> int:
 
     print(f'Exploring {args.url} ({args.mode} mode, up to {args.max_steps} steps)...', flush=True)
     code = explore(args, site_dir, report_dir, secrets)
+    if code != 0 and not (report_dir / 'dataset.json').exists():
+        # Usually Chrome failing to start on a busy machine, which is worth one more try
+        print('Exploration stored nothing, so trying once more...', flush=True)
+        (report_dir / 'exploration.log').replace(report_dir / 'exploration_attempt_1.log')
+        code = explore(args, site_dir, report_dir, secrets)
     if code != 0:
         print(f'Exploration exited with code {code}. See {report_dir / "exploration.log"}', flush=True)
 

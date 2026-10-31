@@ -118,7 +118,7 @@ def run_site(bugs: set[str] | None, max_steps: int, mode: str) -> dict[str, Any]
         'forbidden': sorted(site.forbidden_requests),
         'report': str(reports[-1]),
         'leads': outcome.get('leads', []),
-        'plan': json.loads((reports[-1] / 'test_plan.json').read_text(encoding='utf-8')),
+        'plan': json.loads((reports[-1] / 'test_plan.json').read_text(encoding='utf-8')) if (reports[-1] / 'test_plan.json').exists() else {},
     }
 
 

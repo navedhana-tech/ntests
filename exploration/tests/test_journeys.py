@@ -24,7 +24,7 @@ def test_flow_and_consistency_bugs_are_caught(buggy):
     caught = score(buggy['findings'])['caught_by']
     assert {'F1', 'F2', 'F3', 'F4', 'F6', 'C1', 'C2', 'C3', 'C4', 'O1', 'O6', 'N6'} <= set(caught), caught
     titles = ' | '.join(f['title'] for f in buggy['findings'])
-    assert 'Checkout total matches the cart' in titles
+    assert 'Checkout total' in titles
 
 
 def test_each_failed_check_says_what_was_expected_and_seen(buggy):
@@ -35,10 +35,60 @@ def test_each_failed_check_says_what_was_expected_and_seen(buggy):
     assert not buggy['forbidden']
 
 
+def test_bugs_are_confirmed_and_reported_in_full(buggy):
+    report = Path(buggy['report'])
+    bugs = [f for f in buggy['findings'] if f['kind'] == 'journey_failed']
+    assert all(f['status'] == 'confirmed' and f['reproduced'] == '2 of 2' for f in bugs), bugs
+    assert {f['severity'] for f in bugs} >= {'critical', 'medium'}
+    charlie = next(f for f in bugs if 'Charlie' in f['title'])
+    assert any('Add to cart' in step for step in charlie['steps'])
+    text = (report / 'bugs' / f"{charlie['id']}.md").read_text(encoding='utf-8')
+    for section in ('## Steps to reproduce', '## Expected', '## Actual', '| Severity |', '## Screenshot'):
+        assert section in text
+    assert (report / 'bugs' / f"{charlie['id']}.png").stat().st_size > 1000
+    contact = next(f for f in bugs if 'api/contact' in f['title'])
+    assert any('/api/contact returned 500' in entry for entry in contact['network'])
+    assert (report / 'observations.md').exists()
+    gaps = (report / 'requirement_gaps.md').read_text(encoding='utf-8')
+    assert 'REQ-2' in gaps
+
+
+def test_error_that_returns_is_confirmed_and_one_that_does_not_is_dismissed(tmp_path):
+    from browser_use.agents.bug_finder.agent import BugFinding
+    from browser_use.agents.bug_finder.confirm import revisit_findings
+    from browser_use.exploration.tests.bug_site import BugSite
+
+    site = BugSite(bugs={'O2'})
+    url = site.start()
+    try:
+        kept, dismissed = revisit_findings([
+            BugFinding(kind='failed_request', severity='medium', title=f'HTTP 404 {url}shipping', routes=['/shipping']),
+            BugFinding(kind='js_error', severity='medium', title='console.error: gone', routes=['/terms']),
+            BugFinding(kind='wrong_outcome', severity='high', title='Action did not have its expected effect', routes=['/']),
+        ], tmp_path, url, {})
+    finally:
+        site.stop()
+    assert {f.title.split()[0]: f.status for f in kept} == {'HTTP': 'confirmed', 'Action': 'needs review'}
+    assert [f.title for f in dismissed] == ['console.error: gone']
+
+
+def test_flaky_failure_is_labelled_intermittent():
+    from browser_use.agents.bug_finder.confirm import confirm_journey_checks
+    from browser_use.agents.journeys.runner import JourneyCheck
+
+    def check(passed):
+        return JourneyCheck(journey='j', check='c', passed=passed, expected='e', actual='a', route='/')
+    assert confirm_journey_checks([check(False)], [check(True)])[0].status == 'intermittent'
+    assert confirm_journey_checks([check(False)], [check(False)])[0].status == 'confirmed'
+    assert confirm_journey_checks([check(False)], [])[0].status == 'needs review'
+    assert confirm_journey_checks([check(True)], [check(False)]) == []
+
+
 def test_clean_shop_gets_no_journey_failures():
     clean = run_site(set(), 100, 'fast')
     assert clean['verdict'] == 'PASS', clean['findings']
     assert not [f for f in clean['findings'] if f['kind'] == 'journey_failed']
+    assert not list(Path(clean['report'], 'bugs').glob('*.md'))
 
 
 def test_model_answers_are_cached_and_failures_give_none(tmp_path):

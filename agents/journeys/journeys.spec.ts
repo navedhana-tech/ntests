@@ -10,8 +10,34 @@ const ADD = /add to (cart|basket|bag)/i;
 const MONEY = /[$₹£€]\s?(-?\d[\d,]*(?:\.\d+)?)/;
 const SUCCESS = /\b(thanks|thank you|success|sent|saved)\b/i;
 
-function record(journey: string, check: string, passed: boolean, expected: string, actual: string, route: string) {
-  fs.appendFileSync(process.env.QA_RESULTS!, JSON.stringify({ journey, check, passed, expected, actual, route }) + '\n');
+let trail: string[] = [];
+let problems: string[] = [];
+let current: Page | null = null;
+let failures = 0;
+const watched = new WeakSet<Page>();
+
+async function record(journey: string, check: string, passed: boolean, expected: string, actual: string, route: string) {
+  let screenshot = '';
+  if (!passed && current && !current.isClosed()) {
+    screenshot = `${process.env.QA_RESULTS}.${process.pid}.${++failures}.png`;
+    await current.screenshot({ path: screenshot, fullPage: true }).catch(() => { screenshot = ''; });
+  }
+  fs.appendFileSync(process.env.QA_RESULTS!, JSON.stringify({
+    journey, check, passed, expected, actual, route, steps: passed ? [] : [...trail], screenshot, network: passed ? [] : problems.slice(-10),
+  }) + '\n');
+}
+
+// Opening a page through here keeps what a bug report needs: how the page was reached and what went wrong
+async function go(page: Page, path: string) {
+  current = page;
+  if (!watched.has(page)) {
+    watched.add(page);
+    page.on('console', m => { if (m.type() === 'error') problems.push(`console: ${m.text().slice(0, 200)}`); });
+    page.on('pageerror', e => problems.push(`script error: ${e.message.slice(0, 200)}`));
+    page.on('response', r => { if (r.status() >= 400) problems.push(`${r.request().method()} ${new URL(r.url()).pathname} returned ${r.status()}`); });
+  }
+  if (trail[trail.length - 1] !== `Open ${path}`) trail.push(`Open ${path}`);
+  return page.goto(url(path));
 }
 
 const money = (text: string | null): number | null => {
@@ -42,7 +68,7 @@ async function allProducts(page: Page): Promise<{ products: Product[]; pages: nu
   let stated: number | null = null;
   // Limits keep the load on a real site reasonable
   while (next && pages < (config.max_listing_pages || 5)) {
-    await page.goto(url(next));
+    await go(page, next);
     pages++;
     const text = await bodyText(page);
     const count = text.match(/\b(\d+)\s+(?:products?|items?|results?)\b/i);
@@ -65,15 +91,21 @@ async function allProducts(page: Page): Promise<{ products: Product[]; pages: nu
 
 // Each product gets a fresh session, so its cart holds only what this test added
 async function freshPage(browser: Browser): Promise<Page> {
+  trail = ['Start a new browser session'];
+  problems = [];
   return (await browser.newContext()).newPage();
 }
 
 async function addToCart(page: Page, product: Product, quantity?: number): Promise<boolean> {
-  await page.goto(url(product.path));
+  await go(page, product.path);
   const add = page.getByRole('button', { name: ADD });
   if (!(await add.count())) return false;
-  if (quantity) await page.locator('input[type=number]').first().fill(String(quantity));
+  if (quantity) {
+    await page.locator('input[type=number]').first().fill(String(quantity));
+    trail.push(`Set quantity to ${quantity}`);
+  }
   await add.first().click();
+  trail.push(`Click "Add to cart" for ${product.name}`);
   await page.waitForLoadState('domcontentloaded');
   return true;
 }
@@ -84,31 +116,31 @@ test('Every product page and cart addition', async ({ page, browser }) => {
   test.skip(!config.listing || !config.product_pattern, 'No listing or product pages seen');
   const journey = 'Every product';
   const { products, stated } = await allProducts(page);
-  record(journey, 'Listing has products', products.length > 0, 'At least one product', `${products.length}`, config.listing);
+  await record(journey, 'Listing has products', products.length > 0, 'At least one product', `${products.length}`, config.listing);
   if (stated !== null) {
-    record(journey, 'Stated product count matches the listing', stated === products.length,
+    await record(journey, 'Stated product count matches the listing', stated === products.length,
       `Stated ${stated} products`, `Stated ${stated} products, but the list has ${products.length}`, config.listing);
   }
   for (const product of products) {
     const check = await freshPage(browser);
-    const response = await check.goto(url(product.path));
+    const response = await go(check, product.path);
     const name = product.name;
-    record(journey, `${name} page opens`, (response?.status() || 500) < 400, 'Page opens', `HTTP ${response?.status()}`, product.path);
+    await record(journey, `${name} page opens`, (response?.status() || 500) < 400, 'Page opens', `HTTP ${response?.status()}`, product.path);
     const shown = money(await bodyText(check));
-    record(journey, `${name} shows a price`, shown !== null, 'A price on the page', shown === null ? `${name} has no price at ${product.path}` : `$${shown}`, product.path);
+    await record(journey, `${name} shows a price`, shown !== null, 'A price on the page', shown === null ? `${name} has no price at ${product.path}` : `$${shown}`, product.path);
     if (shown !== null && product.price !== null) {
-      record(journey, `${name} price matches the listing`, shown === product.price, `${product.price} as listed`, `${name}: listed ${product.price}, its page shows $${shown}`, product.path);
+      await record(journey, `${name} price matches the listing`, shown === product.price, `${product.price} as listed`, `${name}: listed ${product.price}, its page shows $${shown}`, product.path);
     }
     const broken = await check.evaluate(async () => {
       await Promise.all(Array.from(document.images).map(i => i.complete ? null : new Promise(r => { i.onload = i.onerror = r; })));
       return Array.from(document.images).filter(i => !i.naturalWidth).map(i => new URL(i.src).pathname);
     });
-    record(journey, `${name} images load`, !broken.length, 'Every image loads', broken.length ? `Broken image ${broken.join(', ')} on ${product.path}` : 'All loaded', product.path);
+    await record(journey, `${name} images load`, !broken.length, 'Every image loads', broken.length ? `Broken image ${broken.join(', ')} on ${product.path}` : 'All loaded', product.path);
     if (config.cart && (await addToCart(check, product))) {
-      await check.goto(url(config.cart));
+      await go(check, config.cart);
       const cart = await bodyText(check);
       const wrong = products.find(p => p.path !== product.path && cart.includes(p.name));
-      record(journey, `Adding ${name} puts it in the cart`, cart.includes(name), `${name} in the cart`,
+      await record(journey, `Adding ${name} puts it in the cart`, cart.includes(name), `${name} in the cart`,
         cart.includes(name) ? 'In the cart' : `Adding ${name} put ${wrong ? wrong.name : 'something else'} in the cart: wrong product`, config.cart);
     }
     await check.context().close();
@@ -124,18 +156,18 @@ test('Cart totals through to checkout', async ({ page, browser }) => {
 
   const cheapest = [...priced].sort((a, b) => a.price! - b.price!)[0];
   const shop = await freshPage(browser);
-  const quantity = (await (await shop.goto(url(cheapest.path)), shop.locator('input[type=number]').count())) ? 2 : 1;
+  const quantity = (await (await go(shop, cheapest.path), shop.locator('input[type=number]').count())) ? 2 : 1;
   await addToCart(shop, cheapest, quantity);
-  await shop.goto(url(config.cart));
+  await go(shop, config.cart);
   const cartTotal = await moneyOnLine(shop, /total/i);
   const wanted = cheapest.price! * quantity;
-  record(journey, 'Cart total follows quantity', cartTotal === wanted, `${quantity} x ${cheapest.price} = ${wanted}`,
+  await record(journey, 'Cart total follows quantity', cartTotal === wanted, `${quantity} x ${cheapest.price} = ${wanted}`,
     `Cart total for quantity ${quantity} is ${cartTotal}`, config.cart);
 
   if (config.checkout) {
-    await shop.goto(url(config.checkout));
+    await go(shop, config.checkout);
     const checkoutItems = await moneyOnLine(shop, /items|subtotal/i);
-    record(journey, 'Checkout total matches the cart', checkoutItems === cartTotal, `${cartTotal} as in the cart`,
+    await record(journey, 'Checkout total matches the cart', checkoutItems === cartTotal, `${cartTotal} as in the cart`,
       `Checkout total ${checkoutItems} differs from cart total ${cartTotal}`, config.checkout);
   }
   await shop.context().close();
@@ -147,9 +179,9 @@ test('Cart totals through to checkout', async ({ page, browser }) => {
     if (dear) {
       const big = await freshPage(browser);
       await addToCart(big, dear);
-      await big.goto(url(config.checkout));
+      await go(big, config.checkout);
       const shipping = await moneyOnLine(big, /shipping|delivery/i);
-      record(journey, 'Free shipping rule holds', shipping === 0, `Free shipping over ${limit}`,
+      await record(journey, 'Free shipping rule holds', shipping === 0, `Free shipping over ${limit}`,
         `Free shipping is stated over ${limit}, but an order of ${dear.price} pays shipping ${shipping}`, config.checkout);
       await big.context().close();
     }
@@ -164,19 +196,20 @@ test('Remove from the cart', async ({ page, browser }) => {
   const shop = await freshPage(browser);
   const product = products[0];
   await addToCart(shop, product);
-  await shop.goto(url(config.cart));
+  await go(shop, config.cart);
   const before = await cartCount(shop);
   const remove = shop.getByRole('button', { name: /remove|delete/i }).or(shop.getByRole('link', { name: /^remove/i })).first();
   test.skip(!(await remove.count()), 'No remove control');
   await remove.click();
+  trail.push('Click the remove control');
   await shop.waitForLoadState('domcontentloaded');
-  await shop.goto(url(config.cart));
+  await go(shop, config.cart);
   const text = await bodyText(shop);
-  record(journey, 'Removed item leaves the cart', !text.includes(product.name), `${product.name} gone`,
+  await record(journey, 'Removed item leaves the cart', !text.includes(product.name), `${product.name} gone`,
     text.includes(product.name) ? `After removing, ${product.name} is still in the cart` : 'Gone', config.cart);
   const after = await cartCount(shop);
   if (before !== null) {
-    record(journey, 'Cart count updates after removal', after !== null && after < before, `Below ${before}`, `Cart count was ${before}, and is ${after} after removing`, config.cart);
+    await record(journey, 'Cart count updates after removal', after !== null && after < before, `Below ${before}`, `Cart count was ${before}, and is ${after} after removing`, config.cart);
   }
   await shop.context().close();
 });
@@ -185,13 +218,15 @@ test('Search finds products by name', async ({ page }) => {
   test.skip(!config.search || !config.listing || !config.product_pattern, 'No search seen');
   const { products } = await allProducts(page);
   for (const product of products) {
-    await page.goto(url(config.search));
+    trail = [];
+    await go(page, config.search);
     const box = page.getByRole('searchbox').or(page.getByRole('textbox')).first();
     await box.fill(product.name);
     await box.press('Enter');
+    trail.push(`Search for "${product.name}"`);
     await page.waitForLoadState('domcontentloaded');
     const found = await page.getByRole('link', { name: product.name, exact: true }).count();
-    record('Search', `Search finds ${product.name}`, found > 0, `${product.name} in the results`,
+    await record('Search', `Search finds ${product.name}`, found > 0, `${product.name} in the results`,
       found ? 'Found' : `Search for ${product.name}: not found, no result`, config.search);
   }
 });
@@ -202,17 +237,18 @@ for (const form of (config.forms || []) as { template: string; name: string; fie
     page.on('response', r => {
       if (r.request().method() !== 'GET' && r.status() >= 400) failed.push(`${r.request().method()} ${new URL(r.url()).pathname} returned ${r.status()}`);
     });
-    await page.goto(url(form.template));
+    await go(page, form.template);
     for (const field of form.fields) {
       const value = /mail/i.test(`${field.label} ${field.type}`) ? 'qa.test@example.com' : 'QA test';
       await page.getByLabel(field.label, { exact: true }).first().fill(value);
     }
     const submit = page.locator(`form:has(input,textarea) button, form:has(input,textarea) input[type=submit]`).first();
     await submit.click();
+    trail.push(`Fill ${form.fields.map(f => `"${f.label}"`).join(', ')} with valid data and submit`);
     await page.waitForTimeout(800);
     const text = await bodyText(page);
     const says = SUCCESS.test(text);
-    record(`Submit ${form.name}`, 'Success is shown only if the server accepted', !(says && failed.length), 'Success only after the server accepted',
+    await record(`Submit ${form.name}`, 'Success is shown only if the server accepted', !(says && failed.length), 'Success only after the server accepted',
       failed.length ? `${failed.join('; ')} while the page shows success wording` : (says ? 'Accepted and shown' : 'No success wording'), form.template);
   });
 }
@@ -220,21 +256,23 @@ for (const form of (config.forms || []) as { template: string; name: string; fie
 test('Log in and log out', async ({ page }) => {
   test.skip(!config.login || !process.env.TEST_USERNAME || !process.env.TEST_PASSWORD, 'No login details provided');
   const journey = 'Login';
-  await page.goto(url(config.login));
+  await go(page, config.login);
   await page.locator('input:not([type=hidden]):not([type=password])').first().fill(process.env.TEST_USERNAME!);
   await page.locator('input[type=password]').first().fill(process.env.TEST_PASSWORD!);
   await page.locator('form:has(input[type=password]) button, form:has(input[type=password]) input[type=submit]').first().click();
+  trail.push('Log in with valid details');
   await page.waitForLoadState('domcontentloaded');
   const inside = route(page) !== config.login && !(await page.locator('input[type=password]').count());
-  record(journey, 'Valid login reaches the signed-in area', inside, 'Past the login page', route(page), config.login);
+  await record(journey, 'Valid login reaches the signed-in area', inside, 'Past the login page', route(page), config.login);
   const signedIn = route(page);
 
   const out = page.getByRole('link', { name: /(log|sign) ?out/i }).or(page.getByRole('button', { name: /(log|sign) ?out/i })).first();
   test.skip(!inside || !(await out.count()), 'No logout control');
   await out.click();
+  trail.push('Log out');
   await page.waitForLoadState('domcontentloaded');
-  await page.goto(url(signedIn));
+  await go(page, signedIn);
   const stillIn = !(await page.locator('input[type=password]').count());
-  record(journey, 'Logout ends the session', !stillIn, 'Sent to login after logout',
+  await record(journey, 'Logout ends the session', !stillIn, 'Sent to login after logout',
     stillIn ? `${signedIn} still opens after logout: session not ended` : 'Sent to login', signedIn);
 });

@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 from browser_use.agents.automation.runner import TestResult, run_suite
 from browser_use.agents.bug_finder.agent import BugFinding, FunctionalBugAgent
 from browser_use.agents.inference import Inference
-from browser_use.agents.journeys.runner import JourneyCheck, checks_to_findings, execution_report, run_journeys
+from browser_use.agents.bug_finder.confirm import confirm_journey_checks, observations, requirement_gaps, revisit_findings, write_bug_reports
+from browser_use.agents.journeys.runner import JourneyCheck, execution_report, run_journeys
 from browser_use.agents.manual.agent import manual_cases_to_csv, manual_cases_to_markdown
 from browser_use.agents.planning.planner import Requirement, build_test_plan, plan_to_markdown, refine_page_purposes, traceability_csv
 from browser_use.agents.understanding.model import build_site_model, render_understanding
@@ -39,6 +40,7 @@ class QAResult(BaseModel):
     not_covered: list[str] = Field(default_factory=list)
     leads: list[dict[str, str]] = Field(default_factory=list)
     journey_checks: list[JourneyCheck] = Field(default_factory=list)
+    not_reproduced: list[BugFinding] = Field(default_factory=list)
     journeys_run: bool = False
 
 
@@ -65,7 +67,8 @@ def _not_covered(dataset: Any, has_login_profile: bool, run_status: str, unverif
 def decide_verdict(result: QAResult) -> tuple[str, list[str]]:
     """Fails on evidence of a fault. Without enough testing to judge, it says so rather than passing."""
     failed = [t for t in result.test_results if t.status not in ('passed', 'skipped')]
-    high = [f for f in result.findings if f.severity == 'high']
+    # A problem nobody has seen twice doesn't fail a site by itself, but still shows as an issue below
+    high = [f for f in result.findings if f.severity in ('critical', 'high') and f.status in ('confirmed', 'intermittent')]
     if result.run_status != 'completed' and not result.pages:
         return INCONCLUSIVE, [f"Exploration did not produce usable data (status '{result.run_status}')."]
     if failed or high:
@@ -73,7 +76,7 @@ def decide_verdict(result: QAResult) -> tuple[str, list[str]]:
         if failed:
             reasons.append(f'{len(failed)} of {len(result.test_results)} automated test(s) failed.')
         if high:
-            reasons.append(f'{len(high)} high severity finding(s).')
+            reasons.append(f'{len(high)} confirmed bug(s) of high severity or above.')
         return FAIL, reasons
     if result.test_run_error:
         return INCONCLUSIVE, [f'The automated tests could not run: {result.test_run_error[:200]}']
@@ -124,11 +127,15 @@ def run_qa(
 
     # Journeys add to carts and submit forms, so they only run where test data is acceptable
     journey_checks: list[JourneyCheck] = []
+    confirmed_journey_bugs: list[BugFinding] = []
     journey_error = None
     if environment != 'production':
         try:
             journey_checks, journey_tests = run_journeys(model, out / 'playwright', url, test_env)
             (out / 'test_execution.md').write_text(execution_report(journey_checks, journey_tests), encoding='utf-8')
+            if not all(c.passed for c in journey_checks):
+                repeat, _ = run_journeys(model, out / 'playwright', url, test_env, attempt=2)
+                confirmed_journey_bugs = confirm_journey_checks(journey_checks, repeat)
         except Exception as e:
             journey_error = f'{type(e).__name__}: {e}'
     model.close()
@@ -150,8 +157,13 @@ def run_qa(
     (out / 'manual_test_cases.csv').write_text(manual_cases_to_csv(cases), encoding='utf-8', newline='')
     audit = store.get_website_analyzer_agent(website_id).audit_website()
     (out / 'site_audit.json').write_text(audit.model_dump_json(indent=2), encoding='utf-8')
-    findings = FunctionalBugAgent(website_id, store).find_bugs(test_results) + checks_to_findings(journey_checks)
+    findings, not_reproduced = revisit_findings(FunctionalBugAgent(website_id, store).find_bugs(test_results), out / 'playwright', url, test_env)
+    findings = findings + confirmed_journey_bugs
+    write_bug_reports(findings, out, url, environment)
     (out / 'bug_findings.json').write_text(json.dumps([f.model_dump() for f in findings], indent=2), encoding='utf-8')
+    (out / 'observations.md').write_text(observations(leads, not_reproduced), encoding='utf-8')
+    if requirements:
+        (out / 'requirement_gaps.md').write_text(requirement_gaps(requirements, findings), encoding='utf-8')
 
     run_status = latest.status if latest else 'not run'
     observed = sum(c.source == 'observed' for c in cases)
@@ -173,6 +185,7 @@ def run_qa(
         not_covered=_not_covered(dataset, has_login_profile, run_status, unverified, len(cases) - observed),
         leads=leads,
         journey_checks=journey_checks,
+        not_reproduced=not_reproduced,
         journeys_run=environment != 'production' and journey_error is None,
     )
     if environment == 'production':
@@ -203,7 +216,8 @@ def render_report(r: QAResult) -> str:
         lines.append('None in what was tested.')
     for f in r.findings:
         lines += [
-            f'### [{f.severity}] {f.title}',
+            f'### {f.id} [{f.severity}] {f.title}',
+            f'- Status: {f.status}. {f.reproduced}',
             f'- Type: {f.kind}',
             f"- Where: {', '.join(f.routes)}",
             f'- Seen: {f.occurrences} time(s)',
@@ -215,6 +229,8 @@ def render_report(r: QAResult) -> str:
         lines += [f"- {t.title} ({t.file}): {(t.error or t.status).splitlines()[0][:200]}" for t in failed]
     if r.test_run_error:
         lines += ['', '## Test run problem', r.test_run_error[:500]]
+    if r.not_reproduced:
+        lines += ['', f'{len(r.not_reproduced)} suspected problem(s) did not return on a clean visit. See observations.md.']
     lines += ['', '## Not covered', *[f'- {gap}' for gap in r.not_covered]]
     if r.leads:
         lines += ['', '## Leads from analysis', 'Suspicions not yet tested, so they do not affect the verdict. See site_understanding.md.']
