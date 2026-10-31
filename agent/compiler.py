@@ -26,6 +26,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit, urlunsplit
 from pydantic import BaseModel, ConfigDict, Field
 
 from browser_use.agent.downstream import (
@@ -161,6 +162,12 @@ def validate_output_file_path(
         ) from exc
 
     return target_path
+
+
+def url_path(url: Any) -> str:
+    """Path and query only, so a generated test runs against whichever host BASE_URL names."""
+    parts = urlsplit(str(url))
+    return urlunsplit(('', '', parts.path or '/', parts.query, parts.fragment))
 
 
 def to_ts_string(val: Any) -> str:
@@ -682,7 +689,7 @@ class PlaywrightTypeScriptCompiler:
             ax_name = target.ax_name if target and target.ax_name else None
             if ax_name:
                 return (
-                    f"page.getByRole({to_ts_string(role_val)}, {{ name: {to_ts_string(ax_name)}, exact: false }})",
+                    f"page.getByRole({to_ts_string(role_val)}, {{ name: {to_ts_string(ax_name)}, exact: true }})",
                     prov_dict,
                     diagnostics,
                 )
@@ -734,10 +741,7 @@ class PlaywrightTypeScriptCompiler:
                 )
                 return lines, diagnostics
 
-            if url_str.startswith("/"):
-                lines.append(f"await page.goto(new URL({to_ts_string(url_str)}, BASE_URL).toString());")
-            else:
-                lines.append(f"await page.goto({to_ts_string(url_str)});")
+            lines.append(f"await page.goto(new URL({to_ts_string(url_path(url_str))}, BASE_URL).toString());")
             lines.append("await page.waitForLoadState('domcontentloaded');")
             return lines, diagnostics
 
@@ -865,7 +869,7 @@ class PlaywrightTypeScriptCompiler:
             exp_val = assertion.expected_value
 
             if a_type == "url_matches":
-                lines.append(f"await expect(page).toHaveURL({to_ts_string(exp_val)});")
+                lines.append(f"await expect(page).toHaveURL(new URL({to_ts_string(url_path(exp_val))}, BASE_URL).toString());")
             elif a_type == "route_matches":
                 escaped_route = re.escape(str(exp_val))
                 lines.append(f"await expect(page).toHaveURL(new RegExp({to_ts_string(escaped_route)}));")

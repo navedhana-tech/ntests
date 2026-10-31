@@ -19,9 +19,13 @@ Invariants:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from collections import deque
+import csv
+import io
 import logging
 import re
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -407,6 +411,110 @@ class AutomationWorkflowAnalysis(BaseModel):
     execution_invariants_preserved: bool = True
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
+
+
+SIGN_OUT_LABEL = re.compile(r'\b(log ?out|sign ?out)\b', re.IGNORECASE)
+
+
+def _control_name(tr: AutomationTransitionView) -> str:
+    element = tr.target_element
+    return (element.ax_name if element else None) or (element.tag_name if element else None) or 'element'
+
+
+def _path_title(path: list[AutomationTransitionView]) -> str:
+    last = path[-1]
+    if last.action_type == 'navigate':
+        return f"{last.source_route}: open {last.target_route}"
+    destination = f" reaches {last.target_route}" if last.target_route and last.target_route != last.source_route else ''
+    return f"{last.source_route}: {last.action_type} '{_control_name(last)}'{destination}"
+
+
+def _submits_form(tr: AutomationTransitionView) -> bool:
+    element = tr.target_element
+    if tr.action_type != 'click' or not element:
+        return False
+    return element.tag_name.lower() == 'button' and str(element.attributes.get('type') or 'submit').lower() == 'submit'
+
+
+def _shortest_paths(start: str, transitions: list[AutomationTransitionView]) -> dict[str, list[AutomationTransitionView]]:
+    paths: dict[str, list[AutomationTransitionView]] = {start: []}
+    queue = deque([start])
+    while queue:
+        state = queue.popleft()
+        for tr in transitions:
+            if tr.source_state_id == state and tr.target_state_id and tr.target_state_id not in paths:
+                paths[tr.target_state_id] = [*paths[state], tr]
+                queue.append(tr.target_state_id)
+    return paths
+
+
+def plan_test_paths(transitions: list[AutomationTransitionView]) -> list[list[AutomationTransitionView]]:
+    """
+    Turns verified transitions into test paths: the shortest way from the first page to each
+    behaviour. Later behaviours go first because their paths also cover the earlier ones.
+    Pages first reached after logging in get a path that logs in first, even if exploration
+    went there by URL, since a test starts with no session.
+    """
+    if not transitions:
+        return []
+    fills = ('input', 'fill', 'type', 'select', 'select_option', 'select_dropdown')
+    fills_by_route: dict[str, list[AutomationTransitionView]] = {}
+    for tr in transitions:
+        if tr.action_type in fills:
+            known = fills_by_route.setdefault(tr.source_route, [])
+            if all(t.target_element_id != tr.target_element_id for t in known):
+                known.append(tr)
+
+    def needs_login_form(tr: AutomationTransitionView) -> bool:
+        return _submits_form(tr) and tr.target_route != tr.source_route and any(
+            t.target_element and str(t.target_element.attributes.get('type')).lower() == 'password'
+            for t in fills_by_route.get(tr.source_route, [])
+        )
+
+    login = next((tr for tr in transitions if needs_login_form(tr)), None)
+    public_routes = {transitions[0].source_route}
+    if login:
+        for tr in transitions:
+            if tr is login:
+                break
+            public_routes.update(r for r in (tr.source_route, tr.target_route) if r)
+    is_public = lambda tr: not login or (tr.source_route in public_routes and (tr.target_route or tr.source_route) in public_routes)
+
+    # Signing out mid-path would undo the session the rest of the path relies on
+    usable = [tr for tr in transitions if not SIGN_OUT_LABEL.search(_control_name(tr))]
+    public_paths = _shortest_paths(transitions[0].source_state_id, [t for t in usable if is_public(t)])
+    session_paths = _shortest_paths(login.target_state_id, usable) if login and login.target_state_id else {}
+
+    def expand(steps: list[AutomationTransitionView]) -> list[AutomationTransitionView]:
+        expanded: list[AutomationTransitionView] = []
+        for step in steps:
+            if step.action_type in fills:
+                continue  # added once, right before the control that submits them
+            if _submits_form(step):
+                expanded.extend(fills_by_route.get(step.source_route, []))
+            expanded.append(step)
+        return expanded
+
+    paths, covered, seen = [], set(), set()
+    for tr in reversed(transitions):
+        behaviour = (tr.source_route, tr.action_type, tr.target_element_id or tr.target_route, tr.target_route)
+        if tr.transition_id in covered or behaviour in seen:
+            continue
+        seen.add(behaviour)
+        if is_public(tr) or tr is login:
+            # A public page with no recorded path can simply be opened directly
+            steps = [*public_paths.get(tr.source_state_id, []), tr]
+        else:
+            if tr.source_state_id not in session_paths or login.source_state_id not in public_paths:
+                logger.info(f"Left out a test for {tr.source_route}: no verified path to it from a login")
+                continue
+            steps = [*public_paths[login.source_state_id], login, *session_paths[tr.source_state_id], tr]
+        path = expand(steps)
+        if tr.action_type in fills and not any(t.transition_id == tr.transition_id for t in path):
+            path.append(tr)
+        covered.update(t.transition_id for t in path)
+        paths.append(path)
+    return paths
 
 
 class AutomationTestDevelopmentAgent:
@@ -854,6 +962,23 @@ class AutomationTestDevelopmentAgent:
             rejection_summary=rejection_summary,
         )
 
+    def generate_test_suite(self) -> list[TestSpecification]:
+        """One short, independent specification per verified behaviour, instead of one replay of the whole run."""
+        transitions = self.consumer.get_workflow_transitions(
+            website_id=self.website_id,
+            run_id=self.run_id,
+            only_safe_for_test_generation=True,
+            limit=5000,
+        )
+        suite = []
+        for path in plan_test_paths(transitions):
+            spec = self.generate_test_specification(title=_path_title(path), transitions=path)
+            if spec.execution_ready_steps_count == len(spec.steps):
+                suite.append(spec)
+            else:
+                logger.info(f"Left out test '{spec.title}': {spec.incomplete_steps_count} step(s) not execution ready")
+        return suite
+
     def refuse_unvalidated_script_generation(self) -> str:
         """Returns explicit refusal message if evidence is incomplete."""
         analysis = self.analyze_workflow()
@@ -904,6 +1029,49 @@ class ManualTestingPlan(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
 
+class ManualTestCase(BaseModel):
+    """A test a person can follow. source: 'observed' was seen working, 'suggested' was never run."""
+    __test__ = False
+
+    case_id: str
+    title: str
+    preconditions: list[str] = Field(default_factory=list)
+    steps: list[str] = Field(default_factory=list)
+    expected_result: str
+    source: Literal['observed', 'suggested'] = 'observed'
+
+
+def _describe_step(tr: AutomationTransitionView) -> str:
+    name = _control_name(tr)
+    if tr.action_type == 'navigate':
+        return f"Go to {tr.target_route}"
+    if tr.action_type in ('input', 'fill', 'type'):
+        text = str(tr.action_params.get('text') or '')
+        return f"Enter your test value in '{name}'" if not text or 'REDACTED' in text else f"Enter '{text}' in '{name}'"
+    if tr.action_type.startswith('select'):
+        return f"Choose '{tr.action_params.get('text') or 'an option'}' in '{name}'"
+    return f"{tr.action_type.capitalize()} '{name}'"
+
+
+def manual_cases_to_markdown(cases: list[ManualTestCase]) -> str:
+    lines = ['# Manual test cases', '']
+    for case in cases:
+        lines += [f"## {case.case_id}: {case.title}", f"Source: {case.source}", '', 'Preconditions:']
+        lines += [f"- {p}" for p in case.preconditions]
+        lines += ['', 'Steps:'] + [f"{i}. {s}" for i, s in enumerate(case.steps, 1)]
+        lines += ['', f"Expected: {case.expected_result}", '']
+    return '\n'.join(lines)
+
+
+def manual_cases_to_csv(cases: list[ManualTestCase]) -> str:
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(['ID', 'Title', 'Preconditions', 'Steps', 'Expected', 'Source'])
+    for c in cases:
+        writer.writerow([c.case_id, c.title, '; '.join(c.preconditions), ' | '.join(c.steps), c.expected_result, c.source])
+    return out.getvalue()
+
+
 class ManualTestingAgent:
     """
     Downstream agent entry point for manual QA engineers and exploratory testers.
@@ -926,6 +1094,7 @@ class ManualTestingAgent:
             raise ValueError("website_id is required to enforce website boundary isolation.")
 
         self.website_id = website_id.strip()
+        self.store = store
         if consumer is not None:
             self.consumer = consumer
         elif store is not None:
@@ -966,6 +1135,56 @@ class ManualTestingAgent:
             suggested_test_ideas=guidance.suggested_test_ideas,
             human_verification_checklist=checklist,
         )
+
+    def generate_test_cases(self) -> list[ManualTestCase]:
+        """Test cases a person can follow: verified paths first, then form checks to try."""
+        if self.store is None:
+            raise ValueError("Test cases need the knowledge store, not only a consumer.")
+        transitions = self.store.get_automation_consumer().get_workflow_transitions(
+            website_id=self.website_id, only_safe_for_test_generation=True, limit=5000,
+        )
+        cases = []
+        for path in plan_test_paths(transitions):
+            last = path[-1]
+            expected = (
+                f"The page {last.target_route} opens." if last.target_route != last.source_route
+                else f"The action completes and the page stays on {last.source_route}."
+            )
+            cases.append(ManualTestCase(
+                case_id=f"TC-{len(cases) + 1:03d}",
+                title=_path_title(path),
+                preconditions=[f"Open {path[0].source_route}"],
+                steps=[_describe_step(tr) for tr in path],
+                expected_result=expected,
+                source='observed',
+            ))
+
+        dataset = self.store.export_observation_dataset(self.website_id)
+        seen_forms = set()
+        for snapshot in dataset.snapshots.values():
+            route = urlsplit(snapshot.url).path or '/'
+            for form in snapshot.form_structures:
+                key = (route, form.get('id'), form.get('name'))
+                if key in seen_forms:
+                    continue
+                seen_forms.add(key)
+                for field in form.get('fields') or []:
+                    name = field.get('label') or field.get('name') or field.get('id') or field.get('tag')
+                    if field.get('required'):
+                        check, expected = f"Leave '{name}' empty and submit", f"The form is not submitted and '{name}' is reported as required."
+                    elif field.get('type') == 'email':
+                        check, expected = f"Enter 'not-an-email' in '{name}' and submit", f"The form rejects the value in '{name}'."
+                    else:
+                        continue
+                    cases.append(ManualTestCase(
+                        case_id=f"TC-{len(cases) + 1:03d}",
+                        title=f"{route}: {check}",
+                        preconditions=[f"Open {route}"],
+                        steps=[check],
+                        expected_result=expected,
+                        source='suggested',
+                    ))
+        return cases
 
     def get_element_details(self, logical_element_id: str) -> ManualLogicalElementView | None:
         """Retrieves in-depth details for a specific logical element."""
@@ -1056,3 +1275,79 @@ class WebsiteAnalyzerAgent:
             evidence_scope_summary=scope_summary,
         )
 
+
+# =============================================================================
+# 4. Functional Bug Finding Agent
+# =============================================================================
+
+class BugFinding(BaseModel):
+    """A problem seen while using the site. Evidence is what was observed, not a judgment of intent."""
+    kind: str  # 'js_error' | 'failed_request' | 'crash' | 'wrong_outcome' | 'action_failed' | 'test_failed'
+    severity: Literal['high', 'medium', 'low']
+    title: str
+    routes: list[str] = Field(default_factory=list)
+    occurrences: int = 1
+    evidence: list[str] = Field(default_factory=list)
+
+
+def _classify_browser_error(text: str) -> tuple[str, str] | None:
+    if text.startswith(('Download:', 'Dialog:')):
+        return None
+    if text.startswith('Page crashed'):
+        return 'crash', 'high'
+    if text.startswith('HTTP 5'):
+        return 'failed_request', 'high'
+    if text.startswith('HTTP '):
+        return 'failed_request', 'medium'
+    if text.startswith(('Uncaught error', 'Unhandled rejection')):
+        return 'js_error', 'high'
+    return 'js_error', 'medium'
+
+
+class FunctionalBugAgent:
+    """Finds functional problems in stored exploration evidence and test results. Read-only."""
+
+    def __init__(self, website_id: str, store: Any) -> None:
+        if not website_id or not website_id.strip():
+            raise ValueError("website_id is required to enforce website boundary isolation.")
+        self.website_id = website_id.strip()
+        self.store = store
+
+    def find_bugs(self, test_results: list[Any] | None = None) -> list[BugFinding]:
+        dataset = self.store.export_observation_dataset(self.website_id)
+        findings: dict[tuple[str, str], BugFinding] = {}
+
+        def add(kind: str, severity: str, title: str, route: str, evidence: str) -> None:
+            # Numbers are usually ids, so the same fault on /product/1 and /product/2 is one finding
+            finding = findings.setdefault(
+                (kind, re.sub(r'\d+', '#', title)),
+                BugFinding(kind=kind, severity=severity, title=title, occurrences=0),
+            )
+            finding.occurrences += 1
+            if route not in finding.routes:
+                finding.routes.append(route)
+            if evidence not in finding.evidence and len(finding.evidence) < 5:
+                finding.evidence.append(evidence)
+
+        for snapshot in dataset.snapshots.values():
+            route = urlsplit(snapshot.url).path or '/'
+            for error in snapshot.browser_errors:
+                classified = _classify_browser_error(error)
+                if classified:
+                    add(classified[0], classified[1], error, route, f"state {snapshot.state_id}")
+
+        route_of = {s.id: s.url_route for s in dataset.page_states}
+        for run in dataset.runs:
+            for attempt in self.store.get_validation_attempts(run_id=run.id):
+                route = route_of.get(attempt.get('source_state_id'), 'unknown')
+                if attempt.get('outcome') == 'outcome_contradicted':
+                    add('wrong_outcome', 'high', 'Action did not have its expected effect', route, f"transition {attempt.get('transition_id')}")
+                elif attempt.get('outcome') == 'execution_failed':
+                    add('action_failed', 'medium', 'Action could not be performed on the page', route, f"transition {attempt.get('transition_id')}")
+
+        for result in test_results or []:
+            if result.status not in ('passed', 'skipped'):
+                add('test_failed', 'high', f"Generated test failed: {result.title}", result.title.split(':')[0], (result.error or result.status)[:500])
+
+        order = {'high': 0, 'medium': 1, 'low': 2}
+        return sorted(findings.values(), key=lambda f: (order[f.severity], -f.occurrences))

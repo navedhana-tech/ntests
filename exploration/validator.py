@@ -655,6 +655,27 @@ class OutcomeValidator:
                 validator_version=self.version,
             )
 
+        # A password form that gave way to another page with no password field is a completed login
+        had_password = any(e.get("is_password") for e in ev_before["elements"])
+        has_password = any(e.get("is_password") for e in ev_after["elements"])
+        if url_changed and had_password and not has_password:
+            return ValidationResult(
+                run_id=attempt.run_id or None,
+                attempt_id=attempt.attempt_id,
+                candidate_id=candidate_id,
+                action_type=attempt.action_type,
+                source_state_id=attempt.source_state_id,
+                target_state_id=attempt.target_state_id,
+                browser_execution_success=True,
+                outcome=ValidationOutcome.OUTCOME_SUPPORTED,
+                expected_effect="Login completes",
+                observed_effect=f"Password form replaced by {ev_after['url']}",
+                rule_name="login_completed_rule",
+                validation_rationale="The password form was left for a page without one.",
+                evidence_references=evidence_refs,
+                validator_version=self.version,
+            )
+
         # Meaningful observable change occurred without a specific declared business outcome
         return ValidationResult(
             run_id=attempt.run_id or None,
@@ -735,6 +756,7 @@ class OutcomeValidator:
 
                 elements.append({
                     "index": idx,
+                    "is_password": attrs.get('type') == 'password',
                     "role": role,
                     "ax_name": ax_name,
                     "tag_name": tag,

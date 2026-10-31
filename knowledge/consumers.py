@@ -604,22 +604,30 @@ class WebsiteAnalyzerConsumer:
         # -------------------------------------------------------------
         # Tier 3: Heuristic Findings
         # -------------------------------------------------------------
+        # One finding per kind of problem and tag: the same template repeats it on every page
+        gap_routes: dict[tuple[str, str], list[str]] = {}
         for gap in report.accessibility_gaps:
-            if gap.issue_type == "missing_accessible_name":
+            gap_routes.setdefault((gap.issue_type, gap.tag_name), []).append(gap.route)
+
+        for (issue_type, tag_name), routes in gap_routes.items():
+            distinct = sorted(set(routes))
+            where = f"route '{distinct[0]}'" if len(distinct) == 1 else f"{len(distinct)} routes, e.g. '{distinct[0]}'"
+            times = f" ({len(routes)} occurrences)" if len(routes) > 1 else ""
+            if issue_type == "missing_accessible_name":
                 heuristic_findings.append(
                     HeuristicFinding(
                         category="accessibility",
                         severity="medium",
-                        observation_summary=f"Interactive <{gap.tag_name}> on route '{gap.route}' has no accessible name",
+                        observation_summary=f"Interactive <{tag_name}> on {where} has no accessible name{times}",
                         heuristic_rule="Interactive controls without accessible name present potential screen-reader barriers",
                     )
                 )
-            elif gap.issue_type == "non_semantic_interactive_element":
+            elif issue_type == "non_semantic_interactive_element":
                 heuristic_findings.append(
                     HeuristicFinding(
                         category="accessibility",
                         severity="low",
-                        observation_summary=f"Non-semantic <{gap.tag_name}> on route '{gap.route}' lacks ARIA widget role",
+                        observation_summary=f"Non-semantic <{tag_name}> on {where} lacks ARIA widget role{times}",
                         heuristic_rule="Native buttons/links or explicit ARIA roles preferred over generic clickable tags",
                     )
                 )

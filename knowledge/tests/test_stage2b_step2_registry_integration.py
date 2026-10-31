@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from browser_use.knowledge.db import SCHEMA_V1
+
 from browser_use.knowledge.db import CURRENT_SCHEMA_VERSION
 from browser_use.knowledge.store import WebsiteKnowledgeStore
 from browser_use.knowledge.views import (
@@ -481,16 +483,23 @@ def test_credential_sanitization_in_ingestion_and_candidates(temp_store: Website
         assert "sk-12345" not in c.value
 
 
+def _make_v1_database(path: Path) -> None:
+    """A version 1 database with rows in it, so migration has real data to preserve."""
+    conn = sqlite3.connect(str(path))
+    conn.executescript(SCHEMA_V1)
+    conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (1);")
+    conn.execute("INSERT INTO websites (id, domain, origin) VALUES ('w1', 'old.example.com', 'https://old.example.com');")
+    conn.execute("INSERT INTO exploration_runs (id, website_id, task) VALUES ('r1', 'w1', 'explore');")
+    conn.commit()
+    conn.close()
+
+
 def test_migration_and_ingestion_against_isolated_database_copy(tmp_path: Path):
     """Test 10: Copy existing production database, verify row counts, migrate, and ingest new elements."""
-    prod_db = Path("../browser_use_data/knowledge/knowledge.db")
-    if not prod_db.exists():
-        pytest.skip("../browser_use_data/knowledge/knowledge.db does not exist in workspace")
-        
     test_dir = tmp_path / "prod_copy"
     test_dir.mkdir(parents=True, exist_ok=True)
     test_db = test_dir / "knowledge.db"
-    shutil.copyfile(prod_db, test_db)
+    _make_v1_database(test_db)
     
     # 1. Pre-migration checks
     conn = sqlite3.connect(str(test_db))
@@ -546,9 +555,3 @@ def test_migration_and_ingestion_against_isolated_database_copy(tmp_path: Path):
     candidates = store.get_locator_candidates(observation_id=new_obs[0].id)
     assert len(candidates) > 0
     assert candidates[0].validation_status == LocatorValidationStatus.NOT_TESTED
-    
-    # 5. Verify the original production database remains untouched at v1
-    conn_prod = sqlite3.connect(str(prod_db))
-    cur = conn_prod.execute("SELECT MAX(version) FROM schema_version;")
-    assert cur.fetchone()[0] == 1, "Original production database must remain at version 1"
-    conn_prod.close()

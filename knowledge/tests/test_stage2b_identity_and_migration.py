@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from browser_use.knowledge.db import SCHEMA_V1
+
 from browser_use.knowledge.db import CURRENT_SCHEMA_VERSION, DatabaseManager, apply_migration_v2
 from browser_use.knowledge.identity import (
     LogicalElementMatcher,
@@ -332,14 +334,21 @@ def test_migration_rollback_on_simulated_failure(tmp_path: Path):
     conn.close()
 
 
+def _make_v1_database(path: Path) -> None:
+    """A version 1 database with rows in it, so migration has real data to preserve."""
+    conn = sqlite3.connect(str(path))
+    conn.executescript(SCHEMA_V1)
+    conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (1);")
+    conn.execute("INSERT INTO websites (id, domain, origin) VALUES ('w1', 'old.example.com', 'https://old.example.com');")
+    conn.execute("INSERT INTO exploration_runs (id, website_id, task) VALUES ('r1', 'w1', 'explore');")
+    conn.commit()
+    conn.close()
+
+
 def test_migration_idempotency_and_preservation_on_real_database_copy(tmp_path: Path):
     """Test 8: Migration on real Stage 2A database copy preserves all rows, passes FK & integrity, and is idempotent."""
-    prod_db = Path("../browser_use_data/knowledge/knowledge.db")
-    if not prod_db.exists():
-        pytest.skip("../browser_use_data/knowledge/knowledge.db does not exist in workspace")
-        
     test_db = tmp_path / "knowledge_migrated.db"
-    shutil.copyfile(prod_db, test_db)
+    _make_v1_database(test_db)
     
     # 1. Capture pre-migration counts
     conn = sqlite3.connect(str(test_db))

@@ -154,7 +154,7 @@ def test_valid_specification_generates_coherent_playwright_typescript(
     assert 'page.getByTestId("view-profile-btn")' in code
     assert ".click();" in code
     assert "await expect(page).toHaveURL(" in code
-    assert "https://app.example.com/profile" in code
+    assert 'new URL("/profile", BASE_URL)' in code
 
 
 # =============================================================================
@@ -319,7 +319,7 @@ def test_role_and_name_locator_scoping_rendering(compiler: PlaywrightTypeScriptC
     )
     result = compiler.compile(spec)
     assert result.is_successful is True
-    assert 'page.getByRole("button", { name: "Save Preferences", exact: false })' in result.source_code
+    assert 'page.getByRole("button", { name: "Save Preferences", exact: true })' in result.source_code
 
 
 # =============================================================================
@@ -441,7 +441,7 @@ def test_unverified_expected_outcomes_are_omitted_from_assertions(
     code = result.source_code
 
     # Verified assertion is rendered
-    assert 'await expect(page).toHaveURL("https://app.example.com/thanks");' in code
+    assert 'await expect(page).toHaveURL(new URL("/thanks", BASE_URL).toString());' in code
 
     # Unverified assertion is NOT rendered as an expect() statement
     assert "expect(page).toHaveURL(\"submission_confirmed\")" not in code
@@ -813,14 +813,14 @@ def test_destructive_action_never_emitted_as_active_executable_code(
 
     # 1. Verify blocked comment prefixes exist
     assert '// [DESTRUCTIVE ACTION BLOCKED]: await page.getByTestId("purge-account-btn").click();' in code
-    assert '// [DESTRUCTIVE ACTION BLOCKED]: await expect(page).toHaveURL("https://example.com/goodbye");' in code
+    assert '// [DESTRUCTIVE ACTION BLOCKED]: await expect(page).toHaveURL(new URL("/goodbye", BASE_URL).toString());' in code
 
     # 2. Verify active un-commented statement does NOT exist anywhere in source
     for line in code.splitlines():
         trimmed = line.strip()
         if 'page.getByTestId("purge-account-btn").click()' in trimmed:
             assert trimmed.startswith("// [DESTRUCTIVE ACTION BLOCKED]:")
-        if 'toHaveURL("https://example.com/goodbye")' in trimmed:
+        if 'toHaveURL(new URL("/goodbye", BASE_URL).toString())' in trimmed:
             assert trimmed.startswith("// [DESTRUCTIVE ACTION BLOCKED]:")
 
     # 3. Verify provenance and diagnostics are intact
