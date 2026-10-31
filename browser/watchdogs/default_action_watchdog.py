@@ -44,7 +44,7 @@ class DefaultActionWatchdog(BaseWatchdog):
 	async def _execute_click_with_download_detection(
 		self,
 		click_coro,
-		download_start_timeout: float = 0.5,
+		download_start_timeout: float | None = None,
 		download_complete_timeout: float = 30.0,
 	) -> dict | None:
 		"""Execute a click operation and automatically wait for any triggered download
@@ -59,6 +59,9 @@ class DefaultActionWatchdog(BaseWatchdog):
 			If a download times out but is still in progress, includes 'download_in_progress' with status.
 		"""
 		import time
+
+		if download_start_timeout is None:
+			download_start_timeout = self.browser_session.browser_profile.wait_for_download_start
 
 		download_started = asyncio.Event()
 		download_completed = asyncio.Event()

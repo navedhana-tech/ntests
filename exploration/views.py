@@ -75,6 +75,7 @@ class ExplorationConfig(BaseModel):
 
     site_profile: SiteProfile | None = None
     capture_screenshots: bool = True
+    download_start_wait: float = 0.1
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 

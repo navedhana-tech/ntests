@@ -52,7 +52,9 @@ MANIFEST: list[tuple[str, str, str]] = [
     ('page', '/media', 'hidden_content'),
     ('seen', 'lazy-button', 'hidden_content'),
     ('seen', 'iframe-button', 'hidden_content'),
+    ('acted', 'new-tab', 'hidden_content'),
     ('page', '/popup-page', 'hidden_content'),
+    ('seen', 'gallery-next', 'hidden_content'),
     # Evidence for bug-finding agents
     ('page', '/broken', 'evidence'),
     ('error', 'broken-widget-failed', 'evidence'),
@@ -171,7 +173,7 @@ STATIC = {
     '/contact/thanks': _page('Thank you', '<p id="thanks">Message sent</p>'),
     '/login': LOGIN,
     '/media': MEDIA,
-    '/popup-page': _page('Gallery', '<p>Gallery</p>'),
+    '/popup-page': _page('Gallery', '<button id="gallery-next">Next picture</button>'),
     '/broken': BROKEN,
     '/app': SPA,
     '/app/reports': SPA,

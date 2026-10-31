@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import http.server
+import json
 import sqlite3
 import threading
 import time
@@ -331,6 +332,55 @@ async def test_llm_is_consulted_only_when_the_budget_is_short(tmp_path):
         planner.state_urls[state] = f'https://shop.com/{state}'
         planner.queue.enqueue(planner.extract_candidates(state, [link], source_canonical_id=state))
     assert planner._distinct_work_waiting() == 1
+
+
+@pytest.mark.asyncio
+async def test_llm_answer_is_reused_for_the_same_choices(tmp_path):
+    class Answering:
+        calls = 0
+        answer = ''
+
+        async def ainvoke(self, *args, **kwargs):
+            Answering.calls += 1
+            return SimpleNamespace(completion=json.dumps({'selected_candidate_id': Answering.answer}))
+
+    planner = ExplorationPlanner(
+        knowledge_store=WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False), llm=Answering()
+    )
+    elements = [
+        {'id': f'elem_{i}', 'index': i, 'tag_name': 'button', 'role': 'button', 'ax_name': f'Option {i}', 'attributes': {}, 'is_interactive': True}
+        for i in range(3)
+    ]
+    first = planner.extract_candidates('S1', elements)
+    Answering.answer = first[1].candidate_id
+    url = 'https://shop.com/page'
+    assert (await planner.select_with_llm(first, url, 'T')).candidate_id == first[1].candidate_id
+
+    # A re-render gives new ids and indexes for the same controls, and costs no second call
+    rerendered = planner.extract_candidates('S2', [{**e, 'index': e['index'] + 50} for e in elements])
+    chosen = await planner.select_with_llm(rerendered, url, 'T')
+    assert Answering.calls == 1
+    assert chosen.element_fingerprint == first[1].element_fingerprint
+    assert chosen.source_state_id == 'S2'
+
+    # Different choices do need asking
+    Answering.answer = first[0].candidate_id
+    await planner.select_with_llm(first[:2], url, 'T')
+    assert Answering.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_finished_tab_opened_by_a_link_is_closed(tmp_path):
+    planner = ExplorationPlanner(knowledge_store=WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False))
+    tabs = [SimpleNamespace(url='https://shop.com/', target_id='AAAA1111'), SimpleNamespace(url='https://shop.com/gallery', target_id='BBBB2222')]
+    state = SimpleNamespace(url='https://shop.com/gallery', tabs=tabs, dom_state=SimpleNamespace(selector_map={}))
+    decision = await planner.plan_step(SimpleNamespace(id='S', url_full=state.url, title='', canonical_id='C', structural_hash='C'), state)
+    assert (decision.action_type, decision.action_params) == ('close', {'tab_id': '2222'})
+
+
+def test_download_wait_defaults_to_upstream_value_and_exploration_shortens_it():
+    assert BrowserProfile().wait_for_download_start == 0.5
+    assert ExplorationConfig().download_start_wait < 0.5
 
 
 def test_expected_effects_are_specific(tmp_path):

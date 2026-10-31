@@ -206,6 +206,8 @@ class ExplorationPlanner:
         self.pixels_below: int = 0
         self.llm_consulted_routes: set[str] = set()
         self.steps_planned: int = 0
+        self.closable_tab_id: str | None = None
+        self.llm_answers: dict[tuple[str, tuple[str, ...]], str] = {}
         self.control_attempts: dict[tuple[str, str], int] = {}
 
     def generate_candidate_id(
@@ -267,8 +269,6 @@ class ExplorationPlanner:
             label = ax_name.strip() or text_content.strip() or elem_id
             attrs = elem_dict.get('attributes') or {}
             if tag_name in ('html', 'body'):
-                continue
-            if tag_name == 'a' and attrs.get('target') == '_blank':
                 continue
 
             # Determine action type
@@ -589,6 +589,17 @@ class ExplorationPlanner:
         if not self.llm or not candidates:
             return None
 
+        # Same page and same choices means the same answer; a local model call can take 30 s
+        cache_key = (
+            urlparse(current_url).path,
+            tuple(sorted(c.element_fingerprint or c.candidate_id for c in candidates[:8])),
+        )
+        remembered = self.llm_answers.get(cache_key)
+        if remembered:
+            for cand in candidates:
+                if (cand.element_fingerprint or cand.candidate_id) == remembered:
+                    return cand
+
         # Build candidate reference mapping
         candidate_map = {c.candidate_id: c for c in candidates}
 
@@ -645,7 +656,9 @@ class ExplorationPlanner:
             # Validation: LLM must not invent actions
             if selected_id and selected_id in candidate_map:
                 logger.info(f"[ExplorationPlanner] LLM successfully selected candidate {selected_id}")
-                return candidate_map[selected_id]
+                chosen = candidate_map[selected_id]
+                self.llm_answers[cache_key] = chosen.element_fingerprint or chosen.candidate_id
+                return chosen
             else:
                 logger.warning(
                     f"[ExplorationPlanner] LLM output could not be mapped to candidates (content: {clean_content[:120]}). "
@@ -730,7 +743,7 @@ class ExplorationPlanner:
             return None if str(attrs.get('aria-expanded')).lower() == 'true' else 'Menu expands'
         href = attrs.get('href')
         is_link = (candidate.target_metadata.get('tag_name') or '').lower() == 'a'
-        if is_link and isinstance(href, str) and current_url and attrs.get('target') != '_blank':
+        if is_link and isinstance(href, str) and current_url:
             if href and not href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
                 destination = urljoin(current_url, href)
                 if urldefrag(destination).url != urldefrag(current_url).url:
@@ -840,6 +853,20 @@ class ExplorationPlanner:
                     priority='medium',
                     candidate=None,
                     decision_source='scroll',
+                    should_stop=False,
+                )
+
+            # 0b. Finished with a tab that a link opened: close it to get back to where it came from
+            if self.closable_tab_id:
+                tab_id, self.closable_tab_id = self.closable_tab_id, None
+                return ExplorationDecision(
+                    source_state_id=curr_state,
+                    action_type='close',
+                    action_params={'tab_id': tab_id},
+                    rationale='Finished exploring this tab; returning to the tab that opened it',
+                    priority='medium',
+                    candidate=None,
+                    decision_source='close_tab',
                     should_stop=False,
                 )
 
@@ -973,6 +1000,10 @@ class ExplorationPlanner:
         state_url = getattr(browser_state, 'url', '') or page_state.url_full
         if state_url:
             self.state_urls[page_state.id] = state_url
+        tabs = getattr(browser_state, 'tabs', None) or []
+        self.closable_tab_id = next(
+            (str(t.target_id)[-4:] for t in tabs[1:] if getattr(t, 'url', None) == state_url), None
+        )
         page_info = getattr(browser_state, 'page_info', None)
         self.pixels_below = getattr(page_info, 'pixels_below', 0) or getattr(browser_state, 'pixels_below', 0) or 0
 

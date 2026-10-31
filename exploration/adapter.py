@@ -174,6 +174,7 @@ class PersistentExplorationAgent:
         # Outcome Validator (Phase 5)
         self.validator = OutcomeValidator()
         self.locator_validator = RuntimeLocatorValidator(self.knowledge_store)
+        self._tabs_capturing_errors: set[str] = set()
         self._input_value_confirmed = False
 
         # Instrumentation
@@ -235,6 +236,7 @@ class PersistentExplorationAgent:
             page = await self.browser_session.get_current_page()
             if page is None or not page_state.snapshot_path:
                 return
+            await self._capture_errors_in_current_tab()
             evidence = await collect_page_evidence(page)
 
             screenshot_path = None
@@ -249,6 +251,12 @@ class PersistentExplorationAgent:
             )
         except Exception as e:
             logger.warning(f"[PersistentExplorationAgent] Could not record page evidence: {e}")
+
+    async def _capture_errors_in_current_tab(self) -> None:
+        target_id = self.browser_session.agent_focus_target_id
+        if target_id and target_id not in self._tabs_capturing_errors:
+            self._tabs_capturing_errors.add(target_id)
+            await self.browser_session._cdp_add_init_script(ERROR_CAPTURE_SCRIPT)
 
     async def _validate_target_locators(self, elem_index: int) -> None:
         """Checks the target's locators against the live page while it is still on the source state."""
@@ -305,7 +313,7 @@ class PersistentExplorationAgent:
                 return
 
             # 4. Handle direct planner navigation / backtrack decisions
-            if not decision.candidate and decision.action_type in ('go_back', 'navigate', 'scroll'):
+            if not decision.candidate and decision.action_type in ('go_back', 'navigate', 'scroll', 'close'):
                 action_params = dict(decision.action_params or {})
                 try:
                     action_inst = agent.ActionModel(**{decision.action_type: action_params})
@@ -545,8 +553,10 @@ class PersistentExplorationAgent:
         """
         # Ensure browser session is active
         await self.browser_session.start()
+        # Every click would otherwise pause in case it starts a download; downloads aren't what we're mapping
+        self.browser_session.browser_profile.wait_for_download_start = self.config.download_start_wait
         try:
-            await self.browser_session._cdp_add_init_script(ERROR_CAPTURE_SCRIPT)
+            await self._capture_errors_in_current_tab()
         except Exception as e:
             logger.warning(f"[PersistentExplorationAgent] Console error capture unavailable: {e}")
 

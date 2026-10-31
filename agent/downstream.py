@@ -662,6 +662,12 @@ class AutomationTestDevelopmentAgent:
             else:
                 preconditions_supported = True
 
+            # A plain click and URL assertion would check the old tab; generating this needs popup handling
+            target_attrs = (tr.target_element.attributes if tr.target_element else None) or {}
+            opens_new_tab = target_attrs.get('target') == '_blank'
+            if opens_new_tab:
+                rejection_reasons.append("Action opens a new tab, which test generation does not handle yet")
+
             # Condition 4: Observed post-action outcome is validated
             outcome_validated = False
             if tr.action_dispatch_status != "dispatched_successfully":
@@ -699,6 +705,7 @@ class AutomationTestDevelopmentAgent:
                 and preconditions_supported
                 and outcome_validated
                 and context_matches
+                and not opens_new_tab
             )
 
             # Assertions grounded strictly in observation
