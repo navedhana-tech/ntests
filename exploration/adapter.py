@@ -536,6 +536,13 @@ class PersistentExplorationAgent:
                                     'ax_name': getattr(node, 'ax_name', ''),
                                     'attributes': getattr(node, 'attributes', {}),
                                 }
+                                # The real page node keeps its name and text elsewhere, and the gate must read them
+                                ax_name = getattr(getattr(node, 'ax_node', None), 'name', None)
+                                if isinstance(ax_name, str) and ax_name:
+                                    target_meta['ax_name'] = ax_name
+                                children_text = node.get_all_children_text() if hasattr(node, 'get_all_children_text') else None
+                                if isinstance(children_text, str) and children_text:
+                                    target_meta['text_content'] = children_text
                                 # Check disabled / detached
                                 if target_meta.get('attributes', {}).get('disabled') is not None or target_meta.get('attributes', {}).get('aria-disabled') == 'true':
                                     return [ActionResult(error=f"ELEMENT_DISABLED: Element index {elem_idx} is disabled")]

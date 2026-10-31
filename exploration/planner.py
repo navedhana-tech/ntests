@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 CONSEQUENTIAL_LABEL = re.compile(
     r'\b(purchase|checkout|pay|payment|delete|remove|buy|billing|terminate)\b|delete_account|credit_card'
 )
+REAL_CONTROL_TAGS = {'a', 'button', 'input', 'select', 'textarea', 'summary', 'label', 'details', 'option'}
+REAL_CONTROL_ROLES = {'button', 'link', 'tab', 'checkbox', 'radio', 'switch', 'combobox', 'menuitem', 'option', 'searchbox', 'textbox', 'slider'}
+MAX_OPTIONAL_CONTROLS_PER_ROUTE = 6
 MAX_RETURNS_TO_STATE = 1
 MAX_ATTEMPTS_PER_CONTROL = 1
 MAX_SCROLLS_PER_ROUTE = 5
@@ -209,6 +212,11 @@ class ExplorationPlanner:
         self.closable_tab_id: str | None = None
         self.llm_answers: dict[tuple[str, tuple[str, ...]], str] = {}
         self.control_attempts: dict[tuple[str, str], int] = {}
+        self.deferred_noise: dict[str, CandidateAction] = {}
+        self.optional_controls_used: dict[str, int] = {}
+        self.scroll_controls: dict[str, int] = {}
+        self.fruitless_scrolls: dict[str, int] = {}
+        self.noise_given_a_turn: set[str] = set()
 
     def generate_candidate_id(
         self,
@@ -519,7 +527,7 @@ class ExplorationPlanner:
             score -= 60.0
             candidate.status = 'deferred'
             reasons.append(f"Penalty: Safety gate deferred ({safety_decision.reason_code}) (-60, deferred)")
-        elif CONSEQUENTIAL_LABEL.search(label) and not (
+        elif CONSEQUENTIAL_LABEL.search(f"{label} {str((candidate.target_metadata.get('attributes') or {}).get('href') or '').lower()}".replace('-', ' ').replace('_', ' ')) and not (
             self.safety_gate and any(re.search(p, label, re.IGNORECASE) for p in self.safety_gate.policy.allowed_action_patterns)
         ):
             score -= 100.0
@@ -572,6 +580,7 @@ class ExplorationPlanner:
         past_transitions = self.knowledge_store.get_transitions_from_state(source_state_id)
         for cand in candidates:
             self.score_candidate(cand, past_transitions)
+        self._defer_noise(candidates)
 
         # Sort descending by priority_score, then index ascending, then candidate_id
         candidates.sort(
@@ -583,6 +592,34 @@ class ExplorationPlanner:
             reverse=True,
         )
         return candidates
+
+    def _defer_noise(self, candidates: list[CandidateAction]) -> None:
+        """
+        Icons, headings and wrappers around real links look clickable but rarely do anything. They wait
+        behind all real work instead of being dropped, since some sites do put handlers on plain elements.
+        """
+        real_names = {
+            str(c.label or c.target_metadata.get('ax_name') or '').strip().lower()
+            for c in candidates if (c.target_metadata.get('tag_name') or '').lower() in ('a', 'button')
+        }
+        for cand in candidates:
+            meta = cand.target_metadata
+            tag = (meta.get('tag_name') or '').lower()
+            attrs = meta.get('attributes') or {}
+            if cand.candidate_id in self.noise_given_a_turn:
+                continue
+            name = str(cand.label or meta.get('ax_name') or '').strip().lower()
+            is_file_input = tag == 'input' and str(attrs.get('type') or '').lower() == 'file'
+            plain = bool(tag) and tag not in REAL_CONTROL_TAGS and str(meta.get('role') or '').lower() not in REAL_CONTROL_ROLES and 'onclick' not in attrs
+            wrapper = bool(tag) and tag not in REAL_CONTROL_TAGS and bool(name) and name in real_names
+            if is_file_input or plain or wrapper:
+                # Only something with its own harmless name may get a turn later. A click on a nameless icon
+                # or a container lands on whatever is inside it, which the safety gate can't read, and
+                # anything already scored negative is a known trap or a blocked action.
+                if name and not is_file_input and cand.priority_score >= 0:
+                    self.deferred_noise[cand.candidate_id] = cand
+                cand.priority_score = min(cand.priority_score, -1)
+                cand.score_reasons.append('Deferred: not a real control')
 
     async def select_with_llm(
         self,
@@ -785,9 +822,7 @@ class ExplorationPlanner:
         if self._normalize_url(destination) in self.visited_urls:
             self.queue.mark_skipped(candidate.candidate_id, reason='destination_already_visited')
             return False
-        sampled = self.template_samples.get(
-            '/'.join(':id' if _URL_ID_SEGMENT.match(s) else s for s in urlparse(self._normalize_url(destination)).path.split('/'))
-        )
+        sampled = self.template_samples.get(self._page_type(destination))
         if sampled and self._normalize_url(destination) not in sampled:
             self.queue.mark_skipped(candidate.candidate_id, reason='page_design_already_sampled')
             return False
@@ -801,6 +836,29 @@ class ExplorationPlanner:
         if tag == 'input':
             return kind in ('submit', 'image')
         return tag == 'button' and (kind == 'submit' or (bool(meta.get('in_form')) and kind not in ('button', 'reset')))
+
+    def _page_type(self, url: str) -> str:
+        return '/'.join(':id' if _URL_ID_SEGMENT.match(s) else s for s in urlparse(self._normalize_url(url)).path.split('/'))
+
+    def _opens_new_page_type(self, candidate: CandidateAction) -> bool:
+        href = (candidate.target_metadata.get('attributes') or {}).get('href')
+        if (candidate.target_metadata.get('tag_name') or '').lower() != 'a' or not isinstance(href, str) or href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
+            return False
+        destination = self._page_type(urljoin(self.state_urls.get(candidate.source_state_id, ''), href))
+        return destination not in {self._page_type(u) for u in self.visited_urls}
+
+    def _work_order(self, candidate: CandidateAction) -> int:
+        """Required fields, then what submits them, before leaving. Then new kinds of page, which beat optional controls."""
+        attrs = candidate.target_metadata.get('attributes') or {}
+        if candidate.action_type == 'input' and ('required' in attrs or str(attrs.get('type') or '').lower() in ('password', 'email')):
+            return 0
+        # A button only counts as a submit once something was filled in: sites often wrap whole pages in a form
+        section = self._control_key(candidate)[0].split(':')[0]
+        if self._is_submit_control(candidate) and self.control_attempts.get((section, 'filled'), 0):
+            return 1
+        if self._opens_new_page_type(candidate):
+            return 2
+        return 3
 
     def _control_key(self, candidate: CandidateAction) -> tuple[str, str]:
         path = urlparse(self.state_urls.get(candidate.source_state_id, '')).path
@@ -849,15 +907,32 @@ class ExplorationPlanner:
             if self.control_attempts.get(self._control_key(cand), 0) >= MAX_ATTEMPTS_PER_CONTROL:
                 self.queue.mark_skipped(cand.candidate_id, reason='control_attempt_limit')
         pending = [c for c in pending if c.status == 'pending' and self._link_still_useful(c)]
-        # Finish a form before anything can leave or reset the page
-        pending.sort(key=lambda c: 0 if c.action_type == 'input' else 1 if self._is_submit_control(c) else 2)
+        pending.sort(key=self._work_order)
+        # Trying a few filters shows how they behave. Trying all of them starves the rest of the site.
+        route_now = urlparse(current_url).path
+        used = self.optional_controls_used.get(route_now, 0)
+        if used >= MAX_OPTIONAL_CONTROLS_PER_ROUTE:
+            over_limit = [c for c in pending if self._work_order(c) == 3]
+            for cand in over_limit:
+                self.queue.mark_skipped(cand.candidate_id, reason='optional_control_limit')
+            pending = [c for c in pending if c not in over_limit]
 
         if not pending:
             curr_state = candidates[0].source_state_id if candidates else (self.queue._current_state_id or '')
 
             # 0. Lazy content only appears on scroll, so try that before leaving the page
             route = urlparse(self.state_urls.get(curr_state, '')).path
-            if self.pixels_below > 0 and route and self.scrolls_on_route.get(route, 0) < MAX_SCROLLS_PER_ROUTE:
+            # Two scrolls in a row that reveal nothing mean the page has nothing lazy left to show
+            controls_seen = len(candidates)
+            if controls_seen > self.scroll_controls.get(route, -1):
+                self.fruitless_scrolls[route] = 0
+            else:
+                self.fruitless_scrolls[route] = self.fruitless_scrolls.get(route, 0) + 1
+            self.scroll_controls[route] = max(controls_seen, self.scroll_controls.get(route, 0))
+            if (
+                self.pixels_below > 0 and route and self.scrolls_on_route.get(route, 0) < MAX_SCROLLS_PER_ROUTE
+                and self.fruitless_scrolls.get(route, 0) < 2
+            ):
                 self.scrolls_on_route[route] = self.scrolls_on_route.get(route, 0) + 1
                 return ExplorationDecision(
                     source_state_id=curr_state,
@@ -918,6 +993,13 @@ class ExplorationPlanner:
                         expected_observable_effect=f"Navigation to {next_url}",
                         should_stop=False,
                     )
+
+            # 3. Everything real is done, so what looked decorative on this page gets its turn
+            for cand in candidates:
+                if cand.candidate_id in self.deferred_noise and cand.status == 'pending' and cand.candidate_id not in self.noise_given_a_turn:
+                    self.noise_given_a_turn.add(cand.candidate_id)
+                    cand.priority_score = 1.0
+                    return await self.select_candidate(candidates, current_url, current_title, force_llm)
 
             return ExplorationDecision(
                 source_state_id=curr_state,
@@ -996,7 +1078,12 @@ class ExplorationPlanner:
         if (chosen_candidate.target_metadata.get('tag_name') or '').lower() == 'a' and isinstance(chosen_href, str) and chosen_href:
             if not chosen_href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
                 self.visited_urls.add(self._normalize_url(urljoin(current_url, chosen_href)))
+        if self._work_order(chosen_candidate) == 3:
+            route_key = urlparse(current_url).path
+            self.optional_controls_used[route_key] = self.optional_controls_used.get(route_key, 0) + 1
         control = self._control_key(chosen_candidate)
+        if chosen_candidate.action_type == 'input':
+            self.control_attempts[(control[0].split(':')[0], 'filled')] = 1
         self.control_attempts[control] = self.control_attempts.get(control, 0) + 1
         return decision
 

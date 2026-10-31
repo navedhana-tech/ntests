@@ -324,7 +324,7 @@ def build_site_model(store: Any, domain: str, folder: str | Path) -> SiteModel:
                 node = f"api:{call.get('method')} {endpoint}"
                 graph.add_node(node, type='api', method=call.get('method'), endpoint=endpoint)
                 graph.add_edge(f'page:{template}', node, relation='CALLS', status=call.get('status'))
-                if (call.get('status') or 0) >= 400 and _SUCCESS.search(snapshot.page_text):
+                if call.get('method') != 'GET' and (call.get('status') or 0) >= 400 and call.get('status') not in (401, 403) and _SUCCESS.search(snapshot.page_text):
                     leads.append(('success_after_api_failure', template, f"{call.get('method')} {endpoint} returned {call.get('status')} while the page text shows success wording"))
             for error in snapshot.browser_errors:
                 db.execute('INSERT OR IGNORE INTO errors VALUES (?, ?)', (template, error))

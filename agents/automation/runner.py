@@ -25,7 +25,7 @@ from browser_use.knowledge.views import (
 )
 
 PLAYWRIGHT_VERSION = '1.49.1'
-_CONFIG = "module.exports = { use: { channel: 'chrome', headless: true }, reporter: 'json', timeout: 30000, workers: 2 };\n"
+_CONFIG = "module.exports = { use: { channel: 'chrome', headless: process.env.QA_HEADED !== '1' }, reporter: 'json', timeout: 30000, workers: process.env.QA_HEADED === '1' ? 1 : 2 };\n"
 _ANSI = re.compile(r'\x1b\[[0-9;]*m')
 
 

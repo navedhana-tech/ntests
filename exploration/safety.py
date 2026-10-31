@@ -517,8 +517,10 @@ class ExplorationSafetyGate:
                 if dest_decision.decision != SafetyDecisionStatus.ALLOWED:
                     return dest_decision
 
-            # Consequential button / link label evaluation
-            lower_label = label.lower()
+            # Consequential button / link evaluation. A link with no readable name still says where it
+            # goes, so an empty label must not make /delete-account look harmless.
+            destination_words = re.sub(r'[/_\-.?=&]+', ' ', urllib.parse.urlsplit(str(href)).path) if href else ''
+            lower_label = f'{label} {destination_words}'.strip().lower()
 
             if any(re.search(p, lower_label, re.IGNORECASE) for p in self.policy.allowed_action_patterns):
                 decision = SafetyDecision(

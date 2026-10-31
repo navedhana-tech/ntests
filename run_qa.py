@@ -72,7 +72,7 @@ def main() -> int:
     parser.add_argument('--profile', help='Site profile JSON: logins (env var names), field values, allowed actions')
     parser.add_argument('--requirements', help='Requirements file: each list item or "REQ-1: text" line is one requirement')
     parser.add_argument('--llm', action='store_true', help='Ask the local LLM what the site and its pages are for (about 30 seconds)')
-    parser.add_argument('--visible', action='store_true', help='Show the browser while exploring')
+    parser.add_argument('--visible', action='store_true', help='Show the browser while exploring and testing')
     parser.add_argument('--time-limit', type=int, default=1800, help='Seconds before exploration is stopped')
     parser.add_argument('--workspace', default=str(WORKSPACE.parent / 'qa_workspace'), help='Folder for all sites')
     args = parser.parse_args()
@@ -100,7 +100,7 @@ def main() -> int:
     if code != 0:
         print(f'Exploration exited with code {code}. See {report_dir / "exploration.log"}', flush=True)
 
-    test_env = {}
+    test_env = {'QA_HEADED': '1'} if args.visible else {}
     for keyword, env_name in credentials.items():
         if 'pass' in keyword.lower() and os.environ.get(env_name):
             test_env['TEST_PASSWORD'] = os.environ[env_name]

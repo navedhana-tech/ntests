@@ -511,3 +511,99 @@ def test_llm_chosen_actions_get_their_own_expectation(tmp_path):
 
     # The planned action keeps it
     assert agent._plan_and_expectation('click', 3, {}, 'https://shop.com/') == (agent._current_decision, 'Dialog opens')
+
+
+def _planner_with_candidates(tmp_path, elements):
+    from browser_use.exploration.planner import ExplorationPlanner
+    from browser_use.exploration.views import CandidateAction
+    from browser_use.knowledge import WebsiteKnowledgeStore
+
+    store = WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False)
+    site = store.get_or_create_website('http://x.test', environment='test')
+    state = store.record_page_state(site.id, 'http://x.test/', 't', [])
+    planner = ExplorationPlanner(knowledge_store=store)
+    planner.state_urls[state.id] = 'http://x.test/'
+    candidates = [
+        CandidateAction(action_type='click', source_state_id=state.id, label=name, element_fingerprint=name or str(i), target_element_index=i,
+                        target_metadata={'tag_name': tag, 'role': role, 'ax_name': name, 'attributes': attrs})
+        for i, (tag, role, name, attrs) in enumerate(elements)
+    ]
+    planner.score_candidates(state.id, candidates)
+    return planner, candidates
+
+
+def test_decorative_elements_and_wrappers_wait_behind_real_controls(tmp_path):
+    planner, candidates = _planner_with_candidates(tmp_path, [
+        ('svg', None, '', {}), ('span', 'image', 'Logo', {}), ('h4', 'heading', 'BUILD', {}), ('li', 'menuitem', 'Home', {}),
+        ('a', 'link', 'Home', {'href': '/home'}), ('div', 'button', 'Open', {}), ('div', None, 'Handler', {'onclick': 'x()'}),
+        ('input', None, 'Attachment', {'type': 'file'}),
+    ])
+    deferred = {c.target_metadata['tag_name'] + ':' + (c.label or '') for c in planner.deferred_noise.values()}
+    assert deferred == {'span:Logo', 'h4:BUILD', 'li:Home'}
+    held_back = {c.target_metadata['tag_name'] + ':' + (c.label or '') for c in candidates if c.priority_score < 0}
+    assert {'svg:', 'input:Attachment'} <= held_back
+
+
+def test_deferred_elements_get_a_turn_once_real_work_is_done(tmp_path):
+    import asyncio
+
+    planner, candidates = _planner_with_candidates(tmp_path, [('span', None, 'Maybe', {}), ('input', None, 'File', {'type': 'file'})])
+    decision = asyncio.run(planner.select_candidate(candidates, 'http://x.test/', 't'))
+    assert decision.candidate is not None and decision.candidate.label == 'Maybe'
+
+
+def test_new_kinds_of_page_come_before_optional_controls_and_after_required_fields(tmp_path):
+    planner, candidates = _planner_with_candidates(tmp_path, [
+        ('label', 'checkbox', 'Filter', {}), ('a', 'link', 'Hammer', {'href': '/product/01M697KKYW9C8HY4GAQA0HDN73'}),
+        ('button', 'button', 'Sort', {'type': 'button'}),
+    ])
+    required = candidates[0].model_copy(update={'action_type': 'input', 'label': 'Name', 'target_metadata': {'tag_name': 'input', 'attributes': {'required': ''}}})
+    order = sorted([*candidates, required], key=planner._work_order)
+    assert [c.label for c in order[:2]] == ['Name', 'Hammer']
+    planner.visited_urls.add(planner._normalize_url('http://x.test/product/01M697KKZ061BD6KAAJP823WT6'))
+    assert not planner._opens_new_page_type(candidates[1]), 'one product page is enough to know that kind of page'
+
+
+def test_blocked_and_nameless_elements_never_get_a_late_turn(tmp_path):
+    import asyncio
+
+    # A nameless icon or container can sit on a delete link, and a blocked label stays blocked
+    planner, candidates = _planner_with_candidates(tmp_path, [
+        ('svg', None, '', {}), ('div', None, '', {}), ('span', None, 'Delete account', {}), ('span', None, 'Buy now', {}),
+    ])
+    assert not planner.deferred_noise
+    decision = asyncio.run(planner.select_candidate(candidates, 'http://x.test/', 't'))
+    assert decision.candidate is None and decision.should_stop
+
+
+def test_safety_gate_reads_the_destination_when_a_link_has_no_name():
+    from browser_use.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate, SafetyDecisionStatus
+
+    gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['x.test']))
+    def decide(href, name=''):
+        return gate.evaluate_action('click', {}, {'tag_name': 'a', 'ax_name': name, 'attributes': {'href': href}}, 'http://x.test/').decision
+    assert decide('/delete-account') != SafetyDecisionStatus.ALLOWED
+    assert decide('/delete_account') != SafetyDecisionStatus.ALLOWED
+    assert decide('/checkout/pay') != SafetyDecisionStatus.ALLOWED
+    assert decide('/about') == SafetyDecisionStatus.ALLOWED
+    assert decide('/product/12', 'Hammer') == SafetyDecisionStatus.ALLOWED
+
+
+def test_optional_controls_are_capped_per_page(tmp_path):
+    import asyncio
+
+    elements = [('label', 'checkbox', f'Filter {i}', {}) for i in range(9)] + [('a', 'link', 'Hammer', {'href': '/product/01M697KKYW9C8HY4GAQA0HDN73'})]
+    planner, candidates = _planner_with_candidates(tmp_path, elements)
+    planner.steps_planned = 0
+    first = asyncio.run(planner.select_candidate(candidates, 'http://x.test/', 't'))
+    assert first.candidate.label == 'Hammer'
+    picked = []
+    candidates = [c for c in candidates if c.label != 'Hammer']
+    for _ in range(9):
+        decision = asyncio.run(planner.select_candidate(candidates, 'http://x.test/', 't'))
+        if decision.candidate is None or decision.candidate.label in picked:
+            break
+        picked.append(decision.candidate.label)
+        decision.candidate.status = 'completed'
+    assert 5 <= len(picked) <= 6, 'the rest of the 9 filters stay untried'
+
