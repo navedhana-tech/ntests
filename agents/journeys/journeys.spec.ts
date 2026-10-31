@@ -2,51 +2,18 @@
 // site model in QA_CONFIG. Each check is written to QA_RESULTS, and a journey carries on after a failed
 // check so one fault doesn't hide the next. Nothing here pays, deletes or places an order.
 import { test, Browser, Page } from '@playwright/test';
-import * as fs from 'fs';
+import { bodyText, go, record, resetTrail, state, url } from './helpers';
 
 const config = JSON.parse(process.env.QA_CONFIG || '{}');
-const BASE = process.env.BASE_URL || '';
 const ADD = /add to (cart|basket|bag)/i;
 const MONEY = /[$₹£€]\s?(-?\d[\d,]*(?:\.\d+)?)/;
 const SUCCESS = /\b(thanks|thank you|success|sent|saved)\b/i;
-
-let trail: string[] = [];
-let problems: string[] = [];
-let current: Page | null = null;
-let failures = 0;
-const watched = new WeakSet<Page>();
-
-async function record(journey: string, check: string, passed: boolean, expected: string, actual: string, route: string) {
-  let screenshot = '';
-  if (!passed && current && !current.isClosed()) {
-    screenshot = `${process.env.QA_RESULTS}.${process.pid}.${++failures}.png`;
-    await current.screenshot({ path: screenshot, fullPage: true }).catch(() => { screenshot = ''; });
-  }
-  fs.appendFileSync(process.env.QA_RESULTS!, JSON.stringify({
-    journey, check, passed, expected, actual, route, steps: passed ? [] : [...trail], screenshot, network: passed ? [] : problems.slice(-10),
-  }) + '\n');
-}
-
-// Opening a page through here keeps what a bug report needs: how the page was reached and what went wrong
-async function go(page: Page, path: string) {
-  current = page;
-  if (!watched.has(page)) {
-    watched.add(page);
-    page.on('console', m => { if (m.type() === 'error') problems.push(`console: ${m.text().slice(0, 200)}`); });
-    page.on('pageerror', e => problems.push(`script error: ${e.message.slice(0, 200)}`));
-    page.on('response', r => { if (r.status() >= 400) problems.push(`${r.request().method()} ${new URL(r.url()).pathname} returned ${r.status()}`); });
-  }
-  if (trail[trail.length - 1] !== `Open ${path}`) trail.push(`Open ${path}`);
-  return page.goto(url(path));
-}
 
 const money = (text: string | null): number | null => {
   const found = (text || '').match(MONEY);
   return found ? parseFloat(found[1].replace(/,/g, '')) : null;
 };
-const url = (path: string) => new URL(path, BASE).toString();
 const route = (page: Page) => new URL(page.url()).pathname;
-const bodyText = (page: Page) => page.locator('body').innerText();
 
 // The money on the line naming this, such as "Items total: $20"
 async function moneyOnLine(page: Page, label: RegExp): Promise<number | null> {
@@ -91,8 +58,7 @@ async function allProducts(page: Page): Promise<{ products: Product[]; pages: nu
 
 // Each product gets a fresh session, so its cart holds only what this test added
 async function freshPage(browser: Browser): Promise<Page> {
-  trail = ['Start a new browser session'];
-  problems = [];
+  resetTrail('Start a new browser session');
   return (await browser.newContext()).newPage();
 }
 
@@ -102,10 +68,10 @@ async function addToCart(page: Page, product: Product, quantity?: number): Promi
   if (!(await add.count())) return false;
   if (quantity) {
     await page.locator('input[type=number]').first().fill(String(quantity));
-    trail.push(`Set quantity to ${quantity}`);
+    state.trail.push(`Set quantity to ${quantity}`);
   }
   await add.first().click();
-  trail.push(`Click "Add to cart" for ${product.name}`);
+  state.trail.push(`Click "Add to cart" for ${product.name}`);
   await page.waitForLoadState('domcontentloaded');
   return true;
 }
@@ -201,7 +167,7 @@ test('Remove from the cart', async ({ page, browser }) => {
   const remove = shop.getByRole('button', { name: /remove|delete/i }).or(shop.getByRole('link', { name: /^remove/i })).first();
   test.skip(!(await remove.count()), 'No remove control');
   await remove.click();
-  trail.push('Click the remove control');
+  state.trail.push('Click the remove control');
   await shop.waitForLoadState('domcontentloaded');
   await go(shop, config.cart);
   const text = await bodyText(shop);
@@ -218,12 +184,12 @@ test('Search finds products by name', async ({ page }) => {
   test.skip(!config.search || !config.listing || !config.product_pattern, 'No search seen');
   const { products } = await allProducts(page);
   for (const product of products) {
-    trail = [];
+    resetTrail();
     await go(page, config.search);
     const box = page.getByRole('searchbox').or(page.getByRole('textbox')).first();
     await box.fill(product.name);
     await box.press('Enter');
-    trail.push(`Search for "${product.name}"`);
+    state.trail.push(`Search for "${product.name}"`);
     await page.waitForLoadState('domcontentloaded');
     const found = await page.getByRole('link', { name: product.name, exact: true }).count();
     await record('Search', `Search finds ${product.name}`, found > 0, `${product.name} in the results`,
@@ -244,7 +210,7 @@ for (const form of (config.forms || []) as { template: string; name: string; fie
     }
     const submit = page.locator(`form:has(input,textarea) button, form:has(input,textarea) input[type=submit]`).first();
     await submit.click();
-    trail.push(`Fill ${form.fields.map(f => `"${f.label}"`).join(', ')} with valid data and submit`);
+    state.trail.push(`Fill ${form.fields.map(f => `"${f.label}"`).join(', ')} with valid data and submit`);
     await page.waitForTimeout(800);
     const text = await bodyText(page);
     const says = SUCCESS.test(text);
@@ -260,7 +226,7 @@ test('Log in and log out', async ({ page }) => {
   await page.locator('input:not([type=hidden]):not([type=password])').first().fill(process.env.TEST_USERNAME!);
   await page.locator('input[type=password]').first().fill(process.env.TEST_PASSWORD!);
   await page.locator('form:has(input[type=password]) button, form:has(input[type=password]) input[type=submit]').first().click();
-  trail.push('Log in with valid details');
+  state.trail.push('Log in with valid details');
   await page.waitForLoadState('domcontentloaded');
   const inside = route(page) !== config.login && !(await page.locator('input[type=password]').count());
   await record(journey, 'Valid login reaches the signed-in area', inside, 'Past the login page', route(page), config.login);
@@ -269,7 +235,7 @@ test('Log in and log out', async ({ page }) => {
   const out = page.getByRole('link', { name: /(log|sign) ?out/i }).or(page.getByRole('button', { name: /(log|sign) ?out/i })).first();
   test.skip(!inside || !(await out.count()), 'No logout control');
   await out.click();
-  trail.push('Log out');
+  state.trail.push('Log out');
   await page.waitForLoadState('domcontentloaded');
   await go(page, signedIn);
   const stillIn = !(await page.locator('input[type=password]').count());

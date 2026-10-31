@@ -15,8 +15,8 @@ from browser_use.agents.automation.runner import execute_playwright
 from browser_use.agents.bug_finder.agent import BugFinding
 
 _SEVERITY_BY_CHECK = (
-    ('critical', r'Logout ends|Valid login|Cart total|Checkout total|puts it in the cart|Success is shown'),
-    ('medium', r'Cart count|Stated product count|images load'),
+    ('critical', r'Logout ends|Valid login|Cart total|Checkout total|puts it in the cart|Success is shown|needs a login'),
+    ('medium', r'Cart count|Stated product count|images load|fails cleanly|is required|email format'),
 )
 _ORDER = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3}
 

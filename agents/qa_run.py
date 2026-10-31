@@ -129,15 +129,21 @@ def run_qa(
     journey_checks: list[JourneyCheck] = []
     confirmed_journey_bugs: list[BugFinding] = []
     journey_error = None
-    if environment != 'production':
-        try:
-            journey_checks, journey_tests = run_journeys(model, out / 'playwright', url, test_env)
-            (out / 'test_execution.md').write_text(execution_report(journey_checks, journey_tests), encoding='utf-8')
-            if not all(c.passed for c in journey_checks):
-                repeat, _ = run_journeys(model, out / 'playwright', url, test_env, attempt=2)
-                confirmed_journey_bugs = confirm_journey_checks(journey_checks, repeat)
-        except Exception as e:
-            journey_error = f'{type(e).__name__}: {e}'
+    # Negative checks that only open URLs change nothing, so they run on production too
+    negative_env = {**test_env, **({'QA_READ_ONLY': '1'} if environment == 'production' else {})}
+    try:
+        tests_run: list[TestResult] = []
+        specs = [('negative', negative_env)] if environment == 'production' else [('journeys', test_env), ('negative', negative_env)]
+        for name, spec_env in specs:
+            checks, ran = run_journeys(model, out / 'playwright', url, spec_env, spec=name)
+            journey_checks += checks
+            tests_run += ran
+            if not all(c.passed for c in checks):
+                repeat, _ = run_journeys(model, out / 'playwright', url, spec_env, attempt=2, spec=name)
+                confirmed_journey_bugs += confirm_journey_checks(checks, repeat)
+        (out / 'test_execution.md').write_text(execution_report(journey_checks, tests_run), encoding='utf-8')
+    except Exception as e:
+        journey_error = f'{type(e).__name__}: {e}'
     model.close()
 
     latest = max(dataset.runs, key=lambda r: str(r.start_time), default=None)
@@ -186,10 +192,10 @@ def run_qa(
         leads=leads,
         journey_checks=journey_checks,
         not_reproduced=not_reproduced,
-        journeys_run=environment != 'production' and journey_error is None,
+        journeys_run=journey_error is None,
     )
     if environment == 'production':
-        result.not_covered.append('Priority journeys were not run, because this is production. Use a test environment with a profile.')
+        result.not_covered.append('Priority journeys and negative tests that submit data were not run, because this is production. Use a test environment with a profile.')
     if journey_error:
         result.not_covered.append(f'Priority journeys could not run: {journey_error[:200]}')
     result.verdict, result.reasons = decide_verdict(result)

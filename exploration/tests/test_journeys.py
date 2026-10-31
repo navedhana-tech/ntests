@@ -84,6 +84,20 @@ def test_flaky_failure_is_labelled_intermittent():
     assert confirm_journey_checks([check(True)], [check(False)]) == []
 
 
+def test_negative_flows_catch_what_they_should(buggy):
+    caught = score(buggy['findings'])['caught_by']
+    assert {'N1', 'N2', 'N3', 'N4', 'N5'} <= set(caught), caught
+    orders = next(f for f in buggy['findings'] if '/account/orders opens without login' in f['title'])
+    assert orders['severity'] == 'critical' and orders['status'] == 'confirmed'
+
+
+def test_only_pages_the_site_guards_are_expected_to_need_login():
+    from browser_use.agents.journeys.runner import _needs_login
+
+    assert _needs_login('/account', ['/account']) and _needs_login('/account/orders', ['/account'])
+    assert not _needs_login('/app', ['/account']) and not _needs_login('/accounting', ['/account'])
+
+
 def test_clean_shop_gets_no_journey_failures():
     clean = run_site(set(), 100, 'fast')
     assert clean['verdict'] == 'PASS', clean['findings']

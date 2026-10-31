@@ -7,6 +7,7 @@ import re
 import shutil
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
@@ -23,6 +24,31 @@ class JourneyCheck(BaseModel):
     steps: list[str] = []
     screenshot: str = ''
     network: list[str] = []
+
+
+def _needs_login(template: str, guarded: list[str]) -> bool:
+    """Only where the site itself was seen asking for a login, or under such a path. A name like 'dashboard' proves nothing."""
+    return any(template == g or template.startswith(g.rstrip('/') + '/') for g in guarded)
+
+
+def _negative_config(model: Any) -> dict[str, Any]:
+    types = model.query('SELECT template, kind, requires_login FROM page_types')
+    guarded = [t['template'] for t in types if t['requires_login']]
+    forms = []
+    for form in model.query("SELECT f.id, f.template, f.form_name, t.kind FROM forms f JOIN page_types t ON t.template = f.template WHERE t.kind != 'login'"):
+        fields = model.query('SELECT name, type, required FROM fields WHERE form_id = ?', form['id'])
+        page = model.query('SELECT url FROM pages WHERE template = ? LIMIT 1', form['template'])
+        if not fields or not page or not form['form_name']:
+            continue
+        forms.append({
+            'path': urlsplit(page[0]['url']).path, 'selector': f"form#{form['form_name']}", 'name': form['form_name'], 'kind': form['kind'],
+            'fields': [{'label': f['name'], 'type': f['type'] or '', 'required': bool(f['required'])} for f in fields],
+        })
+    return {
+        'negative_forms': forms,
+        'protected': [t['template'] for t in types if '{id}' not in t['template'] and _needs_login(t['template'], guarded)],
+        'missing_records': [t['template'].replace('{id}', '99999') for t in types if '{id}' in t['template']],
+    }
 
 
 def journey_config(model: Any) -> dict[str, Any]:
@@ -43,20 +69,24 @@ def journey_config(model: Any) -> dict[str, Any]:
         'login': first('login'),
         'forms': forms,
         'statements': [row['text'] for row in model.query('SELECT DISTINCT text FROM statements')],
+        **_negative_config(model),
     }
 
 
-def run_journeys(model: Any, output_dir: Path, base_url: str, env: dict[str, str], attempt: int = 1) -> tuple[list[JourneyCheck], list[TestResult]]:
-    """Runs every journey. Crashes and skips come back as test results, failed checks as JourneyChecks."""
+def run_journeys(
+    model: Any, output_dir: Path, base_url: str, env: dict[str, str], attempt: int = 1, spec: str = 'journeys',
+) -> tuple[list[JourneyCheck], list[TestResult]]:
+    """Runs a set of journeys. Crashes and skips come back as test results, failed checks as JourneyChecks."""
     output_dir = output_dir.resolve()
-    folder = output_dir / 'journeys'
+    folder = output_dir / spec
     folder.mkdir(parents=True, exist_ok=True)
-    shutil.copy(Path(__file__).with_name('journeys.spec.ts'), folder / 'journeys.spec.ts')
-    results_file = output_dir / f'journey_checks_{attempt}.jsonl'
+    shutil.copy(Path(__file__).with_name(f'{spec}.spec.ts'), folder / f'{spec}.spec.ts')
+    shutil.copy(Path(__file__).with_name('helpers.ts'), folder / 'helpers.ts')
+    results_file = output_dir / f'{spec}_checks_{attempt}.jsonl'
     results_file.unlink(missing_ok=True)
     tests = execute_playwright(output_dir, base_url, {
         **env, 'QA_CONFIG': json.dumps(journey_config(model)), 'QA_RESULTS': str(results_file),
-    }, 'journeys/', timeout_seconds=900)
+    }, f'{spec}/', timeout_seconds=900)
     checks = []
     if results_file.exists():
         checks = [JourneyCheck.model_validate_json(line) for line in results_file.read_text(encoding='utf-8').splitlines() if line.strip()]
