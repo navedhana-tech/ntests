@@ -195,6 +195,18 @@ def parse_arguments() -> argparse.Namespace:
         help="JSON site profile: environment, field_values, credentials (env var names), allowed_action_patterns",
     )
     parser.add_argument(
+        '--storage-state',
+        type=str,
+        default=None,
+        help="JSON file to load cookies and storage from and save them to, so a login survives between runs. Contains secrets: keep it private",
+    )
+    parser.add_argument(
+        '--record-har',
+        action='store_true',
+        default=False,
+        help="Save a network log (HTTPS only, no response bodies) next to the dataset. Contains URLs and headers: keep it private",
+    )
+    parser.add_argument(
         '--allow-forms',
         action='store_true',
         default=False,
@@ -310,6 +322,11 @@ async def main() -> int:
         downloads_path=DOWNLOADS_DIR,
         record_video_dir=None,
         traces_dir=TRACES_DIR,
+        storage_state=args.storage_state,
+        record_har_path=(
+            KNOWLEDGE_STORAGE_DIR / 'har' / f"run_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}.har" if args.record_har else None
+        ),
+        record_har_content='omit',
     )
     browser_session = BrowserSession(browser_profile=browser_profile)
 
@@ -428,6 +445,11 @@ async def main() -> int:
         traceback.print_exc()
         run_exit_code = 1
     finally:
+        if args.storage_state:
+            try:
+                await browser_session.export_storage_state(args.storage_state)
+            except Exception as e:
+                print(f">> Could not save storage state: {e}")
         print("\n>> Cleaning up browser resources...")
         await browser_session.kill()
         print(">> Browser session terminated cleanly.")

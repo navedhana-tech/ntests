@@ -13,6 +13,7 @@ from browser_use.agent.service import Agent
 from browser_use.agent.views import ActionResult, AgentHistoryList, AgentOutput
 from browser_use.tools.registry.views import ActionModel
 from browser_use.browser.profile import BrowserProfile
+from browser_use.browser.events import FileDownloadedEvent, TargetCrashedEvent
 from browser_use.browser.session import BrowserSession
 from browser_use.browser.views import BrowserStateSummary
 from browser_use.exploration.live_page import (
@@ -175,6 +176,9 @@ class PersistentExplorationAgent:
         self.validator = OutcomeValidator()
         self.locator_validator = RuntimeLocatorValidator(self.knowledge_store)
         self._tabs_capturing_errors: set[str] = set()
+        self._unrecorded_events: list[str] = []
+        self._downloaded_this_step = False
+        self._popup_messages_recorded = 0
         self._input_value_confirmed = False
 
         # Instrumentation
@@ -246,11 +250,31 @@ class PersistentExplorationAgent:
                 image_file.write_bytes(base64.b64decode(await page.screenshot()))
                 screenshot_path = str(image_file)
 
+            popups = state.closed_popup_messages[self._popup_messages_recorded:]
+            events = [f'Dialog: {message}' for message in popups] + self._unrecorded_events
             self.knowledge_store.snapshot_storage.merge_evidence(
-                snapshot_file, evidence['forms'], evidence['errors'], screenshot_path
+                snapshot_file, evidence['forms'], evidence['errors'] + events, screenshot_path
             )
+            self._popup_messages_recorded = len(state.closed_popup_messages)
+            self._unrecorded_events = []
         except Exception as e:
             logger.warning(f"[PersistentExplorationAgent] Could not record page evidence: {e}")
+
+    async def on_FileDownloadedEvent(self, event: FileDownloadedEvent) -> None:
+        self._unrecorded_events.append(f'Download: {event.file_name} ({event.file_size} bytes)')
+        self._downloaded_this_step = True
+
+    async def on_TargetCrashedEvent(self, event: TargetCrashedEvent) -> None:
+        self._unrecorded_events.append(f'Page crashed: {event.error}')
+
+    def _limit_browser_to_authorized_hosts(self) -> None:
+        """Second layer behind the safety gate: browser-use's own URL checks use the same hosts."""
+        policy = self.safety_gate.policy
+        hosts = list(policy.authorized_hostnames) + list(policy.authorized_subdomains)
+        if policy.allow_all_subdomains:
+            hosts += [f'*.{host}' for host in policy.authorized_hostnames]
+        if hosts:
+            self.browser_session.browser_profile.allowed_domains = hosts
 
     async def _capture_errors_in_current_tab(self) -> None:
         target_id = self.browser_session.agent_focus_target_id
@@ -267,7 +291,7 @@ class PersistentExplorationAgent:
                 return
             _, page_state = self.state_engine.observe(state, environment=self.environment)
             observation_id = f"{page_state.id}_elem_{elem_index}"
-            live_page = LivePageLocators(page, state.url)
+            live_page = LivePageLocators(page, state.url, state.dom_state.selector_map)
             for candidate in self.knowledge_store.get_locator_candidates(observation_id=observation_id):
                 await self.locator_validator.validate_candidate(
                     candidate, live_page, expected_url=state.url, state_id=page_state.id
@@ -530,6 +554,9 @@ class PersistentExplorationAgent:
             self._input_value_confirmed = False
             action_results = await original_multi_act(actions)
 
+            # select_dropdown already confirms the chosen option or raises
+            if action_name == 'select_dropdown' and action_results and action_results[0].error is None:
+                self._input_value_confirmed = True
             if action_name == 'input' and action_results and action_results[0].error is None:
                 try:
                     page = await agent.browser_session.get_current_page()
@@ -555,6 +582,8 @@ class PersistentExplorationAgent:
         await self.browser_session.start()
         # Every click would otherwise pause in case it starts a download; downloads aren't what we're mapping
         self.browser_session.browser_profile.wait_for_download_start = self.config.download_start_wait
+        self.browser_session.event_bus.on(FileDownloadedEvent, self.on_FileDownloadedEvent)
+        self.browser_session.event_bus.on(TargetCrashedEvent, self.on_TargetCrashedEvent)
         try:
             await self._capture_errors_in_current_tab()
         except Exception as e:
@@ -593,6 +622,7 @@ class PersistentExplorationAgent:
                     self.config.authorized_hostnames = [start_host]
                     self.config.allowed_domains = [start_host]
 
+                self._limit_browser_to_authorized_hosts()
                 nav_decision = self.safety_gate.validate_url(start_url, action_type='initial_navigation')
                 if nav_decision.decision != SafetyDecisionStatus.ALLOWED:
                     logger.warning(
@@ -617,6 +647,7 @@ class PersistentExplorationAgent:
             self.safety_gate.policy.authorized_hostnames = [site.domain]
             self.config.authorized_hostnames = [site.domain]
             self.config.allowed_domains = [site.domain]
+        self._limit_browser_to_authorized_hosts()
 
         # 2. Knowledge Retrieval via HybridRAG
         candidates = self.retriever.retrieve(
@@ -696,6 +727,7 @@ class PersistentExplorationAgent:
         async def exploration_step_start(ag: Agent) -> None:
             nonlocal recent_state_sigs
             self._acted_state = None
+            self._downloaded_this_step = False
             try:
                 curr_url = await self.browser_session.get_current_page_url()
                 curr_title = await self.browser_session.get_current_page_title()
@@ -860,6 +892,9 @@ class PersistentExplorationAgent:
                         planned_decision, expected_effect = self._plan_and_expectation(
                             action_type, elem_idx, resolved_target_meta, step_source_state.url
                         )
+                        # A link that downloads a file stays on the page, which is not a failed navigation
+                        if self._downloaded_this_step:
+                            planned_decision, expected_effect = None, None
 
                         # Phase 5: Deterministic Outcome Validation
                         attempt = ActionAttempt(
@@ -883,7 +918,7 @@ class PersistentExplorationAgent:
                             before_state=step_source_state,
                             after_state=after_state_to_record,
                             expected_outcome=expected_effect,
-                            input_value_confirmed=action_type == 'input' and self._input_value_confirmed,
+                            input_value_confirmed=action_type in ('input', 'select_dropdown') and self._input_value_confirmed,
                         )
 
                         self.runner.record_step_transition(

@@ -280,6 +280,9 @@ class ExplorationPlanner:
                 action_type = 'input'
             elif role in ('combobox', 'dropdown') or tag_name == 'select':
                 action_type = 'click'
+            unselected = [o['text'] for o in (elem_dict.get('options') or []) if o['text'] and not o['selected']]
+            if tag_name == 'select' and unselected:
+                action_type = 'select_dropdown'
 
             # Parse index if available
             element_index = None
@@ -307,6 +310,8 @@ class ExplorationPlanner:
             )
 
             action_params: dict[str, Any] = {}
+            if action_type == 'select_dropdown':
+                action_params['text'] = unselected[0]
             if action_type == 'input':
                 lbl_lower = (label or '').lower()
                 placeholder = str(attrs.get('placeholder', '')).lower()
@@ -411,7 +416,7 @@ class ExplorationPlanner:
                 reasons.append("Penalty: Non-semantic container element (-40)")
 
         # Penalize clicking native <select> directly to avoid Playwright click crashes
-        if tag_name == 'select':
+        if tag_name == 'select' and candidate.action_type == 'click':
             score -= 30.0
             reasons.append("Penalty: Native select element container (-30)")
 
@@ -486,6 +491,10 @@ class ExplorationPlanner:
             else:
                 score -= 30.0
                 reasons.append(f"Deprioritized: Outside target section '{self.target_section}' (-30)")
+
+        if candidate.target_metadata.get('is_next_page'):
+            score = max(score, 88.0)
+            reasons.append("Detected next-page control (+88)")
 
         if SESSION_ENDING_LABEL.search(label):
             score -= 200.0
@@ -977,6 +986,11 @@ class ExplorationPlanner:
         )
 
         self.queue.mark_selected(chosen_candidate.candidate_id)
+        # The URL queue must not fetch this again, even if the click doesn't change the URL (a download)
+        chosen_href = (chosen_candidate.target_metadata.get('attributes') or {}).get('href')
+        if (chosen_candidate.target_metadata.get('tag_name') or '').lower() == 'a' and isinstance(chosen_href, str) and chosen_href:
+            if not chosen_href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
+                self.visited_urls.add(self._normalize_url(urljoin(current_url, chosen_href)))
         control = self._control_key(chosen_candidate)
         self.control_attempts[control] = self.control_attempts.get(control, 0) + 1
         return decision
@@ -1012,6 +1026,12 @@ class ExplorationPlanner:
 
         # 2. Extract interactive elements
         raw_elements = self.state_engine.extract_interactive_elements(browser_state)
+        next_pages = {
+            b.backend_node_id for b in getattr(browser_state, 'pagination_buttons', None) or []
+            if b.button_type == 'next' and not b.is_disabled
+        }
+        for elem in raw_elements:
+            elem['is_next_page'] = elem.get('index') in next_pages
 
         # 3. Extract and score candidates
         canonical_id = page_state.canonical_id or page_state.structural_hash

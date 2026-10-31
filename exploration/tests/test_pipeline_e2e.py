@@ -228,11 +228,16 @@ async def test_live_page_evidence_and_locator_matching(tmp_path):
         assert any('boom' in e for e in evidence['errors'])
         assert any('HTTP 404' in e and 'definitely-missing' in e for e in evidence['errors'])
 
-        live = LivePageLocators(page, server.get_url('/form'))
+        state = await session.get_browser_state_summary(include_screenshot=False)
+        selector_map = state.dom_state.selector_map
+        live = LivePageLocators(page, server.get_url('/form'), selector_map)
         assert await live.locator('form').count() >= 1
-        assert await live.locator('xpath=html/body').count() == 1
         assert await live.get_by_role('button').count() >= 1
         assert await live.get_by_role('button', name='no-such-control').count() == 0
+        button = next(n for n in selector_map.values() if n.tag_name == 'button')
+        assert await live.locator(f'xpath={button.xpath}').count() == 1
+        info = await live.locator('form').first.evaluate('(el) => ({ tag_name: el.tagName.toLowerCase() })')
+        assert info['tag_name'] == 'form'
     finally:
         await session.kill()
         server.stop()
@@ -367,6 +372,83 @@ async def test_llm_answer_is_reused_for_the_same_choices(tmp_path):
     Answering.answer = first[0].candidate_id
     await planner.select_with_llm(first[:2], url, 'T')
     assert Answering.calls == 2
+
+
+def test_locators_never_validate_inside_iframes():
+    frame = SimpleNamespace(tag_name='iframe', parent_node=None)
+    def node(parent):
+        return SimpleNamespace(
+            tag_name='button', parent_node=parent, attributes={}, xpath='html/body/button',
+            ax_node=SimpleNamespace(role='button', name='Save'),
+        )
+    live = LivePageLocators(None, 'https://shop.com/', {1: node(None), 2: node(frame)})
+    assert len(live.get_by_role('button', name='Save')._nodes) == 1
+
+
+def test_native_dropdown_chooses_an_unselected_option(tmp_path):
+    planner = ExplorationPlanner(knowledge_store=WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False))
+    select = {
+        'id': 'elem_1', 'index': 1, 'tag_name': 'select', 'role': 'combobox', 'ax_name': 'Theme', 'attributes': {}, 'is_interactive': True,
+        'options': [{'text': 'Light', 'selected': True}, {'text': 'Dark', 'selected': False}],
+    }
+    candidate = planner.extract_candidates('S', [select])[0]
+    assert candidate.action_type == 'select_dropdown'
+    assert candidate.action_params == {'text': 'Dark', 'index': 1}
+
+
+def test_detected_next_page_control_is_prioritised(tmp_path):
+    planner = ExplorationPlanner(knowledge_store=WebsiteKnowledgeStore(storage_dir=str(tmp_path), enable_vector=False))
+    base = {'tag_name': 'button', 'role': 'button', 'attributes': {}, 'is_interactive': True}
+    plain = planner.extract_candidates('S', [{**base, 'id': 'elem_1', 'index': 1, 'ax_name': 'More'}])[0]
+    following = planner.extract_candidates('S', [{**base, 'id': 'elem_2', 'index': 2, 'ax_name': 'Go', 'is_next_page': True}])[0]
+    assert planner.score_candidate(following, []) > planner.score_candidate(plain, [])
+
+
+@pytest.mark.asyncio
+async def test_alert_on_load_is_dismissed_once_without_stalling(tmp_path):
+    site = BenchmarkSite()
+    url = site.start()
+    session = BrowserSession(browser_profile=BrowserProfile(headless=True, user_data_dir=tmp_path / 'profile'))
+    await session.start()
+    try:
+        started = time.perf_counter()
+        event = session.event_bus.dispatch(NavigateToUrlEvent(url=f'{url}broken'))
+        await event
+        state = await session.get_browser_state_summary(include_screenshot=False)
+        assert time.perf_counter() - started < 1.5
+        assert state.closed_popup_messages == ['[alert] status-alert']
+        assert state.dom_state.selector_map
+    finally:
+        await session.kill()
+        site.stop()
+
+
+@pytest.mark.asyncio
+async def test_saved_session_keeps_a_login_between_browser_runs(tmp_path):
+    site = BenchmarkSite()
+    url = site.start()
+    state_file = tmp_path / 'state.json'
+    first = BrowserSession(browser_profile=BrowserProfile(headless=True, user_data_dir=tmp_path / 'a'))
+    await first.start()
+    try:
+        event = first.event_bus.dispatch(NavigateToUrlEvent(url=url))
+        await event
+        page = await first.get_current_page()
+        await page.evaluate("() => { document.cookie = 'bench_login=1; path=/'; return 1; }")
+        await first.export_storage_state(state_file)
+    finally:
+        await first.kill()
+
+    second = BrowserSession(browser_profile=BrowserProfile(headless=True, user_data_dir=tmp_path / 'b', storage_state=state_file))
+    await second.start()
+    try:
+        event = second.event_bus.dispatch(NavigateToUrlEvent(url=f'{url}account'))
+        await event
+        await event.event_result(raise_if_any=True, raise_if_none=False)
+        assert (await second.get_current_page_url()).endswith('/account')
+    finally:
+        await second.kill()
+        site.stop()
 
 
 @pytest.mark.asyncio

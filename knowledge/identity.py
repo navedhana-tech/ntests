@@ -137,7 +137,7 @@ def assign_element_fingerprints(elements: list[dict[str, Any]]) -> None:
     """
     seen: dict[str, int] = {}
     for elem in elements:
-        base = compute_element_fingerprint(
+        base = str(elem.get('stable_hash') or '') or compute_element_fingerprint(
             tag_name=elem.get('tag_name') or 'elem',
             role=elem.get('role'),
             ax_name=elem.get('ax_name') or elem.get('text_content'),

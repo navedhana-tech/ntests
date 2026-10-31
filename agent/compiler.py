@@ -48,6 +48,7 @@ SUPPORTED_ACTIONS = {
     "goto",
     "select",
     "select_option",
+    "select_dropdown",
     "check",
     "uncheck",
     "hover",
@@ -801,8 +802,8 @@ class PlaywrightTypeScriptCompiler:
                 lines.append(f"await {locator_expr}.fill({safe_val});")
             return lines, diagnostics
 
-        if action in ("select", "select_option"):
-            opt_val = params.get("value") or params.get("label") or ""
+        if action in ("select", "select_option", "select_dropdown"):
+            opt_val = params.get("value") or params.get("label") or params.get("text") or ""
             lines.append(f"await {locator_expr}.selectOption({to_ts_string(opt_val)});")
             return lines, diagnostics
 

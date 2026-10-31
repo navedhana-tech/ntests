@@ -19,6 +19,7 @@ class PopupsWatchdog(BaseWatchdog):
 
 	# Track which targets have dialog handlers registered
 	_dialog_listeners_registered: set[str] = PrivateAttr(default_factory=set)
+	_dialog_being_handled: bool = PrivateAttr(default=False)
 
 	def __init__(self, **kwargs):
 		super().__init__(**kwargs)
@@ -59,7 +60,14 @@ class PopupsWatchdog(BaseWatchdog):
 					self.logger.debug(f'Failed to enable Page domain on root: {e}')
 
 			# Set up async handler for JavaScript dialogs - accept immediately without event dispatch
-			async def handle_dialog(event_data, session_id: str | None = None):
+			# The CDP client runs handlers in its receive loop, so awaiting a reply here would block
+			# the reply itself. Chrome also reports a dialog once per enabled client: handle the first.
+			def handle_dialog(event_data, session_id: str | None = None):
+				if not self._dialog_being_handled:
+					self._dialog_being_handled = True
+					asyncio.create_task(dismiss_dialog(event_data, session_id))
+
+			async def dismiss_dialog(event_data, session_id: str | None = None):
 				"""Handle JavaScript dialog events - accept immediately."""
 				try:
 					dialog_type = event_data.get('type', 'alert')
@@ -121,6 +129,8 @@ class PopupsWatchdog(BaseWatchdog):
 
 				except Exception as e:
 					self.logger.error(f'❌ Critical error in dialog handler: {type(e).__name__}: {e}')
+				finally:
+					self._dialog_being_handled = False
 
 			# Register handler on the specific session
 			cdp_session.cdp_client.register.Page.javascriptDialogOpening(handle_dialog)  # type: ignore[arg-type]

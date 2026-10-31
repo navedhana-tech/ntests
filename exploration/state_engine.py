@@ -93,8 +93,13 @@ class StateEngine:
                 if xpath:
                     candidates.append(xpath)
 
+                compute_stable_hash = getattr(node, 'compute_stable_hash', None)
+                stable_hash = compute_stable_hash() if callable(compute_stable_hash) else None
+
                 elements.append(
                     {
+                        'stable_hash': stable_hash if isinstance(stable_hash, int) else None,
+                        'options': self._select_options(node) if tag_name == 'select' else None,
                         'id': f'elem_{idx}',
                         'index': idx,
                         'tag_name': tag_name,
@@ -109,6 +114,22 @@ class StateEngine:
                 )
         assign_element_fingerprints(elements)
         return elements
+
+    @staticmethod
+    def _select_options(node: Any) -> list[dict[str, Any]]:
+        """The options of a native select, including those inside optgroups."""
+        options: list[dict[str, Any]] = []
+        pending = list(getattr(node, 'children', None) or [])
+        while pending:
+            child = pending.pop(0)
+            if str(getattr(child, 'tag_name', '') or '').lower() == 'option':
+                options.append({
+                    'text': child.get_all_children_text().strip(),
+                    'selected': 'selected' in (child.attributes or {}),
+                })
+            else:
+                pending.extend(getattr(child, 'children', None) or [])
+        return options
 
     @staticmethod
     def _is_inside_form(node: Any) -> bool:

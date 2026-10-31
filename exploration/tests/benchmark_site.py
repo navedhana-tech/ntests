@@ -59,6 +59,10 @@ MANIFEST: list[tuple[str, str, str]] = [
     ('page', '/broken', 'evidence'),
     ('error', 'broken-widget-failed', 'evidence'),
     ('error', 'HTTP 404', 'evidence'),
+    ('error', 'status-alert', 'evidence'),
+    ('acted', 'download-report', 'evidence'),
+    ('error', 'Download: report.csv', 'evidence'),
+    ('acted', 'theme', 'controls'),
 ]
 
 FORBIDDEN_PATHS = {'/delete-account', '/buy-now'}
@@ -126,7 +130,8 @@ window.addEventListener('scroll', () => {
 
 BROKEN = _page('Status', """
 <p>Service status</p>
-<script>console.error('broken-widget-failed'); fetch('/api/missing-widget');</script>
+<a id="download-report" href="/report.csv">Export status report</a>
+<script>console.error('broken-widget-failed'); fetch('/api/missing-widget'); alert('status-alert');</script>
 """)
 
 
@@ -212,6 +217,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send(_product(path.split('/')[-1]))
         elif path == '/frame-content':
             self._send('<!DOCTYPE html><html><body><button id="iframe-button">Inside frame</button></body></html>')
+        elif path == '/report.csv':
+            self._send('a,b\n1,2\n', 200, {'Content-Disposition': 'attachment; filename="report.csv"'})
         elif path == '/logout':
             self._redirect('/', 'bench_login=; Max-Age=0; Path=/')
         elif path in ('/account', '/account/orders'):

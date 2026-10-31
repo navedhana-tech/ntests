@@ -11,102 +11,103 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# ponytail: approximates Playwright's matching (role and name rules are simplified). Good enough
-# to reject wrong locators here; running the generated tests is the real check.
-_FIND_JS = r"""(kind, val, name) => {
-    const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const visible = e => {
-        const r = e.getBoundingClientRect(), s = getComputedStyle(e);
-        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
-    };
-    const labels = e => {
-        const out = [e.getAttribute('aria-label')];
-        const by = e.getAttribute('aria-labelledby');
-        if (by) by.split(' ').forEach(id => out.push((document.getElementById(id) || {}).textContent));
-        Array.from(e.labels || []).forEach(l => out.push(l.textContent));
-        return out.map(norm).filter(Boolean);
-    };
-    const roleOf = e => {
-        const explicit = e.getAttribute('role');
-        if (explicit) return explicit.toLowerCase();
-        const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || 'text').toLowerCase();
-        if (tag === 'a') return e.hasAttribute('href') ? 'link' : '';
-        if (tag === 'button') return 'button';
-        if (tag === 'select') return e.multiple ? 'listbox' : 'combobox';
-        if (tag === 'textarea') return 'textbox';
-        if (tag === 'input') {
-            if (['button', 'submit', 'reset', 'image'].includes(type)) return 'button';
-            if (['checkbox', 'radio'].includes(type)) return type;
-            if (type === 'search') return 'searchbox';
-            if (type === 'number') return 'spinbutton';
-            return type === 'hidden' ? '' : 'textbox';
-        }
-        return '';
-    };
-    const nameOf = e => [
-        ...labels(e), norm(e.innerText), norm(e.value), norm(e.getAttribute('placeholder')),
-        norm(e.getAttribute('title')), norm(e.getAttribute('alt')),
-    ].filter(Boolean)[0] || '';
-    const all = sel => Array.from(document.querySelectorAll(sel));
-    if (kind === 'css') return all(val);
-    if (kind === 'xpath') {
-        const r = document.evaluate(val, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-        return Array.from({ length: r.snapshotLength }, (_, i) => r.snapshotItem(i));
-    }
-    if (kind === 'test_id') return all('[data-testid]').filter(e => e.getAttribute('data-testid') === val);
-    if (kind === 'placeholder') return all('[placeholder]').filter(e => norm(e.getAttribute('placeholder')).includes(norm(val)));
-    if (kind === 'label') return all('input,select,textarea,button,[aria-label],[aria-labelledby]').filter(e => labels(e).some(l => l.includes(norm(val))));
-    if (kind === 'role') return all('*').filter(e => roleOf(e) === val && visible(e) && (!name || nameOf(e).includes(norm(name))));
-    return [];
-}"""
+def _outside_iframes(node: Any) -> bool:
+    """A page-level Playwright locator can't reach into an iframe without a frame locator."""
+    parent = getattr(node, 'parent_node', None)
+    while parent is not None:
+        if str(getattr(parent, 'tag_name', '') or '').lower() == 'iframe':
+            return False
+        parent = getattr(parent, 'parent_node', None)
+    return True
 
 
-class _LiveLocator:
-    """The part of Playwright's Locator interface that RuntimeLocatorValidator uses."""
+def _ax_field(node: Any, field: str) -> str:
+    return str(getattr(getattr(node, 'ax_node', None), field, '') or '')
 
-    def __init__(self, page: Any, kind: str, value: str, name: str | None = None):
-        self._page = page
-        self._call = f'({_FIND_JS})({json.dumps(kind)}, {json.dumps(value)}, {json.dumps(name)})'
+
+class _NodeLocator:
+    """The Locator interface RuntimeLocatorValidator uses, over nodes Browser Use already observed."""
+
+    def __init__(self, nodes: list[Any]):
+        self._nodes = nodes
 
     @property
-    def first(self) -> _LiveLocator:
+    def first(self) -> _NodeLocator:
         return self
 
     async def count(self) -> int:
-        return int(await self._page.evaluate(f'() => {self._call}.length'))
+        return len(self._nodes)
+
+    async def evaluate(self, _function_source: str) -> dict[str, Any]:
+        node = self._nodes[0]
+        return {
+            'tag_name': str(node.tag_name or '').lower(),
+            'role': _ax_field(node, 'role') or None,
+            'ax_name': _ax_field(node, 'name'),
+            'attributes': dict(node.attributes or {}),
+        }
+
+
+class _CssLocator:
+    def __init__(self, page: Any, selector: str):
+        self._page = page
+        self._selector = selector
+
+    @property
+    def first(self) -> _CssLocator:
+        return self
+
+    async def count(self) -> int:
+        return len(await self._page.get_elements_by_css_selector(self._selector))
 
     async def evaluate(self, function_source: str) -> dict[str, Any]:
-        result = await self._page.evaluate(f'() => ({function_source})({self._call}[0])')
+        elements = await self._page.get_elements_by_css_selector(self._selector)
+        result = await elements[0].evaluate(f'() => ({function_source})(this)')
         return json.loads(result) if result else {}
 
 
 class LivePageLocators:
-    """Lets RuntimeLocatorValidator, which expects a Playwright page, run on a Browser Use page."""
+    """
+    Lets RuntimeLocatorValidator, which expects a Playwright page, run on a Browser Use page.
+    Role, label, placeholder and xpath lookups read the selector map, so they cost no browser calls.
+    """
 
-    def __init__(self, page: Any, current_url: str):
+    def __init__(self, page: Any, current_url: str, selector_map: dict[int, Any]):
         self._page = page
         self._url = current_url
+        self._nodes = [n for n in selector_map.values() if _outside_iframes(n)]
 
     def url(self) -> str:
         return self._url
 
-    def get_by_test_id(self, value: str) -> _LiveLocator:
-        return _LiveLocator(self._page, 'test_id', value)
+    def get_by_test_id(self, value: str) -> _CssLocator:
+        return _CssLocator(self._page, f'[data-testid="{value}"]')
 
-    def get_by_label(self, value: str) -> _LiveLocator:
-        return _LiveLocator(self._page, 'label', value)
+    def get_by_label(self, value: str) -> _NodeLocator:
+        wanted = value.lower()
+        fields = ('input', 'select', 'textarea', 'button')
+        return _NodeLocator([
+            n for n in self._nodes
+            if str(n.tag_name or '').lower() in fields and wanted in _ax_field(n, 'name').lower()
+        ])
 
-    def get_by_placeholder(self, value: str) -> _LiveLocator:
-        return _LiveLocator(self._page, 'placeholder', value)
+    def get_by_placeholder(self, value: str) -> _NodeLocator:
+        wanted = value.lower()
+        return _NodeLocator([n for n in self._nodes if wanted in str((n.attributes or {}).get('placeholder') or '').lower()])
 
-    def get_by_role(self, role: str, name: str | None = None) -> _LiveLocator:
-        return _LiveLocator(self._page, 'role', role.removeprefix('role='), name)
+    def get_by_role(self, role: str, name: str | None = None) -> _NodeLocator:
+        role = role.removeprefix('role=')
+        wanted = (name or '').lower()
+        return _NodeLocator([
+            n for n in self._nodes
+            if _ax_field(n, 'role') == role and wanted in _ax_field(n, 'name').lower()
+        ])
 
-    def locator(self, selector: str) -> _LiveLocator:
+    def locator(self, selector: str) -> _NodeLocator | _CssLocator:
         if selector.startswith('xpath='):
-            # Browser Use reports xpaths relative to the document, without the leading slash
-            return _LiveLocator(self._page, 'xpath', '/' + selector.removeprefix('xpath=').lstrip('/'))
-        return _LiveLocator(self._page, 'css', selector)
+            xpath = selector.removeprefix('xpath=').lstrip('/')
+            return _NodeLocator([n for n in self._nodes if str(n.xpath or '').lstrip('/') == xpath])
+        return _CssLocator(self._page, selector)
 
 
 # Collects errors from the moment each document starts, since they cannot be read afterwards.

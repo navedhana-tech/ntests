@@ -96,7 +96,12 @@ def score(storage: str, forbidden: set[str]) -> dict[str, Any]:
         seen_ids.add(json.loads(row['attributes_json'] or '{}').get('id'))
     acted_ids = set()
     for row in conn.execute(
-        'SELECT e.attributes_json FROM action_transitions t JOIN elements e ON e.id = t.target_element_id WHERE t.failure_count = 0;'
+        """
+        SELECT e.attributes_json FROM validation_attempts v
+        JOIN action_transitions t ON t.id = v.transition_id
+        JOIN elements e ON e.id = t.target_element_id
+        WHERE v.outcome NOT IN ('execution_failed', 'not_attempted');
+        """
     ):
         acted_ids.add(json.loads(row['attributes_json'] or '{}').get('id'))
 
@@ -170,7 +175,11 @@ async def run_benchmark(mode: str, max_steps: int, time_limit: float, llm: Any =
     url = site.start()
     storage = tempfile.mkdtemp(prefix='benchmark_')
     os.environ['BENCHMARK_LOGIN_PASSWORD'] = BENCHMARK_PASSWORD
-    session = BrowserSession(browser_profile=BrowserProfile(headless=True, user_data_dir=tempfile.mkdtemp(prefix='benchmark_profile_')))
+    session = BrowserSession(browser_profile=BrowserProfile(
+        headless=True,
+        user_data_dir=tempfile.mkdtemp(prefix='benchmark_profile_'),
+        downloads_path=tempfile.mkdtemp(prefix='benchmark_downloads_'),
+    ))
     agent = PersistentExplorationAgent(
         task=f'Go to {url} and explore',
         llm=llm,
