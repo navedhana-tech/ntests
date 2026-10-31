@@ -206,12 +206,15 @@ class AutomationTestConsumer:
         if not website_id or not website_id.strip():
             raise ValueError("website_id is required to enforce website boundary isolation.")
 
-        return self.store.get_automation_transitions(
+        transitions = self.store.get_automation_transitions(
             website_id=website_id.strip(),
             run_id=run_id,
             route=route,
             limit=limit,
         )
+        if only_safe_for_test_generation:
+            return [t for t in transitions if t.is_safe_for_test_generation]
+        return transitions
 
     def summarize_workflow(
         self,

@@ -1,0 +1,161 @@
+"""Runs the agents on a site's exploration data and turns the results into a QA report with a verdict."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, Field
+
+from browser_use.agents.automation.runner import TestResult, run_suite
+from browser_use.agents.bug_finder.agent import BugFinding, FunctionalBugAgent
+from browser_use.agents.manual.agent import manual_cases_to_csv, manual_cases_to_markdown
+
+PASS, ISSUES, FAIL, INCONCLUSIVE = 'PASS', 'PASS WITH ISSUES', 'FAIL', 'INCONCLUSIVE'
+
+
+class QAResult(BaseModel):
+    url: str
+    verdict: str
+    reasons: list[str] = Field(default_factory=list)
+    pages: list[str] = Field(default_factory=list)
+    run_status: str = 'unknown'
+    actions_tried: int = 0
+    actions_verified: int = 0
+    actions_unverified: int = 0
+    tests_generated: int = 0
+    test_results: list[TestResult] = Field(default_factory=list)
+    test_run_error: str | None = None
+    manual_observed: int = 0
+    manual_suggested: int = 0
+    findings: list[BugFinding] = Field(default_factory=list)
+    not_covered: list[str] = Field(default_factory=list)
+
+
+def _not_covered(dataset: Any, has_login_profile: bool, run_status: str, unverified: int, suggested: int) -> list[str]:
+    gaps = []
+    if run_status != 'completed':
+        gaps.append(f"Exploration ended as '{run_status}', so part of the site may not have been reached.")
+    has_password_form = any(
+        field.get('type') == 'password'
+        for snapshot in dataset.snapshots.values()
+        for form in snapshot.form_structures
+        for field in form.get('fields') or []
+    )
+    if has_password_form and not has_login_profile:
+        gaps.append('The site has a login form and no login was provided (--profile), so logged-in areas were not tested.')
+    if unverified:
+        gaps.append(f'{unverified} action(s) ran but their result could not be verified, so they got no automated test.')
+    if suggested:
+        gaps.append(f'{suggested} form check(s) were never run. They are in the manual test cases, labelled suggested.')
+    gaps.append('Risky actions such as delete, buy and pay are blocked by design and were not exercised.')
+    return gaps
+
+
+def decide_verdict(result: QAResult) -> tuple[str, list[str]]:
+    """Fails on evidence of a fault. Without enough testing to judge, it says so rather than passing."""
+    failed = [t for t in result.test_results if t.status not in ('passed', 'skipped')]
+    high = [f for f in result.findings if f.severity == 'high']
+    if result.run_status != 'completed' and not result.pages:
+        return INCONCLUSIVE, [f"Exploration did not produce usable data (status '{result.run_status}')."]
+    if failed or high:
+        reasons = []
+        if failed:
+            reasons.append(f'{len(failed)} of {len(result.test_results)} automated test(s) failed.')
+        if high:
+            reasons.append(f'{len(high)} high severity finding(s).')
+        return FAIL, reasons
+    if result.test_run_error:
+        return INCONCLUSIVE, [f'The automated tests could not run: {result.test_run_error[:200]}']
+    if not result.test_results or len(result.pages) < 2:
+        return INCONCLUSIVE, [f'Only {len(result.pages)} page(s) and {len(result.test_results)} automated test(s): too little to judge the site.']
+    if result.findings:
+        return ISSUES, [f'{len(result.findings)} lower severity finding(s), and all automated tests passed.']
+    return PASS, ['All automated tests passed and no problems were found in what was tested. See what was not covered.']
+
+
+def run_qa(store: Any, domain: str, url: str, out: Path, test_env: dict[str, str], has_login_profile: bool) -> QAResult:
+    """Everything after exploration: generate and run tests, write manual cases, audit, find bugs."""
+    out.mkdir(parents=True, exist_ok=True)
+    dataset = store.export_observation_dataset(domain)
+    website_id = dataset.website.id
+
+    latest = max(dataset.runs, key=lambda r: str(r.start_time), default=None)
+    attempts = store.get_validation_attempts(run_id=latest.id) if latest else []
+    outcomes = [a.get('outcome') for a in attempts]
+
+    specs = store.get_automation_agent(website_id).generate_test_suite()
+    test_results: list[TestResult] = []
+    test_run_error = None
+    try:
+        test_results = run_suite(specs, out / 'playwright', url, env=test_env, store=store)
+    except Exception as e:  # the rest of the report is still worth having
+        test_run_error = f'{type(e).__name__}: {e}'
+
+    cases = store.get_manual_testing_agent(website_id).generate_test_cases()
+    (out / 'manual_test_cases.md').write_text(manual_cases_to_markdown(cases), encoding='utf-8')
+    (out / 'manual_test_cases.csv').write_text(manual_cases_to_csv(cases), encoding='utf-8', newline='')
+    audit = store.get_website_analyzer_agent(website_id).audit_website()
+    (out / 'site_audit.json').write_text(audit.model_dump_json(indent=2), encoding='utf-8')
+    findings = FunctionalBugAgent(website_id, store).find_bugs(test_results)
+    (out / 'bug_findings.json').write_text(json.dumps([f.model_dump() for f in findings], indent=2), encoding='utf-8')
+
+    run_status = latest.status if latest else 'not run'
+    observed = sum(c.source == 'observed' for c in cases)
+    unverified = sum(o in ('executed_unverified', 'state_changed') for o in outcomes)
+    result = QAResult(
+        url=url,
+        verdict=INCONCLUSIVE,
+        pages=sorted({urlsplit(s.url_full).path or '/' for s in dataset.page_states}),
+        run_status=run_status,
+        actions_tried=len(outcomes),
+        actions_verified=sum(o == 'outcome_supported' for o in outcomes),
+        actions_unverified=unverified,
+        tests_generated=len(specs),
+        test_results=test_results,
+        test_run_error=test_run_error,
+        manual_observed=observed,
+        manual_suggested=len(cases) - observed,
+        findings=findings,
+        not_covered=_not_covered(dataset, has_login_profile, run_status, unverified, len(cases) - observed),
+    )
+    result.verdict, result.reasons = decide_verdict(result)
+    (out / 'qa_report.md').write_text(render_report(result), encoding='utf-8')
+    (out / 'qa_result.json').write_text(result.model_dump_json(indent=2), encoding='utf-8')
+    return result
+
+
+def render_report(r: QAResult) -> str:
+    passed = sum(t.status == 'passed' for t in r.test_results)
+    lines = [
+        f'# QA report: {r.url}', '',
+        f'## Verdict: {r.verdict}', *[f'- {reason}' for reason in r.reasons], '',
+        '## What was tested',
+        f'- Pages reached: {len(r.pages)}',
+        f'- Actions tried in the latest run: {r.actions_tried} ({r.actions_verified} verified, {r.actions_unverified} unverified)',
+        f'- Exploration status: {r.run_status}',
+        f'- Automated tests: {r.tests_generated} generated, {len(r.test_results)} run, {passed} passed',
+        f'- Manual test cases: {r.manual_observed} from observed behaviour, {r.manual_suggested} suggested and never run', '',
+        '## Findings',
+    ]
+    if not r.findings:
+        lines.append('None in what was tested.')
+    for f in r.findings:
+        lines += [
+            f'### [{f.severity}] {f.title}',
+            f'- Type: {f.kind}',
+            f"- Where: {', '.join(f.routes)}",
+            f'- Seen: {f.occurrences} time(s)',
+            f"- Evidence: {'; '.join(f.evidence)}", '',
+        ]
+    failed = [t for t in r.test_results if t.status not in ('passed', 'skipped')]
+    if failed:
+        lines += ['', '## Failed tests', 'A failure can be a site bug or a test that needs updating, so each needs a person to check.']
+        lines += [f"- {t.title} ({t.file}): {(t.error or t.status).splitlines()[0][:200]}" for t in failed]
+    if r.test_run_error:
+        lines += ['', '## Test run problem', r.test_run_error[:500]]
+    lines += ['', '## Not covered', *[f'- {gap}' for gap in r.not_covered]]
+    lines += ['', '## Pages reached', *[f'- {page}' for page in r.pages], '']
+    return '\n'.join(lines)
