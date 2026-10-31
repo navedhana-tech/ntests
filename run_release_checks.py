@@ -12,7 +12,7 @@ import sys
 import time
 
 CHECKS = [
-    ('Undefined names and syntax', ['ruff', 'check', '--select', 'F821,E9', 'exploration/', 'knowledge/', 'agent/downstream.py', 'agent/compiler.py', 'agent/test_runner.py']),
+    ('Undefined names and syntax', ['ruff', 'check', '--select', 'F821,E9', 'exploration/', 'knowledge/', 'agents/']),
     ('Unit and live browser tests', [sys.executable, '-m', 'pytest', '-q', 'knowledge/tests', 'exploration/tests', '--ignore=exploration/tests/test_agents_pipeline.py']),
     ('All agents end to end', [sys.executable, '-m', 'pytest', '-q', 'exploration/tests/test_agents_pipeline.py']),
 ]

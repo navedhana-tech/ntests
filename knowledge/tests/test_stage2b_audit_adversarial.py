@@ -18,11 +18,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from browser_use.agent.downstream import (
-    AutomationTestDevelopmentAgent,
-    TestSpecification,
-    classify_destructive_action,
-)
+from browser_use.agents.automation.agent import AutomationTestDevelopmentAgent, TestSpecification, classify_destructive_action
 from browser_use.knowledge.locator_validator import (
     SecurityConfigurationError,
     generate_validator_token,

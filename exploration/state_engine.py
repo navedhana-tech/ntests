@@ -21,6 +21,7 @@ class StateEngine:
     - Cleanses sensitive parameters
     - Compares current live state against stored historical states
     """
+    default_environment = 'production'
 
     def __init__(self, knowledge_store: WebsiteKnowledgeStore):
         self.knowledge_store = knowledge_store
@@ -163,7 +164,7 @@ class StateEngine:
     def observe(
         self,
         browser_state: BrowserStateSummary | dict[str, Any],
-        environment: str = 'production',
+        environment: str | None = None,
         website_id: str | None = None,
     ) -> tuple[WebsiteIdentity, PageState]:
         """
@@ -244,7 +245,7 @@ class StateEngine:
             is_challenge = True
 
         # 1. Identify Website
-        website = self.knowledge_store.get_or_create_website(url, environment=environment)
+        website = self.knowledge_store.get_or_create_website(url, environment=environment or self.default_environment)
 
         # 2. Extract DOM features
         interactive_elements = raw_elements or self.extract_elements_from_dom_state(dom_state)

@@ -364,6 +364,11 @@ class ExplorationRunner:
         return transition
 
     def finish_run(self, task: str, status: str = 'completed') -> ExplorationSummary:
+        if self._current_website:
+            try:
+                self.knowledge_store.vector_index.reindex_website(self._current_website.id)
+            except Exception as e:
+                logger.warning(f"[ExplorationRunner] Could not update the search index: {e}")
         """Completes the exploration run and returns the summary."""
         if not self._active_run_id or not self._current_website:
             raise ValueError("No active exploration run to finish")

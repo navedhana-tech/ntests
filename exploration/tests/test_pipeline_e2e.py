@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from browser_use.agent.downstream import AutomationTestDevelopmentAgent
+from browser_use.agents.automation.agent import AutomationTestDevelopmentAgent
 from browser_use.browser import BrowserProfile, BrowserSession
 from browser_use.browser.events import NavigateToUrlEvent
 from browser_use.exploration import ExplorationConfig, PersistentExplorationAgent

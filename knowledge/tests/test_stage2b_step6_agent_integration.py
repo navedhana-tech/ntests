@@ -19,14 +19,9 @@ import os
 from pathlib import Path
 import pytest
 
-from browser_use.agent.downstream import (
-    AutomationTestDevelopmentAgent,
-    AutomationWorkflowAnalysis,
-    ManualTestingAgent,
-    ManualTestingPlan,
-    WebsiteAnalysisResult,
-    WebsiteAnalyzerAgent,
-)
+from browser_use.agents.analyzer.agent import WebsiteAnalysisResult, WebsiteAnalyzerAgent
+from browser_use.agents.automation.agent import AutomationTestDevelopmentAgent, AutomationWorkflowAnalysis
+from browser_use.agents.manual.agent import ManualTestingAgent, ManualTestingPlan
 from browser_use.knowledge.locator_validator import (
     SecurityConfigurationError,
     generate_validator_token,

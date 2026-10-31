@@ -29,12 +29,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 from pydantic import BaseModel, ConfigDict, Field
 
-from browser_use.agent.downstream import (
-    DestructiveActionReview,
-    TestSpecification,
-    TestStepSpecification,
-    classify_destructive_action,
-)
+from browser_use.agents.automation.agent import DestructiveActionReview, TestSpecification, TestStepSpecification, classify_destructive_action
 from browser_use.knowledge.snapshot import SENSITIVE_KEY_PATTERNS
 
 logger = logging.getLogger(__name__)

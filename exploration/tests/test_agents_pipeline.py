@@ -16,9 +16,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from browser_use.agent.downstream import FunctionalBugAgent, manual_cases_to_csv, manual_cases_to_markdown, plan_test_paths
+from browser_use.agents.bug_finder.agent import FunctionalBugAgent
+from browser_use.agents.manual.agent import manual_cases_to_csv, manual_cases_to_markdown
+from browser_use.agents.paths import plan_test_paths
 from browser_use.knowledge.views import AutomationTransitionView
-from browser_use.agent.test_runner import run_suite
+from browser_use.agents.automation.runner import run_suite
 from browser_use.exploration.tests.benchmark_site import BENCHMARK_PASSWORD, BenchmarkSite
 from browser_use.knowledge import WebsiteKnowledgeStore
 from run_benchmark import run_benchmark
@@ -97,3 +99,58 @@ def test_analyzer_reports_measured_facts(explored):
     store, website_id, _ = explored
     assert store.get_website_analyzer_agent(website_id).audit_website().fact_count > 0
     assert os.environ.get('BROWSER_USE_ENV') != 'production'
+
+
+def test_knowledge_finds_pages_by_meaning_of_their_content_and_every_state_is_reachable(explored):
+    store, website_id, _ = explored
+    dataset = store.export_observation_dataset(website_id)
+    start = next(s for s in dataset.page_states if s.url_route == '/')
+
+    def top_route(query: str) -> str | None:
+        results = store.retriever.retrieve(task=query, current_state=start, top_k=1)
+        return results[0].target_url.split('/', 3)[-1].split('?')[0] if results else None
+
+    assert top_route('your orders') == 'account/orders'  # also a link name, not only a route
+    assert top_route('settings theme') == 'settings'
+    assert top_route('export report') == 'app/reports'
+    assert top_route('refund policy nonexistent') is None
+    assert store.retriever.retrieve(task=f'Go to {start.url_full} and explore', current_state=start) == []
+
+    reachable = store.graph.find_all_reachable_states(start.id, max_depth=8)
+    assert len(reachable) >= 0.9 * len(dataset.page_states)
+    assert store.graph.find_path(start.id, next(s.id for s in dataset.page_states if s.url_route == '/app/reports'))
+    assert {s.id for s in dataset.page_states} >= set(dataset.snapshots)
+
+
+def test_repeating_an_action_updates_its_transition(explored):
+    store, website_id, _ = explored
+    dataset = store.export_observation_dataset(website_id)
+    tr = next(t for t in dataset.transitions if t.logical_element_id and t.action_type == 'click')
+    again = store.record_action_transition(
+        source_state_id=tr.source_state_id, action_type=tr.action_type,
+        action_params={**tr.action_params, 'index': 99999}, target_state_id=tr.target_state_id,
+        logical_element_id=tr.logical_element_id,
+    )
+    assert again.id == tr.id
+
+
+def test_semantic_search_finds_pages_with_different_wording(tmp_path):
+    pytest.importorskip('sentence_transformers')
+    store = WebsiteKnowledgeStore(storage_dir=tmp_path, enable_vector=True)
+    site = store.get_or_create_website('https://shop.example.com', environment='test')
+    nav = [f'Nav {i}' for i in range(6)]
+    pages = {'/account': ['Your orders'], '/contact': ['Send message', 'Your name'], '/settings': ['Theme'], '/terms': ['Legal terms']}
+    states = {}
+    for route, controls in pages.items():
+        states[route] = store.record_page_state(
+            website_id=site.id, url=f'https://shop.example.com{route}', title=route.strip('/').title(),
+            interactive_elements=[{'tag_name': 'a', 'role': 'link', 'ax_name': name, 'attributes': {}} for name in [*nav, *controls]],
+        )
+    assert store.vector_index.reindex_website(site.id) == len(pages)
+    assert store.vector_index.reindex_website(site.id) == 0, 'unchanged pages are not embedded again'
+    with store.db_manager.connection() as conn:
+        assert 'Nav 0' not in conn.execute('SELECT text_repr FROM state_embeddings LIMIT 1;').fetchone()[0]
+
+    best = store.vector_index.query_states('previous purchases', website_id=site.id, top_k=1, similarity_threshold=0.0)
+    assert best[0][0] == states['/account'].id
+    assert store.vector_index.query_states('quantum physics recipes', website_id=site.id, similarity_threshold=0.25) == []

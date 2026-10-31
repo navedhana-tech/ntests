@@ -388,6 +388,7 @@ async def test_persistent_exploration_agent_orchestration(local_workflow_server,
         browser_session=browser,
         knowledge_store=store,
         enable_replay=True,
+        config=ExplorationConfig(stop_after_replay=True),
     )
 
     try:

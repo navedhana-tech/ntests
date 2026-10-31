@@ -15,8 +15,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from browser_use.agent.compiler import PlaywrightTypeScriptCompiler
-from browser_use.agent.downstream import TestSpecification
+from browser_use.agents.automation.compiler import PlaywrightTypeScriptCompiler
+from browser_use.agents.automation.agent import TestSpecification
 from browser_use.knowledge.views import (
     ExecutionAttemptRecord,
     ExecutionLifecycleStatus,

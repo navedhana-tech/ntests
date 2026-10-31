@@ -150,6 +150,61 @@ class VectorIndex:
         logger.debug(f"Indexed vector embedding for state {state.id}")
         return True
 
+    def reindex_website(self, website_id: str) -> int:
+        """
+        Embeds every state of a site by what sets it apart. Navigation repeated across the site says
+        nothing about one page and drowns out what does, and only a finished run can tell them apart.
+        Returns how many states were embedded.
+        """
+        if not self.embedding_engine.enabled:
+            return 0
+        with self.db_manager.connection() as conn:
+            states = conn.execute(
+                "SELECT id, title, url_route, content_hash FROM page_states WHERE website_id = ?;", (website_id,)
+            ).fetchall()
+            controls = conn.execute(
+                """
+                SELECT DISTINCT e.state_id, e.ax_name, COALESCE(e.role, e.tag_name) AS kind
+                FROM elements e JOIN page_states p ON p.id = e.state_id
+                WHERE p.website_id = ? AND e.ax_name IS NOT NULL AND TRIM(e.ax_name) != '';
+                """,
+                (website_id,),
+            ).fetchall()
+            indexed = {
+                row['state_id']: row['text_repr']
+                for row in conn.execute("SELECT state_id, text_repr FROM state_embeddings WHERE website_id = ?;", (website_id,))
+            }
+
+        pages_with: dict[str, set[str]] = {}
+        for row in controls:
+            pages_with.setdefault(row['ax_name'].strip(), set()).add(row['state_id'])
+        shared_at = max(3, len(states) // 2)
+
+        embedded = 0
+        for state in states:
+            own = sorted({
+                f"{row['kind']} '{row['ax_name'].strip()}'"
+                for row in controls
+                if row['state_id'] == state['id'] and len(pages_with[row['ax_name'].strip()]) < shared_at
+            })
+            text = f"Page: {state['title']}. Route: {state['url_route']}. Controls: {', '.join(own[:25])}"
+            if indexed.get(state['id']) == text:
+                continue
+            embedding = self.embedding_engine.embed_text(text)
+            if not embedding:
+                return embedded
+            with self.db_manager.connection() as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO state_embeddings (state_id, website_id, content_hash, text_repr, embedding_json)
+                    VALUES (?, ?, ?, ?, ?);
+                    """,
+                    (state['id'], website_id, state['content_hash'], text, json.dumps(embedding)),
+                )
+                conn.commit()
+            embedded += 1
+        return embedded
+
     def query_states(
         self,
         query: str,

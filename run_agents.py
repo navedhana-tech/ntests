@@ -17,8 +17,9 @@ from pathlib import Path
 WORKSPACE = Path(__file__).resolve().parent
 sys.path.insert(0, str(WORKSPACE.parent))
 
-from browser_use.agent.downstream import FunctionalBugAgent, manual_cases_to_csv, manual_cases_to_markdown
-from browser_use.agent.test_runner import run_suite, write_suite
+from browser_use.agents.bug_finder.agent import FunctionalBugAgent
+from browser_use.agents.manual.agent import manual_cases_to_csv, manual_cases_to_markdown
+from browser_use.agents.automation.runner import run_suite, write_suite
 from browser_use.knowledge import WebsiteKnowledgeStore
 
 

@@ -46,7 +46,7 @@ The UI plan depends on these findings from the current code.
 | Per-step hooks | `on_step_start`, `on_step_end` passed to `Agent.run()` |
 | Pause, resume, stop | `Agent.pause()`, `resume()`, `stop()`, `agent/service.py:3867` |
 | Knowledge queries | `WebsiteKnowledgeStore`: `export_observation_dataset`, `list_logical_elements`, `get_ranked_locators`, `get_reliability_report`, and others |
-| Downstream agents | `AutomationTestDevelopmentAgent`, `ManualTestingAgent`, `WebsiteAnalyzerAgent`, `agent/downstream.py` |
+| Downstream agents | `AutomationTestDevelopmentAgent`, `ManualTestingAgent`, `WebsiteAnalyzerAgent`, `FunctionalBugAgent`, each in its own folder under `agents/` |
 | Compilation and execution records | `test_compilations`, `execution_attempts` tables |
 | Save and load login state | `BrowserSession.export_storage_state()`, `BrowserProfile.storage_state` |
 | Browser events | `event_bus` with `TabCreatedEvent`, `DownloadStartedEvent`, `TargetCrashedEvent`, `DialogOpenedEvent`, and others |

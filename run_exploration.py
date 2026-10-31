@@ -261,7 +261,7 @@ async def main() -> int:
     is_fast_mode = (mode == 'fast')
     is_llm_mode = (mode == 'llm')
     effective_vision = 'off' if (is_fast_mode and args.vision == 'adaptive') else args.vision
-    enable_vector = not (args.no_vector or is_fast_mode)
+    enable_vector = not args.no_vector
     enable_precommit = not args.no_precommit
 
     # Clean stale locks or wipe user profile

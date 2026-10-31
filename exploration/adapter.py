@@ -636,6 +636,8 @@ class PersistentExplorationAgent:
                     await nav_ev.event_result(raise_if_any=False, raise_if_none=False)
                     await asyncio.sleep(0.5)
 
+        self.replay_service.state_engine.default_environment = self.environment
+
         # 1. Observe initial state
         raw_state = await self.browser_session.get_browser_state_summary(include_screenshot=False)
         site, current_page_state = self.state_engine.observe(raw_state, environment=self.environment)
@@ -707,8 +709,8 @@ class PersistentExplorationAgent:
                         )
                         break
 
-        # If replay fulfilled the workflow, complete the run
-        if replay_succeeded:
+        # A replayed path is one known workflow, not the whole site, so exploration carries on from it
+        if replay_succeeded and self.config.stop_after_replay:
             summary = self.runner.finish_run(self.task, status='completed')
             self.instrumentation.exploration_summary = summary
             # Create synthetic history indicating successful replay

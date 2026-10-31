@@ -31,6 +31,25 @@ class ActionGraph:
     def __init__(self, db_manager: DatabaseManager):
         self.db_manager = db_manager
 
+    @staticmethod
+    def _to_transition(row: Any) -> ActionTransition:
+        return ActionTransition(
+            id=row['id'],
+            source_state_id=row['source_state_id'],
+            target_state_id=row['target_state_id'],
+            action_type=row['action_type'],
+            action_params=json.loads(row['action_params_json'] or '{}'),
+            target_element_id=row['target_element_id'],
+            validation_status=ValidationStatus(row['validation_status']),
+            success_count=row['success_count'],
+            failure_count=row['failure_count'],
+            last_error=row['last_error'],
+            preconditions=json.loads(row['preconditions_json'] or '{}'),
+            expected_outcome=row['expected_outcome'],
+            created_at=row['created_at'],
+            last_tested_at=row['last_tested_at'],
+        )
+
     def get_outgoing_transitions(
         self,
         source_state_id: str,
@@ -43,29 +62,61 @@ class ActionGraph:
         if not include_unvalidated:
             query += " AND validation_status != 'failed'"
 
-        transitions = []
         with self.db_manager.connection() as conn:
-            cur = conn.execute(query, params)
-            for row in cur.fetchall():
-                transitions.append(
-                    ActionTransition(
-                        id=row['id'],
-                        source_state_id=row['source_state_id'],
-                        target_state_id=row['target_state_id'],
-                        action_type=row['action_type'],
-                        action_params=json.loads(row['action_params_json'] or '{}'),
-                        target_element_id=row['target_element_id'],
-                        validation_status=ValidationStatus(row['validation_status']),
-                        success_count=row['success_count'],
-                        failure_count=row['failure_count'],
-                        last_error=row['last_error'],
-                        preconditions=json.loads(row['preconditions_json'] or '{}'),
-                        expected_outcome=row['expected_outcome'],
-                        created_at=row['created_at'],
-                        last_tested_at=row['last_tested_at'],
-                    )
-                )
-        return transitions
+            return [self._to_transition(row) for row in conn.execute(query, params).fetchall()]
+
+    def _walk(
+        self,
+        source_state_id: str,
+        max_depth: int,
+        include_unvalidated: bool = False,
+    ) -> dict[str, list[ActionTransition]]:
+        """
+        Shortest path to every state reachable from the source. A state's own actions come first,
+        then actions recorded on other states of its route, then URLs, which open from any page.
+        Replay preconditions still check each step against the live page.
+        """
+        with self.db_manager.connection() as conn:
+            source = conn.execute("SELECT website_id FROM page_states WHERE id = ?;", (source_state_id,)).fetchone()
+            if not source:
+                return {source_state_id: []}
+            route_of = {
+                row['id']: row['url_route']
+                for row in conn.execute("SELECT id, url_route FROM page_states WHERE website_id = ?;", (source['website_id'],))
+            }
+            rows = conn.execute(
+                """
+                SELECT t.* FROM action_transitions t JOIN page_states p ON p.id = t.source_state_id
+                WHERE p.website_id = ? AND (t.validation_status != 'failed' OR ?)
+                ORDER BY t.created_at;
+                """,
+                (source['website_id'], include_unvalidated),
+            ).fetchall()
+
+        by_state: dict[str, list[ActionTransition]] = {}
+        by_route: dict[str, list[ActionTransition]] = {}
+        urls: list[ActionTransition] = []
+        for row in rows:
+            edge = self._to_transition(row)
+            if edge.action_type == 'navigate':
+                urls.append(edge)
+                continue
+            by_state.setdefault(edge.source_state_id, []).append(edge)
+            by_route.setdefault(route_of.get(edge.source_state_id, ''), []).append(edge)
+
+        paths: dict[str, list[ActionTransition]] = {source_state_id: []}
+        queue = deque([source_state_id])
+        while queue:
+            state = queue.popleft()
+            path = paths[state]
+            if len(path) >= max_depth:
+                continue
+            for edge in [*by_state.get(state, []), *by_route.get(route_of.get(state, ''), []), *urls]:
+                target = edge.target_state_id
+                if target and target not in paths:
+                    paths[target] = [*path, edge]
+                    queue.append(target)
+        return paths
 
     def find_path(
         self,
@@ -74,68 +125,16 @@ class ActionGraph:
         max_depth: int = 8,
         include_unvalidated: bool = False,
     ) -> list[ActionTransition] | None:
-        """
-        BFS pathfinding between page states with cycle detection and bounded depth.
-        Returns the shortest valid sequence of ActionTransitions connecting source to target.
-        """
-        if source_state_id == target_state_id:
-            return []
-
-        # Queue contains (current_state_id, path_of_transitions)
-        queue: deque[tuple[str, list[ActionTransition]]] = deque([(source_state_id, [])])
-        visited: set[str] = {source_state_id}
-
-        while queue:
-            current_state, path = queue.popleft()
-
-            if len(path) >= max_depth:
-                continue
-
-            outgoing = self.get_outgoing_transitions(current_state, include_unvalidated=include_unvalidated)
-            for edge in outgoing:
-                next_state = edge.target_state_id
-                if not next_state:
-                    continue
-
-                if next_state == target_state_id:
-                    return path + [edge]
-
-                if next_state not in visited:
-                    visited.add(next_state)
-                    queue.append((next_state, path + [edge]))
-
-        return None
+        """Returns the shortest valid sequence of ActionTransitions connecting source to target."""
+        return self._walk(source_state_id, max_depth, include_unvalidated).get(target_state_id)
 
     def find_all_reachable_states(
         self,
         source_state_id: str,
         max_depth: int = 5,
     ) -> dict[str, list[ActionTransition]]:
-        """
-        Traverses all reachable states from source_state_id up to max_depth.
-        Returns mapping: state_id -> shortest path of ActionTransitions.
-        """
-        reachable: dict[str, list[ActionTransition]] = {source_state_id: []}
-        queue: deque[tuple[str, list[ActionTransition]]] = deque([(source_state_id, [])])
-        visited: set[str] = {source_state_id}
-
-        while queue:
-            current_state, path = queue.popleft()
-
-            if len(path) >= max_depth:
-                continue
-
-            for edge in self.get_outgoing_transitions(current_state):
-                next_state = edge.target_state_id
-                if not next_state or next_state in visited:
-                    continue
-
-                visited.add(next_state)
-                next_path = path + [edge]
-                reachable[next_state] = next_path
-                queue.append((next_state, next_path))
-
-        return reachable
+        """Returns mapping: state_id -> shortest path of ActionTransitions, up to max_depth."""
+        return self._walk(source_state_id, max_depth)
 
     def score_path(self, path: list[ActionTransition]) -> float:
         """

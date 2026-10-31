@@ -1321,12 +1321,19 @@ class WebsiteKnowledgeStore:
             cur = conn.execute(
                 """
                 SELECT * FROM action_transitions
-                WHERE source_state_id = ? AND action_type = ? AND action_params_json = ?
+                WHERE source_state_id = ? AND action_type = ?
                 AND (target_state_id = ? OR (target_state_id IS NULL AND ? IS NULL));
                 """,
-                (source_state_id, action_type, params_json, target_state_id, target_state_id),
+                (source_state_id, action_type, target_state_id, target_state_id),
             )
-            existing = cur.fetchone()
+            without_index = {k: v for k, v in json.loads(params_json).items() if k != 'index'}
+            existing = next((
+                row for row in cur.fetchall()
+                if row['action_params_json'] == params_json or (
+                    logical_element_id and has_logical_cols and row['logical_element_id'] == logical_element_id
+                    and {k: v for k, v in json.loads(row['action_params_json']).items() if k != 'index'} == without_index
+                )
+            ), None)
 
             if existing:
                 trans_id = existing['id']
@@ -1990,17 +1997,17 @@ class WebsiteKnowledgeStore:
     # ==========================================
     def get_automation_agent(self, website_id: str, run_id: str | None = None) -> Any:
         """Returns the read-only automation test-development agent entry point."""
-        from browser_use.agent.downstream import AutomationTestDevelopmentAgent
+        from browser_use.agents.automation.agent import AutomationTestDevelopmentAgent
         return AutomationTestDevelopmentAgent(website_id=website_id, store=self, run_id=run_id)
 
     def get_manual_testing_agent(self, website_id: str) -> Any:
         """Returns the read-only manual testing agent entry point."""
-        from browser_use.agent.downstream import ManualTestingAgent
+        from browser_use.agents.manual.agent import ManualTestingAgent
         return ManualTestingAgent(website_id=website_id, store=self)
 
     def get_website_analyzer_agent(self, website_id: str) -> Any:
         """Returns the read-only website analyzer agent entry point."""
-        from browser_use.agent.downstream import WebsiteAnalyzerAgent
+        from browser_use.agents.analyzer.agent import WebsiteAnalyzerAgent
         return WebsiteAnalyzerAgent(website_id=website_id, store=self)
 
     # ==========================================

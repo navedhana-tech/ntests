@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import logging
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -32,6 +34,18 @@ class HybridRetrievalResult(BaseModel):
     @property
     def score(self) -> float:
         return self.ranking_score
+
+
+_STOP_WORDS = {
+    'about', 'and', 'for', 'from', 'into', 'page', 'that', 'the', 'then', 'this', 'with', 'website', 'site',
+    'your', 'explore', 'exploration', 'systematically', 'collect', 'state', 'evidence', 'test', 'check',
+}
+
+
+def _query_keywords(query: str) -> list[str]:
+    """The words of a task that can identify a page. URLs only say which site, not which page."""
+    text = re.sub(r'https?://\S+', ' ', query.lower())
+    return sorted({w for w in re.findall(r'[a-z0-9]+', text) if len(w) > 2 and w not in _STOP_WORDS})
 
 
 class HybridRAGRetriever:
@@ -106,7 +120,7 @@ class HybridRAGRetriever:
             query=task_query,
             website_id=website_id,
             top_k=5,
-            similarity_threshold=0.35,
+            similarity_threshold=0.25,
         )
         for state_id, sim_score in semantic_matches:
             if state_id not in candidates or sim_score > candidates[state_id]['score']:
@@ -117,53 +131,39 @@ class HybridRAGRetriever:
                     'bonus': 0.0,
                 }
 
-        # 3. Lexical Keyword Matching across titles, routes, and element descriptors
-        keywords = [w.lower().strip() for w in task_query.replace('/', ' ').replace('-', ' ').split() if len(w.strip()) > 3]
+        # 3. Lexical matching across titles, routes and control names
+        keywords = _query_keywords(task_query)
         if keywords:
             with self.store.db_manager.connection() as conn:
+                pages: dict[str, dict[str, set[str]]] = {}
                 for kw in keywords:
-                    cur = conn.execute(
-                        "SELECT id, url_route, title FROM page_states WHERE website_id = ? AND (LOWER(title) LIKE ? OR LOWER(url_route) LIKE ?);",
-                        (website_id, f'%{kw}%', f'%{kw}%'),
-                    )
-                    for row in cur.fetchall():
-                        sid = row['id']
-                        if sid not in candidates:
-                            candidates[sid] = {
-                                'score': 0.75,
-                                'match_type': 'lexical',
-                                'provenance': f"Lexical match on '{kw}' in '{row['title']}'",
-                                'bonus': 15.0,
-                            }
-                        else:
-                            candidates[sid]['bonus'] = candidates[sid].get('bonus', 0.0) + 15.0
-                            candidates[sid]['score'] = min(1.0, candidates[sid]['score'] + 0.15)
+                    pattern = f'%{kw}%'
+                    for row in conn.execute(
+                        "SELECT id FROM page_states WHERE website_id = ? AND (LOWER(title) LIKE ? OR LOWER(url_route) LIKE ?);",
+                        (website_id, pattern, pattern),
+                    ):
+                        pages.setdefault(row['id'], {'page': set(), 'control': set()})['page'].add(kw)
+                    for row in conn.execute(
+                        """
+                        SELECT DISTINCT e.state_id FROM elements e JOIN page_states p ON p.id = e.state_id
+                        WHERE p.website_id = ? AND LOWER(e.ax_name) LIKE ?;
+                        """,
+                        (website_id, pattern),
+                    ):
+                        pages.setdefault(row['state_id'], {'page': set(), 'control': set()})['control'].add(kw)
 
-        # 4. ActionGraph Reachable Destination Discovery
-        reachable_states = self.graph.find_all_reachable_states(current_state_id, max_depth=8)
-        # If no reachable states from exact state ID, check states on the same route
-        if not reachable_states and current_state_id:
-            curr_state = self.store.get_state_by_id(current_state_id)
-            if curr_state:
-                with self.store.db_manager.connection() as conn:
-                    cur = conn.execute(
-                        "SELECT id FROM page_states WHERE website_id = ? AND url_route = ? AND id != ?;",
-                        (website_id, curr_state.url_route, current_state_id),
-                    )
-                    for alt_row in cur.fetchall():
-                        alt_reachable = self.graph.find_all_reachable_states(alt_row['id'], max_depth=8)
-                        for r_state_id, r_path in alt_reachable.items():
-                            if r_state_id not in reachable_states:
-                                reachable_states[r_state_id] = r_path
-
-        for r_state_id, r_path in reachable_states.items():
-            if r_state_id != current_state_id and r_state_id not in candidates and r_path:
-                candidates[r_state_id] = {
-                    'score': 0.65,
-                    'match_type': 'graph',
-                    'provenance': f"Graph reachable workflow ({len(r_path)} transitions)",
-                    'bonus': 10.0,
-                }
+            for sid, hits in pages.items():
+                # A word in the page's title or route counts for more than one on a control
+                coverage = (len(hits['page']) + 0.6 * len(hits['control'] - hits['page'])) / len(keywords)
+                if sid not in candidates:
+                    candidates[sid] = {
+                        'score': 0.0,
+                        'match_type': 'lexical',
+                        'provenance': f"Matched {sorted(hits['page'] | hits['control'])}",
+                        'bonus': 0.0,
+                    }
+                candidates[sid]['score'] = min(1.0, candidates[sid]['score'] + coverage)
+                candidates[sid]['bonus'] = candidates[sid].get('bonus', 0.0) + 15.0 * coverage
 
         # 3. Graph Pathfinding from Current State to Candidates
         for target_state_id, cand_meta in candidates.items():
@@ -219,7 +219,7 @@ class HybridRAGRetriever:
                     warnings.append(f"Action '{step.action_type}' was previously marked stale")
 
             # Final composite score (0 - 100)
-            composite_score = (cand_meta['score'] * 40.0) + (graph_score * 0.4) + cand_meta.get('bonus', 0.0)
+            composite_score = (cand_meta['score'] * 60.0) + (graph_score * 0.1) + cand_meta.get('bonus', 0.0)
 
             results.append(
                 HybridRetrievalResult(

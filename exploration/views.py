@@ -46,6 +46,7 @@ class ExplorationConfig(BaseModel):
     pause_on_challenge: bool = True
     require_confirmation_for_consequential: bool = True
     reuse_validated_workflows: bool = True
+    stop_after_replay: bool = False
     incremental_exploration: bool = True
     storage_dir: str | None = None
     save_snapshots: bool = True

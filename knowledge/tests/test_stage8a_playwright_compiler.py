@@ -26,19 +26,12 @@ from pathlib import Path
 from unittest.mock import patch
 import pytest
 
-from browser_use.agent.compiler import (
+from browser_use.agents.automation.compiler import (
     PlaywrightCompilationResult,
     PlaywrightTypeScriptCompiler,
     to_ts_string,
 )
-from browser_use.agent.downstream import (
-    DestructiveActionReview,
-    LocatorProvenance,
-    StepAssertion,
-    TargetElementEvidence,
-    TestSpecification,
-    TestStepSpecification,
-)
+from browser_use.agents.automation.agent import DestructiveActionReview, LocatorProvenance, StepAssertion, TargetElementEvidence, TestSpecification, TestStepSpecification
 from browser_use.knowledge.locator_validator import generate_validator_token
 from browser_use.knowledge.store import WebsiteKnowledgeStore
 from browser_use.knowledge.views import (

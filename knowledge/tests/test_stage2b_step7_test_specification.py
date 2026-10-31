@@ -19,11 +19,7 @@ import json
 from pathlib import Path
 import pytest
 
-from browser_use.agent.downstream import (
-    AutomationTestDevelopmentAgent,
-    TestSpecification,
-    TestStepSpecification,
-)
+from browser_use.agents.automation.agent import AutomationTestDevelopmentAgent, TestSpecification, TestStepSpecification
 from browser_use.knowledge.locator_validator import generate_validator_token
 from browser_use.knowledge.store import WebsiteKnowledgeStore
 from browser_use.knowledge.views import (

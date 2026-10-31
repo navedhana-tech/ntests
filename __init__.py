@@ -106,12 +106,12 @@ _LAZY_IMPORTS = {
 	# Exploration adapter
 	'PersistentExplorationAgent': ('browser_use.exploration.adapter', 'PersistentExplorationAgent'),
 	'ExplorationAgentAdapter': ('browser_use.exploration.adapter', 'ExplorationAgentAdapter'),
-	'AutomationTestDevelopmentAgent': ('browser_use.agent.downstream', 'AutomationTestDevelopmentAgent'),
-	'ManualTestingAgent': ('browser_use.agent.downstream', 'ManualTestingAgent'),
-	'WebsiteAnalyzerAgent': ('browser_use.agent.downstream', 'WebsiteAnalyzerAgent'),
-	'TestSpecification': ('browser_use.agent.downstream', 'TestSpecification'),
-	'TestStepSpecification': ('browser_use.agent.downstream', 'TestStepSpecification'),
-	'DestructiveActionReview': ('browser_use.agent.downstream', 'DestructiveActionReview'),
+	'AutomationTestDevelopmentAgent': ('browser_use.agents.automation.agent', 'AutomationTestDevelopmentAgent'),
+	'ManualTestingAgent': ('browser_use.agents.manual.agent', 'ManualTestingAgent'),
+	'WebsiteAnalyzerAgent': ('browser_use.agents.analyzer.agent', 'WebsiteAnalyzerAgent'),
+	'TestSpecification': ('browser_use.agents.automation.agent', 'TestSpecification'),
+	'TestStepSpecification': ('browser_use.agents.automation.agent', 'TestStepSpecification'),
+	'DestructiveActionReview': ('browser_use.agents.automation.agent', 'DestructiveActionReview'),
 }
 
 
