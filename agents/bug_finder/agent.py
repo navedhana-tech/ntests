@@ -35,6 +35,8 @@ def _classify_browser_error(text: str) -> tuple[str, str] | None:
         return None
     if text.startswith('Page crashed'):
         return 'crash', 'high'
+    if text.startswith(('HTTP 401', 'HTTP 403')):
+        return None
     if text.startswith('HTTP 5'):
         return 'failed_request', 'high'
     if text.startswith('HTTP '):

@@ -32,7 +32,8 @@ def test_verdict_never_passes_without_enough_testing():
     assert decide_verdict(result())[0] == PASS
     assert decide_verdict(result(findings=[finding('medium')]))[0] == ISSUES
     assert decide_verdict(result(findings=[finding('high')]))[0] == FAIL
-    assert decide_verdict(result(test_results=[TestResult(title='t', file='f', status='failed')]))[0] == FAIL
+    assert decide_verdict(result(test_results=[TestResult(title='t', file='f', status='failed')]))[0] == ISSUES
+    assert decide_verdict(result(findings=[BugFinding(kind='wrong_outcome', severity='high', title='t', status='needs review')]))[0] == ISSUES
     assert decide_verdict(result(test_results=[]))[0] == INCONCLUSIVE
     assert decide_verdict(result(pages=['/']))[0] == INCONCLUSIVE
     assert decide_verdict(result(journeys_run=True))[0] == INCONCLUSIVE

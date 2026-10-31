@@ -23,7 +23,7 @@ import numpy as np
 
 from browser_use.exploration.planner import CONSEQUENTIAL_LABEL, SESSION_ENDING_LABEL
 
-_ID_SEGMENT = re.compile(r'^(\d+|[0-9a-f]{8,}|[0-9a-f-]{32,36}|.*[-_]\d+)$', re.IGNORECASE)
+_ID_SEGMENT = re.compile(r'^(\d+|[0-9a-f]{8,}|[0-9a-f-]{32,36}|(?=.*\d)[0-9a-z]{16,}|.*[-_]\d+)$', re.IGNORECASE)
 _MONEY = re.compile(r'(?:[$₹£€]|\bRs\.?\s?)\s?\d[\d,]*(?:\.\d+)?')
 _COUNT = re.compile(r'\b(\d+)\s+(products?|items?|results?|orders?|books?)\b', re.IGNORECASE)
 _STATEMENT = re.compile(r'\b(free|at least|minimum|maximum|must|required|only|up to|no more than)\b|\bover\s+[$₹£€]', re.IGNORECASE)
@@ -51,7 +51,8 @@ def classify_page(template: str, title: str, text: str, controls: list[str], fie
     names = ' '.join(controls).lower()
     where = f'{template} {title}'.lower()
     if any(f.get('type') == 'password' for f in fields):
-        return 'register' if re.search(r'regist|sign ?up|create', where + names) else 'login'
+        # Controls don't decide this: login pages commonly link to registration
+        return 'register' if re.search(r'regist|sign ?up|create', where) else 'login'
     if 'checkout' in where or re.search(r'\bpay\b', names):
         return 'checkout'
     adds_to_cart = re.search(r'add to (cart|basket|bag)', names)
@@ -61,10 +62,11 @@ def classify_page(template: str, title: str, text: str, controls: list[str], fie
         return 'product'
     if 'search' in where:
         return 'search'
+    # Search, sort and filter boxes on a page of products don't make it a form
+    if money > 1 and not any(f.get('required') for f in fields):
+        return 'listing'
     if fields:
         return 'form'
-    if money > 1:
-        return 'listing'
     if re.search(r'account|profile|orders|dashboard', where):
         return 'account'
     return 'content'

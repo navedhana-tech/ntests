@@ -684,7 +684,7 @@ class PlaywrightTypeScriptCompiler:
             ax_name = target.ax_name if target and target.ax_name else None
             if ax_name:
                 return (
-                    f"page.getByRole({to_ts_string(role_val)}, {{ name: {to_ts_string(ax_name)}, exact: true }})",
+                    f"page.getByRole({to_ts_string(role_val)}, {{ name: {to_ts_string(ax_name)}, exact: true }}).first()",
                     prov_dict,
                     diagnostics,
                 )

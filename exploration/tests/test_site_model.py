@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from browser_use.agents.understanding.model import SiteModel, build_site_model, render_understanding, template_of
+from browser_use.agents.understanding.model import SiteModel, build_site_model, classify_page, render_understanding, template_of
 from browser_use.exploration.tests.bug_site import PASSWORD
 from browser_use.knowledge import WebsiteKnowledgeStore
 from run_bug_benchmark import run_site
@@ -20,6 +20,16 @@ def test_urls_group_into_page_types():
     assert template_of('/catalogue/sophies-world_966/index.html') == '/catalogue/{id}/index.html'
     assert template_of('/account/orders') == '/account/orders'
     assert template_of('/') == '/'
+    assert template_of('/product/01M697KKYW9C8HY4GAQA0HDN73') == '/product/{id}'
+    assert template_of('/hand-tools') == '/hand-tools'
+
+
+def test_page_purposes_read_evidence_rather_than_words():
+    password = [{'type': 'password'}]
+    assert classify_page('/auth/login', 'Login', '', ['Register your account', 'Login'], password, 0) == 'login'
+    assert classify_page('/register', 'Register', '', ['Create'], password, 0) == 'register'
+    assert classify_page('/category/tools', 'Tools', '', [], [{'type': 'checkbox'}], 9) == 'listing'
+    assert classify_page('/contact', 'Contact', '', [], [{'type': 'text', 'required': True}], 0) == 'form'
 
 
 @pytest.fixture(scope='module')

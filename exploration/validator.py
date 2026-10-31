@@ -517,7 +517,9 @@ class OutcomeValidator:
         menu_items_after = ev_after["menu_items_count"]
 
         # Menu expansion supported if new menuitems appeared or expanded attribute became true
-        if (menu_items_after > menu_items_before) or (len(menus_after) > len(menus_before)):
+        # Many menus use plain links rather than menu roles, so more controls on the page counts too
+        more_controls = len(ev_after["elements"]) > len(ev_before["elements"])
+        if (menu_items_after > menu_items_before) or (len(menus_after) > len(menus_before)) or more_controls:
             return ValidationResult(
                 run_id=attempt.run_id or None,
                 attempt_id=attempt.attempt_id,

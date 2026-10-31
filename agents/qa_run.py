@@ -71,21 +71,18 @@ def decide_verdict(result: QAResult) -> tuple[str, list[str]]:
     high = [f for f in result.findings if f.severity in ('critical', 'high') and f.status in ('confirmed', 'intermittent')]
     if result.run_status != 'completed' and not result.pages:
         return INCONCLUSIVE, [f"Exploration did not produce usable data (status '{result.run_status}')."]
-    if failed or high:
-        reasons = []
-        if failed:
-            reasons.append(f'{len(failed)} of {len(result.test_results)} automated test(s) failed.')
-        if high:
-            reasons.append(f'{len(high)} confirmed bug(s) of high severity or above.')
-        return FAIL, reasons
+    if high:
+        return FAIL, [f'{len(high)} confirmed bug(s) of high severity or above.']
     if result.test_run_error:
         return INCONCLUSIVE, [f'The automated tests could not run: {result.test_run_error[:200]}']
     if result.journeys_run and not result.journey_checks:
         return INCONCLUSIVE, ['No priority journey applied to the pages found, so no behaviour was checked. See test_execution.md.']
     if not result.test_results or len(result.pages) < 2:
         return INCONCLUSIVE, [f'Only {len(result.pages)} page(s) and {len(result.test_results)} automated test(s): too little to judge the site.']
+    if failed:
+        return ISSUES, [f'{len(failed)} of {len(result.test_results)} generated test(s) failed. Each may be a site bug or a test needing an update, so a person must check.']
     if result.findings:
-        return ISSUES, [f'{len(result.findings)} lower severity finding(s), and all automated tests passed.']
+        return ISSUES, [f'{len(result.findings)} finding(s) of lower severity or needing review.']
     return PASS, ['All automated tests passed and no problems were found in what was tested. See what was not covered.']
 
 

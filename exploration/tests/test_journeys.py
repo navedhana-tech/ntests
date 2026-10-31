@@ -99,6 +99,14 @@ def test_edge_cases_catch_what_they_should(buggy):
     assert all('aaaaaaaaaa' not in step for step in long_text['steps'])
 
 
+def test_refusing_a_logged_out_user_is_not_a_bug():
+    from browser_use.agents.bug_finder.agent import _classify_browser_error
+
+    assert _classify_browser_error('HTTP 401 https://api.example.com/users/me') is None
+    assert _classify_browser_error('HTTP 403 https://example.com/admin') is None
+    assert _classify_browser_error('HTTP 500 https://example.com/x')[1] == 'high'
+
+
 def test_only_pages_the_site_guards_are_expected_to_need_login():
     from browser_use.agents.journeys.runner import _needs_login
 

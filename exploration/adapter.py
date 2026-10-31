@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import copy
 import inspect
@@ -565,6 +566,14 @@ class PersistentExplorationAgent:
 
             self._input_value_confirmed = False
             action_results = await original_multi_act(actions)
+
+            # A single-page app changes its URL a moment after the click, so give a link time to act
+            clicked = selector_map.get(action_params.get('index')) if selector_map and action_name == 'click' else None
+            if clicked is not None and str(getattr(clicked, 'tag_name', '')).lower() == 'a' and (getattr(clicked, 'attributes', None) or {}).get('href'):
+                for _ in range(10):
+                    if await agent.browser_session.get_current_page_url() != curr_url:
+                        break
+                    await asyncio.sleep(0.2)
 
             # select_dropdown already confirms the chosen option or raises
             if action_name == 'select_dropdown' and action_results and action_results[0].error is None:

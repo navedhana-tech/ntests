@@ -33,7 +33,7 @@ MAX_SCROLLS_PER_ROUTE = 5
 # Following these ends the logged-in session and with it everything reachable behind login
 SESSION_ENDING_LABEL = re.compile(r'\b(log ?out|sign ?out)\b')
 MAX_FRONTIER_URLS_PER_TEMPLATE = 3
-_URL_ID_SEGMENT = re.compile(r'^(\d+|[0-9a-f]{8,}|[0-9a-f-]{36})$', re.IGNORECASE)
+_URL_ID_SEGMENT = re.compile(r'^(\d+|[0-9a-f]{8,}|[0-9a-f-]{36}|(?=.*\d)[0-9a-z]{16,})$', re.IGNORECASE)
 
 
 class CandidateActionQueue:
