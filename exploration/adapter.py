@@ -4,6 +4,7 @@ import base64
 import copy
 import inspect
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -231,6 +232,12 @@ class PersistentExplorationAgent:
         candidate = CandidateAction(action_type=action_type, source_state_id='', target_metadata=target_metadata)
         return None, self.planner._predict_effect(candidate, source_url)
 
+    def _profile_secrets(self) -> list[str]:
+        profile = self.config.site_profile
+        if not profile:
+            return []
+        return [os.environ[name] for name in profile.credentials.values() if os.environ.get(name)]
+
     async def _record_page_evidence(self, state: BrowserStateSummary) -> None:
         """Saves forms, errors and a first screenshot for this state. Must never stop exploration."""
         try:
@@ -253,7 +260,12 @@ class PersistentExplorationAgent:
             popups = state.closed_popup_messages[self._popup_messages_recorded:]
             events = [f'Dialog: {message}' for message in popups] + self._unrecorded_events
             self.knowledge_store.snapshot_storage.merge_evidence(
-                snapshot_file, evidence['forms'], evidence['errors'] + events, screenshot_path
+                snapshot_file, evidence['forms'], evidence['errors'] + events, screenshot_path,
+                page_text=evidence.get('text', ''),
+                page_title=evidence.get('title', ''),
+                api_calls=evidence.get('calls'),
+                load_ms=evidence.get('load_ms'),
+                secrets=self._profile_secrets(),
             )
             self._popup_messages_recorded = len(state.closed_popup_messages)
             self._unrecorded_events = []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,11 @@ from pydantic import BaseModel, Field
 
 from browser_use.agents.automation.runner import TestResult, run_suite
 from browser_use.agents.bug_finder.agent import BugFinding, FunctionalBugAgent
+from browser_use.agents.inference import Inference
+from browser_use.agents.journeys.runner import JourneyCheck, checks_to_findings, execution_report, run_journeys
 from browser_use.agents.manual.agent import manual_cases_to_csv, manual_cases_to_markdown
+from browser_use.agents.planning.planner import Requirement, build_test_plan, plan_to_markdown, refine_page_purposes, traceability_csv
+from browser_use.agents.understanding.model import build_site_model, render_understanding
 
 PASS, ISSUES, FAIL, INCONCLUSIVE = 'PASS', 'PASS WITH ISSUES', 'FAIL', 'INCONCLUSIVE'
 
@@ -32,6 +37,9 @@ class QAResult(BaseModel):
     manual_suggested: int = 0
     findings: list[BugFinding] = Field(default_factory=list)
     not_covered: list[str] = Field(default_factory=list)
+    leads: list[dict[str, str]] = Field(default_factory=list)
+    journey_checks: list[JourneyCheck] = Field(default_factory=list)
+    journeys_run: bool = False
 
 
 def _not_covered(dataset: Any, has_login_profile: bool, run_status: str, unverified: int, suggested: int) -> list[str]:
@@ -69,6 +77,8 @@ def decide_verdict(result: QAResult) -> tuple[str, list[str]]:
         return FAIL, reasons
     if result.test_run_error:
         return INCONCLUSIVE, [f'The automated tests could not run: {result.test_run_error[:200]}']
+    if result.journeys_run and not result.journey_checks:
+        return INCONCLUSIVE, ['No priority journey applied to the pages found, so no behaviour was checked. See test_execution.md.']
     if not result.test_results or len(result.pages) < 2:
         return INCONCLUSIVE, [f'Only {len(result.pages)} page(s) and {len(result.test_results)} automated test(s): too little to judge the site.']
     if result.findings:
@@ -76,11 +86,52 @@ def decide_verdict(result: QAResult) -> tuple[str, list[str]]:
     return PASS, ['All automated tests passed and no problems were found in what was tested. See what was not covered.']
 
 
-def run_qa(store: Any, domain: str, url: str, out: Path, test_env: dict[str, str], has_login_profile: bool) -> QAResult:
+def run_qa(
+    store: Any,
+    domain: str,
+    url: str,
+    out: Path,
+    test_env: dict[str, str],
+    has_login_profile: bool,
+    environment: str = 'production',
+    requirements: list[Requirement] | None = None,
+    llm: Any = None,
+) -> QAResult:
     """Everything after exploration: generate and run tests, write manual cases, audit, find bugs."""
     out.mkdir(parents=True, exist_ok=True)
-    dataset = store.export_observation_dataset(domain)
+    try:
+        dataset = store.export_observation_dataset(domain)
+    except ValueError:  # exploration stored nothing for this site
+        result = QAResult(url=url, verdict=INCONCLUSIVE, run_status='not run', not_covered=['The whole site: exploration stored no data.'])
+        result.verdict, result.reasons = decide_verdict(result)
+        (out / 'qa_report.md').write_text(render_report(result), encoding='utf-8')
+        (out / 'qa_result.json').write_text(result.model_dump_json(indent=2), encoding='utf-8')
+        return result
     website_id = dataset.website.id
+
+    model = build_site_model(store, domain, out / 'site_model')
+    if llm is not None:
+        site_purpose = asyncio.run(refine_page_purposes(model, Inference(llm, out.parent.parent / 'llm_cache')))
+        if site_purpose:
+            (out / 'site_purpose.txt').write_text(site_purpose, encoding='utf-8')
+    (out / 'site_understanding.md').write_text(render_understanding(model), encoding='utf-8')
+    leads = model.query('SELECT kind, target, detail FROM leads')
+    plan = build_test_plan(model, url, environment, requirements)
+    (out / 'test_plan.md').write_text(plan_to_markdown(plan), encoding='utf-8')
+    (out / 'test_plan.json').write_text(plan.model_dump_json(indent=2), encoding='utf-8')
+    if requirements:
+        (out / 'traceability.csv').write_text(traceability_csv(plan), encoding='utf-8', newline='')
+
+    # Journeys add to carts and submit forms, so they only run where test data is acceptable
+    journey_checks: list[JourneyCheck] = []
+    journey_error = None
+    if environment != 'production':
+        try:
+            journey_checks, journey_tests = run_journeys(model, out / 'playwright', url, test_env)
+            (out / 'test_execution.md').write_text(execution_report(journey_checks, journey_tests), encoding='utf-8')
+        except Exception as e:
+            journey_error = f'{type(e).__name__}: {e}'
+    model.close()
 
     latest = max(dataset.runs, key=lambda r: str(r.start_time), default=None)
     attempts = store.get_validation_attempts(run_id=latest.id) if latest else []
@@ -99,7 +150,7 @@ def run_qa(store: Any, domain: str, url: str, out: Path, test_env: dict[str, str
     (out / 'manual_test_cases.csv').write_text(manual_cases_to_csv(cases), encoding='utf-8', newline='')
     audit = store.get_website_analyzer_agent(website_id).audit_website()
     (out / 'site_audit.json').write_text(audit.model_dump_json(indent=2), encoding='utf-8')
-    findings = FunctionalBugAgent(website_id, store).find_bugs(test_results)
+    findings = FunctionalBugAgent(website_id, store).find_bugs(test_results) + checks_to_findings(journey_checks)
     (out / 'bug_findings.json').write_text(json.dumps([f.model_dump() for f in findings], indent=2), encoding='utf-8')
 
     run_status = latest.status if latest else 'not run'
@@ -120,7 +171,14 @@ def run_qa(store: Any, domain: str, url: str, out: Path, test_env: dict[str, str
         manual_suggested=len(cases) - observed,
         findings=findings,
         not_covered=_not_covered(dataset, has_login_profile, run_status, unverified, len(cases) - observed),
+        leads=leads,
+        journey_checks=journey_checks,
+        journeys_run=environment != 'production' and journey_error is None,
     )
+    if environment == 'production':
+        result.not_covered.append('Priority journeys were not run, because this is production. Use a test environment with a profile.')
+    if journey_error:
+        result.not_covered.append(f'Priority journeys could not run: {journey_error[:200]}')
     result.verdict, result.reasons = decide_verdict(result)
     (out / 'qa_report.md').write_text(render_report(result), encoding='utf-8')
     (out / 'qa_result.json').write_text(result.model_dump_json(indent=2), encoding='utf-8')
@@ -137,7 +195,8 @@ def render_report(r: QAResult) -> str:
         f'- Actions tried in the latest run: {r.actions_tried} ({r.actions_verified} verified, {r.actions_unverified} unverified)',
         f'- Exploration status: {r.run_status}',
         f'- Automated tests: {r.tests_generated} generated, {len(r.test_results)} run, {passed} passed',
-        f'- Manual test cases: {r.manual_observed} from observed behaviour, {r.manual_suggested} suggested and never run', '',
+        f'- Manual test cases: {r.manual_observed} from observed behaviour, {r.manual_suggested} suggested and never run',
+        f"- Journey checks: {sum(c.passed for c in r.journey_checks)} of {len(r.journey_checks)} passed" if r.journeys_run else '- Journey checks: not run', '',
         '## Findings',
     ]
     if not r.findings:
@@ -157,5 +216,8 @@ def render_report(r: QAResult) -> str:
     if r.test_run_error:
         lines += ['', '## Test run problem', r.test_run_error[:500]]
     lines += ['', '## Not covered', *[f'- {gap}' for gap in r.not_covered]]
+    if r.leads:
+        lines += ['', '## Leads from analysis', 'Suspicions not yet tested, so they do not affect the verdict. See site_understanding.md.']
+        lines += [f"- {lead['kind']} `{lead['target']}`: {lead['detail']}" for lead in r.leads]
     lines += ['', '## Pages reached', *[f'- {page}' for page in r.pages], '']
     return '\n'.join(lines)

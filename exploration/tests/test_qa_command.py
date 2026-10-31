@@ -35,6 +35,7 @@ def test_verdict_never_passes_without_enough_testing():
     assert decide_verdict(result(test_results=[TestResult(title='t', file='f', status='failed')]))[0] == FAIL
     assert decide_verdict(result(test_results=[]))[0] == INCONCLUSIVE
     assert decide_verdict(result(pages=['/']))[0] == INCONCLUSIVE
+    assert decide_verdict(result(journeys_run=True))[0] == INCONCLUSIVE
     assert decide_verdict(result(test_results=[], test_run_error='no node'))[0] == INCONCLUSIVE
     assert decide_verdict(result(run_status='failed', pages=[], test_results=[]))[0] == INCONCLUSIVE
 
@@ -65,6 +66,7 @@ def test_one_command_tests_a_site_end_to_end(tmp_path):
     outcome = json.loads((reports[0] / 'qa_result.json').read_text(encoding='utf-8'))
     assert outcome['verdict'] == ISSUES
     assert len(outcome['test_results']) >= 5
+    assert outcome['journeys_run']
     assert all(t['status'] == 'passed' for t in outcome['test_results'])
     assert '/account/orders' in outcome['pages']
     assert any('broken-widget-failed' in f['title'] for f in outcome['findings'])

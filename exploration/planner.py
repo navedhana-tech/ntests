@@ -805,6 +805,11 @@ class ExplorationPlanner:
     def _control_key(self, candidate: CandidateAction) -> tuple[str, str]:
         path = urlparse(self.state_urls.get(candidate.source_state_id, '')).path
         section = path.strip('/').split('/')[0]
+        meta = candidate.target_metadata
+        label = str(candidate.label or meta.get('ax_name') or '').strip().lower()
+        if label and (meta.get('tag_name') or '').lower() == 'button':
+            # The same button repeated down a page is one behaviour, however many there are
+            return f'{section}:{candidate.action_type}', f'label:{label}'
         return f'{section}:{candidate.action_type}', candidate.element_fingerprint or candidate.candidate_id
 
     def _next_state_with_pending_work(self, current_state_id: str) -> str | None:

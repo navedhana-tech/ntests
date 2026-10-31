@@ -65,6 +65,7 @@ class ChatOpenAI(BaseChatModel):
 	http_client: httpx.AsyncClient | None = None
 	_strict_response_validation: bool = False
 	max_completion_tokens: int | None = 4096
+	extra_body: Mapping[str, Any] | None = None  # Server-specific request fields, e.g. llama.cpp's chat_template_kwargs
 	reasoning_models: list[ChatModel | str] | None = field(
 		default_factory=lambda: [
 			'o4-mini',
@@ -185,6 +186,9 @@ class ChatOpenAI(BaseChatModel):
 
 			if self.service_tier is not None:
 				model_params['service_tier'] = self.service_tier
+
+			if self.extra_body is not None:
+				model_params['extra_body'] = dict(self.extra_body)
 
 			if self.reasoning_models and any(m.lower() in self.model.lower() for m in self.reasoning_models):
 				model_params['reasoning_effort'] = self.reasoning_effort

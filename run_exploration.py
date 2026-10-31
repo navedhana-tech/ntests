@@ -312,6 +312,7 @@ async def main() -> int:
         temperature=0.1,
         max_completion_tokens=2048,
         use_json_object_response_format=True,
+        extra_body={'chat_template_kwargs': {'enable_thinking': False}},  # otherwise thinking uses up the token budget
     )
 
     # 2. Browser Profile & Session

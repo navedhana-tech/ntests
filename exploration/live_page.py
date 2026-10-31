@@ -119,6 +119,51 @@ ERROR_CAPTURE_SCRIPT = r"""(() => {
     console.error = (...args) => { add('console.error: ' + args.join(' ')); consoleError.apply(console, args); };
     window.addEventListener('error', e => add('Uncaught error: ' + e.message));
     window.addEventListener('unhandledrejection', e => add('Unhandled rejection: ' + e.reason));
+
+    // API calls. Of what is sent, only field names: the values can be secrets.
+    const calls = window.__explorationCalls = [];
+    const fieldNames = body => {
+        try {
+            if (body instanceof URLSearchParams || body instanceof FormData) return Array.from(body.keys());
+            if (typeof body === 'string') return Object.keys(JSON.parse(body));
+        } catch (e) {}
+        return [];
+    };
+    const record = (method, url, fields, status, started, response) => {
+        if (calls.length < 100) calls.push({
+            method: (method || 'GET').toUpperCase(), url: String(url), fields, status,
+            ms: Math.round(performance.now() - started), response: String(response || '').slice(0, 2000),
+        });
+    };
+    const realFetch = window.fetch;
+    window.fetch = async (input, init = {}) => {
+        const started = performance.now();
+        const url = input && input.url ? input.url : input;
+        const method = init.method || (input && input.method);
+        const fields = fieldNames(init.body);
+        try {
+            const response = await realFetch(input, init);
+            response.clone().text().then(text => record(method, url, fields, response.status, started, text)).catch(() => {});
+            return response;
+        } catch (e) {
+            record(method, url, fields, 0, started, String(e));
+            throw e;
+        }
+    };
+    const open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+        this.__call = { method, url };
+        return open.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+        const started = performance.now(), info = this.__call || {};
+        this.addEventListener('loadend', () => {
+            let text = '';
+            try { text = this.responseType === '' || this.responseType === 'text' ? this.responseText : ''; } catch (e) {}
+            record(info.method, info.url, fieldNames(body), this.status, started, text);
+        });
+        return send.apply(this, arguments);
+    };
 })();"""
 
 _EVIDENCE_JS = r"""() => {
@@ -138,12 +183,19 @@ _EVIDENCE_JS = r"""() => {
     const failed = performance.getEntriesByType('navigation').concat(performance.getEntriesByType('resource'))
         .filter(r => r.responseStatus >= 400)
         .map(r => 'HTTP ' + r.responseStatus + ' ' + clean(r.name));
-    return { forms, errors: (window.__explorationErrors || []).concat(failed) };
+    const load = performance.getEntriesByType('navigation')[0];
+    return {
+        forms, errors: (window.__explorationErrors || []).concat(failed),
+        title: document.title,
+        text: (document.body ? document.body.innerText : '').slice(0, 20000),
+        calls: window.__explorationCalls || [],
+        load_ms: load ? Math.round(load.duration) : null,
+    };
 }"""
 
 
 async def collect_page_evidence(page: Any) -> dict[str, Any]:
-    """Returns the page's forms (structure only, never values), JS errors and failed requests."""
+    """Returns the page's forms (structure only, never values), JS errors, failed requests, visible text, API calls and load time."""
     return json.loads(await page.evaluate(_EVIDENCE_JS))
 
 

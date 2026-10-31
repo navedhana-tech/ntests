@@ -12,6 +12,13 @@ from browser_use.knowledge.views import PageState, WebsiteIdentity
 logger = logging.getLogger(__name__)
 
 
+def _bounds_of(node: Any) -> dict[str, float] | None:
+    box = getattr(node, 'absolute_position', None)
+    if box is None or not isinstance(getattr(box, 'x', None), (int, float)):
+        return None
+    return {'x': box.x, 'y': box.y, 'width': box.width, 'height': box.height}
+
+
 class StateEngine:
     """
     Transforms live browser observations into normalized, persistent PageState models:
@@ -106,6 +113,7 @@ class StateEngine:
                         'tag_name': tag_name,
                         'role': role,
                         'ax_name': ax_name,
+                        'bounds': _bounds_of(node),
                         'text_content': text[:200] if text else '',
                         'selector_candidates': candidates,
                         'attributes': attrs,

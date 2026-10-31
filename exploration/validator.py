@@ -408,6 +408,23 @@ class OutcomeValidator:
                 evidence_references=evidence_refs,
                 validator_version=self.version,
             )
+        elif any(e.get("is_password") for e in ev_after["elements"]):
+            return ValidationResult(
+                run_id=attempt.run_id or None,
+                attempt_id=attempt.attempt_id,
+                candidate_id=candidate_id,
+                action_type=attempt.action_type,
+                source_state_id=attempt.source_state_id,
+                target_state_id=attempt.target_state_id,
+                browser_execution_success=True,
+                outcome=ValidationOutcome.STATE_CHANGED,
+                expected_effect=f"Navigation to '{expected_url}'",
+                observed_effect=f"Sent to the login page '{url_after}'",
+                rule_name=rule_name,
+                validation_rationale=f"'{expected_url}' asked for a login, which is normal for a protected page.",
+                evidence_references=evidence_refs,
+                validator_version=self.version,
+            )
         else:
             return ValidationResult(
                 run_id=attempt.run_id or None,

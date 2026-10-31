@@ -207,6 +207,9 @@ class SnapshotData(BaseModel):
     page_info: dict[str, Any] | None = None
     browser_errors: list[str] = Field(default_factory=list)
     pending_network_requests: list[dict[str, Any]] = Field(default_factory=list)
+    page_text: str = ''
+    network_log: list[dict[str, Any]] = Field(default_factory=list)
+    load_ms: int | None = None
     recent_events: str | None = None
     screenshot_path: str | None = None
     tabs: list[dict[str, Any]] = Field(default_factory=list)

@@ -275,6 +275,7 @@ def main() -> int:
         temperature=0.1,
         max_completion_tokens=2048,
         use_json_object_response_format=True,
+        extra_body={'chat_template_kwargs': {'enable_thinking': False}},  # otherwise thinking uses up the token budget
     )
     result = asyncio.run(run_benchmark(args.mode, args.max_steps, args.time_limit, llm))
     print_scorecard(result)

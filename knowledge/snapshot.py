@@ -189,6 +189,17 @@ def sanitize_dict_data(data: dict[str, Any], target_metadata: dict[str, Any] | N
     return sanitized
 
 
+def _scrub_response(text: str, scrub: Any) -> str:
+    """JSON gets its sensitive keys masked, which plain text matching would miss."""
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return scrub(text)
+    if isinstance(parsed, dict):
+        parsed = sanitize_dict_data(parsed)
+    return scrub(json.dumps(parsed))
+
+
 def compute_structural_fingerprint(
     url: str,
     title: str,
@@ -229,10 +240,37 @@ class SnapshotStorage:
         forms: list[dict[str, Any]],
         errors: list[str],
         screenshot_path: str | None = None,
+        page_text: str = '',
+        page_title: str = '',
+        api_calls: list[dict[str, Any]] | None = None,
+        load_ms: int | None = None,
+        secrets: list[str] | None = None,
     ) -> None:
         """Adds what a visit observed. content_hash keeps describing the original observation."""
         path = Path(snapshot_path)
         data = json.loads(path.read_text(encoding='utf-8'))
+
+        def scrub(value: str) -> str:
+            # Pages can echo what was typed, which pattern matching can't recognise as a secret
+            clean = sanitize_text_value(value)
+            for secret in secrets or []:
+                clean = clean.replace(secret, '[REDACTED]')
+            return clean
+
+        if page_text:
+            data['page_text'] = scrub(page_text)
+        if page_title:
+            data['title'] = scrub(page_title)
+        if load_ms is not None:
+            data['load_ms'] = load_ms
+        log = data.setdefault('network_log', [])
+        seen = {(c.get('method'), c.get('url'), c.get('status')) for c in log}
+        for call in api_calls or []:
+            clean_call = {**call, 'url': scrub(str(call.get('url', ''))), 'response': _scrub_response(str(call.get('response', '')), scrub)}
+            key = (clean_call.get('method'), clean_call['url'], clean_call.get('status'))
+            if key not in seen and len(log) < 100:
+                seen.add(key)
+                log.append(clean_call)
         if forms:
             data['form_structures'] = [sanitize_dict_data(f) for f in forms]
         known = set(data.get('browser_errors') or [])

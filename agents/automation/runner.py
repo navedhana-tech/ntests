@@ -109,6 +109,24 @@ def _classify(result: TestResult) -> FailureClassification:
     return FailureClassification.ACTION_EXECUTION_ERROR
 
 
+def execute_playwright(output: Path, base_url: str, env: dict[str, str], tests_path: str, timeout_seconds: int = 600) -> list[TestResult]:
+    """Runs the tests under a folder of output, installing Playwright there if needed."""
+    _install_playwright(output)
+    (output / 'playwright.config.js').write_text(_CONFIG, encoding='utf-8')
+    process = subprocess.run(
+        [shutil.which('npx') or 'npx', 'playwright', 'test', tests_path],
+        cwd=output, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout_seconds,
+        env={**os.environ, **env, 'BASE_URL': base_url},
+    )
+    try:
+        report = json.loads(process.stdout)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f'Playwright gave no report: {process.stderr[-500:]}') from e
+    if report.get('errors') and not report.get('suites'):
+        raise RuntimeError(f"Playwright could not run the tests: {report['errors'][0].get('message', '')[:500]}")
+    return _read_results(report)
+
+
 def run_suite(
     specs: list[TestSpecification],
     output_dir: str | Path,
@@ -123,22 +141,7 @@ def run_suite(
     written = write_suite(specs, output, base_url)
     if not written:
         return []
-    _install_playwright(output)
-    (output / 'playwright.config.js').write_text(_CONFIG, encoding='utf-8')
-
-    process = subprocess.run(
-        [shutil.which('npx') or 'npx', 'playwright', 'test'],
-        cwd=output, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout_seconds,
-        env={**os.environ, **(env or {}), 'BASE_URL': base_url},
-    )
-    try:
-        report = json.loads(process.stdout)
-    except json.JSONDecodeError as e:
-        raise RuntimeError(f'Playwright gave no report: {process.stderr[-500:]}') from e
-    if report.get('errors') and not report.get('suites'):
-        raise RuntimeError(f"Playwright could not run the tests: {report['errors'][0].get('message', '')[:500]}")
-
-    results = _read_results(report)
+    results = execute_playwright(output, base_url, env or {}, 'tests/', timeout_seconds)
     (output / 'results.json').write_text(json.dumps([r.model_dump() for r in results], indent=2), encoding='utf-8')
     if store is not None:
         _record(store, written, results)
