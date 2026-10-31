@@ -91,6 +91,14 @@ def test_negative_flows_catch_what_they_should(buggy):
     assert orders['severity'] == 'critical' and orders['status'] == 'confirmed'
 
 
+def test_edge_cases_catch_what_they_should(buggy):
+    caught = score(buggy['findings'])['caught_by']
+    assert {'E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'O3'} <= set(caught), caught
+    long_text = next(f for f in buggy['findings'] if 'Very long text' in f['title'])
+    assert any('characters' in step for step in long_text['steps']), 'the 5000 characters must not fill the report'
+    assert all('aaaaaaaaaa' not in step for step in long_text['steps'])
+
+
 def test_only_pages_the_site_guards_are_expected_to_need_login():
     from browser_use.agents.journeys.runner import _needs_login
 

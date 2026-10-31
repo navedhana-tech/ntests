@@ -47,7 +47,10 @@ def _negative_config(model: Any) -> dict[str, Any]:
     return {
         'negative_forms': forms,
         'protected': [t['template'] for t in types if '{id}' not in t['template'] and _needs_login(t['template'], guarded)],
-        'missing_records': [t['template'].replace('{id}', '99999') for t in types if '{id}' in t['template']],
+        'missing_records': [
+            *[t['template'].replace('{id}', '99999') for t in types if '{id}' in t['template']],
+            *[f"{t['template']}?page=99" for t in types if t['kind'] == 'listing' and '{id}' not in t['template']],
+        ],
     }
 
 

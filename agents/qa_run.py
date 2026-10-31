@@ -133,7 +133,7 @@ def run_qa(
     negative_env = {**test_env, **({'QA_READ_ONLY': '1'} if environment == 'production' else {})}
     try:
         tests_run: list[TestResult] = []
-        specs = [('negative', negative_env)] if environment == 'production' else [('journeys', test_env), ('negative', negative_env)]
+        specs = [('negative', negative_env)] if environment == 'production' else [('journeys', test_env), ('negative', negative_env), ('edge', test_env)]
         for name, spec_env in specs:
             checks, ran = run_journeys(model, out / 'playwright', url, spec_env, spec=name)
             journey_checks += checks
@@ -195,7 +195,7 @@ def run_qa(
         journeys_run=journey_error is None,
     )
     if environment == 'production':
-        result.not_covered.append('Priority journeys and negative tests that submit data were not run, because this is production. Use a test environment with a profile.')
+        result.not_covered.append('Priority journeys, edge cases and negative tests that submit data were not run, because this is production. Use a test environment with a profile.')
     if journey_error:
         result.not_covered.append(f'Priority journeys could not run: {journey_error[:200]}')
     result.verdict, result.reasons = decide_verdict(result)
