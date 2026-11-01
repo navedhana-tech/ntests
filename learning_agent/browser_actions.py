@@ -19,8 +19,9 @@ from browser_use.exploration.live_page import collect_page_evidence
 from browser_use.exploration.safety import ExplorationSafetyGate, SafetyDecisionStatus
 from browser_use.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
-from browser_use.knowledge.flows import FILLABLE_TYPES_EXCLUDED
 from browser_use.knowledge.memory_graph import component_name
+from browser_use.learning_agent.browser_actions_kinds import action_kind
+from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.tools.service import Tools
 
 # Actions on a control, judged by the safety gate
@@ -31,6 +32,33 @@ NO_SITE_EFFECT_ACTIONS = (
     'screenshot', 'save_as_pdf', 'dropdown_options', 'write_file', 'replace_file', 'read_file',
 )
 MAX_WAIT_SECONDS = 10
+_LIVE_STATE_JS = """function() {
+    const box = this.getBoundingClientRect(), style = getComputedStyle(this);
+    return {
+        value: this.isContentEditable ? this.innerText : (this.value ?? ''),
+        visible: box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none',
+        enabled: !this.disabled,
+        required: !!this.required || this.getAttribute('aria-required') === 'true',
+        page_loaded: document.readyState === 'complete',
+    };
+}"""
+# Outside <body> and letting clicks through, so it isn't read as the site's text and can't get in the way of a click
+_STATUS_JS = """(message) => {
+    let line = document.getElementById('learning-agent-status');
+    if (!line) {
+        line = document.createElement('div');
+        line.id = 'learning-agent-status';
+        line.style.cssText = 'all:initial;position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:rgba(20,20,20,.88);color:#fff;font:13px/1.4 sans-serif;padding:5px 12px;border-radius:6px;max-width:80vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        document.documentElement.appendChild(line);
+    }
+    line.textContent = message;
+    line.style.display = message ? 'block' : 'none';
+    return 'ok';
+}"""
+ACTION_WORDS = {'click': 'Clicking', 'input': 'Typing into', 'select_dropdown': 'Choosing in'}
+REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY = 'REQUIRED_FIELDS_EMPTY', 'CONTROL_NOT_READY'
+READY_LOOKS = 6
+READY_WAIT_SECONDS = 0.5
 MAX_SCROLL_ROUNDS = 5  # an endless feed would otherwise never finish
 TOO_LITTLE_TEXT = 50  # characters, below which the page's meaning must be in pictures
 
@@ -44,7 +72,8 @@ _SURVEY_JS = """() => {
         seen.add(text);
         texts.push({tag: element.tagName.toLowerCase(), text});
     }
-    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length});
+    const dialog = [...document.querySelectorAll('dialog[open],[role=dialog],[aria-modal=true]')].some(e => e.getClientRects().length);
+    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog});
 }"""
 
 
@@ -57,6 +86,7 @@ class PageView:
     api_calls: list[dict[str, Any]] = field(default_factory=list)
     texts: list[dict[str, str]] = field(default_factory=list)  # headings, paragraphs and other text that isn't a control
     hard_to_read: bool = False  # its meaning may be in pictures or canvas, not in text
+    dialog_open: bool = False
 
 
 @dataclass
@@ -66,22 +96,22 @@ class ActionResult:
     deferred: bool = False  # refused only because forms aren't allowed in this run
     error: str = ''
     content: str = ''  # what the action found, like text from extract
+    missing: list[dict[str, Any]] = field(default_factory=list)  # fields a normal submit needs filled first
 
 
-def action_kind(control: dict[str, Any]) -> str:
-    """What HTML says this control takes. Standard across the web, so true on any site."""
-    tag = str(control.get('tag_name') or '').lower()
-    kind = str((control.get('attributes') or {}).get('type') or '').lower()
-    if tag == 'select':
-        return 'select_dropdown'
-    if (tag in ('input', 'textarea') and kind not in FILLABLE_TYPES_EXCLUDED) or str(control.get('role') or '').lower() in ('textbox', 'searchbox'):
-        return 'input'
-    return 'click'
-
-
-def can_be_used(control: dict[str, Any]) -> bool:
-    attrs = control.get('attributes') or {}
-    return attrs.get('disabled') is None and attrs.get('aria-disabled') != 'true'
+def _place_on_page(node: Any) -> dict[str, Any]:
+    """Where a control sits, so fields and buttons can be grouped into tasks. Nearest container first."""
+    ancestors: list[int] = []
+    form_id = None
+    parent = getattr(node, 'parent_node', None)
+    for _ in range(50):
+        if parent is None:
+            break
+        ancestors.append(parent.backend_node_id)
+        if form_id is None and str(getattr(parent, 'tag_name', '') or '').lower() == 'form':
+            form_id = parent.backend_node_id
+        parent = parent.parent_node
+    return {'backend_id': getattr(node, 'backend_node_id', None), 'ancestors': ancestors, 'form_id': form_id}
 
 
 def name_the_nameless(controls: list[dict[str, Any]]) -> None:
@@ -107,6 +137,7 @@ class BrowserActions:
         upload_files: list[str] | None = None,
         files_dir: Any = None,
         extraction_llm: Any = None,
+        show_status: bool = False,
     ):
         self.session = session
         self.safety_gate = safety_gate
@@ -115,8 +146,14 @@ class BrowserActions:
         self.upload_files = upload_files or []
         self.file_system = FileSystem(files_dir) if files_dir else None
         self.extraction_llm = extraction_llm
+        self.show_status_line = show_status
+        self.status = ''
         self.tools = Tools()
         self.state_engine = StateEngine(knowledge_store=None)  # only its element extraction is used, which stores nothing
+        self.controls: list[dict[str, Any]] = []
+        self._nodes: dict[int, Any] = {}
+        self.flow_intent = 'normal'
+        self.on_check: Any = lambda check: None
 
     def capabilities(self) -> dict[str, dict[str, Any]]:
         """Every action browser-use has, read from its registry, so what it adds later shows up here too."""
@@ -185,6 +222,13 @@ class BrowserActions:
         refusal = self.action_refusal(action, params, control, url)
         if refusal is not None:
             return refusal
+        if control is not None and action in CONTROL_ACTIONS:
+            not_ready = await self._precondition_refusal(control)
+            if not_ready is not None:
+                return not_ready
+            await self.show_status(f'{ACTION_WORDS[action]} {component_name(control)[:60]}')
+        if action == 'send_keys' and 'enter' in str(params.get('keys')).lower() and self.flow_intent == 'normal' and await self._focused_field_is_empty():
+            return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True)  # Enter submits, so it passes the same rule as a button
         if action == 'wait':
             params['seconds'] = min(int(params.get('seconds') or 3), MAX_WAIT_SECONDS)
         secrets = None
@@ -234,10 +278,90 @@ class BrowserActions:
 
     async def screenshot(self) -> str | None:
         page = await self.session.get_current_page()
-        return await page.screenshot() if page is not None else None
+        if page is None:
+            return None
+        await self._draw_status('')  # the LLM should see the site, not our status line
+        shot = await page.screenshot()
+        await self._draw_status(self.status)
+        return shot
+
+    async def _live_state(self, control: dict[str, Any]) -> dict[str, Any] | None:
+        """What the element really holds right now. None if it can't be read, like inside some iframes."""
+        node = self._nodes.get(control.get('index'))
+        if node is None:
+            return None
+        try:
+            cdp = await self.session.cdp_client_for_node(node)
+            resolved = await cdp.cdp_client.send.DOM.resolveNode(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
+            result = await cdp.cdp_client.send.Runtime.callFunctionOn(
+                params={'objectId': resolved['object']['objectId'], 'functionDeclaration': _LIVE_STATE_JS, 'returnByValue': True}, session_id=cdp.session_id,
+            )
+            return result['result']['value']
+        except Exception:
+            return None
+
+    async def show_status(self, message: str) -> None:
+        """One short line in the browser saying what's happening. Names of fields only, never what's typed. It can never stop a run."""
+        self.status = message[:150]
+        await self._draw_status(self.status)
+
+    async def _draw_status(self, message: str) -> None:
+        if not self.show_status_line:
+            return
+        try:
+            page = await self.session.get_current_page()
+            if page is not None:
+                await page.evaluate(_STATUS_JS, message)
+        except Exception:
+            pass
+
+    async def _precondition_refusal(self, control: dict[str, Any]) -> ActionResult | None:
+        """The one place every use of a control passes, whoever planned it: the LLM, the agent's rules, or a replay."""
+        check = await self.check_before_action(control)
+        # Empty fields come first: many forms keep their submit button disabled until the fields are filled
+        if check['submit_type'] and self.flow_intent == 'normal' and check['empty_fields']:
+            missing = [f for f in fields_for(control, self.controls) if component_name(f) in check['empty_fields']]
+            return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True, missing=missing)
+        for _ in range(READY_LOOKS):
+            if check['page_ready'] and check['control_ready']:
+                break
+            await self.show_status(f"Waiting for {check['control'][:60]} to be ready")
+            await asyncio.sleep(READY_WAIT_SECONDS)
+            check = await self.check_before_action(control)
+        else:
+            return ActionResult(False, refused=CONTROL_NOT_READY, deferred=True)
+        self.on_check(check)  # written only for what actually goes ahead, so the score reports what the agent did
+        return None
+
+    async def _focused_field_is_empty(self) -> bool:
+        page = await self.session.get_current_page()
+        if page is None:
+            return False
+        answer = await page.evaluate("() => { const e = document.activeElement; return String(!!e && 'value' in e && !String(e.value).trim()); }")
+        return str(answer).lower() == 'true'
+
+    async def check_before_action(self, control: dict[str, Any]) -> dict[str, Any]:
+        """The real state of the page before this control is used: ready or not, and what its fields hold."""
+        state = await self._live_state(control)
+        check: dict[str, Any] = {
+            'control': component_name(control), 'submit_type': is_submit_type(control), 'empty_fields': [], 'fields': 0, 'unreadable': int(state is None),
+            'page_ready': state is None or state['page_loaded'], 'control_ready': state is None or (state['visible'] and state['enabled']),
+        }
+        if check['submit_type']:
+            fields = fields_for(control, self.controls)
+            states = [(field, await self._live_state(field)) for field in fields]
+            shown = [(field, s) for field, s in states if s is None or s['visible']]
+            check['fields'] = len(shown)
+            check['unreadable'] += sum(s is None for _, s in shown)  # never counted as fine: a meter that can't read must say so
+            empty = [(field, s) for field, s in shown if s is not None and not str(s['value']).strip()]
+            required = [field for field, s in empty if s['required']]
+            # With no field marked required, a form with every field empty still has nothing to send, like a search box
+            check['empty_fields'] = [component_name(f) for f in required] or ([component_name(f) for f, _ in empty] if empty and len(empty) == len(shown) else [])
+        return check
 
     async def read_page(self) -> PageView:
         self._read_beyond_the_viewport()
+        await self._draw_status(self.status)  # a new page has lost it
         state = await self.session.get_browser_state_summary(include_screenshot=False)
         selector_map = state.dom_state.selector_map if state.dom_state else {}
         controls = self.state_engine.extract_elements_from_dom_state(state.dom_state)
@@ -247,7 +371,10 @@ class BrowserActions:
             text = node.get_all_children_text() if node is not None and hasattr(node, 'get_all_children_text') else ''
             if isinstance(text, str) and text.strip():
                 control['text_content'] = text.strip()[:200]
+            control.update(_place_on_page(node))
         name_the_nameless(controls)
+        self.controls = controls
+        self._nodes = selector_map
         evidence: dict[str, Any] = {}
         survey: dict[str, Any] = {}
         page = await self.session.get_current_page()
@@ -256,8 +383,8 @@ class BrowserActions:
             survey = json.loads(await page.evaluate(_SURVEY_JS))
         text = evidence.get('text') or ''
         return PageView(
-            state.url, evidence.get('title') or state.title or '', text, [c for c in controls if can_be_used(c)], evidence.get('calls') or [],
-            survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT,
+            state.url, evidence.get('title') or state.title or '', text, controls, evidence.get('calls') or [],
+            survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
         )
 
     async def open_url(self, url: str) -> ActionResult:

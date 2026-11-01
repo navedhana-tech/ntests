@@ -10,6 +10,7 @@ import threading
 
 SEEN_AS_CONTROLS = {
     'top-button': 'plain button at the top',
+    'bottom-fixed': 'button fixed where the status line sits',
     'far-button': 'button far below the first screen',
     'lazy-button': 'button that only exists after scrolling down',
     'shadow-button': 'button inside shadow DOM',
@@ -28,6 +29,7 @@ PAGE = """<!doctype html><html><head><title>Hidden elements</title>
 <p>A plain paragraph of information</p>
 <table><tr><td>Cell in a table</td></tr></table>
 <button id="top-button">Top button</button>
+<button id="bottom-fixed" style="position:fixed;bottom:10px;left:50%" onclick="document.body.dataset.fixed='clicked'">Fixed button</button>
 <button class="icon-cart"><svg width="20" height="20"><circle cx="10" cy="10" r="8"/></svg></button>
 <a href="/help"><svg width="20" height="20"><rect width="20" height="20"/></svg></a>
 <div class="menu"><span>Hover me</span><a class="item" id="hover-item" href="/hidden">Hover item</a></div>

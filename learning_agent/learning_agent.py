@@ -5,6 +5,7 @@ run a flow, and save what happened. See README.md in this folder for how the fil
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import time
@@ -12,15 +13,20 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from browser_use.exploration.views import SiteProfile
-from browser_use.knowledge.memory_graph import component_id, component_name, page_type_of
-from browser_use.learning_agent.browser_actions import ActionResult, BrowserActions, PageView, action_kind
+from browser_use.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
+from browser_use.learning_agent.browser_actions import CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
+from browser_use.learning_agent.browser_actions_kinds import action_kind
 from browser_use.learning_agent.control_locators import find_control
-from browser_use.learning_agent.learning_memory import BLOCKED, DONE, LearnedFlow, LearningMemory
+from browser_use.learning_agent.flow_verdict import DID_NOT_WORK, GOES_TO_PAGE, SHOWS_MESSAGE, UNCLEAR, WORKED, judge_flow, what_happened
+from browser_use.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, TODO, LearnedFlow, LearningMemory
+from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step
 
 FORM_DEFAULT_VALUES = {'email': 'learning.agent@example.com', 'number': '1', 'tel': '5550100', 'url': 'https://example.com', 'date': '2030-01-15'}
+NEEDS_TEST_LOGIN = 'NEEDS_TEST_LOGIN'
 DEFAULT_IMPORTANCE = 1  # what only structure found and no LLM has ranked
+EMPTY_FORM_IMPORTANCE = 2  # above that, as what a form requires says a lot about the site
 
 
 def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningMemory, has_login: bool = False) -> list[ProposedFlow]:
@@ -28,12 +34,21 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
     step_for = lambda control, value='': {'component': component_id(control), 'name': component_name(control), 'value': value}
     in_flows = {step['component'] for flow in memory.flows() for step in flow.steps}
     flows = []
-    fields = [c for c in controls if c.get('in_form') and action_kind(c) != 'click' and (has_login or str((c.get('attributes') or {}).get('type')).lower() != 'password')]
-    buttons = [c for c in controls if c.get('in_form') and action_kind(c) == 'click' and str(c.get('tag_name')).lower() in ('button', 'input')]
-    if fields and buttons and not any(component_id(c) in in_flows for c in buttons[:1]):
-        name = ', '.join(component_name(f) for f in fields[:4])
-        flows.append(ProposedFlow(f'Fill in {name} and use {component_name(buttons[0])}', DEFAULT_IMPORTANCE, [*[step_for(f) for f in fields], step_for(buttons[0])]))
-    used = {component_id(c) for c in fields + buttons[:1]}
+    alone = {flow.steps[0]['component'] for flow in memory.flows() if len(flow.steps) == 1}
+    # A submit button only ever runs together with its fields. Clicking it alone is never "trying a control"
+    tasks = [(c, fields_for(c, controls)) for c in controls if is_submit_type(c)]
+    used = {component_id(c) for c, fields in tasks if fields}
+    for button, fields in tasks:
+        usable = [f for f in fields if has_login or str((f.get('attributes') or {}).get('type')).lower() != 'password']
+        if not fields:
+            continue
+        used.update(component_id(f) for f in fields)
+        name = ', '.join(component_name(f) for f in usable[:4])
+        if component_id(button) not in in_flows:
+            flows.append(ProposedFlow(f'Fill in {name} and use {component_name(button)}', DEFAULT_IMPORTANCE, [*[step_for(f) for f in usable], step_for(button)], '', 'normal', len(usable) < len(fields)))
+        if component_id(button) not in alone:
+            # Everything left empty is how a site shows what it requires, on any kind of form
+            flows.append(ProposedFlow(f'Use {component_name(button)} with nothing filled in', EMPTY_FORM_IMPORTANCE, [step_for(button)], SHOWS_MESSAGE, 'negative'))
     for control in controls:
         if control.get('unnamed') and not (control.get('attributes') or {}).get('href'):
             continue  # the safety rules won't click it, so it would only use up a turn
@@ -43,12 +58,17 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
 
 
 class LearningAgent:
-    def __init__(self, browser: BrowserActions, memory: LearningMemory, advisor: LlmAdvisor, start_url: str, site_profile: SiteProfile | None = None):
+    SETTLE_SECONDS = 1.0
+    SETTLE_LOOKS = 4
+    MAX_FAILED_STEPS = 2  # in a row, then the site is probably down, so the run ends and keeps what it learned
+
+    def __init__(self, browser: BrowserActions, memory: LearningMemory, advisor: LlmAdvisor, start_url: str, site_profile: SiteProfile | None = None, test_password: str = ''):
         self.browser = browser
         self.memory = memory
         self.advisor = advisor
         self.start_url = start_url
         self.site_profile = site_profile
+        self.test_password = test_password
         self.urls_tried: set[str] = set()
         self.pages_asked_this_run: set[str] = set()
         self.pages_loaded_this_run: set[str] = set()
@@ -60,29 +80,43 @@ class LearningAgent:
         self.actions_left = max_actions
         self.memory.forget_unanswered_pages()
         await self.browser.open_url(self.start_url)
-        while self.actions_left > 0:
-            page = await self._read_and_record_page()
-            step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run)
-            if step.kind == FINISHED:
-                print('  Nothing left to learn or check on what is reachable.', flush=True)
-                break
-            if step.kind == ASK_LLM:
-                self.pages_asked_this_run.add(page_type_of(page.url))
-                await self._understand_page(page, step.new_controls or [])
-            elif step.kind == NOTE_CONTROLS:
-                self._add_flows(page, [], set())
-            elif step.kind == OPEN_PAGE:
-                print(f'  Opening a page not seen yet: {step.url}', flush=True)
-                self.urls_tried.add(step.url)  # some never open, like a download, so one try per run
-                await self._open(step.url)
-            else:
-                await self._run_flow(step.flow, page)
+        failed_steps = 0
+        while self.actions_left > 0 and failed_steps < self.MAX_FAILED_STEPS:
+            try:
+                if not await self._take_one_step():
+                    break
+                failed_steps = 0
+            except Exception as e:  # a page that times out must not lose the whole run
+                failed_steps += 1
+                print(f'  That step failed: {str(e)[:120] or type(e).__name__}', flush=True)
+                await self.browser.open_url(self.start_url)
         self.memory.finish_run()
+
+    async def _take_one_step(self) -> bool:
+        """Returns whether there is more to do."""
+        page = await self._read_and_record_page()
+        step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run)
+        if step.kind == FINISHED:
+            print('  Nothing left to learn or check on what is reachable.', flush=True)
+            return False
+        if step.kind == ASK_LLM:
+            self.pages_asked_this_run.add(page_type_of(page.url))
+            await self._understand_page(page, step.new_controls or [])
+        elif step.kind == NOTE_CONTROLS:
+            self._add_flows(page, [], set())
+        elif step.kind == OPEN_PAGE:
+            print(f'  Opening a page not seen yet: {step.url}', flush=True)
+            self.urls_tried.add(step.url)  # some never open, like a download, so one try per run
+            await self._open_unseen_page(step.url, page)
+        else:
+            await self._run_flow(step.flow, page)
+        return True
 
     async def _read_and_record_page(self) -> PageView:
         route = page_type_of(await self.browser.current_url())
         if route not in self.pages_loaded_this_run:
             self.pages_loaded_this_run.add(route)
+            await self.browser.show_status(f'Reading the page {route}')
             await self.browser.load_whole_page()
         page = await self.browser.read_page()
         page.texts = [{**item, 'text': self._without_secrets(item['text'])} for item in page.texts]
@@ -92,6 +126,26 @@ class LearningAgent:
         self.memory.save_locators(page.controls)
         return page
 
+    async def _open_unseen_page(self, url: str, page: PageView) -> None:
+        """Clicks a link to it if this page has one, as that also teaches which control leads there. A URL is the last resort."""
+        target = f'page:{page_type_of(url)}'
+        link = next((c for c in page.controls if any(e['dst'] == target for e in self.memory.edges_from(component_id(c), LINKS_TO))), None)
+        if link is None:
+            await self._open(url)
+            return
+        result = await self.browser.use_control(link, '', page.url)
+        self.actions_left -= 1
+        if result.refused or await self.browser.left_the_site(self.start_url):
+            self.memory.mark_blocked(component_id(link))
+            self.memory.mark_blocked(target)
+            print(f'    Not opening it through {component_name(link)}: {result.refused or "it leaves the site"}', flush=True)
+            if not result.refused:
+                await self.browser.open_url(self.start_url)
+            return
+        after = await self._read_and_record_page()
+        self.memory.record_action(link, page.url, after.url, page.controls, after.controls, result.succeeded, 'click')
+        self._record_what_appeared(link, page, after)
+
     async def _open(self, url: str) -> None:
         result = await self.browser.open_url(url)
         if result.refused:
@@ -99,10 +153,11 @@ class LearningAgent:
         self.actions_left -= 1  # opening costs time like any action, and this also guarantees the loop ends
 
     async def _understand_page(self, page: PageView, new_controls: list[dict[str, Any]]) -> None:
+        await self.browser.show_status(f'Asking the LLM what {page_type_of(page.url)} is for')
         headings = [item['text'] for item in page.texts if item['tag'] in ('h1', 'h2', 'h3')][:8]
         page_text = (f"Headings: {'; '.join(headings)}\n" if headings else '') + self._without_secrets(page.text)
         screenshot = await self.browser.screenshot() if page.hard_to_read and self.advisor.can_see_images else None
-        understanding = await self.advisor.understand_page(page.url, page.title, page_text, page.controls, new_controls, screenshot)
+        understanding = await self.advisor.understand_page(page.url, page.title, page_text, page.controls, new_controls, screenshot, page.dialog_open)
         if understanding is None:
             # An empty meaning stops this run asking again, and the next run clears it and asks. Structure gives this run work to do.
             self.memory.remember_page_meaning(page.url, '')
@@ -117,14 +172,22 @@ class LearningAgent:
         self.memory.remember_controls_understood(page.controls, avoid)
         for flow in proposed:
             if not any(step['component'] in avoid for step in flow.steps):
-                self.memory.add_flow(page.url, flow.goal, flow.importance, flow.steps, 'llm')
-        for flow in structural_flows([c for c in page.controls if component_id(c) not in avoid], page.url, self.memory, bool(self.site_profile and self.site_profile.credentials)):
-            self.memory.add_flow(page.url, flow.goal, flow.importance, flow.steps, 'structure')
+                self._add_flow(page, flow, 'llm')
+        for flow in structural_flows([c for c in page.controls if component_id(c) not in avoid], page.url, self.memory, bool(self.test_password) or bool(self.site_profile and self.site_profile.credentials)):
+            self._add_flow(page, flow, 'structure')
+
+    def _add_flow(self, page: PageView, flow: ProposedFlow, source: str) -> None:
+        added = self.memory.add_flow(page.url, flow.goal, flow.importance, flow.steps, source, flow.expect, flow.intent)
+        if added and flow.needs_login:
+            newest = next((f for f in self.memory.flows(TODO) if f.goal == flow.goal[:200] and f.page == page_type_of(page.url)), None)
+            if newest is not None:
+                self.memory.finish_flow(newest, NEEDS_LOGIN, 'needs a test login, so it was not attempted')
 
     async def _run_flow(self, flow: LearnedFlow, page: PageView) -> None:
         replay = flow.status == DONE
         self.memory.count_activity('replayed_flow' if replay else 'new_flow')
         print(f"  {'Checking' if replay else 'Trying'} [{flow.importance}] {flow.goal[:100]}", flush=True)
+        await self.browser.show_status(f"{'Checking' if replay else 'Trying'}{' (breaking it on purpose)' if flow.intent == 'negative' else ''}: {flow.goal[:100]}")
         if page_type_of(page.url) != flow.page:
             await self._open(flow.url)
             page = await self._read_and_record_page()
@@ -132,7 +195,11 @@ class LearningAgent:
                 self.memory.finish_flow(flow, flow.status, f'{flow.page} did not open, went to {page_type_of(page.url)}', failed=True)
                 return
 
+        self.browser.flow_intent = flow.intent
+        self.browser.on_check = lambda check: self.memory.record_check(flow.page, flow, check, self._before_normal_flow(flow))
         messages: list[str] = []
+        all_messages: list[str] = []
+        flow_start = page
         result_text = ''
         for number, step in enumerate(flow.steps):
             action = step.get('action') or ''
@@ -143,10 +210,20 @@ class LearningAgent:
             before = page
             result = await self._do_step(action, control, step, page)
             self.actions_left -= 1
+            if result.refused == NEEDS_TEST_LOGIN:
+                print(f"    {step['name']} needs a test login, so not attempting it", flush=True)
+                await self.browser.show_status(f"{step['name'][:60]} needs a test login, skipping")
+                self.memory.finish_flow(flow, NEEDS_LOGIN, 'needs a test login, so it was not attempted')
+                return
+            if result.refused in (REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY):
+                print(f"    Not using {step['name']}: {result.refused}", flush=True)
+                self.memory.finish_flow(flow, flow.status, f"not used: {result.refused}", failed=True)
+                return
             if result.refused:
                 if not result.deferred and step.get('component'):
                     self.memory.mark_blocked(step['component'])
                 print(f"    Safety gate refused {step['name']}: {result.refused}", flush=True)
+                await self.browser.show_status(f"Refused by safety rules: {step['name'][:60]}")
                 self.memory.finish_flow(flow, BLOCKED, f"refused {step['name']}: {result.refused}")
                 return
             if await self.browser.left_the_site(self.start_url):
@@ -162,6 +239,7 @@ class LearningAgent:
             subject = control or {'tag_name': 'page', 'ax_name': action}
             learned = self.memory.record_action(subject, before.url, page.url, before.controls, page.controls, result.succeeded, action or action_kind(control))
             messages = self._record_what_appeared(subject, before, page)
+            all_messages += messages
             result_text = (self._last_outcome() + (f": {'; '.join(messages[:2])}" if messages else '') + (f' | {self._without_secrets(result.content)[:120]}' if action and result.content else ''))[:300]
             if not result.succeeded:
                 self.memory.finish_flow(flow, flow.status, f"{step['name']} failed: {result.error}", failed=True)
@@ -174,22 +252,80 @@ class LearningAgent:
             is_last =number == len(flow.steps) - 1
             if not is_last and page_type_of(page.url) != flow.page:
                 # The site answered sooner than the flow expected, which is what it does and not a failure
-                print(f'    {result_text[:140]}', flush=True)
-                self.memory.finish_flow(flow, DONE, result_text)
+                await self._finish_with_verdict(flow, flow_start, page, all_messages, result_text)
                 return
 
-        print(f'    {result_text[:140]}', flush=True)
-        self.memory.finish_flow(flow, DONE, result_text)
+        page = await self._finish_with_verdict(flow, flow_start, page, all_messages, result_text)
         await self._follow_up_on_messages(flow, messages, page)
+
+    async def _finish_with_verdict(self, flow: LearnedFlow, start: PageView, end: PageView, messages: list[str], result_text: str) -> PageView:
+        """A page can answer a moment late, so nothing happening gets one more look before it counts as a failure."""
+        effects = what_happened(start, end, messages)
+        verdict = judge_flow(flow.expect, effects)
+        if verdict == DID_NOT_WORK and (self._links_to_page_already_open(flow, start) or self._ends_on_a_field(flow)):
+            verdict = UNCLEAR  # going where it already is, or filling a field and stopping, says nothing about the site
+        if verdict == DID_NOT_WORK:
+            for _ in range(self.SETTLE_LOOKS):  # a slow site isn't a broken one
+                await asyncio.sleep(self.SETTLE_SECONDS)
+                end = await self._read_and_record_page()
+                effects = what_happened(start, end, [*messages, *self._new_lines(start, end)])
+                verdict = judge_flow(flow.expect, effects)
+                if verdict != DID_NOT_WORK:
+                    break
+        if verdict == WORKED and GOES_TO_PAGE not in effects and await self._changes_by_itself(end):
+            verdict = UNCLEAR  # a live feed or a timer could explain the change, so this flow can't take credit for it
+        print(f"    {result_text[:120]}{f' [{verdict}]' if flow.expect else ''}", flush=True)
+        await self.browser.show_status(f"Result: {verdict.replace('_', ' ') if flow.expect else 'recorded'}")
+        self.memory.finish_flow(flow, DONE, result_text, verdict=verdict)
+        return end
+
+    async def _changes_by_itself(self, page: PageView) -> bool:
+        """Any kind of page, on any site: look again with nothing done in between."""
+        await asyncio.sleep(self.SETTLE_SECONDS)
+        return (await self.browser.read_page()).text != page.text
+
+    def _ends_on_a_field(self, flow: LearnedFlow) -> bool:
+        node = self.memory.node(flow.steps[-1].get('component') or '')
+        if node is None:
+            return False
+        props = node['props']
+        return action_kind({'tag_name': props.get('tag'), 'role': props.get('role'), 'attributes': {'type': props.get('type')}}) != 'click'
+
+    def _before_normal_flow(self, flow: LearnedFlow) -> bool:
+        last = flow.steps[-1].get('component')
+        return not any(f.steps and f.steps[-1].get('component') == last and f.intent == 'normal' and f.times_done for f in self.memory.flows())
+
+    def _links_to_page_already_open(self, flow: LearnedFlow, start: PageView) -> bool:
+        component = flow.steps[-1].get('component')
+        here = f'page:{page_type_of(start.url)}'
+        return bool(component) and any(e['dst'] == here for e in self.memory.edges_from(component, LINKS_TO))
 
     async def _do_step(self, action: str, control: dict[str, Any] | None, step: dict[str, Any], page: PageView) -> ActionResult:
         if not action:
-            return await self.browser.use_control(control, self._value_for(step, control), page.url)
+            result = await self.browser.use_control(control, self._value_for(step, control), page.url)
+            if result.missing:
+                result = await self._fill_and_retry(result, control, step, page)
+            return result
         started = time.perf_counter()
         result = await self.browser.perform(action, control, step.get('value') or '', page.url)
         if action == 'extract' and not result.refused:  # it asks the LLM itself, so it has to count
             self.memory.record_llm_call('extract', time.perf_counter() - started, result.succeeded)
         return result
+
+    async def _fill_and_retry(self, refused: ActionResult, control: dict[str, Any], step: dict[str, Any], page: PageView) -> ActionResult:
+        """A normal flow that forgot a required field gets it filled. One that can't be filled isn't attempted."""
+        for field in refused.missing:
+            await self.browser.show_status(f'{component_name(field)[:60]} is empty, filling it before submitting')
+            value = self._value_for({'name': component_name(field), 'value': ''}, field)
+            if not value:
+                return ActionResult(False, refused=NEEDS_TEST_LOGIN, deferred=True)
+            filled = await self.browser.use_control(field, value, page.url)
+            self.actions_left -= 1
+            if not filled.succeeded:
+                return filled
+        current = await self.browser.read_page()
+        again, _ = find_control(step['component'], self.memory.ranked_locators(step['component']), current.controls)
+        return await self.browser.use_control(again or control, '', page.url)
 
     async def _locate(self, step: dict[str, Any], page: PageView, flow: LearnedFlow) -> dict[str, Any] | None:
         """Saved identity, then saved locators, then a control that reveals it, and only then the LLM."""
@@ -212,7 +348,7 @@ class LearningAgent:
                 control, _ = find_control(component, ranked, page.controls)
                 if control is not None:
                     return control
-        control = await self.advisor.find_moved_control(step['name'], flow.goal, page.controls)
+        control = await self.advisor.find_moved_control(page.url, step['name'], flow.goal, page.controls)
         if control is not None:
             self.memory.link_moved_control(component, control)
             self.memory.count_activity('control_found_again')
@@ -232,16 +368,14 @@ class LearningAgent:
             options = [o['text'] for o in control.get('options') or [] if o.get('text')]
             return step.get('value') if step.get('value') in options else (options[-1] if options else '')
         if kind == 'password':
-            return ''  # with no profile value the safety gate refuses this field anyway
+            return self.test_password  # with neither, the flow is marked as needing a login and isn't attempted
         return step.get('value') or FORM_DEFAULT_VALUES.get(kind, 'Test')
 
     def _record_what_appeared(self, control: dict[str, Any], before: PageView, after: PageView) -> list[str]:
         """New text at the same route is what the site said in reply. API calls that followed belong to this action too."""
         messages: list[str] = []
         if page_type_of(before.url) == page_type_of(after.url):
-            old = set(self._lines(before.text))
-            # A line with no letters is a changing number like a price, not the site saying something
-            messages = [line for line in self._lines(after.text) if line not in old and re.search(r'[^\W\d_]', line)][:20]
+            messages = self._new_lines(before, after)
             self.memory.see_messages(control, messages)
         host = '.'.join((urlsplit(after.url).hostname or '').split('.')[-2:])
         for call in after.api_calls:
@@ -250,6 +384,11 @@ class LearningAgent:
                 self.memory.see_api_call(control, str(call.get('method')), str(call.get('url')), call.get('status'))
             self.api_calls_seen.add(key)
         return [m for m in messages if 2 < len(m) <= 200 and m.lower() not in {component_name(c).lower() for c in after.controls}]
+
+    def _new_lines(self, before: PageView, after: PageView) -> list[str]:
+        """A line with no letters is a changing number like a price, not the site saying something."""
+        old = set(self._lines(before.text))
+        return [line for line in self._lines(after.text) if line not in old and re.search(r'[^\W\d_]', line)][:20]
 
     async def _follow_up_on_messages(self, flow: LearnedFlow, messages: list[str], page: PageView) -> None:
         """A message nobody has asked about is something new, so this is one of the few times the LLM is used."""
@@ -263,8 +402,8 @@ class LearningAgent:
         self.pages_followed_up_this_run.add(flow.page)
         for message in new:
             self.memory.remember_answer(keys[message], 'asked')
-        for proposed in await self.advisor.flows_after_message(flow.goal, new, page.controls):
-            self.memory.add_flow(page.url, proposed.goal, proposed.importance, proposed.steps, 'llm')
+        for proposed in await self.advisor.flows_after_message(page.url, flow.goal, new, page.controls):
+            self._add_flow(page, proposed, 'llm')
 
     def _is_form_step(self, step: dict[str, Any], page: PageView) -> bool:
         control, _ = find_control(step.get('component') or '', [], page.controls)
@@ -279,6 +418,8 @@ class LearningAgent:
         return [line.strip() for line in self._without_secrets(text).splitlines() if line.strip()]
 
     def _without_secrets(self, text: str) -> str:
+        if self.test_password:
+            text = text.replace(self.test_password, '[REDACTED]')
         for env_name in (self.site_profile.credentials.values() if self.site_profile else []):
             if os.environ.get(env_name):
                 text = text.replace(os.environ[env_name], '[REDACTED]')

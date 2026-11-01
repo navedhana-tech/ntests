@@ -12,7 +12,21 @@ from typing import Any
 from browser_use.knowledge.memory_graph import page_type_of
 from browser_use.learning_agent.learning_memory import DONE, TODO, LearnedFlow, LearningMemory
 
+MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN = 2
+MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN = 2
 ASK_LLM, NOTE_CONTROLS, RUN_FLOW, OPEN_PAGE, FINISHED = 'ask_llm', 'note_controls', 'run_flow', 'open_page', 'finished'
+
+
+def _negative_may_run(flow: LearnedFlow, flows: list[LearnedFlow], run: int) -> bool:
+    """Breaking a form on purpose comes after using it properly, as a QA would, and only a little of it each run."""
+    target = flow.steps[-1].get('component')
+    same_target = [f for f in flows if f.steps and f.steps[-1].get('component') == target and len(f.steps) + len(flow.steps) > 2]
+    if flow.intent != 'negative':
+        # Several flows that all end on one button mostly repeat each other, and other features are waiting
+        return sum(f.intent == 'normal' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN
+    if any(f.intent == 'normal' and f.status == TODO and f.last_run < run for f in same_target) and not any(f.intent == 'normal' and f.times_done for f in same_target):
+        return False
+    return sum(f.intent == 'negative' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN
 
 
 @dataclass
@@ -39,13 +53,14 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     if unopened:
         return NextStep(OPEN_PAGE, url=unopened[0]['url'])
 
-    not_this_run = [f for f in memory.flows(TODO) if f.last_run < memory.run and not memory.only_reopens_known_pages(f)]
+    all_flows = memory.flows()
+    not_this_run = [f for f in all_flows if f.status == TODO and f.last_run < memory.run and not memory.only_reopens_known_pages(f) and _negative_may_run(f, all_flows, memory.run)]
     # Staying on this page wins ties, so one flow follows on from the last
     not_this_run.sort(key=lambda f: (-f.importance, f.page != here))
     if not_this_run:
         return NextStep(RUN_FLOW, flow=not_this_run[0])
 
     # Nothing new left, so check known flows still hold. This costs no LLM calls and is how a change on the site gets noticed.
-    known = [f for f in memory.flows(DONE) if f.last_run < memory.run]
+    known = [f for f in all_flows if f.status == DONE and f.last_run < memory.run]
     known.sort(key=lambda f: (-f.importance, f.page != here))
     return NextStep(RUN_FLOW, flow=known[0]) if known else NextStep(FINISHED)

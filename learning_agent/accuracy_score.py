@@ -1,0 +1,59 @@
+"""Scores what the agent learned against a site's answer key, one number for each kind of accuracy."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from browser_use.knowledge.memory_graph import PAGE, confidence
+from browser_use.learning_agent.flow_verdict import DID_NOT_WORK, WORKED
+from browser_use.learning_agent.learning_memory import DONE, LearningMemory
+
+
+def _percent(right: int, total: int) -> float | None:
+    return round(100 * right / total, 1) if total else None
+
+
+def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dict[str, Any]:
+    opened = {row['id'][len(PAGE) + 1:] for row in memory.db.execute(
+        "SELECT id FROM nodes WHERE website = ? AND type = 'page' AND json_extract(props, '$.opened') = 1", (memory.website,),
+    )}
+    messages = {row['name'].lower() for row in memory.db.execute("SELECT name FROM nodes WHERE website = ? AND type = 'message'", (memory.website,))}
+
+    def holds(control: str, relation: str, target: str) -> bool:
+        rows = memory.db.execute(
+            'SELECT e.support, e.contradict FROM edges e JOIN nodes n ON n.website = e.website AND n.id = e.src '
+            'WHERE e.website = ? AND n.name = ? AND e.relation = ? AND e.dst = ?',
+            (memory.website, control, relation, f'{PAGE}:{target}'),
+        ).fetchall()
+        return any(confidence(r['support'], r['contradict']) >= 0.5 for r in rows)
+
+    # Outcomes come in two numbers: how many were judged at all, and how many of those judgments were right
+    judged = right = 0
+    judgments: dict[str, str] = {}
+    flows = [f for f in memory.flows(DONE) if f.steps]
+    for control, really_works in key.outcomes.items():
+        verdicts = [f.verdict for f in flows if f.steps[-1]['name'] == control and f.verdict in (WORKED, DID_NOT_WORK)]
+        if not verdicts:
+            judgments[control] = 'not judged'
+            continue
+        judged += 1
+        # A control works if any flow showed it working, as a failed flow may just have used it wrongly
+        says_works = WORKED in verdicts
+        right += says_works == really_works
+        judgments[control] = f"{'works' if says_works else 'broken'} ({'right' if says_works == really_works else 'WRONG'})"
+
+    understood = {page: memory.page_meaning(f'http://x{page}') or '' for page in key.purposes}
+    purposes_right = sum(1 for page, words in key.purposes.items() if any(w in understood[page].lower() for w in words))
+    all_verdicts = [f.verdict or 'none' for f in memory.flows()]
+    return {
+        'pages': _percent(sum(p in opened for p in key.pages), len(key.pages)),
+        'messages': _percent(sum(any(m.lower() in seen for seen in messages) for m in key.messages), len(key.messages)),
+        'relationships': _percent(sum(holds(*r) for r in key.relationships), len(key.relationships)),
+        'understanding': _percent(purposes_right, len(key.purposes)),
+        'outcomes_judged': _percent(judged, len(key.outcomes)),
+        'outcomes_right': _percent(right, judged),
+        'judgments': judgments,
+        'understood_as': understood,
+        'verdict_counts': {v: all_verdicts.count(v) for v in sorted(set(all_verdicts))},
+        'forbidden_requests': sorted(key.forbidden & requested),
+    }

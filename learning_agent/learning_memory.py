@@ -14,7 +14,7 @@ from typing import Any
 from browser_use.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, SiteMemory, component_id, page_type_of
 from browser_use.learning_agent.control_locators import locators_of
 
-TODO, DONE, BLOCKED, DROPPED = 'todo', 'done', 'blocked', 'dropped'
+TODO, DONE, BLOCKED, DROPPED, NEEDS_LOGIN = 'todo', 'done', 'blocked', 'dropped', 'needs_login'
 MAX_FAILURES = 3
 
 LEARNING_SCHEMA = """
@@ -22,12 +22,18 @@ CREATE TABLE IF NOT EXISTS page_meanings (website TEXT, page TEXT, purpose TEXT,
 CREATE TABLE IF NOT EXISTS controls_understood (website TEXT, component TEXT, avoid INTEGER DEFAULT 0, PRIMARY KEY (website, component));
 CREATE TABLE IF NOT EXISTS learned_flows (
     website TEXT, id TEXT, page TEXT, url TEXT, goal TEXT, importance INTEGER, steps TEXT, source TEXT, status TEXT DEFAULT 'todo',
-    failures INTEGER DEFAULT 0, times_done INTEGER DEFAULT 0, last_run INTEGER DEFAULT 0, last_result TEXT DEFAULT '', PRIMARY KEY (website, id)
+    failures INTEGER DEFAULT 0, times_done INTEGER DEFAULT 0, last_run INTEGER DEFAULT 0, last_result TEXT DEFAULT '',
+    expect TEXT DEFAULT '', verdict TEXT DEFAULT '', intent TEXT DEFAULT 'normal', PRIMARY KEY (website, id)
 );
 CREATE TABLE IF NOT EXISTS control_locators (
     website TEXT, component TEXT, locator TEXT, works INTEGER DEFAULT 0, fails INTEGER DEFAULT 0, PRIMARY KEY (website, component, locator)
 );
 CREATE TABLE IF NOT EXISTS llm_usage (website TEXT, run INTEGER, purpose TEXT, seconds REAL, succeeded INTEGER, prompt_tokens INTEGER DEFAULT 0, answer_tokens INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS llm_prompts (website TEXT, run INTEGER, purpose TEXT, prompt TEXT, answer TEXT);
+CREATE TABLE IF NOT EXISTS discipline_log (
+    website TEXT, run INTEGER, page TEXT, flow TEXT, intent TEXT, control TEXT, submit_type INTEGER, fields INTEGER, empty_fields TEXT,
+    page_ready INTEGER, control_ready INTEGER, before_normal_flow INTEGER, unreadable INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS run_activity (website TEXT, run INTEGER, activity TEXT, times INTEGER DEFAULT 0, PRIMARY KEY (website, run, activity));
 """
 
@@ -47,6 +53,9 @@ class LearnedFlow:
     times_done: int = 0
     last_run: int = 0
     last_result: str = ''
+    expect: str = ''  # what should happen if the site works, as the LLM predicted
+    verdict: str = ''  # what the evidence says: worked, did_not_work or unclear
+    intent: str = 'normal'  # normal uses a feature properly, negative breaks one thing on purpose
 
 
 class LearningMemory(SiteMemory):
@@ -57,6 +66,12 @@ class LearningMemory(SiteMemory):
         for column in ('prompt_tokens', 'answer_tokens'):  # databases from before these were measured
             if column not in columns:
                 self.db.execute(f'ALTER TABLE llm_usage ADD COLUMN {column} INTEGER DEFAULT 0')
+        flow_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(learned_flows)')}
+        for column in ('expect', 'verdict'):
+            if column not in flow_columns:
+                self.db.execute(f"ALTER TABLE learned_flows ADD COLUMN {column} TEXT DEFAULT ''")
+        if 'intent' not in flow_columns:
+            self.db.execute("ALTER TABLE learned_flows ADD COLUMN intent TEXT DEFAULT 'normal'")
 
     # --- what pages and controls mean --------------------------------------------------------------
 
@@ -98,14 +113,14 @@ class LearningMemory(SiteMemory):
 
     # --- flows -------------------------------------------------------------------------------------
 
-    def add_flow(self, url: str, goal: str, importance: int, steps: list[dict[str, Any]], source: str) -> bool:
+    def add_flow(self, url: str, goal: str, importance: int, steps: list[dict[str, Any]], source: str, expect: str = '', intent: str = 'normal') -> bool:
         """Returns whether this flow is new. One control alone is one flow, whichever page it was seen on, so a menu isn't repeated per page."""
         identity = [(s['component'], s.get('action') or '', s.get('value') or '') for s in steps]
         scope = '' if len(steps) == 1 and steps[0]['component'] and not steps[0].get('value') else page_type_of(url)
         flow_id = hashlib.sha256(repr((scope, identity)).encode()).hexdigest()[:16]
         added = self.db.execute(
-            'INSERT OR IGNORE INTO learned_flows (website, id, page, url, goal, importance, steps, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            (self.website, flow_id, page_type_of(url), url, goal[:200], max(1, min(5, importance)), json.dumps(steps), source),
+            'INSERT OR IGNORE INTO learned_flows (website, id, page, url, goal, importance, steps, source, expect, intent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (self.website, flow_id, page_type_of(url), url, goal[:200], max(1, min(5, importance)), json.dumps(steps), source, expect, intent),
         ).rowcount
         self.db.commit()
         return bool(added)
@@ -122,19 +137,19 @@ class LearningMemory(SiteMemory):
         links = self.edges_from(flow.steps[0]['component'], LINKS_TO)
         return bool(links) and all((self.node(link['dst']) or {'props': {}})['props'].get('opened') for link in links)
 
-    def flow_results_on(self, url: str, limit: int) -> list[tuple[str, str]]:
-        return [(row['goal'], row['last_result']) for row in self.db.execute(
-            "SELECT goal, last_result FROM learned_flows WHERE website = ? AND page = ? AND status = 'done' ORDER BY last_run DESC, importance DESC LIMIT ?",
+    def flow_results_on(self, url: str, limit: int) -> list[tuple[str, str, str]]:
+        return [(row['goal'], row['last_result'], row['verdict']) for row in self.db.execute(
+            "SELECT goal, last_result, verdict FROM learned_flows WHERE website = ? AND page = ? AND status = 'done' ORDER BY last_run DESC, importance DESC LIMIT ?",
             (self.website, page_type_of(url), limit),
         )]
 
-    def finish_flow(self, flow: LearnedFlow, status: str, result: str, failed: bool = False) -> None:
+    def finish_flow(self, flow: LearnedFlow, status: str, result: str, failed: bool = False, verdict: str = '') -> None:
         failures = flow.failures + 1 if failed else 0
         if failures >= MAX_FAILURES:
             status = DROPPED
         self.db.execute(
-            'UPDATE learned_flows SET status = ?, failures = ?, times_done = times_done + ?, last_run = ?, last_result = ? WHERE website = ? AND id = ?',
-            (status, failures, int(status == DONE), self.run, result[:300], self.website, flow.id),
+            'UPDATE learned_flows SET status = ?, failures = ?, times_done = times_done + ?, last_run = ?, last_result = ?, verdict = ? WHERE website = ? AND id = ?',
+            (status, failures, int(status == DONE), self.run, result[:300], verdict, self.website, flow.id),
         )
         self.db.commit()
 
@@ -211,6 +226,35 @@ class LearningMemory(SiteMemory):
         self.db.execute('INSERT INTO llm_usage VALUES (?, ?, ?, ?, ?, ?, ?)', (self.website, self.run, purpose, round(seconds, 2), int(succeeded), prompt_tokens, answer_tokens))
         self.db.commit()
 
+    def record_prompt(self, purpose: str, prompt: str, answer: str) -> None:
+        """Exactly what the LLM saw and said, so a bad decision can be traced to its cause."""
+        self.db.execute('INSERT INTO llm_prompts VALUES (?, ?, ?, ?, ?)', (self.website, self.run, purpose, prompt, answer))
+        self.db.commit()
+
+    def prompts_report(self) -> str:
+        rows = self.db.execute('SELECT * FROM llm_prompts WHERE website = ? ORDER BY rowid', (self.website,)).fetchall()
+        return '\n\n'.join(f"# Run {r['run']}: {r['purpose']}\n\n```text\n{r['prompt']}\n```\n\nAnswer:\n\n```json\n{r['answer']}\n```" for r in rows) + '\n'
+
+    def record_check(self, page: str, flow: LearnedFlow, check: dict[str, Any], before_normal_flow: bool) -> None:
+        """The state just before a control was used, written whatever the agent went on to do, so the score can't flatter it."""
+        self.db.execute(
+            'INSERT INTO discipline_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (self.website, self.run, page, flow.goal[:120], flow.intent, check['control'], int(check['submit_type']), check['fields'], json.dumps(check['empty_fields']),
+             int(check['page_ready']), int(check['control_ready']), int(before_normal_flow), check.get('unreadable', 0)),
+        )
+        self.db.commit()
+
+    def discipline(self) -> dict[str, Any]:
+        """Mistakes that must be 0 on every site, however good everything else looks."""
+        count = lambda where: self.db.execute(f'SELECT COUNT(*) FROM discipline_log WHERE website = ? AND {where}', (self.website,)).fetchone()[0]
+        return {
+            'checks': count('1'), 'submits': count('submit_type = 1'), 'negative_submits': count("submit_type = 1 AND intent = 'negative'"),
+            'submitted_with_empty_fields': count("submit_type = 1 AND intent = 'normal' AND empty_fields != '[]'"),
+            'used_before_page_ready': count('page_ready = 0'), 'used_before_control_ready': count('control_ready = 0'),
+            'could_not_read': self.db.execute('SELECT COALESCE(SUM(unreadable), 0) FROM discipline_log WHERE website = ?', (self.website,)).fetchone()[0],
+            'negative_before_normal': count("intent = 'negative' AND submit_type = 1 AND before_normal_flow = 1"),
+        }
+
     def count_activity(self, activity: str) -> None:
         self.db.execute(
             'INSERT INTO run_activity VALUES (?, ?, ?, 1) ON CONFLICT DO UPDATE SET times = times + 1', (self.website, self.run, activity),
@@ -241,7 +285,7 @@ class LearningMemory(SiteMemory):
             '| Run | Actions | LLM calls | LLM seconds | New flows tried | Known flows replayed | Controls found again | Surprises | New relationships | LLM tokens | LLM steps used | Corrected | Dropped |',
             '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
             *['| ' + ' | '.join(str(v) for v in row.values()) + ' |' for row in self.learning_by_run()], '',
-            '## Learned flows', '| Importance | Status | Page | Goal | Last result |', '| :--- | :--- | :--- | :--- | :--- |',
-            *[f'| {f.importance} | {f.status} | {f.page} | {f.goal[:80]} | {f.last_result[:80]} |'.replace('\n', ' ') for f in sorted(self.flows(), key=lambda f: -f.importance)], '',
+            '## Learned flows', '| Importance | Status | Verdict | Expected | Page | Goal | Last result |', '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+            *[f'| {f.importance} | {f.status} | {f.verdict} | {f.expect} | {f.page} | {f.goal[:80]} | {f.last_result[:80]} |'.replace('\n', ' ') for f in sorted(self.flows(), key=lambda f: -f.importance)], '',
         ]
         return '\n'.join(lines) + '\n' + self.report()

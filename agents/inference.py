@@ -23,17 +23,20 @@ T = TypeVar('T', bound=BaseModel)
 
 
 def local_llm(model: str | None = None, base_url: str | None = None, max_tokens: int = 1024, timeout: float = 120) -> ChatOpenAI:
+    url = base_url or os.getenv('LOCAL_LLM_BASE_URL', 'http://127.0.0.1:8080/v1')
+    is_local = '127.0.0.1' in url or 'localhost' in url
     return ChatOpenAI(
         model=model or os.getenv('LOCAL_LLM_MODEL', 'Qwen3.5-4B-Q4_K_M.gguf'),
-        base_url=base_url or os.getenv('LOCAL_LLM_BASE_URL', 'http://127.0.0.1:8080/v1'),
+        base_url=url,
         api_key=os.getenv('LOCAL_LLM_API_KEY', 'not-needed'),
         temperature=0.0,
         seed=7,
         max_completion_tokens=max_tokens,
         timeout=timeout,
-        max_retries=1,
-        # Thinking models otherwise spend the token budget thinking and answer with nothing
-        extra_body={'chat_template_kwargs': {'enable_thinking': False}},
+        # A hosted model limits tokens per minute and says how long to wait, so waiting is better than losing the answer
+        max_retries=1 if is_local else 6,
+        # Thinking models otherwise spend the token budget thinking and answer with nothing. This setting is llama-server's own
+        extra_body={'chat_template_kwargs': {'enable_thinking': False}} if is_local else None,
     )
 
 
