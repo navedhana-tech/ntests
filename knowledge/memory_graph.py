@@ -23,7 +23,8 @@ from urllib.parse import urljoin, urlsplit
 
 import networkx as nx
 
-PAGE, COMPONENT, MESSAGE, API = 'page', 'component', 'message', 'api'
+PAGE, COMPONENT, MESSAGE, API, TEXT = 'page', 'component', 'message', 'api', 'text'
+HAS_TEXT = 'HAS_TEXT'
 CONTAINS, LINKS_TO, LEADS_TO, REVEALS, HIDES, NO_EFFECT, SHOWS, CALLS, FAILED = (
     'CONTAINS', 'LINKS_TO', 'LEADS_TO', 'REVEALS', 'HIDES', 'NO_EFFECT', 'SHOWS', 'CALLS', 'FAILED',
 )
@@ -447,7 +448,7 @@ class SiteMemory:
             'components_tried': count("SELECT COUNT(*) FROM nodes WHERE website = ? AND type = 'component' AND json_extract(props, '$.tried') > 0"),
             'messages': count("SELECT COUNT(*) FROM nodes WHERE website = ? AND type = 'message'"),
             'apis': count("SELECT COUNT(*) FROM nodes WHERE website = ? AND type = 'api'"),
-            'learned_relationships': count("SELECT COUNT(*) FROM edges WHERE website = ? AND relation NOT IN ('CONTAINS', 'LINKS_TO')"),
+            'learned_relationships': count("SELECT COUNT(*) FROM edges WHERE website = ? AND relation NOT IN ('CONTAINS', 'LINKS_TO', 'HAS_TEXT')"),
         }
 
     def run_history(self) -> list[dict[str, Any]]:
@@ -519,7 +520,7 @@ class SiteMemory:
             '## Learned relationships', '| Control | Does | To | Confidence |', '| :--- | :--- | :--- | :--- |',
         ]
         rows = self.db.execute(
-            "SELECT * FROM edges WHERE website = ? AND relation NOT IN ('CONTAINS', 'LINKS_TO', 'HIDES') ORDER BY support DESC LIMIT 60", (self.website,),
+            "SELECT * FROM edges WHERE website = ? AND relation NOT IN ('CONTAINS', 'LINKS_TO', 'HIDES', 'HAS_TEXT') ORDER BY support DESC LIMIT 60", (self.website,),
         ).fetchall()
         for row in rows:
             src, dst = self.node(row['src']) or {}, self.node(row['dst']) or {}

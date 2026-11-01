@@ -5,6 +5,8 @@ param(
     [string]$Server = "$env:USERPROFILE\.docker\bin\inference\llama-server.exe",
     [string]$Device = "Vulkan1",
     [int]$Context = 8192,
-    [int]$Port = 8080
+    [int]$Port = 8080,
+    [switch]$Vision  # loads the vision model too, using more VRAM, for run_learning_agent.py --vision
 )
-Start-Process -FilePath $Server -WindowStyle Hidden -ArgumentList @('-m', "`"$Model`"", '--device', $Device, '-ngl', '99', '-c', $Context, '-np', '1', '--host', '127.0.0.1', '--port', $Port)
+$VisionArgs = if ($Vision) { @('--mmproj', "`"$(Join-Path (Split-Path $Model) 'Qwen3.5-4B-mmproj-f16.gguf')`"") } else { @() }
+Start-Process -FilePath $Server -WindowStyle Hidden -ArgumentList (@('-m', "`"$Model`"", '--device', $Device, '-ngl', '99', '-c', $Context, '-np', '1', '--host', '127.0.0.1', '--port', $Port) + $VisionArgs)
