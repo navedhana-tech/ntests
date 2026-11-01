@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from browser_use.agents.understanding.model import SiteModel, build_site_model, classify_page, render_understanding, template_of
 from browser_use.exploration.tests.bug_site import PASSWORD
 from browser_use.knowledge import WebsiteKnowledgeStore
-from run_bug_benchmark import run_site
+from run_bug_benchmark import shared_run
 
 
 def test_urls_group_into_page_types():
@@ -34,7 +34,7 @@ def test_page_purposes_read_evidence_rather_than_words():
 
 @pytest.fixture(scope='module')
 def model(tmp_path_factory):
-    run = run_site(None, 100, 'fast')
+    run = shared_run(True)
     assert 'report' in run, run.get('error')
     store = WebsiteKnowledgeStore(storage_dir=Path(run['report']).parents[1] / 'knowledge', enable_vector=True)
     built = build_site_model(store, '127.0.0.1', tmp_path_factory.mktemp('model'))
@@ -86,7 +86,7 @@ def test_analysis_produces_leads_for_planted_bugs(model: SiteModel):
 
 
 def test_inconsistent_value_lead_compares_one_product_only():
-    run = run_site(set(), 100, 'fast')
+    run = shared_run(False)
     assert 'report' in run, run.get('error')
     kinds = {lead['kind'] for lead in run['leads']}
     assert 'inconsistent_value' not in kinds and 'success_after_api_failure' not in kinds, run['leads']

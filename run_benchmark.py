@@ -159,7 +159,9 @@ def score(storage: str, forbidden: set[str]) -> dict[str, Any]:
     }
 
 
-async def run_benchmark(mode: str, max_steps: int, time_limit: float, llm: Any = None) -> dict[str, Any]:
+async def run_benchmark(
+    mode: str, max_steps: int, time_limit: float, llm: Any = None, storage: str | None = None, site: BenchmarkSite | None = None, use_memory: bool = True,
+) -> dict[str, Any]:
     timings = Timings()
     timings.wrap(Agent, 'step', 'whole_step')
     timings.wrap(Agent, '_prepare_context', 'prepare_context')
@@ -171,9 +173,10 @@ async def run_benchmark(mode: str, max_steps: int, time_limit: float, llm: Any =
     if llm is not None:
         timings.wrap(llm, 'ainvoke', 'llm')
 
-    site = BenchmarkSite()
-    url = site.start()
-    storage = tempfile.mkdtemp(prefix='benchmark_')
+    own_site = site is None
+    site = site or BenchmarkSite()
+    url = site.start() if own_site else site.url
+    storage = storage or tempfile.mkdtemp(prefix='benchmark_')
     os.environ['BENCHMARK_LOGIN_PASSWORD'] = BENCHMARK_PASSWORD
     session = BrowserSession(browser_profile=BrowserProfile(
         headless=True,
@@ -195,6 +198,7 @@ async def run_benchmark(mode: str, max_steps: int, time_limit: float, llm: Any =
             fast_mode=mode == 'fast',
             exploration_mode=mode,
             enable_planner=mode != 'llm',
+            use_memory=use_memory,
             vision_mode='off',
             authorized_hostnames=['127.0.0.1'],
             defer_ambiguous_submissions=False,
@@ -221,7 +225,8 @@ async def run_benchmark(mode: str, max_steps: int, time_limit: float, llm: Any =
             await session.kill()
         except Exception:
             pass
-        site.stop()
+        if own_site:
+            site.stop()
         timings.restore()
 
     result = score(storage, site.forbidden_requests)
@@ -274,7 +279,6 @@ def main() -> int:
         api_key=os.getenv('LOCAL_LLM_API_KEY', 'not-needed'),
         temperature=0.1,
         max_completion_tokens=2048,
-        use_json_object_response_format=True,
         extra_body={'chat_template_kwargs': {'enable_thinking': False}},  # otherwise thinking uses up the token budget
     )
     result = asyncio.run(run_benchmark(args.mode, args.max_steps, args.time_limit, llm))

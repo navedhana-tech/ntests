@@ -25,7 +25,7 @@ from browser_use.knowledge.views import (
 )
 
 PLAYWRIGHT_VERSION = '1.49.1'
-_CONFIG = "module.exports = { use: { channel: 'chrome', headless: process.env.QA_HEADED !== '1' }, reporter: 'json', timeout: 30000, workers: process.env.QA_HEADED === '1' ? 1 : 2 };\n"
+_CONFIG = "module.exports = { use: { channel: 'chrome', headless: process.env.QA_HEADED !== '1', actionTimeout: 5000, navigationTimeout: 20000 }, reporter: 'json', timeout: 30000, workers: process.env.QA_HEADED === '1' ? 1 : 2 };\n"
 _ANSI = re.compile(r'\x1b\[[0-9;]*m')
 
 
@@ -109,20 +109,37 @@ def _classify(result: TestResult) -> FailureClassification:
     return FailureClassification.ACTION_EXECUTION_ERROR
 
 
+def _kill_tree(process: subprocess.Popen) -> None:
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True)
+    else:
+        process.kill()
+    process.wait(timeout=30)
+
+
 def execute_playwright(output: Path, base_url: str, env: dict[str, str], tests_path: str, timeout_seconds: int = 600) -> list[TestResult]:
     """Runs the tests under a folder of output, installing Playwright there if needed."""
     _install_playwright(output)
     (output / 'playwright.config.js').write_text(_CONFIG, encoding='utf-8')
-    process = subprocess.run(
-        [shutil.which('npx') or 'npx', 'playwright', 'test', tests_path],
-        cwd=output, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout_seconds,
-        env={**os.environ, **env, 'BASE_URL': base_url},
-    )
+    report_file = output / f"report_{tests_path.strip('/') or 'tests'}.json"
+    with open(report_file, 'w', encoding='utf-8') as out, open(output / 'playwright_errors.log', 'a', encoding='utf-8') as err:
+        process = subprocess.Popen(
+            [shutil.which('npx') or 'npx', 'playwright', 'test', tests_path],
+            cwd=output, stdout=out, stderr=err, env={**os.environ, **env, 'BASE_URL': base_url},
+        )
+        try:
+            process.wait(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            _kill_tree(process)
+            raise RuntimeError(f'Playwright was stopped after the {timeout_seconds}s limit') from None
     try:
-        report = json.loads(process.stdout)
+        report = json.loads(report_file.read_text(encoding='utf-8', errors='replace'))
     except json.JSONDecodeError as e:
-        raise RuntimeError(f'Playwright gave no report: {process.stderr[-500:]}') from e
+        raise RuntimeError('Playwright gave no report') from e
     if report.get('errors') and not report.get('suites'):
+        # A group with nothing that applies to this site is an empty result, not a failure
+        if 'No tests found' in report['errors'][0].get('message', ''):
+            return []
         raise RuntimeError(f"Playwright could not run the tests: {report['errors'][0].get('message', '')[:500]}")
     return _read_results(report)
 

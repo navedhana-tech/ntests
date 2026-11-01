@@ -122,6 +122,16 @@ def run_site(bugs: set[str] | None, max_steps: int, mode: str) -> dict[str, Any]
     }
 
 
+_shared_runs: dict[bool, dict[str, Any]] = {}
+
+
+def shared_run(bugs_on: bool) -> dict[str, Any]:
+    """One full run of each shop per test session, because each costs minutes and tests only read the results."""
+    if bugs_on not in _shared_runs:
+        _shared_runs[bugs_on] = run_site(None if bugs_on else set(), 100, 'fast')
+    return _shared_runs[bugs_on]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='Score the QA run on a shop with planted bugs.')
     parser.add_argument('--max-steps', type=int, default=100)

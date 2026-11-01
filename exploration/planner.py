@@ -17,6 +17,11 @@ from browser_use.exploration.views import (
     ExplorationConfig,
     ExplorationDecision,
 )
+from pydantic import BaseModel
+
+from browser_use.knowledge.flows import default_order, known_flows, mark_flow_done, planning_prompt, possible_flows
+from browser_use.knowledge.memory_graph import component_id, page_type_of
+from browser_use.llm.messages import UserMessage
 from browser_use.knowledge.identity import assign_element_fingerprints
 from browser_use.knowledge.store import WebsiteKnowledgeStore
 from browser_use.knowledge.views import ActionTransition, ElementDescriptor, PageState
@@ -174,6 +179,12 @@ class CandidateActionQueue:
         self._state_history.clear()
 
 
+class FlowChoice(BaseModel):
+    purpose: str
+    main_flows: list[str]
+    best_flows: list[str]
+
+
 class ExplorationPlanner:
     """
     Deterministic-first, LLM-assisted exploration planner.
@@ -212,6 +223,13 @@ class ExplorationPlanner:
         self.closable_tab_id: str | None = None
         self.llm_answers: dict[tuple[str, tuple[str, ...]], str] = {}
         self.control_attempts: dict[tuple[str, str], int] = {}
+        self.memory: Any = None
+        self.used_this_run: set[str | None] = set()
+        self.missions: list[Any] = []
+        self.active_mission: Any = None
+        self.mission_step = 0
+        self.mission_navigated = False
+        self.memory_seeded = False
         self.deferred_noise: dict[str, CandidateAction] = {}
         self.optional_controls_used: dict[str, int] = {}
         self.scroll_controls: dict[str, int] = {}
@@ -593,6 +611,145 @@ class ExplorationPlanner:
         )
         return candidates
 
+    async def _plan_missions(self) -> None:
+        """
+        From run 2 on: turn what's known into flows, let the model say which teach the most, and try those first.
+        Without a model the order is rule-based. What a flow does is still checked at every step by the safety rules.
+        """
+        if self.memory_seeded:
+            return
+        self._start_from_gaps()
+        if self.memory.run < 2:
+            return
+        known, possible = known_flows(self.memory), possible_flows(self.memory)
+        allowed = [f for f in possible if f.url and self._is_safe_link({'ax_name': f.text}, f.url)]
+        ordered = default_order(allowed)
+        if self.llm is not None and allowed and not getattr(self.config, 'fast_mode', False):
+            try:
+                reply = await self.llm.ainvoke([UserMessage(content=planning_prompt(self.memory, known, allowed))], output_format=FlowChoice)
+                by_id = {f.id: f for f in allowed}
+                chosen = [by_id[i] for i in reply.completion.best_flows if i in by_id]
+                ordered = chosen + [f for f in ordered if f not in chosen]
+                self.memory.remember_understanding(reply.completion.purpose, reply.completion.main_flows)
+            except Exception as e:
+                logger.warning(f'[ExplorationPlanner] Model could not choose flows, using the default order: {e}')
+        self.missions = ordered
+        logger.info(f'[ExplorationPlanner] Run {self.memory.run} has {len(known)} known flows and {len(ordered)} flows to try.')
+
+    def _next_mission_step(self, candidates: list[CandidateAction], current_url: str) -> ExplorationDecision | CandidateAction | None:
+        """The next thing the current flow needs: open its page, or use its next control."""
+        while self.active_mission or self.missions:
+            if self.active_mission is None:
+                self.active_mission = self.missions.pop(0)
+                self.mission_step = 0
+                self.mission_navigated = False
+            mission = self.active_mission
+            if page_type_of(current_url) != mission.page and self.mission_step == 0:
+                if self.mission_navigated:
+                    self.active_mission = None  # the page didn't open, or redirects: move on
+                    continue
+                self.mission_navigated = True
+                return ExplorationDecision(
+                    source_state_id=candidates[0].source_state_id if candidates else (self.queue._current_state_id or ''),
+                    action_type='navigate',
+                    action_params={'url': mission.url},
+                    rationale=f'Flow: {mission.text}',
+                    priority='high',
+                    decision_source='flow_mission',
+                    expected_observable_effect=f'Navigation to {mission.url}',
+                )
+            if self.mission_step >= len(mission.controls):
+                mark_flow_done(self.memory, mission.controls)
+                self.active_mission = None
+                continue
+            wanted = mission.controls[self.mission_step]
+            match = next((c for c in candidates if component_id(c.target_metadata) == wanted and c.priority_score >= 0 and c.status == 'pending'), None)
+            if match is None:
+                mark_flow_done(self.memory, mission.controls)
+                self.active_mission = None
+                continue
+            self.mission_step += 1
+            self.control_attempts.pop(self._control_key(match), None)
+            return match
+        return None
+
+    def _start_from_gaps(self) -> None:
+        """A later run goes first to what isn't known yet, instead of walking the site again from the top."""
+        if self.memory_seeded:
+            return
+        self.memory_seeded = True
+        if self.memory.run < 2:
+            return
+        gaps = self.memory.gaps()
+        allowed = []
+        for gap in gaps['unopened_pages']:
+            if gap['url'] and self._is_safe_link({'ax_name': gap['label']}, gap['url']):
+                allowed.append(gap['url'])
+            else:
+                self.memory.mark_blocked(f"page:{gap['page']}")
+        allowed += [g['url'] for g in gaps['untested_pages'] if g['url'] and self._is_safe_link({}, g['url'])]
+        self.url_frontier[:0] = allowed
+        logger.info(f'[ExplorationPlanner] Run {self.memory.run} starts from {len(self.url_frontier)} known gaps.')
+
+    def _apply_memory(self, candidates: list[CandidateAction]) -> None:
+        """
+        Spends effort where knowledge is missing. This only reorders work that is already allowed: anything
+        the safety rules scored negative stays out of reach, whatever is remembered about it.
+        """
+        gaps = self.memory.gaps()
+        pages_with_work = {g['page'] for g in gaps['untested_pages']}
+        # Controls a chosen flow needs stay available, known or not
+        flow_controls = {c for flow in [*self.missions, *([self.active_mission] if self.active_mission else [])] for c in flow.controls}
+        for cand in candidates:
+            meta = cand.target_metadata
+            if component_id(meta) in flow_controls and cand.priority_score >= 0:
+                continue
+            if cand.priority_score < 0 or cand.status != 'pending':
+                # Refused or a known trap, so it isn't knowledge still to gain
+                component = component_id(meta)
+                if component:
+                    self.memory.mark_blocked(component)
+                continue
+            known = self.memory.known_effects(meta)
+            firm = {e['relation']: e for e in known['effects'] if e['confidence'] >= 0.6}
+            if known.get('blocked'):
+                cand.priority_score = -1
+                cand.score_reasons.append('Memory: changes the whole page, so not repeated')
+            elif self.memory.opens_unseen_page(meta):
+                cand.priority_score += 60
+                cand.score_reasons.append('Memory: opens a page never seen (+60)')
+            elif 'NO_EFFECT' in firm and known['tried']:
+                cand.priority_score = -1
+                cand.score_reasons.append('Memory: did nothing when tried before')
+            elif any(e['relation'] == 'REVEALS' for e in known['effects']) and self._reveals_untried(known) and component_id(meta) not in self.used_this_run:
+                cand.priority_score += 40
+                cand.score_reasons.append('Memory: reveals controls not tried yet (+40)')
+            elif known['tried'] and self.memory.run > 1 and cand.action_type != 'input':
+                cand.priority_score = -1
+                cand.score_reasons.append('Memory: its effect is already known, so not repeated')
+            elif known['tried']:
+                cand.priority_score -= 30
+                cand.score_reasons.append('Memory: already known (-30)')
+            elif self.memory.run > 1 and self._leads_to_finished_page(meta, pages_with_work):
+                cand.priority_score = -1
+                cand.score_reasons.append('Memory: leads to a page with nothing left to learn')
+            elif not known['tried']:
+                cand.priority_score += 20
+                cand.score_reasons.append('Memory: never tried (+20)')
+
+    def _reveals_untried(self, known: dict[str, Any]) -> bool:
+        for effect in known['effects']:
+            target = self.memory.node(effect['target_id']) if effect['relation'] == 'REVEALS' else None
+            if target and not target['props'].get('tried'):
+                return True
+        return False
+
+    def _leads_to_finished_page(self, meta: dict[str, Any], pages_with_work: set[str]) -> bool:
+        href = (meta.get('attributes') or {}).get('href')
+        if (meta.get('tag_name') or '').lower() != 'a' or not isinstance(href, str) or not href:
+            return False
+        return page_type_of(href) not in pages_with_work
+
     def _defer_noise(self, candidates: list[CandidateAction]) -> None:
         """
         Icons, headings and wrappers around real links look clickable but rarely do anything. They wait
@@ -641,6 +798,13 @@ class ExplorationPlanner:
             tuple(sorted(c.element_fingerprint or c.candidate_id for c in candidates[:8])),
         )
         remembered = self.llm_answers.get(cache_key)
+        # Across runs the same question is only the same if what's known about the options hasn't changed either
+        lasting_key = None
+        if self.memory is not None:
+            lasting_key = hashlib.sha256(
+                repr((cache_key, [self.memory.describe_option(c.target_metadata) for c in candidates[:8]])).encode()
+            ).hexdigest()
+            remembered = remembered or self.memory.recall_answer(lasting_key)
         if remembered:
             for cand in candidates:
                 if (cand.element_fingerprint or cand.candidate_id) == remembered:
@@ -650,8 +814,10 @@ class ExplorationPlanner:
         candidate_map = {c.candidate_id: c for c in candidates}
 
         # Compact structured prompt
+        known_about = (lambda c: f" | Known: {self.memory.describe_option(c.target_metadata)}") if self.memory is not None else (lambda c: '')
+        briefing = f"\nWhat is known so far:\n{self.memory.context_for(current_url, [])}\n" if self.memory is not None else ''
         candidate_descriptions = "\n".join(
-            f"- ID: {c.candidate_id} | Action: {c.action_type} | Target: [{c.target_element_index}] \"{c.label}\" | Role: {c.target_metadata.get('role')} | Score: {c.priority_score}"
+            f"- ID: {c.candidate_id} | Action: {c.action_type} | Target: [{c.target_element_index}] \"{c.label}\" | Role: {c.target_metadata.get('role')} | Score: {c.priority_score}{known_about(c)}"
             for c in candidates[:8]
         )
 
@@ -660,12 +826,12 @@ class ExplorationPlanner:
 
         prompt = (
             f"You are an intelligent website exploration decision layer on webpage '{current_title}' ({current_url})."
-            f"{task_info}{section_info}\n\n"
+            f"{task_info}{section_info}\n{briefing}\n"
             f"Candidate Actions:\n{candidate_descriptions}\n\n"
             f"Exploration Guidelines:\n"
             f"1. Dismiss cookie banners if present (prefer 'Accept All' or 'Reject All').\n"
             f"2. Avoid carousel/slider next/prev controls, cookie settings dialogs, and floating chatbot windows.\n"
-            f"3. Select the single most valuable action that discovers new products, categories, navigation routes, or user flows.\n\n"
+            f"3. Select the action that would teach the most about this site: a page not seen yet, or a control whose effect isn't known. Avoid repeating what is already known.\n\n"
             f"Respond strictly in valid JSON format:\n"
             f'{{"selected_candidate_id": "<ID_from_above_list>", "rationale": "<concise_reason>"}}'
         )
@@ -849,13 +1015,21 @@ class ExplorationPlanner:
 
     def _work_order(self, candidate: CandidateAction) -> int:
         """Required fields, then what submits them, before leaving. Then new kinds of page, which beat optional controls."""
-        attrs = candidate.target_metadata.get('attributes') or {}
-        if candidate.action_type == 'input' and ('required' in attrs or str(attrs.get('type') or '').lower() in ('password', 'email')):
+        meta = candidate.target_metadata
+        attrs = meta.get('attributes') or {}
+        # Every field of a form comes before leaving, in page order, or the form's real behaviour is never seen
+        if candidate.action_type == 'input' and (meta.get('in_form') or 'required' in attrs or str(attrs.get('type') or '').lower() in ('password', 'email')):
             return 0
         # A button only counts as a submit once something was filled in: sites often wrap whole pages in a form
         section = self._control_key(candidate)[0].split(':')[0]
         if self._is_submit_control(candidate) and self.control_attempts.get((section, 'filled'), 0):
             return 1
+        if self.memory is not None:
+            known = self.memory.known_effects(candidate.target_metadata)
+            if self.memory.opens_unseen_page(candidate.target_metadata) or (self._reveals_untried(known) and component_id(candidate.target_metadata) not in self.used_this_run):
+                return 2
+            if self.memory.run > 1:
+                return 3
         if self._opens_new_page_type(candidate):
             return 2
         return 3
@@ -901,17 +1075,26 @@ class ExplorationPlanner:
         """
         Selects one candidate action using deterministic priorities or LLM assistance.
         """
+        # A flow chosen from what's known comes first. A control the safety rules refused can't match it.
+        if self.memory is not None:
+            step = self._next_mission_step(candidates, current_url)
+            if isinstance(step, ExplorationDecision):
+                return step
+            if step is not None:
+                candidates = [step]
+
         # A negative score means a known trap (carousel, chat widget, layout container)
         pending = [c for c in candidates if c.status == 'pending' and c.priority_score >= 0]
         for cand in pending:
             if self.control_attempts.get(self._control_key(cand), 0) >= MAX_ATTEMPTS_PER_CONTROL:
                 self.queue.mark_skipped(cand.candidate_id, reason='control_attempt_limit')
         pending = [c for c in pending if c.status == 'pending' and self._link_still_useful(c)]
-        pending.sort(key=self._work_order)
+        pending.sort(key=lambda c: (self._work_order(c), c.target_element_index if self._work_order(c) == 0 and c.target_element_index is not None else 0))
         # Trying a few filters shows how they behave. Trying all of them starves the rest of the site.
         route_now = urlparse(current_url).path
         used = self.optional_controls_used.get(route_now, 0)
-        if used >= MAX_OPTIONAL_CONTROLS_PER_ROUTE:
+        first_look = self.memory is None or self.memory.run < 2
+        if used >= MAX_OPTIONAL_CONTROLS_PER_ROUTE and first_look:
             over_limit = [c for c in pending if self._work_order(c) == 3]
             for cand in over_limit:
                 self.queue.mark_skipped(cand.candidate_id, reason='optional_control_limit')
@@ -1029,10 +1212,13 @@ class ExplorationPlanner:
         worth_asking = (
             is_ambiguous and budget_is_short and pending[0].action_type != 'input' and route not in self.llm_consulted_routes
         )
-        needs_llm = worth_asking or force_llm or (has_section and len(pending) > 1)
+        # With a graph to brief it, the model weighs what to learn next whenever there's a real choice
+        informed_choice = self.memory is not None and len(pending) > 1 and pending[0].action_type != 'input'
+        needs_llm = worth_asking or force_llm or (has_section and len(pending) > 1) or informed_choice
         if allow_llm and needs_llm and self.llm is not None:
             self.llm_consulted_routes.add(route)
-            llm_choice = await self.select_with_llm(pending[:8], current_url, current_title)
+            same_tier = [c for c in pending if self._work_order(c) == self._work_order(pending[0])]
+            llm_choice = await self.select_with_llm(same_tier[:8], current_url, current_title)
             if llm_choice is not None:
                 chosen_candidate = llm_choice
                 decision_source = 'llm_assisted'
@@ -1081,6 +1267,7 @@ class ExplorationPlanner:
         if self._work_order(chosen_candidate) == 3:
             route_key = urlparse(current_url).path
             self.optional_controls_used[route_key] = self.optional_controls_used.get(route_key, 0) + 1
+        self.used_this_run.add(component_id(chosen_candidate.target_metadata))
         control = self._control_key(chosen_candidate)
         if chosen_candidate.action_type == 'input':
             self.control_attempts[(control[0].split(':')[0], 'filled')] = 1
@@ -1118,6 +1305,9 @@ class ExplorationPlanner:
 
         # 2. Extract interactive elements
         raw_elements = self.state_engine.extract_interactive_elements(browser_state)
+        if self.memory is not None and state_url.startswith(('http://', 'https://')):
+            self.memory.see_page(state_url, getattr(browser_state, 'title', '') or page_state.title, raw_elements)
+            await self._plan_missions()
         next_pages = {
             b.backend_node_id for b in getattr(browser_state, 'pagination_buttons', None) or []
             if b.button_type == 'next' and not b.is_disabled
@@ -1129,6 +1319,8 @@ class ExplorationPlanner:
         canonical_id = page_state.canonical_id or page_state.structural_hash
         candidates = self.extract_candidates(page_state.id, raw_elements, source_canonical_id=canonical_id)
         scored_candidates = self.score_candidates(page_state.id, candidates)
+        if self.memory is not None:
+            self._apply_memory(scored_candidates)
 
         # 4. Enqueue
         self.queue.enqueue(scored_candidates)

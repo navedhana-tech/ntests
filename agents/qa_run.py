@@ -17,6 +17,7 @@ from browser_use.agents.bug_finder.confirm import confirm_journey_checks, observ
 from browser_use.agents.journeys.runner import JourneyCheck, execution_report, run_journeys
 from browser_use.agents.manual.agent import manual_cases_to_csv, manual_cases_to_markdown
 from browser_use.agents.planning.planner import Requirement, build_test_plan, plan_to_markdown, refine_page_purposes, traceability_csv
+from browser_use.knowledge.memory_graph import SiteMemory
 from browser_use.agents.understanding.model import build_site_model, render_understanding
 
 PASS, ISSUES, FAIL, INCONCLUSIVE = 'PASS', 'PASS WITH ISSUES', 'FAIL', 'INCONCLUSIVE'
@@ -115,6 +116,9 @@ def run_qa(
         if site_purpose:
             (out / 'site_purpose.txt').write_text(site_purpose, encoding='utf-8')
     (out / 'site_understanding.md').write_text(render_understanding(model), encoding='utf-8')
+    memory = SiteMemory(store.storage_dir, website_id, read_only=True)
+    (out / 'site_knowledge.md').write_text(memory.report(), encoding='utf-8')
+    memory.close()
     leads = model.query('SELECT kind, target, detail FROM leads')
     plan = build_test_plan(model, url, environment, requirements)
     (out / 'test_plan.md').write_text(plan_to_markdown(plan), encoding='utf-8')
@@ -138,7 +142,8 @@ def run_qa(
             if not all(c.passed for c in checks):
                 repeat, _ = run_journeys(model, out / 'playwright', url, spec_env, attempt=2, spec=name)
                 confirmed_journey_bugs += confirm_journey_checks(checks, repeat)
-        (out / 'test_execution.md').write_text(execution_report(journey_checks, tests_run), encoding='utf-8')
+            # Written after each group, so a later failure can't lose these results
+            (out / 'test_execution.md').write_text(execution_report(journey_checks, tests_run), encoding='utf-8')
     except Exception as e:
         journey_error = f'{type(e).__name__}: {e}'
     model.close()

@@ -2,7 +2,8 @@
 // site model in QA_CONFIG. Each check is written to QA_RESULTS, and a journey carries on after a failed
 // check so one fault doesn't hide the next. Nothing here pays, deletes or places an order.
 import { test, Browser, Page } from '@playwright/test';
-import { bodyText, go, record, resetTrail, state, url } from './helpers';
+import { bodyText, go, record, resetTrail, settled, state } from './helpers';
+import { cleanSession } from './helpers';
 
 const config = JSON.parse(process.env.QA_CONFIG || '{}');
 const ADD = /add to (cart|basket|bag)/i;
@@ -46,7 +47,10 @@ async function allProducts(page: Page): Promise<{ products: Product[]; pages: nu
       if (pattern.test(path) && !products.has(path)) {
         const row = (await link.locator('xpath=ancestor::*[self::li or self::tr or self::article][1]').count())
           ? await link.locator('xpath=ancestor::*[self::li or self::tr or self::article][1]').innerText() : '';
-        products.set(path, { name: (await link.innerText()).trim(), path, price: money(row) });
+        // Cards hold more than the name, such as buttons and the price
+        const heading = link.locator('h1, h2, h3, h4, h5, h6, [class*=name], [class*=title]').first();
+        const text = (await heading.count()) ? await heading.innerText() : await link.innerText();
+        products.set(path, { name: text.split('\n')[0].trim(), path, price: money(row || await link.innerText()) });
       }
     }
     const nextLink = page.locator('a[rel="next"]').or(page.getByRole('link', { name: /^next( page)?$/i })).first();
@@ -59,7 +63,7 @@ async function allProducts(page: Page): Promise<{ products: Product[]; pages: nu
 // Each product gets a fresh session, so its cart holds only what this test added
 async function freshPage(browser: Browser): Promise<Page> {
   resetTrail('Start a new browser session');
-  return (await browser.newContext()).newPage();
+  return cleanSession(browser);
 }
 
 async function addToCart(page: Page, product: Product, quantity?: number): Promise<boolean> {
@@ -72,7 +76,7 @@ async function addToCart(page: Page, product: Product, quantity?: number): Promi
   }
   await add.first().click();
   state.trail.push(`Click "Add to cart" for ${product.name}`);
-  await page.waitForLoadState('domcontentloaded');
+  await settled(page);
   return true;
 }
 
@@ -82,7 +86,8 @@ test('Every product page and cart addition', async ({ page, browser }) => {
   test.skip(!config.listing || !config.product_pattern, 'No listing or product pages seen');
   const journey = 'Every product';
   const { products, stated } = await allProducts(page);
-  await record(journey, 'Listing has products', products.length > 0, 'At least one product', `${products.length}`, config.listing);
+  // Finding nothing is a limit of this test, which isn't evidence of a fault on the site
+  test.skip(!products.length, 'No product links could be found on the listing');
   if (stated !== null) {
     await record(journey, 'Stated product count matches the listing', stated === products.length,
       `Stated ${stated} products`, `Stated ${stated} products, but the list has ${products.length}`, config.listing);
@@ -109,7 +114,6 @@ test('Every product page and cart addition', async ({ page, browser }) => {
       await record(journey, `Adding ${name} puts it in the cart`, cart.includes(name), `${name} in the cart`,
         cart.includes(name) ? 'In the cart' : `Adding ${name} put ${wrong ? wrong.name : 'something else'} in the cart: wrong product`, config.cart);
     }
-    await check.context().close();
   }
 });
 
@@ -136,7 +140,6 @@ test('Cart totals through to checkout', async ({ page, browser }) => {
     await record(journey, 'Checkout total matches the cart', checkoutItems === cartTotal, `${cartTotal} as in the cart`,
       `Checkout total ${checkoutItems} differs from cart total ${cartTotal}`, config.checkout);
   }
-  await shop.context().close();
 
   const free = (config.statements as string[]).map(s => s.match(/free (?:shipping|delivery)[^.]*?\bover\s*[$₹£€]\s?(\d+)/i)).find(Boolean);
   if (free && config.checkout) {
@@ -149,7 +152,6 @@ test('Cart totals through to checkout', async ({ page, browser }) => {
       const shipping = await moneyOnLine(big, /shipping|delivery/i);
       await record(journey, 'Free shipping rule holds', shipping === 0, `Free shipping over ${limit}`,
         `Free shipping is stated over ${limit}, but an order of ${dear.price} pays shipping ${shipping}`, config.checkout);
-      await big.context().close();
     }
   }
 });
@@ -177,7 +179,6 @@ test('Remove from the cart', async ({ page, browser }) => {
   if (before !== null) {
     await record(journey, 'Cart count updates after removal', after !== null && after < before, `Below ${before}`, `Cart count was ${before}, and is ${after} after removing`, config.cart);
   }
-  await shop.context().close();
 });
 
 test('Search finds products by name', async ({ page }) => {

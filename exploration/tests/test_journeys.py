@@ -10,12 +10,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from browser_use.agents.inference import Inference
-from run_bug_benchmark import run_site, score
+from run_bug_benchmark import score, shared_run
 
 
 @pytest.fixture(scope='module')
 def buggy():
-    run = run_site(None, 100, 'fast')
+    run = shared_run(True)
     assert 'report' in run, run.get('error')
     return run
 
@@ -107,6 +107,59 @@ def test_refusing_a_logged_out_user_is_not_a_bug():
     assert _classify_browser_error('HTTP 500 https://example.com/x')[1] == 'high'
 
 
+def test_a_test_group_with_nothing_to_run_is_an_empty_result(tmp_path, monkeypatch):
+    import json as json_module
+    import subprocess
+
+    from browser_use.agents.automation import runner
+
+    monkeypatch.setattr(runner, '_install_playwright', lambda output: None)
+    report = json_module.dumps({'errors': [{'message': 'Error: No tests found.'}], 'suites': []})
+    class Process:
+        def __init__(self, *a, stdout=None, **k):
+            stdout.write(report)
+
+        def wait(self, timeout=None):
+            return 1
+
+    monkeypatch.setattr(subprocess, 'Popen', Process)
+    assert runner.execute_playwright(tmp_path, 'http://x/', {}, 'edge/') == []
+
+
+def test_forms_without_an_id_are_still_tested():
+    import sqlite3
+
+    from browser_use.agents.journeys.runner import _negative_config
+    from browser_use.agents.understanding.model import SCHEMA
+
+    class Model:
+        db = sqlite3.connect(':memory:')
+
+        def query(self, sql, *params):
+            self.db.row_factory = sqlite3.Row
+            return [dict(r) for r in self.db.execute(sql, params)]
+
+    model = Model()
+    model.db.executescript(SCHEMA)
+    model.db.execute("INSERT INTO page_types (template, kind) VALUES ('/signup', 'register')")
+    model.db.execute("INSERT INTO pages (url, template, state_id) VALUES ('http://x/signup', '/signup', 's')")
+    form = model.db.execute("INSERT INTO forms (template) VALUES ('/signup')").lastrowid
+    for name, kind in (('Email', 'email'), ('Go', 'submit'), ('Upload', 'file')):
+        model.db.execute('INSERT INTO fields VALUES (?, ?, ?, ?, 1)', (form, name, name, kind))
+    forms = _negative_config(model)['negative_forms']
+    assert forms[0]['selector'] is None and forms[0]['name'] == 'form 1 on /signup'
+    assert [f['label'] for f in forms[0]['fields']] == ['Email']
+
+    # A filter box is not a form to attack, and a widget on every page is tested once
+    model.db.execute("INSERT INTO page_types (template, kind) VALUES ('/other', 'form')")
+    model.db.execute("INSERT INTO pages (url, template, state_id) VALUES ('http://x/other', '/other', 'o')")
+    same = model.db.execute("INSERT INTO forms (template) VALUES ('/other')").lastrowid
+    model.db.execute("INSERT INTO fields VALUES (?, 'Email', 'Email', 'email', 1)", (same,))
+    filters = model.db.execute("INSERT INTO forms (template) VALUES ('/other')").lastrowid
+    model.db.execute("INSERT INTO fields VALUES (?, 'Red', 'Red', 'checkbox', 0)", (filters,))
+    assert len(_negative_config(model)['negative_forms']) == 1
+
+
 def test_only_pages_the_site_guards_are_expected_to_need_login():
     from browser_use.agents.journeys.runner import _needs_login
 
@@ -115,7 +168,7 @@ def test_only_pages_the_site_guards_are_expected_to_need_login():
 
 
 def test_clean_shop_gets_no_journey_failures():
-    clean = run_site(set(), 100, 'fast')
+    clean = shared_run(False)
     assert clean['verdict'] == 'PASS', clean['findings']
     assert not [f for f in clean['findings'] if f['kind'] == 'journey_failed']
     assert not list(Path(clean['report'], 'bugs').glob('*.md'))

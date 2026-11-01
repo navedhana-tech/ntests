@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from urllib.parse import urlparse
 import base64
 import copy
 import inspect
@@ -46,6 +47,7 @@ from browser_use.exploration.safety import (
     extract_url_components,
 )
 from browser_use.knowledge.locator_validator import RuntimeLocatorValidator
+from browser_use.knowledge.memory_graph import SiteMemory
 from browser_use.knowledge.retriever import HybridRAGRetriever
 from browser_use.knowledge.store import WebsiteKnowledgeStore
 from browser_use.knowledge.views import ObservationDataset
@@ -143,6 +145,11 @@ class PersistentExplorationAgent:
 
         # Core Subsystems
         self.state_engine = StateEngine(self.knowledge_store)
+        self.memory: SiteMemory | None = None
+        self._last_action_meta: dict[str, Any] | None = None
+        self._last_text_route = ''
+        self._last_text_lines: set[str] = set()
+        self._api_calls_seen: set[tuple] = set()
         self.retriever = HybridRAGRetriever(self.knowledge_store)
         self.replay_service = WorkflowReplayService(
             self.knowledge_store,
@@ -233,6 +240,50 @@ class PersistentExplorationAgent:
         candidate = CandidateAction(action_type=action_type, source_state_id='', target_metadata=target_metadata)
         return None, self.planner._predict_effect(candidate, source_url)
 
+    def _learn_from_step(self, meta: dict[str, Any] | None, action_type: str, before: Any, after: Any, succeeded: bool) -> None:
+        """Compares the page before and after an action, so the graph learns what it did. Must never stop exploration."""
+        if self.memory is None or not meta or action_type not in ('click', 'input', 'input_text', 'select_dropdown', 'select_option'):
+            return
+        try:
+            learned = self.memory.record_action(
+                meta,
+                getattr(before, 'url', '') or '',
+                getattr(after, 'url', None),
+                self.state_engine.extract_interactive_elements(before),
+                self.state_engine.extract_interactive_elements(after) if after is not None else [],
+                succeeded,
+                action_type,
+            )
+            self._last_action_meta = meta
+            for surprise in learned.surprises:
+                logger.info(f'[PersistentExplorationAgent] Surprise: {surprise}')
+        except Exception as e:
+            logger.warning(f'[PersistentExplorationAgent] Could not learn from this step: {e}')
+
+    def _learn_from_evidence(self, url: str, evidence: dict[str, Any]) -> None:
+        """Text and API calls that appeared after an action belong to that action."""
+        if self.memory is None:
+            return
+        try:
+            lines = [line.strip() for line in str(evidence.get('text') or '').splitlines() if line.strip()]
+            for secret in self._profile_secrets():
+                lines = [line.replace(secret, '[REDACTED]') for line in lines]
+            route = urlparse(url).path
+            meta = self._last_action_meta
+            if meta and route == self._last_text_route:
+                self.memory.see_messages(meta, [line for line in lines if line not in self._last_text_lines][:20])
+            if meta:
+                for call in evidence.get('calls') or []:
+                    key = (call.get('method'), call.get('url'), call.get('status'))
+                    same_site = '.'.join((urlparse(str(call.get('url'))).hostname or '').split('.')[-2:]) == '.'.join((urlparse(url).hostname or '').split('.')[-2:])
+                    if key not in self._api_calls_seen and call.get('method') not in ('GET', 'OPTIONS') and same_site:
+                        self.memory.see_api_call(meta, str(call.get('method')), str(call.get('url')), call.get('status'))
+            self._api_calls_seen.update((c.get('method'), c.get('url'), c.get('status')) for c in evidence.get('calls') or [])
+            self._last_text_route, self._last_text_lines = route, set(lines)
+            self._last_action_meta = None
+        except Exception as e:
+            logger.warning(f'[PersistentExplorationAgent] Could not learn from page evidence: {e}')
+
     def _profile_secrets(self) -> list[str]:
         profile = self.config.site_profile
         if not profile:
@@ -250,6 +301,9 @@ class PersistentExplorationAgent:
                 return
             await self._capture_errors_in_current_tab()
             evidence = await collect_page_evidence(page)
+            self._learn_from_evidence(state.url, evidence)
+            if self.memory is not None:
+                self.memory.name_page(state.url, evidence.get('title', ''))
 
             screenshot_path = None
             snapshot_file = Path(page_state.snapshot_path)
@@ -670,6 +724,10 @@ class PersistentExplorationAgent:
         raw_state = await self.browser_session.get_browser_state_summary(include_screenshot=False)
         site, current_page_state = self.state_engine.observe(raw_state, environment=self.environment)
         self.runner.start_run(site.origin, self.task)
+        if self.config.use_memory and site.domain:
+            self.memory = SiteMemory(self.knowledge_store.storage_dir, site.id)
+            self.planner.memory = self.memory
+            self.runner.memory = self.memory
         self._last_step_state = raw_state
 
         # Auto-initialize authorized_hostnames / allowed_domains to starting domain if not explicitly provided
@@ -963,6 +1021,8 @@ class PersistentExplorationAgent:
                             validation_result=validation_res,
                             target_metadata=resolved_target_meta,
                         )
+
+                        self._learn_from_step(resolved_target_meta, action_type, step_source_state, after_state_to_record, is_success)
 
                         self.instrumentation.total_action_attempts += 1
                         if validation_res.outcome == ValidationOutcome.OUTCOME_SUPPORTED:

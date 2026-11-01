@@ -11,12 +11,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from browser_use.exploration.tests.bug_site import PASSWORD
-from run_bug_benchmark import run_site
+from run_bug_benchmark import shared_run
 
 
 @pytest.fixture(scope='module')
 def stored():
-    run = run_site(None, 100, 'fast')
+    run = shared_run(True)
     assert 'report' in run, run.get('error')
     knowledge = Path(run['report']).parents[1] / 'knowledge'
     files = list((knowledge / 'snapshots').rglob('*.json'))

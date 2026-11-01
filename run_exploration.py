@@ -311,7 +311,6 @@ async def main() -> int:
         api_key=LOCAL_LLM_API_KEY,
         temperature=0.1,
         max_completion_tokens=2048,
-        use_json_object_response_format=True,
         extra_body={'chat_template_kwargs': {'enable_thinking': False}},  # otherwise thinking uses up the token budget
     )
 
@@ -328,6 +327,8 @@ async def main() -> int:
             KNOWLEDGE_STORAGE_DIR / 'har' / f"run_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}.har" if args.record_har else None
         ),
         record_har_content='omit',
+        minimum_wait_page_load_time=0.5,
+        wait_for_network_idle_page_load_time=1.0,
     )
     browser_session = BrowserSession(browser_profile=browser_profile)
 

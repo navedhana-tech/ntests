@@ -15,6 +15,8 @@ import argparse
 import os
 import re
 import subprocess
+
+import requests
 import sys
 import threading
 from datetime import datetime
@@ -66,7 +68,7 @@ def explore(args: argparse.Namespace, site_dir: Path, report_dir: Path, secrets:
 def main() -> int:
     parser = argparse.ArgumentParser(description='Run a full QA pass on a website.')
     parser.add_argument('url', help='Website to test. Only this host is visited.')
-    parser.add_argument('--mode', choices=['fast', 'hybrid', 'llm'], default='fast', help='fast needs no LLM')
+    parser.add_argument('--mode', choices=['auto', 'fast', 'hybrid', 'llm'], default='auto', help='auto uses the local model if it is running. fast needs no model')
     parser.add_argument('--max-steps', type=int, default=60)
     parser.add_argument('--max-states', type=int, default=200)
     parser.add_argument('--profile', help='Site profile JSON: logins (env var names), field values, allowed actions')
@@ -77,6 +79,11 @@ def main() -> int:
     parser.add_argument('--workspace', default=str(WORKSPACE.parent / 'qa_workspace'), help='Folder for all sites')
     args = parser.parse_args()
 
+    if args.mode == 'auto':
+        try:
+            args.mode = 'hybrid' if requests.get(os.getenv('LOCAL_LLM_BASE_URL', 'http://127.0.0.1:8080/v1').removesuffix('/v1') + '/health', timeout=3).ok else 'fast'
+        except requests.RequestException:
+            args.mode = 'fast'
     host = urlsplit(args.url).hostname
     if not host:
         parser.error('url must be absolute, like https://www.example.com/')

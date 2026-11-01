@@ -48,3 +48,4 @@ package-dir = { "browser_use" = "." }
 [tool.pytest.ini_options]
 pythonpath = [".."]
 testpaths = ["exploration/tests", "knowledge/tests"]
+markers = ["slow: opens real browsers"]

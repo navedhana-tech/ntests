@@ -364,6 +364,8 @@ class ExplorationRunner:
         return transition
 
     def finish_run(self, task: str, status: str = 'completed') -> ExplorationSummary:
+        if getattr(self, 'memory', None) is not None:
+            self.memory.finish_run()
         if self._current_website:
             try:
                 self.knowledge_store.vector_index.reindex_website(self._current_website.id)

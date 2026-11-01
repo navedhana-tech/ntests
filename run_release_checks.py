@@ -18,8 +18,17 @@ CHECKS = [
 ]
 
 
+QUICK_TARGETS = [
+    'knowledge/tests/test_memory_graph.py', 'exploration/tests/test_test_plan.py', 'exploration/tests/test_learning.py',
+    'knowledge/tests/test_action_graph.py', 'exploration/tests/test_phase4_safety.py', 'exploration/tests/test_phase3_planner.py',
+]
+
+
 def main() -> int:
-    for name, command in CHECKS:
+    # --quick skips what opens a browser, for checking everyday changes in seconds
+    quick = '--quick' in sys.argv
+    checks = [(CHECKS[0][0], CHECKS[0][1]), ('Fast tests', [sys.executable, '-m', 'pytest', '-q', '-m', 'not slow', *QUICK_TARGETS])] if quick else CHECKS
+    for name, command in checks:
         print(f'\n=== {name} ===', flush=True)
         started = time.time()
         code = subprocess.run(command, check=False).returncode

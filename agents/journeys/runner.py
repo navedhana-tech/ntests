@@ -26,6 +26,11 @@ class JourneyCheck(BaseModel):
     network: list[str] = []
 
 
+# Controls that can't take typed input, or that submit rather than hold a value
+_UNFILLABLE = "('submit', 'button', 'file', 'image', 'reset', 'hidden')"
+_CHOICES_ONLY = ('checkbox', 'radio', 'select')
+
+
 def _needs_login(template: str, guarded: list[str]) -> bool:
     """Only where the site itself was seen asking for a login, or under such a path. A name like 'dashboard' proves nothing."""
     return any(template == g or template.startswith(g.rstrip('/') + '/') for g in guarded)
@@ -35,13 +40,22 @@ def _negative_config(model: Any) -> dict[str, Any]:
     types = model.query('SELECT template, kind, requires_login FROM page_types')
     guarded = [t['template'] for t in types if t['requires_login']]
     forms = []
+    seen_shapes = set()
     for form in model.query("SELECT f.id, f.template, f.form_name, t.kind FROM forms f JOIN page_types t ON t.template = f.template WHERE t.kind != 'login'"):
-        fields = model.query('SELECT name, type, required FROM fields WHERE form_id = ?', form['id'])
+        fields = model.query(f"SELECT name, type, required FROM fields WHERE form_id = ? AND type NOT IN {_UNFILLABLE}", form['id'])
         page = model.query('SELECT url FROM pages WHERE template = ? LIMIT 1', form['template'])
-        if not fields or not page or not form['form_name']:
+        if not page or not any(f['type'] not in _CHOICES_ONLY for f in fields):
+            continue  # Filter and sort boxes are for choosing, so there's nothing typed to test
+        # A widget repeated on many pages is one form, and is tested once
+        shape = tuple(sorted((f['name'], f['type']) for f in fields))
+        if shape in seen_shapes:
             continue
+        seen_shapes.add(shape)
         forms.append({
-            'path': urlsplit(page[0]['url']).path, 'selector': f"form#{form['form_name']}", 'name': form['form_name'], 'kind': form['kind'],
+            'path': urlsplit(page[0]['url']).path,
+            'selector': f"form#{form['form_name']}" if form['form_name'] else None,
+            'name': form['form_name'] or f"form {len(forms) + 1} on {form['template']}",
+            'kind': form['kind'],
             'fields': [{'label': f['name'], 'type': f['type'] or '', 'required': bool(f['required'])} for f in fields],
         })
     return {
