@@ -29,6 +29,11 @@ class TestIdentities:
         self.db.execute('INSERT OR IGNORE INTO creating_forms VALUES (?, ?)', (self.website, form))
         self.db.commit()
 
+    def mark_creating(self, form: str) -> None:
+        """A form the server answered 409 Conflict: what it sends must not exist already, so it creates things and needs fresh values."""
+        self.db.execute('INSERT OR IGNORE INTO creating_forms VALUES (?, ?)', (self.website, form))
+        self.db.commit()
+
     def creates_accounts(self, form: str) -> bool:
         return self.db.execute('SELECT 1 FROM creating_forms WHERE website = ? AND form = ?', (self.website, form)).fetchone() is not None
 

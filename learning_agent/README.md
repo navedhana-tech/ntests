@@ -167,7 +167,7 @@ Flows found from page structure usually have no expectation, so they stay `uncle
 
 After a form is sent and the site answers on another page, the lines that page adds, beyond the layout both share, are its
 reply. A plain link only opens content, so this doesn't apply to it. API calls are recorded from the start of each page (an
-init script), and a 4xx or 5xx answer to something sent is an error.
+init script), a 4xx or 5xx answer to something sent is an error, and 201 Created is a success. A 409 Conflict marks the form as one that creates things, so it gets fresh values and is tried again at once.
 
 Some results stay `unclear` on purpose, because they say nothing about the site: a flow that fills a field and stops, a link to the page already open, a flow expected to go somewhere after its password was skipped, and an on-page change on a page that also changes by itself.
 

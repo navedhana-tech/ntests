@@ -442,3 +442,59 @@ def test_a_click_that_sends_nothing_teaches_which_writes_are_background(tmp_path
     memory = LearningMemory(tmp_path, 'site', read_only=True)
     assert memory.state.background() == {'accepted:POST /cdn-cgi/rum'} and memory.state.server_facts() == set()
     memory.close()
+
+
+def test_a_409_makes_the_form_a_creating_one_and_it_is_retried_with_a_fresh_email(tmp_path, monkeypatch):
+    from browser_use.learning_agent.tests.test_learning_agent import ActionResult, field, placed
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    email, secret, register = placed(field('Email', 'email'), 1), placed(field('Password', 'password', index=2), 1), placed(button('Register', 'register', index=3), 1)
+
+    class TakenEmailBrowser(FakeBrowser):
+        """The server refuses an email it has seen with 409, like a site remembering accounts from earlier runs."""
+
+        async def use_control(self, control, value, url):
+            self.typed = [*getattr(self, 'typed', []), (control['ax_name'], value)]
+            return await super().use_control(control, value, url)
+
+        async def read_page(self):
+            page = await super().read_page()
+            emails = [v for name, v in getattr(self, 'typed', []) if name == 'Email']
+            if self.used and self.used[-1] == 'Register':
+                taken = not emails or '+' not in emails[-1]
+                page.api_calls = [{'method': 'POST', 'url': 'http://x/api/users', 'status': 409 if taken else 201, 'n': len(self.used)}]
+            return page
+
+    class RegisterLlm(FakeLlm):
+        async def ainvoke(self, messages, output_format=None):
+            self.calls.append(output_format.__name__)
+            if output_format is PageAnswer:
+                steps = [{'control': 1, 'value': 'user@example.com'}, {'control': 3}]
+                return SimpleNamespace(completion=PageAnswer(purpose='Sign up', flows=[{'goal': 'Register', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': steps}], harmful_controls=[]))
+            return await super().ainvoke(messages, output_format)
+
+    browser = TakenEmailBrowser([email, secret, register])
+    run(tmp_path, browser, RegisterLlm(), actions=10)
+    emails = [v for name, v in browser.typed if name == 'Email']
+    assert emails[0] == 'user@example.com' and '+' in emails[1], 'retried at once with a fresh email'
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    assert memory.identities.creates_accounts(component_id(register))
+    assert memory.identities.latest_email() == emails[1]
+    memory.close()
+
+
+def test_201_created_is_success_without_asking_anyone(tmp_path, monkeypatch):
+    from browser_use.learning_agent.tests.test_learning_agent import SubmittingLlm
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+
+    class CreatingBrowser(FakeBrowser):
+        async def read_page(self):
+            page = await super().read_page()
+            page.api_calls = [{'method': 'POST', 'url': 'http://x/api/join', 'status': 201}] if self.used else []
+            return page
+
+    llm = SubmittingLlm()
+    run(tmp_path, CreatingBrowser([button('Join', 'join')]), llm, actions=2)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    flow = next(f for f in memory.flows() if f.goal == 'Join')
+    assert flow.verdict == 'worked' and '201 Created' in flow.last_result and 'MessageTonesAnswer' not in llm.calls
+    memory.close()

@@ -27,7 +27,7 @@ from browser_use.learning_agent.understanding.data_checks import RELOAD, REORDER
 from browser_use.learning_agent.understanding.experiments import CONFIRM
 from browser_use.learning_agent.understanding.journeys import Journey
 from browser_use.learning_agent.understanding.field_rules import build_value, satisfies
-from browser_use.learning_agent.understanding.site_state import SIGNED_IN, accepted_write_facts, facts_from_storage
+from browser_use.learning_agent.understanding.site_state import SIGNED_IN, WRITE_METHODS, accepted_write_facts, facts_from_storage
 
 NEEDS_TEST_LOGIN = 'NEEDS_TEST_LOGIN'
 JOURNEY = 'journey'  # a step of the journey run end to end in this visit
@@ -101,6 +101,7 @@ class LearningAgent:
         self.facts: set[str] = set()  # the state this session is in now, as facts: see understanding/site_state.py
         self.facts_before: set[str] = set()
         self.signed_in = False
+        self.retried_after_conflict: set[str] = set()
         self.submitted: tuple[str, bool] | None = None  # the form the running flow sent, if any: its button, and whether it has a password
         self.experiment_queue: list[tuple[str, LearnedFlow]] = []  # (kind, flow) to run first in this visit: see understanding/experiments.py
         self.journey: Journey | None = None  # the journey run end to end in this visit: see understanding/journeys.py
@@ -132,6 +133,7 @@ class LearningAgent:
                 await self.browser.open_url(self.start_url)
         for url in self.pages_to_rethink:
             self.memory.rethink_page(url)  # asked again next run, with this run's results in front of the LLM
+        self.memory.journeys.build()  # from what this visit learned, so the summary and the next visit have them
         await self._revise_overview()
         self.memory.finish_run()
 
@@ -451,6 +453,13 @@ class LearningAgent:
         like a session token. Registering usually leaves nothing there, so it isn't taken for signing in."""
         new_calls = [c for c in end.api_calls if c not in start.api_calls]
         writes = accepted_write_facts(new_calls, self.memory.state.background())
+        conflict = self.submitted is not None and any(c.get('status') == 409 for c in new_calls)
+        if conflict and self.submitted[0]:
+            # 409 Conflict: what was sent already exists, so this form makes things and needs fresh values. Tried again at once
+            self.memory.identities.mark_creating(self.submitted[0])
+            if flow.id not in self.retried_after_conflict:
+                self.retried_after_conflict.add(flow.id)
+                self.experiment_queue.insert(0, ('setup', flow))
         if self.submitted is None:
             self.memory.state.note_background(writes)  # nothing was sent, so the site wrote these by itself
             writes = set()
@@ -533,6 +542,12 @@ class LearningAgent:
             return effects, ERROR, problems
         if self.outcome_void:
             return effects, '', messages  # the agent filled in what the flow left out, so what the LLM predicted no longer applies
+        # 201 Created is the server saying a sent thing was made, in any language. A plain 200 may still carry a refusal, so it isn't used
+        created = [f"The server answered 201 Created to {c.get('method')} {urlsplit(str(c.get('url'))).path}"
+                   for c in end.api_calls if c not in start.api_calls and str(c.get('method')).upper() in WRITE_METHODS and c.get('status') == 201]
+        if created and self.submitted is not None:
+            self.tone_from_browser = True
+            return what_happened(start, end, [*messages, *created]), SUCCESS, created
         return effects, (await self._tone_of(messages, flow.goal) if flow.outcome else ''), messages
 
     def _still_shows_a_reply(self, page: PageView) -> bool:
