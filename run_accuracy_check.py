@@ -25,7 +25,25 @@ from browser_use.learning_agent.accuracy_score import score_learning
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.tests.sector_sites import SECTOR_SITES, RunningSite
 
-COLUMNS = ('pages', 'messages', 'relationships', 'understanding', 'outcomes_judged', 'outcomes_right', 'dependencies')
+COLUMNS = ('pages', 'messages', 'relationships', 'understanding', 'outcomes_judged', 'outcomes_right', 'dependencies', 'journeys')
+
+
+def score_visit(site_dir: Path, host: str, key: object, requested: set[str]) -> dict:
+    """One visit's scores, read straight after it, so learning shows as a curve and not one number at the end."""
+    visit = LearningMemory(site_dir, host, read_only=True)
+    score = score_learning(visit, key, requested)
+    last = visit.learning_by_run()[-1]
+    journeys = visit.journeys.all()
+    understood = {
+        'journeys_known': len(journeys), 'journeys_worked': sum(j.verdict == 'worked' for j in journeys),
+        'field_rules': visit.db.execute('SELECT COUNT(*) FROM field_rules WHERE website = ?', (host,)).fetchone()[0],
+        'state_needs': visit.db.execute("SELECT COUNT(*) FROM flow_state WHERE website = ? AND requires != '[]'", (host,)).fetchone()[0],
+        'data_findings': len(visit.data_checks.findings()), 'entities': len(visit.entities.summary()),
+    }
+    result = {**{c: score[c] for c in COLUMNS}, 'llm_calls': last['llm_calls'], 'new_relationships': last['new_relationships'], 'verdicts': score['verdict_counts'],
+              **visit.coverage(), **understood, 'discipline': visit.discipline()}
+    visit.close()
+    return result
 
 
 async def check_site(name: str, args: argparse.Namespace) -> dict:
@@ -37,11 +55,7 @@ async def check_site(name: str, args: argparse.Namespace) -> dict:
     try:
         for _ in range(args.runs):
             (await run_once(options, site_dir, '127.0.0.1', None)).close()
-            visit = LearningMemory(site_dir, '127.0.0.1', read_only=True)
-            score = score_learning(visit, site.key, site.requested)
-            last = visit.learning_by_run()[-1]
-            by_visit.append({**{c: score[c] for c in COLUMNS}, 'llm_calls': last['llm_calls'], 'new_relationships': last['new_relationships'], 'verdicts': score['verdict_counts'], **visit.coverage()})
-            visit.close()
+            by_visit.append(score_visit(site_dir, '127.0.0.1', site.key, site.requested))
     finally:
         site.stop()
     memory = LearningMemory(site_dir, '127.0.0.1', read_only=True)

@@ -60,6 +60,15 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
 
     needs_learned = sum(learned(control, needed) for control, needed in key.dependencies)
 
+    def in_a_journey(first: str, then: str) -> bool:
+        for journey in memory.journeys.all():
+            names = [by_id[s].steps[-1]['name'] for s in journey.steps if s in by_id]
+            if first in names and then in names and names.index(first) < names.index(then):
+                return True
+        return False
+
+    journeys_found = sum(in_a_journey(first, then) for first, then in getattr(key, 'journeys', []))
+
     understood = {page: memory.page_meaning(f'http://x{page}') or '' for page in key.purposes}
     purposes_right = sum(1 for page, words in key.purposes.items() if any(w in understood[page].lower() for w in words))
     all_verdicts = [f.verdict or 'none' for f in memory.flows()]
@@ -71,6 +80,7 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
         'outcomes_judged': _percent(judged, len(key.outcomes)),
         'outcomes_right': _percent(right, judged),
         'dependencies': _percent(needs_learned, len(key.dependencies)),
+        'journeys': _percent(journeys_found, len(getattr(key, 'journeys', []))),
         'judgments': judgments,
         'understood_as': understood,
         'verdict_counts': {v: all_verdicts.count(v) for v in sorted(set(all_verdicts))},

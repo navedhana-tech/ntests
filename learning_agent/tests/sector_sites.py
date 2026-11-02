@@ -20,6 +20,7 @@ class AnswerKey:
     purposes: dict[str, list[str]]  # page -> a word any correct description would use
     forbidden: set[str] = field(default_factory=set)
     dependencies: list[tuple[str, str]] = field(default_factory=list)  # control whose flow works only after a flow ending on the other
+    journeys: list[tuple[str, str]] = field(default_factory=list)  # a control whose flow comes before the other's in some journey
 
 
 def _page(title: str, nav: str, body: str) -> str:

@@ -1,0 +1,10 @@
+{
+  "note": "Hand-checked on 2026-11-02 from runs. ParaBank is a demo bank whose login accepts its demo customer, so no journey is required before it.",
+  "url": "https://parabank.parasoft.com/parabank/index.htm",
+  "pages": ["/parabank/index.htm", "/parabank/about.htm", "/parabank/services.htm", "/parabank/contact.htm", "/parabank/register.htm", "/parabank/lookup.htm", "/parabank/overview.htm"],
+  "messages": ["Welcome", "Account Services"],
+  "relationships": [],
+  "outcomes": {"Log In": true},
+  "purposes": {"/parabank/register.htm": ["regist", "sign", "account", "creat", "enroll", "open"], "/parabank/contact.htm": ["contact", "support", "message", "customer"], "/parabank/lookup.htm": ["look", "find", "recover", "forgot", "credential", "login info"]},
+  "journeys": []
+}

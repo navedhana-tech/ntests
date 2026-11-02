@@ -391,3 +391,28 @@ def test_a_journey_stops_at_the_first_step_that_fails(tmp_path):
     assert memory.journeys.finish(journey, ['did_not_work']) == 'did_not_work'
     assert memory.journeys.all()[0].failed_at == add.id
     memory.close()
+
+
+# --- the real-site bench --------------------------------------------------------------------------
+
+
+def test_every_hand_checked_key_loads_and_names_an_approved_site():
+    import run_site_bench
+    for path in run_site_bench.KEYS.glob('*.json'):
+        url, key = run_site_bench.load_key(path)
+        assert key.pages and key.outcomes, path.name
+        from urllib.parse import urlsplit
+        assert urlsplit(url).hostname in run_site_bench.APPROVED_FOR_FORMS
+
+
+def test_a_journey_in_the_key_is_found_in_the_order_given(tmp_path):
+    from browser_use.learning_agent.accuracy_score import score_learning
+    from browser_use.learning_agent.tests.sector_sites import AnswerKey
+    memory = LearningMemory(tmp_path, 'site')
+    register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Login', 5)
+    memory.state.learn(register.id, 'worked', set(), {'accepted:POST /users/register'})
+    memory.state.learn(sign_in.id, 'worked', {'accepted:POST /users/register'}, set())
+    memory.journeys.build()
+    key = AnswerKey([], [], [], {}, {}, journeys=[('Register', 'Login'), ('Login', 'Register')])
+    assert score_learning(memory, key, set())['journeys'] == 50.0
+    memory.close()
