@@ -67,6 +67,16 @@ _STATUS_JS = """(message) => {
     line.style.display = message ? 'block' : 'none';
     return 'ok';
 }"""
+# The text in a field's own box: the largest container holding this one field and no other, which is where a site puts that
+# field's label and its error, plus what aria-describedby and aria-errormessage point to. Structure only, so any language
+_AROUND_FIELD_JS = """function() {
+    const fields = 'input:not([type=hidden]),select,textarea';
+    let box = this;
+    while (box.parentElement && box.parentElement !== document.body && box.parentElement.querySelectorAll(fields).length === 1) box = box.parentElement;
+    const ids = [this.getAttribute('aria-errormessage'), this.getAttribute('aria-describedby')].join(' ').split(/\\s+/).filter(Boolean);
+    const linked = ids.map(id => (document.getElementById(id)?.innerText || '').trim()).filter(Boolean);
+    return [box.innerText || '', ...linked].join('\\n');
+}"""
 ACTION_WORDS = {'click': 'Clicking', 'input': 'Typing into', 'select_dropdown': 'Choosing in'}
 REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY = 'REQUIRED_FIELDS_EMPTY', 'CONTROL_NOT_READY'
 READY_LOOKS = 6
@@ -272,7 +282,8 @@ class BrowserActions:
         if action == 'send_keys' and 'enter' in str(params.get('keys')).lower() and self.flow_intent == 'normal' and await self._focused_field_is_empty():
             return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True)  # Enter submits, so it passes the same rule as a button
         if action == 'wait':
-            params['seconds'] = min(int(params.get('seconds') or 3), MAX_WAIT_SECONDS)
+            seconds = str(params.get('seconds') or '')
+            params['seconds'] = min(int(seconds) if seconds.isdigit() else 3, MAX_WAIT_SECONDS)  # whoever planned it, a wait never crashes
         secrets = None
         if is_secret:  # browser-use then keeps the value out of its logs
             params['text'], secrets = '<secret>value</secret>', {'value': value}
@@ -327,7 +338,7 @@ class BrowserActions:
         await self._draw_status(self.status)
         return shot
 
-    async def _live_state(self, control: dict[str, Any]) -> dict[str, Any] | None:
+    async def _live_state(self, control: dict[str, Any], script: str = _LIVE_STATE_JS) -> Any:
         """What the element really holds right now. None if it can't be read, like inside some iframes."""
         node = self._nodes.get(control.get('index'))
         if node is None:
@@ -336,7 +347,7 @@ class BrowserActions:
             cdp = await self.session.cdp_client_for_node(node)
             resolved = await cdp.cdp_client.send.DOM.resolveNode(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
             result = await cdp.cdp_client.send.Runtime.callFunctionOn(
-                params={'objectId': resolved['object']['objectId'], 'functionDeclaration': _LIVE_STATE_JS, 'returnByValue': True}, session_id=cdp.session_id,
+                params={'objectId': resolved['object']['objectId'], 'functionDeclaration': script, 'returnByValue': True}, session_id=cdp.session_id,
             )
             return result['result']['value']
         except Exception:
@@ -383,6 +394,15 @@ class BrowserActions:
             if state and state['visible'] and state.get('problem') and state['problem'] not in problems:
                 problems.append(state['problem'])
         return problems
+
+    async def text_around_fields(self, button: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
+        """Each field this button sends, with the text in its own box, so a reply like "Only numbers are allowed" can be tied to it."""
+        around = []
+        for field in fields_for(button, self.controls):
+            text = await self._live_state(field, _AROUND_FIELD_JS)
+            if isinstance(text, str) and text.strip():
+                around.append((field, text))
+        return around
 
     async def _focused_field_is_empty(self) -> bool:
         page = await self.session.get_current_page()

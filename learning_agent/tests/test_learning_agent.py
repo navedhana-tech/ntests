@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import urlopen
@@ -100,6 +101,9 @@ class FakeBrowser:
 
     async def session_state(self):
         return ''  # nothing stored, so no flow changes the session
+
+    async def text_around_fields(self, button):
+        return getattr(self, 'around', [])
 
     async def show_status(self, message):
         self.statuses = [*getattr(self, 'statuses', []), message]
@@ -1362,4 +1366,111 @@ def test_a_negative_flow_keeps_its_own_value_and_passwords_are_never_remembered(
     assert agent._value_for({'name': 'Email', 'value': 'bad'}, email) == 'bad'
     agent._value_for({'name': 'Password', 'value': ''}, secret)
     assert component_id(secret) not in agent.typed_this_flow
+    memory.close()
+
+
+def test_a_reply_in_a_fields_box_is_named_for_that_field_and_its_refused_value_forgotten(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    name, phone, join = placed(field('Name'), 1), placed(field('Phone', index=2), 1), placed(button('Join', 'join', index=3), 1)
+    memory.remember_answer('field value:' + component_id(phone), '555-0100')
+    memory.remember_answer('tone:only numbers are allowed', 'error')
+    memory.add_flow('http://x/', 'Join', 5, [{'component': component_id(join), 'name': 'Join', 'value': ''}], 'llm')
+    browser = FakeBrowser([name, phone, join])
+    browser.around = [(name, 'Name'), (phone, 'Phone\nOnly numbers are allowed')]
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
+    page = view(controls=[name, phone, join])
+    tied = asyncio.run(agent._tied_to_fields(memory.flows()[0], ['Only numbers are allowed', 'Please try again'], page))
+    assert tied == ['Phone: Only numbers are allowed', 'Please try again']
+    assert not memory.recall_answer('field value:' + component_id(phone)), 'the refused value is not typed again'
+    memory.close()
+
+
+def test_a_garbled_wait_is_dropped_and_a_flow_of_only_waiting_is_not_kept():
+    shown = [field('Phone')]
+    actions = {'wait': {'needs_control': False}}
+    assert _flows_from([FlowAnswer(goal='Fix phone', importance=4, steps=[{'action': 'wait', 'value': '}'}])], shown, actions) == []
+    assert _flows_from([FlowAnswer(goal='Pause', importance=4, steps=[{'action': 'wait', 'value': '2'}])], shown, actions) == []
+    kept = _flows_from([FlowAnswer(goal='Type', importance=4, steps=[{'action': 'wait', 'value': '2'}, {'control': 1, 'value': '5550100'}])], shown, actions)
+    assert [s['name'] for s in kept[0].steps] == ['wait', 'Phone']
+
+
+def test_a_flow_that_crashes_counts_against_itself_and_the_run_goes_on(tmp_path):
+    class CrashingBrowser(FakeBrowser):
+        async def use_control(self, control, value, url):
+            if control['ax_name'] == 'Broken':
+                raise ValueError("invalid literal for int() with base 10: '}'")
+            return await super().use_control(control, value, url)
+
+    browser = CrashingBrowser([button('Broken', 'broken'), button('Fine', 'fine', index=2)])
+    run(tmp_path, browser, FakeLlm(), actions=10)
+    assert 'Fine' in browser.used, 'one broken flow did not end the run'
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    broken = next(f for f in memory.flows() if f.steps[0]['name'] == 'Broken')
+    assert broken.failures >= 1 and 'crashed' in broken.last_result
+    memory.close()
+
+
+class StubbornLlm(FixingLlm):
+    """Keeps proposing a phone with a plus sign, which the site refuses every time."""
+
+    async def ainvoke(self, messages, output_format=None):
+        if output_format is FollowUpAnswer:
+            self.calls.append('FollowUpAnswer')
+            return SimpleNamespace(completion=FollowUpAnswer(flows=[{'goal': 'Join with an international phone', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1, 'value': '+15550100'}, {'control': 2}]}]))
+        return await super().ainvoke(messages, output_format)
+
+
+def test_a_value_the_site_refused_is_not_typed_again_so_the_form_gets_through(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    phone, join = placed(field('Phone'), 1), placed(button('Join', 'join', index=2), 1)
+    browser = RegisterBrowser([phone, join])
+    browser.around = [(phone, 'Phone\nOnly numbers are allowed')]
+    for _ in range(3):
+        run(tmp_path, browser, StubbornLlm(), actions=8)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    refused = json.loads(memory.recall_answer('field refused:' + component_id(phone)))
+    assert '555-0100' in refused and '+15550100' in refused
+    assert any(f.verdict == 'worked' for f in memory.flows() if f.goal.startswith('Join')), 'it tried something different and got through'
+    assert [v for name, v in browser.typed if name == 'Phone'][-1].isdigit()
+    memory.close()
+
+
+def test_a_refusal_the_browser_reports_is_recorded_without_any_tone(tmp_path, monkeypatch):
+    """As on a real site whose field points to its error with aria-describedby: no LLM tone, still a refusal."""
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    phone, join = placed(field('Phone'), 1), placed(button('Join', 'join', index=2), 1)
+
+    class InvalidPhoneBrowser(RegisterBrowser):
+        async def field_problems(self, button):
+            phones = [v for name, v in getattr(self, 'typed', []) if name == 'Phone']
+            return [] if phones and phones[-1].isdigit() else ['Only numbers are allowed']
+
+    browser = InvalidPhoneBrowser([phone, join])
+    browser.around = [(phone, 'Phone\nOnly numbers are allowed')]
+    for _ in range(2):
+        run(tmp_path, browser, StubbornLlm(), actions=8)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    assert '555-0100' in json.loads(memory.recall_answer('field refused:' + component_id(phone)) or '[]')
+    assert memory.recall_answer('tone:only numbers are allowed') is None, 'no tone was asked for or needed'
+    memory.close()
+
+
+def test_a_write_the_server_accepted_changes_the_session_even_with_nothing_stored(tmp_path, monkeypatch):
+    """Creating an account changes the server, not the browser: a reset for that email only works after it."""
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+
+    class AccountBrowser(BasketBrowser):
+        async def read_page(self):
+            page = await super().read_page()
+            page.api_calls = [{'method': 'POST', 'url': 'http://x/api/register', 'status': 201}] if 'Add' in self.used else []
+            return page
+
+        async def session_state(self):
+            return 'nothing stored'
+
+    browser = AccountBrowser([button('Review', 'review'), button('Add', 'add', index=2)])
+    run(tmp_path, browser, BasketLlm(), actions=8)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    flows = {f.goal: f for f in memory.flows()}
+    assert memory.needs_of(flows['Review the basket'].id) == [flows['Add an item'].id]
     memory.close()

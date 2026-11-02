@@ -354,3 +354,37 @@ def test_storing_something_for_the_site_changes_the_session_fingerprint():
     before, again, after = asyncio.run(look())
     assert before and before == again, 'looking changes nothing'
     assert after != before
+
+
+class _FieldErrorSite(_Site):
+    """Each field in its own box, and the error printed under the phone field only, with no ARIA, as many sites do it."""
+    key = None
+
+    def get(self, path):
+        form = ('<form><div class="group"><label for="n">Name</label><input id="n" name="name"></div>'
+                '<div class="group"><label for="p">Phone</label><input id="p" name="phone"><div class="alert">Only numbers are allowed</div></div>'
+                '<button type="submit">Register</button></form>')
+        return _page('Register', '', form) if path == '/' else None
+
+    def post(self, path, fields):
+        return _page('Nothing', '', ''), None
+
+
+def test_an_error_is_tied_to_the_field_whose_box_holds_it():
+    async def look():
+        site = RunningSite(_FieldErrorSite())
+        url = site.start()
+        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+        await session.start()
+        try:
+            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            await actions.open_url(url)
+            page = await actions.read_page()
+            return await actions.text_around_fields(next(c for c in page.controls if is_submit_type(c)))
+        finally:
+            await session.kill()
+            site.stop()
+
+    around = {field.get('ax_name'): text for field, text in asyncio.run(look())}
+    assert 'Only numbers are allowed' in around['Phone']
+    assert 'Only numbers are allowed' not in around['Name']

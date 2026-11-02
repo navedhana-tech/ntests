@@ -6,6 +6,7 @@ run a flow, and save what happened. See README.md in this folder for how the fil
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import time
@@ -15,7 +16,7 @@ from urllib.parse import urlsplit
 from browser_use.exploration.views import SiteProfile
 from browser_use.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
 from browser_use.learning_agent.browser_actions import CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
-from browser_use.learning_agent.browser_actions_kinds import action_kind, value_that_fits
+from browser_use.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, fits, value_that_fits
 from browser_use.learning_agent.control_locators import find_control
 from browser_use.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SHOWS_MESSAGE, SUCCESS, UNCLEAR, WORKED, judge_flow, what_happened
 from browser_use.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, TODO, LearnedFlow, LearningMemory
@@ -25,6 +26,7 @@ from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE
 
 NEEDS_TEST_LOGIN = 'NEEDS_TEST_LOGIN'
 FIELD_VALUE = 'field value:'  # in the memory's answers: the value to type into a field, learned from this site
+FIELD_REFUSED = 'field refused:'  # and the values this site refused in it, never typed there again in a normal flow
 DEFAULT_IMPORTANCE = 1  # what only structure found and no LLM has ranked
 EMPTY_FORM_IMPORTANCE = 2  # above that, as what a form requires says a lot about the site
 
@@ -87,6 +89,7 @@ class LearningAgent:
         self.failed_at: dict[str, int] = {}  # failed flow -> session changes when it failed
         self.retries_left = self.MAX_RETRIES_PER_RUN
         self.state_before = ''
+        self.flow_running: LearnedFlow | None = None
         self.flow_intent = 'normal'
         self.typed_this_flow: dict[str, str] = {}  # field -> what was typed into it in the flow running now
         self.actions_left = 0
@@ -107,6 +110,10 @@ class LearningAgent:
             except Exception as e:  # a page that times out must not lose the whole run
                 failed_steps += 1
                 print(f'  That step failed: {str(e)[:120] or type(e).__name__}', flush=True)
+                if self.flow_running is not None:
+                    # Counted against the flow, so a broken one is dropped after a few tries instead of being picked again and again
+                    self.memory.finish_flow(self.flow_running, self.flow_running.status, f'crashed: {str(e)[:150]}', failed=True)
+                    self.flow_running = None
                 await self.browser.open_url(self.start_url)
         for url in self.pages_to_rethink:
             self.memory.rethink_page(url)  # asked again next run, with this run's results in front of the LLM
@@ -221,6 +228,11 @@ class LearningAgent:
                 self.memory.finish_flow(newest, NEEDS_LOGIN, 'needs a test login, so it was not attempted')
 
     async def _run_flow(self, flow: LearnedFlow, page: PageView) -> None:
+        self.flow_running = flow
+        await self._run_flow_steps(flow, page)
+        self.flow_running = None
+
+    async def _run_flow_steps(self, flow: LearnedFlow, page: PageView) -> None:
         replay = flow.status == DONE
         self.memory.count_activity('replayed_flow' if replay else 'new_flow')
         print(f"  {'Checking' if replay else 'Trying'} [{flow.importance}] {flow.goal[:100]}", flush=True)
@@ -326,13 +338,17 @@ class LearningAgent:
             result_text = f"{result_text} | page errors: {'; '.join(e[:80] for e in page_errors[:2])}"[:300]
         if tone and said:
             result_text = f'{result_text} | site said ({tone}): {"; ".join(said[:2])}'[:300]
+        if tone == ERROR and self.flow_intent == 'normal':
+            await self._tied_to_fields(flow, said, end, all_errors=self.tone_from_browser)  # every refusal teaches which value a field won't take, not only those asked about
         if verdict == WORKED and not self.tone_from_browser and GOES_TO_PAGE not in effects and await self._changes_by_itself(end):
             verdict = UNCLEAR  # a live feed or a timer could explain the change, so this flow can't take credit for it
         print(f"    {result_text[:120]}{f' [{verdict}]' if flow.expect else ''}", flush=True)
         await self.browser.show_status(f"Result: {verdict.replace('_', ' ') if flow.expect else 'recorded'}")
         self.memory.finish_flow(flow, DONE, result_text, verdict=verdict)
         self._revise_beliefs(flow, verdict, self.taught_by_flow)
-        changed_session = bool(self.state_before) and await self.browser.session_state() != self.state_before
+        # The site now holds something new: kept in the browser (cookies, storage), or accepted by its server, like a new account
+        accepted = [c for c in end.api_calls if c not in start.api_calls and c.get('method') not in ('GET', 'OPTIONS') and 200 <= (c.get('status') or 0) < 400]
+        changed_session = bool(accepted) or (bool(self.state_before) and await self.browser.session_state() != self.state_before)
         if changed_session:
             self.done_this_session.append(flow.id)
             self.session_changes += 1
@@ -499,10 +515,19 @@ class LearningAgent:
             return self.test_password  # with neither, the flow is marked as needing a login and isn't attempted
         # What this site already accepted in this field, or what the LLM proposed after the site refused it, beats a fresh guess,
         # so each attempt keeps the fixes before it. A negative flow keeps its own value, as it's wrong on purpose
-        remembered = self.memory.recall_answer(FIELD_VALUE + str(component_id(control))) if self.flow_intent != 'negative' else None
-        value = remembered or step.get('value') or value_that_fits(attrs)
-        self.typed_this_flow[str(component_id(control))] = value
+        field = str(component_id(control))
+        if self.flow_intent == 'negative':
+            value = step.get('value') or value_that_fits(attrs)
+        else:
+            # After a refusal, something different, as a person would: the next candidate that fits the field and wasn't refused
+            refused = set(self._refused_in(field))
+            candidates = [self.memory.recall_answer(FIELD_VALUE + field), step.get('value'), value_that_fits(attrs), *PATTERN_CANDIDATES]
+            value = next((v for v in candidates if v and v not in refused and fits(attrs, v)), None) or next(v for v in candidates if v)
+        self.typed_this_flow[field] = value
         return value
+
+    def _refused_in(self, field: str) -> list[str]:
+        return json.loads(self.memory.recall_answer(FIELD_REFUSED + field) or '[]')
 
     def _record_what_appeared(self, control: dict[str, Any], before: PageView, after: PageView) -> list[str]:
         """New text at the same route is what the site said in reply. After sending a form, a site often answers on another page,
@@ -540,13 +565,37 @@ class LearningAgent:
         self.pages_followed_up_this_run.add(flow.page)
         for message in new:
             self.memory.remember_answer(keys[message], 'asked')
-        for proposed in await self.advisor.flows_after_message(page.url, flow.goal, new, page.controls):
+        for proposed in await self.advisor.flows_after_message(page.url, flow.goal, await self._tied_to_fields(flow, new, page), page.controls):
             self._add_flow(page, proposed, 'llm')
             if proposed.intent == 'normal':
                 # A value proposed because the site refused the last one is the best guess for that field from now on, in every flow
                 for step in proposed.steps:
-                    if step.get('component') and step.get('value') and not step.get('action'):
+                    if step.get('component') and step.get('value') and not step.get('action') and step['value'] not in self._refused_in(step['component']):
                         self.memory.remember_answer(FIELD_VALUE + step['component'], step['value'])
+
+    async def _tied_to_fields(self, flow: LearnedFlow, messages: list[str], page: PageView, all_errors: bool = False) -> list[str]:
+        """A reply sitting in one field's box is about that field: "Phone: Only numbers are allowed", so the LLM fixes the right one.
+        A value remembered for a field the site has just refused there is dropped, so it isn't typed again."""
+        last = flow.steps[-1].get('component') or ''
+        button, _ = find_control(last, self.memory.ranked_locators(last), page.controls)
+        if button is None or not is_submit_type(button):
+            return messages
+        around = await self.browser.text_around_fields(button)
+        tied = []
+        for message in messages:
+            field = next((f for f, text in around if message in text), None)
+            if field is None:
+                tied.append(message)
+                continue
+            tied.append(f'{component_name(field)}: {message}')
+            component = str(component_id(field))
+            # The browser's own field check needs no tone: what it reports is a refusal in any language
+            if all_errors or self.memory.recall_answer('tone:' + re.sub(r'\d+', '#', message.lower())) == ERROR:
+                self.memory.remember_answer(FIELD_VALUE + component, '')
+                typed = self.typed_this_flow.get(component)
+                if typed and typed not in self._refused_in(component):
+                    self.memory.remember_answer(FIELD_REFUSED + component, json.dumps([*self._refused_in(component), typed][-10:]))
+        return tied
 
     def _is_form_step(self, step: dict[str, Any], page: PageView) -> bool:
         control, _ = find_control(step.get('component') or '', [], page.controls)

@@ -118,7 +118,9 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
                 note('llm_step_dropped')  # text sent as keys goes wherever focus happens to be. Typing belongs in a field, by its number
                 continue
             if control is None:
-                if action and not actions[action]['needs_control']:
+                if action == 'wait' and s.value and not s.value.strip().isdigit():
+                    note('llm_step_dropped')  # a garbled wait teaches nothing
+                elif action and not actions[action]['needs_control']:
                     steps.append({'component': None, 'name': action, 'value': s.value, 'action': action})
                     note('llm_step_used')
                 else:
@@ -146,7 +148,7 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
             # Typing into a form and stopping tests nothing, and small models often forget the last click
             steps.append({'component': component_id(submit), 'name': component_name(submit), 'value': '', 'action': ''})
             note('llm_step_added')
-        if steps:
+        if steps and not all(step.get('action') == 'wait' for step in steps):  # only waiting tests nothing
             flows.append(ProposedFlow(answer.goal, answer.importance, steps, expect, answer.intent, needs_login, answer.outcome))
     return flows
 
