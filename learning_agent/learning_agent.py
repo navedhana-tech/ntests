@@ -25,10 +25,12 @@ from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step
 from browser_use.learning_agent.understanding.data_checks import RELOAD, REORDER, RESULTS, check_reorder, check_results
 from browser_use.learning_agent.understanding.experiments import CONFIRM
+from browser_use.learning_agent.understanding.journeys import Journey
 from browser_use.learning_agent.understanding.field_rules import build_value, satisfies
 from browser_use.learning_agent.understanding.site_state import SIGNED_IN, accepted_write_facts, facts_from_storage
 
 NEEDS_TEST_LOGIN = 'NEEDS_TEST_LOGIN'
+JOURNEY = 'journey'  # a step of the journey run end to end in this visit
 FIELD_VALUE = 'field value:'  # in the memory's answers: the value to type into a field, learned from this site
 FIELD_REFUSED = 'field refused:'  # and the values this site refused in it, never typed there again in a normal flow
 DEFAULT_IMPORTANCE = 1  # what only structure found and no LLM has ranked
@@ -102,6 +104,8 @@ class LearningAgent:
         self.current_form = ''  # the submit button of the flow running now: rules and accounts belong to a form, not only a field
         self.form_has_password = False
         self.experiment_queue: list[tuple[str, LearnedFlow]] = []  # (kind, flow) to run first in this visit: see understanding/experiments.py
+        self.journey: Journey | None = None  # the journey run end to end in this visit: see understanding/journeys.py
+        self.journey_verdicts: list[str] = []
         self.actions_left = 0
 
     async def run(self, max_actions: int) -> None:
@@ -147,11 +151,14 @@ class LearningAgent:
         page = await self._read_and_record_page()
         if self.experiment_queue:
             kind, flow = self.experiment_queue.pop(0)
-            print(f'  Experiment ({kind}): {flow.goal[:90]}', flush=True)
+            print(f"  {'Journey step' if kind == JOURNEY else f'Experiment ({kind})'}: {flow.goal[:90]}", flush=True)
             await self._run_flow(flow, page)
-            if kind != 'setup':
-                done = next((f for f in self.memory.flows() if f.id == flow.id), flow)
-                self.memory.experiments.record(kind, flow, done.verdict if done.last_run == self.memory.run else '')
+            done = next((f for f in self.memory.flows() if f.id == flow.id), flow)
+            verdict = done.verdict if done.last_run == self.memory.run else ''
+            if kind == JOURNEY:
+                self._journey_step_done(verdict)
+            elif kind != 'setup':
+                self.memory.experiments.record(kind, flow, verdict)
             return True
         step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts)
         if step.kind == FINISHED:
@@ -393,7 +400,24 @@ class LearningAgent:
                     if producer is not None and producer.id != flow.id and all(f.id != producer.id for _, f in queue):
                         queue.append(('setup', producer))
             queue.append((kind, flow))
+        # Then one journey end to end, the one run least recently
+        self.journey, self.journey_verdicts = self.memory.journeys.next_to_run(), []
+        by_id = {f.id: f for f in flows}
+        if self.journey is not None:
+            print(f'  Journey planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)', flush=True)
+            queue += [(JOURNEY, by_id[step]) for step in self.journey.steps if step in by_id]
         return queue
+
+    def _journey_step_done(self, verdict: str) -> None:
+        """A step that didn't work ends the journey there: the rest would only show what that step broke."""
+        if self.journey is None:
+            return
+        self.journey_verdicts.append(verdict)
+        if verdict != WORKED or len(self.journey_verdicts) == len(self.journey.steps):
+            self.experiment_queue = [(kind, flow) for kind, flow in self.experiment_queue if kind != JOURNEY]
+            result = self.memory.journeys.finish(self.journey, self.journey_verdicts)
+            print(f'  Journey {result.replace("_", " ")}: {self.journey.goal[:80]}', flush=True)
+            self.journey = None
 
     def _check_data(self, flow: LearnedFlow, start: PageView, end: PageView, verdict: str, result_text: str) -> tuple[str, str]:
         """What the page shows against what was done: a sort must leave the list in order, a search's results should mention the

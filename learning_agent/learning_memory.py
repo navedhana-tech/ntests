@@ -16,6 +16,7 @@ from browser_use.learning_agent.control_locators import locators_of
 from browser_use.learning_agent.understanding.data_checks import DataChecks
 from browser_use.learning_agent.understanding.entities import Entities
 from browser_use.learning_agent.understanding.experiments import Experiments
+from browser_use.learning_agent.understanding.journeys import Journeys
 from browser_use.learning_agent.understanding.page_templates import PageTemplates
 from browser_use.learning_agent.understanding.field_rules import FieldRules
 from browser_use.learning_agent.understanding.test_identities import TestIdentities
@@ -81,6 +82,7 @@ class LearningMemory(SiteMemory):
         self.data_checks = DataChecks(self)  # what pages showed, checked against what was done
         self.templates = PageTemplates(self)  # pages built from one template
         self.entities = Entities(self)  # what the site deals in
+        self.journeys = Journeys(self)  # chains of flows that reach a goal
         columns = {row['name'] for row in self.db.execute('PRAGMA table_info(llm_usage)')}
         for column in ('prompt_tokens', 'answer_tokens'):  # databases from before these were measured
             if column not in columns:
@@ -290,6 +292,7 @@ class LearningMemory(SiteMemory):
         lines += self.field_rules.summary({n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))})
         lines += self.identities.summary()
         lines += self.data_checks.summary({f.id: f.goal for f in self.flows()})
+        lines += self.journeys.summary({f.id: f.goal for f in self.flows()})
         return lines
 
     def _evidence_lines(self) -> list[str]:

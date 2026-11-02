@@ -334,3 +334,60 @@ def test_business_rules_from_the_overview_are_kept_and_shown(tmp_path):
     memory.remember_overview('A shop', ['/ then /cart'], [], ['An email can register only once'])
     assert 'Business rule: An email can register only once' in memory.site_summary()
     memory.close()
+
+
+# --- journeys -------------------------------------------------------------------------------------
+
+
+def _worked(memory, goal, importance=4):
+    memory.add_flow('http://x/', goal, importance, [{'component': f'component:button:{goal}', 'name': goal, 'value': ''}], 'llm')
+    flow = next(f for f in memory.flows() if f.goal == goal)
+    memory.finish_flow(flow, 'done', 'ok', verdict='worked')
+    return next(f for f in memory.flows() if f.goal == goal)
+
+
+def test_a_journey_links_signing_in_to_the_account_registering_made(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
+    memory.state.learn(register.id, 'worked', set(), {'accepted:POST /users/register'})
+    memory.state.learn(sign_in.id, 'worked', {'accepted:POST /users/register'}, {'accepted:POST /users/register', 'local:token'})
+    journeys = memory.journeys.build()
+    assert [j.steps for j in journeys] == [[register.id, sign_in.id]]
+    memory.close()
+
+
+def test_a_journey_sets_up_each_need_first_and_keeps_only_whole_chains(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    add, review, pay = _worked(memory, 'Add'), _worked(memory, 'Review'), _worked(memory, 'Checkout', 5)
+    memory.state.learn(add.id, 'worked', set(), {'local:basket'})
+    memory.state.learn(review.id, 'did_not_work', set(), set())
+    memory.state.learn(review.id, 'worked', {'local:basket'}, {'local:basket', 'local:reviewed'})
+    memory.state.learn(pay.id, 'did_not_work', {'local:basket'}, {'local:basket'})
+    memory.state.learn(pay.id, 'worked', {'local:basket', 'local:reviewed'}, {'local:basket', 'local:reviewed'})
+    steps = [j.steps for j in memory.journeys.build()]
+    assert [add.id, review.id, pay.id] in steps and [add.id, review.id] not in steps, 'the start of a longer chain is not a journey of its own'
+    memory.close()
+
+
+def test_a_journey_runs_end_to_end_on_the_next_visit_and_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    browser = StoringBasketBrowser([button('Review', 'review'), button('Add', 'add', index=2)])
+    run(tmp_path, browser, BasketLlm(), actions=8)
+    browser.used.clear()
+    run(tmp_path, browser, BasketLlm(), actions=8)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    journey = memory.journeys.all()[0]
+    assert journey.verdict == 'worked' and journey.times_run == 1
+    assert any(line.startswith('Journey (worked on visit') and 'Add an item -> Review the basket' in line for line in memory.site_summary())
+    memory.close()
+
+
+def test_a_journey_stops_at_the_first_step_that_fails(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    add, review = _worked(memory, 'Add'), _worked(memory, 'Review')
+    memory.state.learn(review.id, 'worked', {'accepted:POST /cart'}, set())
+    memory.state.learn(add.id, 'worked', set(), {'accepted:POST /cart'})
+    journey = memory.journeys.build()[0]
+    assert memory.journeys.finish(journey, ['did_not_work']) == 'did_not_work'
+    assert memory.journeys.all()[0].failed_at == add.id
+    memory.close()
