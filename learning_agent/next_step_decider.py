@@ -30,8 +30,14 @@ def _negative_may_run(flow: LearnedFlow, flows: list[LearnedFlow], run: int) -> 
     return sum(f.intent == 'negative' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN
 
 
-def _needs_first(flow: LearnedFlow, flows: list[LearnedFlow], memory: LearningMemory) -> LearnedFlow:
-    """A flow learned to work only after another, like checkout after adding to the cart, gets that one run first in this session."""
+def _needs_first(flow: LearnedFlow, flows: list[LearnedFlow], memory: LearningMemory, facts: set[str] | None = None) -> LearnedFlow:
+    """A flow learned to work only after another, like checkout after adding to the cart, gets that one run first in this session.
+    A flow that needs a state the session lacks, like being signed in, gets a flow that produces it run first."""
+    if facts is not None:
+        for fact in memory.state.missing_for(flow.id, facts):
+            producer = memory.state.producer_for(fact, flows)
+            if producer is not None and producer.id != flow.id and producer.last_run < memory.run:
+                return producer
     by_id = {f.id: f for f in flows}
     for need in memory.needs_of(flow.id):
         needed = by_id.get(need)
@@ -48,7 +54,7 @@ class NextStep:
     new_controls: list[dict[str, Any]] | None = None
 
 
-def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, Any]], urls_tried: set[str], pages_asked_this_run: set[str]) -> NextStep:
+def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, Any]], urls_tried: set[str], pages_asked_this_run: set[str], facts: set[str] | None = None) -> NextStep:
     new_controls = memory.controls_not_understood(controls)
     here = page_type_of(url)
     if memory.page_meaning(url) is None or (memory.needs_rethinking(url) and here not in pages_asked_this_run):
@@ -69,9 +75,9 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     # Staying on this page wins ties, so one flow follows on from the last
     not_this_run.sort(key=lambda f: (-f.importance, f.page != here))
     if not_this_run:
-        return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory))
+        return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
 
     # Nothing new left, so check known flows still hold. This costs no LLM calls and is how a change on the site gets noticed.
     known = [f for f in all_flows if f.status == DONE and f.last_run < memory.run]
     known.sort(key=lambda f: (-f.importance, f.page != here))
-    return NextStep(RUN_FLOW, flow=_needs_first(known[0], all_flows, memory)) if known else NextStep(FINISHED)
+    return NextStep(RUN_FLOW, flow=_needs_first(known[0], all_flows, memory, facts)) if known else NextStep(FINISHED)

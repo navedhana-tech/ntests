@@ -490,12 +490,18 @@ class BrowserActions:
         storage, from browser-use's own reader. When it changes, an action changed the session, like filling a basket or signing in."""
         # ponytail: a tracking cookie that changes on every page makes every flow look like it changed the session; ignore such
         # cookies by name if that shows up
-        try:
-            state = await self.session._cdp_get_storage_state()
-        except Exception:
+        state = await self.storage_state()
+        if state is None:
             return ''
         cookies = sorted((c.get('name'), c.get('value')) for c in state.get('cookies') or [])
         return json.dumps([cookies, state.get('origins') or []], sort_keys=True, default=str)
+
+    async def storage_state(self) -> dict[str, Any] | None:
+        """Cookies and local and session storage, from browser-use's own reader. None if the browser can't say."""
+        try:
+            return await self.session._cdp_get_storage_state()
+        except Exception:
+            return None
 
     async def capture_calls_and_errors(self) -> None:
         """Records every API call and JavaScript error from the moment each page starts, since neither can be read afterwards.

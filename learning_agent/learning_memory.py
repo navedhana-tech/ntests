@@ -13,6 +13,8 @@ from typing import Any
 
 from browser_use.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, SiteMemory, component_id, confidence, page_type_of
 from browser_use.learning_agent.control_locators import locators_of
+from browser_use.learning_agent.understanding.experiments import Experiments
+from browser_use.learning_agent.understanding.site_state import SiteState
 
 TODO, DONE, BLOCKED, DROPPED, NEEDS_LOGIN = 'todo', 'done', 'blocked', 'dropped', 'needs_login'
 MAX_FAILURES = 3
@@ -67,6 +69,8 @@ class LearningMemory(SiteMemory):
     def __init__(self, storage_dir: Any, website: str, read_only: bool = False):
         super().__init__(storage_dir, website, read_only)
         self.db.executescript(LEARNING_SCHEMA)
+        self.state = SiteState(self)  # what each flow needs and changes
+        self.experiments = Experiments(self)  # flows run on purpose to test a guess
         columns = {row['name'] for row in self.db.execute('PRAGMA table_info(llm_usage)')}
         for column in ('prompt_tokens', 'answer_tokens'):  # databases from before these were measured
             if column not in columns:
@@ -254,7 +258,7 @@ class LearningMemory(SiteMemory):
     def _evidence_fingerprint(self) -> str:
         # Facts only: which pages mean what, which flows worked or not, what needs what. A result's wording changes on every replay
         facts = [*self.db.execute("SELECT page, purpose FROM page_meanings WHERE website = ? AND purpose != ''", (self.website,)).fetchall()]
-        facts += [(f.id, f.verdict, f.status == NEEDS_LOGIN, *self.needs_of(f.id)) for f in self.flows() if f.verdict in ('worked', 'did_not_work') or f.status == NEEDS_LOGIN]
+        facts += [(f.id, f.verdict, f.status == NEEDS_LOGIN, *self.needs_of(f.id), *self.state.of(f.id).requires) for f in self.flows() if f.verdict in ('worked', 'did_not_work') or f.status == NEEDS_LOGIN]
         return hashlib.sha256(repr(sorted(tuple(f) for f in facts)).encode()).hexdigest()[:16]
 
     def overview(self) -> dict[str, Any] | None:
@@ -269,6 +273,7 @@ class LearningMemory(SiteMemory):
             lines.insert(0, f"The site as a whole (after run {overview['run']}): {overview['purpose'][:200]}")
             lines += [f'Main journey: {j[:150]}' for j in overview['journeys'][:4]]
             lines += [f'Open question: {q[:150]}' for q in overview['questions'][:4]]
+        lines += self.experiments.summary({f.id: f.goal for f in self.flows()})
         return lines
 
     def _evidence_lines(self) -> list[str]:
@@ -288,6 +293,7 @@ class LearningMemory(SiteMemory):
                 support = self.needs_support(f.id)
                 seen = f'seen {support} times' if support >= CONFIRMED_NEEDS else 'seen once, not confirmed'
                 lines.append(f"Order learned ({seen}): {f.goal[:50]} works only after {'; '.join(needs)}")
+        lines += self.state.summary({f.id: f.goal for f in flows})
         return lines
 
     def reopen_blocked_flows(self) -> None:

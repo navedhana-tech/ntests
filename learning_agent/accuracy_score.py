@@ -46,11 +46,19 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
     every_flow = [f for f in memory.flows() if f.steps]
     by_id = {f.id: f for f in every_flow}
     ends_on = lambda flow_id, name: flow_id in by_id and by_id[flow_id].steps[-1]['name'] == name
-    # Only confirmed needs count: one observation could be a coincidence
-    needs_learned = sum(
-        any(any(ends_on(n, needed) for n in memory.needs_of(f.id)) for f in every_flow if f.steps[-1]['name'] == control and memory.needs_support(f.id) >= CONFIRMED_NEEDS)
-        for control, needed in key.dependencies
-    )
+    # Only confirmed needs count: one observation could be a coincidence. A need is learned as an order of flows, or as a state
+    # the flow requires that a flow ending on the other control produces
+    def learned(control: str, needed: str) -> bool:
+        for f in (f for f in every_flow if f.steps[-1]['name'] == control):
+            if memory.needs_support(f.id) >= CONFIRMED_NEEDS and any(ends_on(n, needed) for n in memory.needs_of(f.id)):
+                return True
+            state = memory.state.of(f.id)
+            producers = [p for p in every_flow if p.steps[-1]['name'] == needed]
+            if state.confirmed and any(set(state.requires) & set(memory.state.of(p.id).produces) for p in producers):
+                return True
+        return False
+
+    needs_learned = sum(learned(control, needed) for control, needed in key.dependencies)
 
     understood = {page: memory.page_meaning(f'http://x{page}') or '' for page in key.purposes}
     purposes_right = sum(1 for page, words in key.purposes.items() if any(w in understood[page].lower() for w in words))

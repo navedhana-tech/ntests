@@ -102,6 +102,9 @@ class FakeBrowser:
     async def session_state(self):
         return ''  # nothing stored, so no flow changes the session
 
+    async def storage_state(self):
+        return getattr(self, 'storage', None)
+
     async def text_around_fields(self, button):
         return getattr(self, 'around', [])
 

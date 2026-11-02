@@ -23,6 +23,8 @@ from browser_use.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGI
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step
+from browser_use.learning_agent.understanding.experiments import CONFIRM
+from browser_use.learning_agent.understanding.site_state import SIGNED_IN, accepted_write_facts, facts_from_storage
 
 NEEDS_TEST_LOGIN = 'NEEDS_TEST_LOGIN'
 FIELD_VALUE = 'field value:'  # in the memory's answers: the value to type into a field, learned from this site
@@ -92,6 +94,10 @@ class LearningAgent:
         self.flow_running: LearnedFlow | None = None
         self.flow_intent = 'normal'
         self.typed_this_flow: dict[str, str] = {}  # field -> what was typed into it in the flow running now
+        self.facts: set[str] = set()  # the state this session is in now, as facts: see understanding/site_state.py
+        self.facts_before: set[str] = set()
+        self.signed_in = False
+        self.experiment_queue: list[tuple[str, LearnedFlow]] = []  # (kind, flow) to run first in this visit: see understanding/experiments.py
         self.actions_left = 0
 
     async def run(self, max_actions: int) -> None:
@@ -101,6 +107,8 @@ class LearningAgent:
         earlier = sorted((f for f in self.memory.flows() if f.verdict == DID_NOT_WORK), key=lambda f: -f.importance)
         self.failed_at = {f.id: -1 for f in earlier}
         await self.browser.open_url(self.start_url)
+        self.facts = await self._current_facts()
+        self.experiment_queue = self._plan_experiments()
         failed_steps = 0
         while self.actions_left > 0 and failed_steps < self.MAX_FAILED_STEPS:
             try:
@@ -133,7 +141,15 @@ class LearningAgent:
     async def _take_one_step(self) -> bool:
         """Returns whether there is more to do."""
         page = await self._read_and_record_page()
-        step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run)
+        if self.experiment_queue:
+            kind, flow = self.experiment_queue.pop(0)
+            print(f'  Experiment ({kind}): {flow.goal[:90]}', flush=True)
+            await self._run_flow(flow, page)
+            if kind != 'setup':
+                done = next((f for f in self.memory.flows() if f.id == flow.id), flow)
+                self.memory.experiments.record(kind, flow, done.verdict if done.last_run == self.memory.run else '')
+            return True
+        step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts)
         if step.kind == FINISHED:
             retry = self._retry_due()
             if retry is None:
@@ -250,6 +266,7 @@ class LearningAgent:
             await self._open(flow.url)
             page = await self._read_and_record_page()
         self.state_before = await self.browser.session_state()
+        self.facts_before = await self._current_facts()
         self.browser.flow_intent = self.flow_intent = flow.intent
         self.browser.left_empty = set()
         self.typed_this_flow = {}
@@ -349,11 +366,48 @@ class LearningAgent:
         self._revise_beliefs(flow, verdict, self.taught_by_flow)
         # The site now holds something new: kept in the browser (cookies, storage), or accepted by its server, like a new account
         accepted = [c for c in end.api_calls if c not in start.api_calls and c.get('method') not in ('GET', 'OPTIONS') and 200 <= (c.get('status') or 0) < 400]
-        changed_session = bool(accepted) or (bool(self.state_before) and await self.browser.session_state() != self.state_before)
+        changed_facts = await self._learn_state(flow, verdict, start, end)
+        changed_session = bool(accepted) or changed_facts or (bool(self.state_before) and await self.browser.session_state() != self.state_before)
         if changed_session:
             self.done_this_session.append(flow.id)
             self.session_changes += 1
         return end
+
+    def _plan_experiments(self) -> list[tuple[str, LearnedFlow]]:
+        """Planned at the start, while the session is fresh. A confirm run gets what produces its need queued just before it."""
+        queue: list[tuple[str, LearnedFlow]] = []
+        flows = self.memory.flows()
+        for kind, flow in self.memory.experiments.plan(self.facts):
+            if kind == CONFIRM:
+                for fact in self.memory.state.missing_for(flow.id, self.facts):
+                    producer = self.memory.state.producer_for(fact, flows)
+                    if producer is not None and producer.id != flow.id and all(f.id != producer.id for _, f in queue):
+                        queue.append(('setup', producer))
+            queue.append((kind, flow))
+        return queue
+
+    async def _current_facts(self) -> set[str]:
+        """What the site holds for this session now: browser storage, what its server accepted, and whether the agent is signed in."""
+        facts = facts_from_storage(await self.browser.storage_state() or {}) | self.memory.state.server_facts()
+        return facts | {SIGNED_IN} if self.signed_in else facts
+
+    async def _learn_state(self, flow: LearnedFlow, verdict: str, start: PageView, end: PageView) -> bool:
+        """What this flow needed and changed. Signing in is a flow with a password that worked and left something in the browser,
+        like a session token. Registering usually leaves nothing there, so it isn't taken for signing in."""
+        new_calls = [c for c in end.api_calls if c not in start.api_calls]
+        self.memory.state.remember_server_facts(accepted_write_facts(new_calls), self.memory.run)
+        has_password = self._has_password_step(flow)
+        after = await self._current_facts()
+        if verdict == WORKED and flow.intent == 'normal' and has_password and {f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))}:
+            self.signed_in = True
+            after |= {SIGNED_IN}
+        unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
+        self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
+        self.facts = after
+        return after != self.facts_before  # whether it changed the state of the session
+
+    def _has_password_step(self, flow: LearnedFlow) -> bool:
+        return any((self.memory.node(step.get('component') or '') or {'props': {}})['props'].get('type') == 'password' for step in flow.steps)
 
     def _retry_due(self) -> LearnedFlow | None:
         """A flow that failed is tried again once a later flow has changed the session, like filling the basket or signing in, as

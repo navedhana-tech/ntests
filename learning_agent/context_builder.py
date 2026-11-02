@@ -164,7 +164,7 @@ class ContextBuilder:
             lines.append('Pages these controls lead to:')
             lines += nearby
 
-        order = [line for line in self.memory.site_summary() if line.startswith(('The site as a whole', 'Main journey', 'Open question', 'Order learned', 'Needs a login'))]
+        order = [line for line in self.memory.site_summary() if line.startswith(('The site as a whole', 'Main journey', 'Open question', 'Order learned', 'Needs state', 'Needs a login'))]
         if order:
             lines.append('Learned about the site as a whole:')
             lines += [f'- {line}' for line in order[:MAX_RESULTS_SHOWN]]
