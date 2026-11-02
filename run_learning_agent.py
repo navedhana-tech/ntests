@@ -23,6 +23,7 @@ os.environ.setdefault('ANONYMIZED_TELEMETRY', 'false')
 os.environ.setdefault('BROWSER_USE_LOGGING_LEVEL', 'result')
 
 from browser_use.agents.inference import local_llm
+from browser_use.agents.llm_readiness import LlmNotReady, ensure_llm_ready
 from browser_use.browser import BrowserProfile, BrowserSession
 from browser_use.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from browser_use.exploration.views import SiteProfile
@@ -46,6 +47,7 @@ def build_safety_gate(url: str, profile: SiteProfile | None, allow_forms: bool, 
 
 
 async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile: SiteProfile | None) -> LearningMemory:
+    ensure_llm_ready(vision=args.vision)  # before every visit, so a server that stopped in between is caught, not measured
     memory = LearningMemory(site_dir, host)
     print(f'\n=== Run {memory.run}: {args.url} (up to {args.actions} actions) ===', flush=True)
     if args.allow_forms:
@@ -106,7 +108,11 @@ async def main() -> int:
     profile = SiteProfile.from_file(args.profile) if args.profile else None
 
     for _ in range(args.runs):
-        memory = await run_once(args, site_dir, host, profile)
+        try:
+            memory = await run_once(args, site_dir, host, profile)
+        except LlmNotReady as e:
+            print(f'\nStopped before opening the browser: {e}', flush=True)
+            return 1
         print_progress(memory)
         (site_dir / 'site_knowledge.md').write_text(memory.learning_report(), encoding='utf-8')
         (site_dir / 'llm_prompts.md').write_text(memory.prompts_report(), encoding='utf-8')

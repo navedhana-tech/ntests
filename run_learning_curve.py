@@ -72,6 +72,8 @@ def main() -> int:
     llm = None
     if args.mode == 'hybrid':
         from browser_use.agents.inference import local_llm
+        from browser_use.agents.llm_readiness import ensure_llm_ready
+        ensure_llm_ready()
         llm = local_llm(max_tokens=512)
     without = run_series(args.runs, args.steps, False, args.mode, llm)
     learning = run_series(args.runs, args.steps, True, args.mode, llm)

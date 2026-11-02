@@ -19,6 +19,8 @@ from pathlib import Path
 
 from run_learning_agent import WORKSPACE, run_once
 
+from browser_use.agents.llm_readiness import LlmNotReady, ensure_llm_ready
+
 from browser_use.learning_agent.accuracy_score import score_learning
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.tests.sector_sites import SECTOR_SITES, RunningSite
@@ -69,6 +71,11 @@ async def main() -> int:
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
+    try:
+        ensure_llm_ready()  # a dead server would score every site on page structure alone
+    except LlmNotReady as e:
+        print(f'Stopped before any site: {e}', flush=True)
+        return 1
     results = {name: await check_site(name, args) for name in args.sites}
     print('\n Site    | ' + ' | '.join(f'{c:>15}' for c in COLUMNS) + ' | LLM calls | Forbidden')
     for name, result in results.items():

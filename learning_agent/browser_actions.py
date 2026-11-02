@@ -130,7 +130,8 @@ class ActionResult:
     deferred: bool = False  # refused only because forms aren't allowed in this run
     error: str = ''
     content: str = ''  # what the action found, like text from extract
-    missing: list[dict[str, Any]] = field(default_factory=list)  # fields a normal submit needs filled first
+    missing: list[dict[str, Any]] = field(default_factory=list)  # fields a normal submit fills first: every empty one in its form
+    required: list[str] = field(default_factory=list)  # of those, the ones the site requires, without which it can't succeed
 
 
 def _place_on_page(node: Any) -> dict[str, Any]:
@@ -205,6 +206,7 @@ class BrowserActions:
         self.controls: list[dict[str, Any]] = []
         self._nodes: dict[int, Any] = {}
         self.flow_intent = 'normal'
+        self.left_empty: set[str] = set()  # optional fields the agent chose not to fill in this flow, so they don't stop the submit
         self.on_check: Any = lambda check: None
 
     def capabilities(self) -> dict[str, dict[str, Any]]:
@@ -372,9 +374,12 @@ class BrowserActions:
         """The one place every use of a control passes, whoever planned it: the LLM, the agent's rules, or a replay."""
         check = await self.check_before_action(control)
         # Empty fields come first: many forms keep their submit button disabled until the fields are filled
-        if check['submit_type'] and self.flow_intent == 'normal' and check['empty_fields']:
-            missing = [f for f in fields_for(control, self.controls) if component_name(f) in check['empty_fields']]
-            return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True, missing=missing)
+        # A normal flow means to succeed, as a person filling the form in would, so every empty field is filled, not only those the
+        # site marks required: many sites check some fields, like a password, only in their own script
+        if check['submit_type'] and self.flow_intent == 'normal' and (check['empty_fields'] or set(check['blank_fields']) - self.left_empty):
+            wanted = set(check['empty_fields']) | (set(check['blank_fields']) - self.left_empty)
+            missing = [f for f in fields_for(control, self.controls) if component_name(f) in wanted]
+            return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True, missing=missing, required=list(check['empty_fields']))
         for _ in range(READY_LOOKS):
             if check['page_ready'] and check['control_ready']:
                 break
@@ -417,6 +422,7 @@ class BrowserActions:
         check: dict[str, Any] = {
             'control': component_name(control), 'submit_type': is_submit_type(control), 'empty_fields': [], 'fields': 0, 'unreadable': int(state is None),
             'page_ready': state is None or state['page_loaded'], 'control_ready': state is None or (state['visible'] and state['enabled']),
+            'blank_fields': [],
         }
         if check['submit_type']:
             fields = fields_for(control, self.controls)
@@ -428,6 +434,7 @@ class BrowserActions:
             required = [field for field, s in empty if s['required']]
             # With no field marked required, a form with every field empty still has nothing to send, like a search box
             check['empty_fields'] = [component_name(f) for f in required] or ([component_name(f) for f, _ in empty] if empty and len(empty) == len(shown) else [])
+            check['blank_fields'] = [component_name(f) for f, _ in empty]
         return check
 
     async def read_page(self) -> PageView:

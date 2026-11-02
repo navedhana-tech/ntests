@@ -388,3 +388,28 @@ def test_an_error_is_tied_to_the_field_whose_box_holds_it():
     around = {field.get('ax_name'): text for field, text in asyncio.run(look())}
     assert 'Only numbers are allowed' in around['Phone']
     assert 'Only numbers are allowed' not in around['Name']
+
+
+def test_a_normal_submit_waits_for_every_empty_field_unless_left_empty_on_purpose():
+    async def look():
+        site = RunningSite(_FieldErrorSite())
+        url = site.start()
+        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+        await session.start()
+        try:
+            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            await actions.open_url(url)
+            page = await actions.read_page()
+            await actions.use_control(next(c for c in page.controls if c.get('ax_name') == 'Name'), 'Alex', page.url)
+            page = await actions.read_page()
+            register = next(c for c in page.controls if is_submit_type(c))
+            held = await actions._precondition_refusal(register)
+            actions.left_empty = {'Phone'}
+            return held, await actions._precondition_refusal(register)
+        finally:
+            await session.kill()
+            site.stop()
+
+    held, allowed = asyncio.run(look())
+    assert held.refused == 'REQUIRED_FIELDS_EMPTY' and [f.get('ax_name') for f in held.missing] == ['Phone'] and held.required == []
+    assert allowed is None

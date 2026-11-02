@@ -6,6 +6,10 @@ Learns any website with the LLM first, and needs the LLM less as it gains experi
 python run_learning_agent.py https://www.example.com/ --runs 3 --actions 40
 ```
 
+Before each visit, `agents/llm_readiness.py` checks that the model answers. A local server that is down is started with
+`scripts/start_llm.ps1` and waited for; a hosted one is only checked. If it still doesn't answer, the run stops before
+opening a browser, so no result is ever measured against a dead model.
+
 ## How the files connect
 
 ```
@@ -171,7 +175,7 @@ Every use of a control passes `_precondition_refusal` in `browser_actions.py`, w
 | Situation | What happens |
 | :--- | :--- |
 | Page still loading, or control hidden or disabled | Waits up to 3 seconds, then doesn't use it |
-| `normal` submit with required fields empty, or every field empty | The agent fills them, then submits |
+| `normal` submit with any field of its form empty | The agent fills every empty field, as a person would, since many sites check some fields, like a password, only in their own script. An optional field nothing can fill is left empty. Only filling a required field cancels the flow's predicted outcome |
 | The empty field is a password with no test login | Flow marked `needs_login`, not attempted |
 | `negative` submit | Goes ahead only after a normal flow on that button really ran (failing this run doesn't count), and at most 1 per button per run, since exploration only needs to learn what a form requires. Every form gets a normal flow, even when the LLM planned only negative ones |
 
@@ -194,7 +198,7 @@ Rebuilt from evidence after each run, with no LLM call, and shown at the top of 
 
 | What | How it's learned |
 | :--- | :--- |
-| What a flow needs first | Each flow is checked for whether it changed what the site holds: its cookies or storage (browser-use's `_cdp_get_storage_state`), or a write its server accepted (a POST answered 200 to 399), like creating an account. A failed flow, from this visit or an earlier one, is tried again after a flow that changed them, up to 3 retries per visit. Failed, then worked: the session-changing flows in between are what it needs, like adding to the basket. Each new observation keeps only what both agree on. A needed flow then runs first |
+| What a flow needs first | Each flow is checked for whether it changed what the site holds: its cookies or storage (browser-use's `_cdp_get_storage_state`), or a write its server accepted (a POST answered 200 to 399), like creating an account. A failed flow, from this visit or an earlier one, is tried again after a flow that changed them, up to 3 retries per visit. Failed, then worked: the session-changing flows in between are what it needs, like adding to the basket. Each new observation keeps only what both agree on. Seen once it's a guess, marked "seen once, not confirmed" in the summary and prompts. Working again after its need ran confirms it; failing anyway weakens it, and it's dropped at zero. A needed flow runs first, and the accuracy score counts only confirmed needs |
 | Which flows matter | A flow that revealed new relationships gains 1 importance. One failing twice in a row loses 1 |
 | How far a page's reading can be trusted | Each planned flow that worked supports it and each that failed doubts it, across visits. At 2 or more doubts outnumbering support, the page is asked about again next visit, keeping the old reading until then. The confidence is shown in prompts |
 | What the site is for, its main journeys, open questions | One `site_overview` call after a run, only when the facts changed: pages understood, verdicts, needs. The open questions go into later prompts, so the LLM plans flows to answer them |

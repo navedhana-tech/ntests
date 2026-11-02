@@ -17,6 +17,7 @@ from browser_use.learning_agent.control_locators import locators_of
 TODO, DONE, BLOCKED, DROPPED, NEEDS_LOGIN = 'todo', 'done', 'blocked', 'dropped', 'needs_login'
 MAX_FAILURES = 3
 MAX_NEEDS = 3  # flows a flow may depend on, the most recent first
+CONFIRMED_NEEDS = 2  # observations before a need counts as learned rather than guessed
 
 LEARNING_SCHEMA = """
 CREATE TABLE IF NOT EXISTS page_meanings (website TEXT, page TEXT, purpose TEXT, run INTEGER, support INTEGER DEFAULT 0, doubts INTEGER DEFAULT 0, PRIMARY KEY (website, page));
@@ -35,7 +36,7 @@ CREATE TABLE IF NOT EXISTS discipline_log (
     website TEXT, run INTEGER, page TEXT, flow TEXT, intent TEXT, control TEXT, submit_type INTEGER, fields INTEGER, empty_fields TEXT,
     page_ready INTEGER, control_ready INTEGER, before_normal_flow INTEGER, unreadable INTEGER DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS flow_needs (website TEXT, flow TEXT, needs TEXT DEFAULT '[]', failed_after TEXT, PRIMARY KEY (website, flow));
+CREATE TABLE IF NOT EXISTS flow_needs (website TEXT, flow TEXT, needs TEXT DEFAULT '[]', failed_after TEXT, support INTEGER DEFAULT 1, PRIMARY KEY (website, flow));
 CREATE TABLE IF NOT EXISTS site_overview (website TEXT PRIMARY KEY, run INTEGER, purpose TEXT, journeys TEXT, questions TEXT, evidence TEXT);
 CREATE TABLE IF NOT EXISTS run_activity (website TEXT, run INTEGER, activity TEXT, times INTEGER DEFAULT 0, PRIMARY KEY (website, run, activity));
 """
@@ -74,6 +75,8 @@ class LearningMemory(SiteMemory):
         for column in ('expect', 'verdict', 'outcome'):
             if column not in flow_columns:
                 self.db.execute(f"ALTER TABLE learned_flows ADD COLUMN {column} TEXT DEFAULT ''")
+        if 'support' not in {row['name'] for row in self.db.execute('PRAGMA table_info(flow_needs)')}:
+            self.db.execute('ALTER TABLE flow_needs ADD COLUMN support INTEGER DEFAULT 1')
         meaning_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(page_meanings)')}
         for column in ('support', 'doubts'):
             if column not in meaning_columns:
@@ -195,18 +198,31 @@ class LearningMemory(SiteMemory):
         )
         self.db.commit()
 
-    def note_success(self, flow: LearnedFlow, done_before: list[str]) -> None:
+    def note_success(self, flow: LearnedFlow, done_before: list[str]) -> bool:
         """Failed after one set of flows, worked after another: what it gained in between is what it needs, like an item in a cart.
-        Each new observation keeps only what both agree on, so an unrelated flow drops out."""
-        row = self.db.execute('SELECT needs, failed_after FROM flow_needs WHERE website = ? AND flow = ?', (self.website, flow.id)).fetchone()
+        Each new observation keeps only what both agree on, so an unrelated flow drops out. One observation is only a guess: the
+        need counts as confirmed once seen twice. Returns whether this was such an observation."""
+        row = self.db.execute('SELECT needs, failed_after, support FROM flow_needs WHERE website = ? AND flow = ?', (self.website, flow.id)).fetchone()
         if not row or row['failed_after'] is None:
-            return
+            return False
         # ponytail: the most recent flows only, which misses a need done long before; intersecting observations narrows it either way
         gained = [f for f in reversed(done_before) if f not in json.loads(row['failed_after']) and f != flow.id][:MAX_NEEDS]
         known = json.loads(row['needs'])
-        needs = ([f for f in known if f in gained] or gained) if known else gained
-        self.db.execute('UPDATE flow_needs SET needs = ?, failed_after = NULL WHERE website = ? AND flow = ?', (json.dumps(needs), self.website, flow.id))
+        agreed = [f for f in known if f in gained]
+        needs, support = (agreed, (row['support'] or 1) + 1) if agreed else (gained, 1)
+        self.db.execute('UPDATE flow_needs SET needs = ?, failed_after = NULL, support = ? WHERE website = ? AND flow = ?', (json.dumps(needs), support, self.website, flow.id))
         self.db.commit()
+        return True
+
+    def weigh_needs(self, flow: LearnedFlow, held: bool) -> None:
+        """Its needs ran first: working again confirms them, failing anyway weakens them, and at nothing left they're dropped."""
+        self.db.execute('UPDATE flow_needs SET support = support + ? WHERE website = ? AND flow = ?', (1 if held else -1, self.website, flow.id))
+        self.db.execute("UPDATE flow_needs SET needs = '[]', support = 1 WHERE website = ? AND flow = ? AND support <= 0", (self.website, flow.id))
+        self.db.commit()
+
+    def needs_support(self, flow_id: str) -> int:
+        row = self.db.execute('SELECT support FROM flow_needs WHERE website = ? AND flow = ?', (self.website, flow_id)).fetchone()
+        return row['support'] if row else 0
 
     def needs_of(self, flow_id: str) -> list[str]:
         row = self.db.execute('SELECT needs FROM flow_needs WHERE website = ? AND flow = ?', (self.website, flow_id)).fetchone()
@@ -269,7 +285,9 @@ class LearningMemory(SiteMemory):
         for f in flows:
             needs = [by_id[n].goal[:50] for n in self.needs_of(f.id) if n in by_id]
             if needs:
-                lines.append(f"Order learned: {f.goal[:50]} works only after {'; '.join(needs)}")
+                support = self.needs_support(f.id)
+                seen = f'seen {support} times' if support >= CONFIRMED_NEEDS else 'seen once, not confirmed'
+                lines.append(f"Order learned ({seen}): {f.goal[:50]} works only after {'; '.join(needs)}")
         return lines
 
     def reopen_blocked_flows(self) -> None:

@@ -28,6 +28,7 @@ sys.path.insert(0, str(WORKSPACE.parent))
 os.environ.setdefault('ANONYMIZED_TELEMETRY', 'false')
 
 from browser_use.agents.inference import local_llm
+from browser_use.agents.llm_readiness import ensure_llm_ready
 from browser_use.agents.planning.planner import read_requirements
 from browser_use.agents.qa_run import FAIL, INCONCLUSIVE, render_report, run_qa
 from browser_use.exploration.views import SiteProfile
@@ -120,6 +121,7 @@ def main() -> int:
     store = WebsiteKnowledgeStore(storage_dir=site_dir / 'knowledge', enable_vector=False)
     llm = None
     if args.llm:
+        ensure_llm_ready()
         llm = local_llm()
     result = run_qa(
         store, host, args.url, report_dir, test_env, bool(args.profile),

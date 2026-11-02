@@ -251,6 +251,7 @@ class LearningAgent:
             page = await self._read_and_record_page()
         self.state_before = await self.browser.session_state()
         self.browser.flow_intent = self.flow_intent = flow.intent
+        self.browser.left_empty = set()
         self.typed_this_flow = {}
         self.browser.on_check = lambda check: self.memory.record_check(flow.page, flow, check, self._before_normal_flow(flow))
         messages: list[str] = []
@@ -375,11 +376,16 @@ class LearningAgent:
         # A planned flow tests the reading of its page it was planned from: results across visits raise or lower trust in it
         if flow.source == 'llm' and self.memory.weigh_page_meaning(flow.page, verdict):
             self.pages_to_rethink.add(flow.url)
+        needs = self.memory.needs_of(flow.id)
+        needs_ran = bool(needs) and all(n in self.done_this_session for n in needs)
         if verdict == DID_NOT_WORK:
+            if needs_ran:
+                self.memory.weigh_needs(flow, held=False)  # failed even with what it supposedly needs, so that guess weakens
             self.memory.note_failure(flow, self.done_this_session)
             self.failed_at[flow.id] = self.session_changes  # retried only after something changes the session again
         elif verdict == WORKED:
-            self.memory.note_success(flow, self.done_this_session)
+            if not self.memory.note_success(flow, self.done_this_session) and needs_ran:
+                self.memory.weigh_needs(flow, held=True)
             if flow.intent == 'normal':
                 for component, value in self.typed_this_flow.items():
                     self.memory.remember_answer(FIELD_VALUE + component, value)  # accepted here, so used again wherever this field appears
@@ -456,17 +462,21 @@ class LearningAgent:
         return result
 
     async def _fill_and_retry(self, refused: ActionResult, control: dict[str, Any], step: dict[str, Any], page: PageView) -> ActionResult:
-        """A normal flow that forgot a required field gets it filled. One that can't be filled isn't attempted."""
+        """A normal flow that left fields empty gets them filled. One whose required field can't be filled isn't attempted."""
         for field in refused.missing:
             await self.browser.show_status(f'{component_name(field)[:60]} is empty, filling it before submitting')
             value = self._value_for({'name': component_name(field), 'value': ''}, field)
             if not value:
-                return ActionResult(False, refused=NEEDS_TEST_LOGIN, deferred=True)
+                if component_name(field) in refused.required:
+                    return ActionResult(False, refused=NEEDS_TEST_LOGIN, deferred=True)
+                self.browser.left_empty.add(component_name(field))
+                continue  # an optional field nothing can fill, like a password with no test login, is left as it is
             filled = await self.browser.use_control(field, value, page.url)
             self.actions_left -= 1
             if not filled.succeeded:
                 return filled
-        self.outcome_void = True
+        # Filling an optional field doesn't change what the flow tests. Filling a required one does, so the prediction no longer holds
+        self.outcome_void = self.outcome_void or bool(refused.required)
         current = await self.browser.read_page()
         again, _ = find_control(step['component'], self.memory.ranked_locators(step['component']), current.controls)
         return await self.browser.use_control(again or control, '', page.url)

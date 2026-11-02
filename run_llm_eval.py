@@ -21,6 +21,7 @@ from pydantic import BaseModel
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from browser_use.agents.inference import Inference, local_llm
+from browser_use.agents.llm_readiness import ensure_llm_ready
 
 Kind = Literal['home', 'listing', 'product', 'cart', 'checkout', 'login', 'register', 'search', 'form', 'account', 'content']
 
@@ -112,6 +113,7 @@ def main() -> int:
     parser.add_argument('--base-url', default=None)
     parser.add_argument('--model', default=None)
     args = parser.parse_args()
+    ensure_llm_ready(args.base_url)
     inference = Inference(local_llm(args.model, args.base_url, max_tokens=256))
     scores = asyncio.run(evaluate(inference))
     right = sum(s['right'] for s in scores.values())

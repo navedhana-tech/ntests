@@ -1115,6 +1115,8 @@ def test_a_learned_dependency_is_scored_against_the_answer_key(tmp_path):
     memory.note_failure(flows['Check out'], [])
     memory.note_success(flows['Check out'], [flows['Add to cart'].id])
     key = AnswerKey([], [], [], {}, {}, dependencies=[('Check out', 'Add to cart'), ('Read help', 'Check out')])
+    assert score_learning(memory, key, set())['dependencies'] == 0.0, 'seen once is a guess, not learned'
+    memory.weigh_needs(flows['Check out'], held=True)  # worked again after Add to cart ran
     assert score_learning(memory, key, set())['dependencies'] == 50.0
     memory.close()
 
@@ -1473,4 +1475,47 @@ def test_a_write_the_server_accepted_changes_the_session_even_with_nothing_store
     memory = LearningMemory(tmp_path, 'site', read_only=True)
     flows = {f.goal: f for f in memory.flows()}
     assert memory.needs_of(flows['Review the basket'].id) == [flows['Add an item'].id]
+    memory.close()
+
+
+def test_a_dependency_seen_once_is_marked_a_guess_and_failing_anyway_drops_it(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    flows = _three_flows(memory)
+    memory.note_failure(flows['Check out'], [])
+    memory.note_success(flows['Check out'], [flows['Read help'].id])  # a coincidence: reading help can't fill a cart
+    assert any('seen once, not confirmed' in line for line in memory.site_summary())
+    memory.weigh_needs(flows['Check out'], held=False)  # failed again even after reading help
+    assert memory.needs_of(flows['Check out'].id) == []
+    memory.close()
+
+
+def test_a_dependency_that_holds_again_is_confirmed(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    flows = _three_flows(memory)
+    memory.note_failure(flows['Check out'], [])
+    memory.note_success(flows['Check out'], [flows['Add to cart'].id])
+    memory.weigh_needs(flows['Check out'], held=True)
+    assert any('seen 2 times' in line and 'Add to cart' in line for line in memory.site_summary())
+    memory.close()
+
+
+def test_a_normal_submit_fills_every_empty_field_but_only_a_required_one_cancels_the_prediction(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    nick, secret, join = field('Nickname', index=1), field('Password', 'password', index=2), button('Join', 'join', index=3)
+
+    class OptionalBrowser(FakeBrowser):
+        async def use_control(self, control, value, url):
+            if control['ax_name'] == 'Join' and not getattr(self, 'asked', False):
+                self.asked = True
+                return ActionResult(False, refused='REQUIRED_FIELDS_EMPTY', deferred=True, missing=[nick, secret], required=[])
+            self.filled = [*getattr(self, 'filled', []), control['ax_name']]
+            return await super().use_control(control, value, url)
+
+    memory = LearningMemory(tmp_path, 'site')
+    browser = OptionalBrowser([nick, secret, join])
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')  # no test password, so it can't be filled
+    browser.left_empty, browser.asked = set(), True  # the first submit was already refused for the empty fields
+    result = asyncio.run(agent._fill_and_retry(ActionResult(False, missing=[nick, secret], required=[]), join, {'component': component_id(join), 'name': 'Join'}, view(controls=[nick, secret, join])))
+    assert result.succeeded and browser.filled == ['Nickname', 'Join'], 'the optional password nothing can fill is left empty, not a reason to give up'
+    assert 'Password' in browser.left_empty and not agent.outcome_void
     memory.close()

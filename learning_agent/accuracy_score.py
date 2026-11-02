@@ -6,7 +6,7 @@ from typing import Any
 
 from browser_use.knowledge.memory_graph import PAGE, confidence
 from browser_use.learning_agent.flow_verdict import DID_NOT_WORK, WORKED
-from browser_use.learning_agent.learning_memory import DONE, LearningMemory
+from browser_use.learning_agent.learning_memory import CONFIRMED_NEEDS, DONE, LearningMemory
 
 
 def _percent(right: int, total: int) -> float | None:
@@ -46,8 +46,9 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
     every_flow = [f for f in memory.flows() if f.steps]
     by_id = {f.id: f for f in every_flow}
     ends_on = lambda flow_id, name: flow_id in by_id and by_id[flow_id].steps[-1]['name'] == name
+    # Only confirmed needs count: one observation could be a coincidence
     needs_learned = sum(
-        any(any(ends_on(n, needed) for n in memory.needs_of(f.id)) for f in every_flow if f.steps[-1]['name'] == control)
+        any(any(ends_on(n, needed) for n in memory.needs_of(f.id)) for f in every_flow if f.steps[-1]['name'] == control and memory.needs_support(f.id) >= CONFIRMED_NEEDS)
         for control, needed in key.dependencies
     )
 
