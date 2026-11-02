@@ -42,6 +42,15 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
         right += says_works == really_works
         judgments[control] = f"{'works' if says_works else 'broken'} ({'right' if says_works == really_works else 'WRONG'})"
 
+    # A dependency is learned when a flow ending on the control is known to need a flow ending on the one it depends on
+    every_flow = [f for f in memory.flows() if f.steps]
+    by_id = {f.id: f for f in every_flow}
+    ends_on = lambda flow_id, name: flow_id in by_id and by_id[flow_id].steps[-1]['name'] == name
+    needs_learned = sum(
+        any(any(ends_on(n, needed) for n in memory.needs_of(f.id)) for f in every_flow if f.steps[-1]['name'] == control)
+        for control, needed in key.dependencies
+    )
+
     understood = {page: memory.page_meaning(f'http://x{page}') or '' for page in key.purposes}
     purposes_right = sum(1 for page, words in key.purposes.items() if any(w in understood[page].lower() for w in words))
     all_verdicts = [f.verdict or 'none' for f in memory.flows()]
@@ -52,6 +61,7 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
         'understanding': _percent(purposes_right, len(key.purposes)),
         'outcomes_judged': _percent(judged, len(key.outcomes)),
         'outcomes_right': _percent(right, judged),
+        'dependencies': _percent(needs_learned, len(key.dependencies)),
         'judgments': judgments,
         'understood_as': understood,
         'verdict_counts': {v: all_verdicts.count(v) for v in sorted(set(all_verdicts))},

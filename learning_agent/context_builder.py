@@ -25,6 +25,7 @@ LLM_ACTIONS = ('scroll', 'send_keys', 'go_back', 'wait')  # all actions still wo
 
 # Characters, at roughly 4 to a token. Together about 1,500 tokens, leaving room in 8,192 for a long answer.
 KNOWN_ABOUT_SITE_LIMIT = 1500
+OVERVIEW_LIMIT = 3000
 SESSION_LIMIT = 400
 RECENT_ACTIONS_LIMIT = 450
 PAGE_TEXT_LIMIT = 600
@@ -38,11 +39,13 @@ FLOW_RULES = (
     'A flow is the controls to use, in order, to learn one thing the site does. Keep each flow to one purpose. '
     'Use a control by its number. Give a value that suits that exact field, and choose only from a list of options if one is shown. '
     'In expect, say what should happen if the site works: goes_to_page, shows_message or changes_content. '
+    "In outcome, say what the site's reply should mean: success if the site should accept it, error if it should refuse it. "
     'To use a form, give every required field a value and end the flow with its submit button. '
     'Set intent to normal to use a feature properly. Set it to negative only to break one thing on purpose, by leaving that one field out, and say so in the goal. '
     'Importance is 1 to 5: 5 for what this site mainly exists for, 1 for legal pages, decoration and repeats.'
 )
-FLOW_EXAMPLE = '{"goal": "Search for a product", "importance": 4, "expect": "changes_content", "steps": [{"control": 2, "value": "hammer"}, {"control": 3}]}'
+# A form found on sites of every sector, so the example doesn't lean the LLM towards any one kind of site
+FLOW_EXAMPLE = '{"goal": "Send the form with a valid email", "importance": 3, "expect": "shows_message", "outcome": "success", "steps": [{"control": 2, "value": "person@example.com"}, {"control": 3}]}'
 
 
 def describe_controls(controls: list[dict[str, Any]], new_controls: list[dict[str, Any]], has_login: bool = False) -> str:
@@ -132,7 +135,7 @@ class ContextBuilder:
 
     def available_actions(self) -> str:
         listed = ', '.join(name for name in self.actions if name in LLM_ACTIONS)
-        return f'A step can instead name an action: {listed}, with any parameter in value and control 0. Leave action empty for a normal click or entry.' if listed else ''
+        return f'A step can instead name an action: {listed}, with any parameter in value and control 0. send_keys takes only a key name, like Enter or Tab: to type text, give the field\'s control number and the text as value. Leave action empty for a normal click or entry.' if listed else ''
 
     def known_about_site(self, url: str, shown: list[dict[str, Any]]) -> str:
         """Only what bears on this page: the site's purpose, then what its controls do, what was tried here, and where else there is to go."""
@@ -142,7 +145,8 @@ class ContextBuilder:
         if here != '/' and purposes.get('/'):
             lines.append(f"The site's front page: {purposes['/'][:150]}")
         if purposes.get(here):
-            lines.append(f'This page was understood as: {purposes[here][:150]}')
+            trust = self.memory.meaning_confidence(url)
+            lines.append(f'This page was understood as: {purposes[here][:150]}' + (f' (confidence {trust}, from results of flows planned on it)' if trust is not None else ''))
 
         tried = self.memory.flow_results_on(url, MAX_RESULTS_SHOWN)
         if tried:
@@ -159,6 +163,11 @@ class ContextBuilder:
         if nearby:
             lines.append('Pages these controls lead to:')
             lines += nearby
+
+        order = [line for line in self.memory.site_summary() if line.startswith(('The site as a whole', 'Main journey', 'Open question', 'Order learned', 'Needs a login'))]
+        if order:
+            lines.append('Learned about the site as a whole:')
+            lines += [f'- {line}' for line in order[:MAX_RESULTS_SHOWN]]
 
         unexplored = [g['url'] for g in self.memory.gaps()['unopened_pages'][:MAX_UNEXPLORED_SHOWN]]
         if unexplored:
@@ -231,6 +240,26 @@ class ContextBuilder:
             f'{INSTRUCTIONS}\n\n<site_data>\nMissing control: "{_without_tag(name)}", used for "{_without_tag(goal)}", on {page_type_of(url)}.\n\n'
             f'Controls on the page now:\n{_without_tag(fit(describe_controls(shown, []).splitlines(), CONTROLS_LIMIT))}\n</site_data>\n\n'
             'Goal: reply with the number of the control that does the same job as the missing one, or 0 if none does. Do not guess.'
+        )
+
+    def site_overview(self) -> str:
+        """Only what the agent has seen happen, so the overview is revised from evidence and never made up from a front page."""
+        purposes = self.memory.db.execute("SELECT page, purpose FROM page_meanings WHERE website = ? AND purpose != ''", (self.memory.website,)).fetchall()
+        facts = [f'- {row[0]}: {row[1][:120]}' for row in purposes] + [f'- {line}' for line in self.memory.site_summary()]
+        return (
+            f'{INSTRUCTIONS}\n\n<site_data>\nWhat is known about this website from using it:\n{_without_tag(fit(facts, OVERVIEW_LIMIT))}\n</site_data>\n\n'
+            'Goal: say in one sentence what this website is for. Give its main journeys, up to 4, each as the pages in order and what the journey '
+            'achieves, using only pages listed above. Give up to 4 open questions: what is not known yet and matters most, like a journey not seen '
+            'to finish, or why something did not work.'
+        )
+
+    def message_tones(self, messages: list[str], goal: str = '') -> str:
+        """The lines and what was just done, as "Enter a code first" is a refusal only to someone who submitted nothing."""
+        listed = '\n'.join(f'{n}. {_without_tag(m[:150])}' for n, m in enumerate(messages, 1))
+        return (
+            f'{INSTRUCTIONS}\n\n<site_data>\nJust done: {_without_tag(goal[:120]) or "an action"}\nLines that appeared after it:\n{listed}\n</site_data>\n\n'
+            f'Goal: give one tone per line, {len(messages)} in all, in order: success if the site says something worked or was accepted, '
+            'error if it says something was wrong, missing or refused, neutral if it is neither, like ordinary content.'
         )
 
     def _assemble(self, data: str, goal: str, guidance: str = '') -> str:

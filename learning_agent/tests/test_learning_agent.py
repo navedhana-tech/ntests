@@ -17,6 +17,7 @@ from browser_use.learning_agent.tests.sector_sites import SECTOR_SITES, AnswerKe
 from browser_use.learning_agent.browser_actions import ActionResult, BrowserActions, PageView
 from browser_use.exploration.views import SiteProfile
 from browser_use.learning_agent.next_step_decider import decide_next_step
+from browser_use.learning_agent.browser_actions_kinds import value_that_fits
 from browser_use.learning_agent.made_up_password import made_up_password_for
 from browser_use.learning_agent.page_features import page_features
 from browser_use.learning_agent.prompt_library import guidance_for, load_library
@@ -25,7 +26,7 @@ from browser_use.learning_agent.control_locators import find_control, locators_o
 from browser_use.learning_agent.learning_agent import LearningAgent, structural_flows
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.context_builder import CONTROLS_LIMIT, KNOWN_ABOUT_SITE_LIMIT, ContextBuilder, controls_for_llm, describe_controls, fit
-from browser_use.learning_agent.llm_advisor import FlowAnswer, FollowUpAnswer, LlmAdvisor, MovedControlAnswer, PageAnswer, _flows_from
+from browser_use.learning_agent.llm_advisor import FlowAnswer, FollowUpAnswer, LlmAdvisor, MessageTonesAnswer, MovedControlAnswer, PageAnswer, SiteOverviewAnswer, _flows_from
 
 
 def button(name, test_id=None, index=1, **extra):
@@ -48,6 +49,8 @@ class FakeLlm:
             answer = PageAnswer(purpose='A shop', flows=[{'goal': 'Use the first control', 'importance': 5, 'steps': [{'control': 1}]}], harmful_controls=[])
         elif output_format is MovedControlAnswer:
             answer = MovedControlAnswer(control=1)
+        elif output_format is SiteOverviewAnswer:
+            answer = SiteOverviewAnswer(purpose='A shop', journeys=['/ then /cart: buy something'], open_questions=[])
         else:
             answer = FollowUpAnswer(flows=[])
         return SimpleNamespace(completion=answer)
@@ -89,6 +92,15 @@ class FakeBrowser:
     async def left_the_site(self, start_url):
         return False
 
+    async def place_refusal(self, start_url):
+        return 'LEAVES_THE_SITE' if await self.left_the_site(start_url) else ''
+
+    async def field_problems(self, button):
+        return getattr(self, 'problems', [])
+
+    async def session_state(self):
+        return ''  # nothing stored, so no flow changes the session
+
     async def show_status(self, message):
         self.statuses = [*getattr(self, 'statuses', []), message]
 
@@ -105,7 +117,7 @@ def test_a_known_site_needs_no_llm_and_a_new_control_asks_again(tmp_path):
     llm = FakeLlm()
     browser = FakeBrowser([button('Save', 'save'), button('Open', 'open', index=2)])
     first = run(tmp_path, browser, llm)
-    assert first[-1]['llm_calls'] == 1 and first[-1]['new_flows_tried'] == 2
+    assert first[-1]['llm_calls'] == 2 and first[-1]['new_flows_tried'] == 2, 'the page, then the whole site'
 
     second = run(tmp_path, browser, llm)
     assert second[-1]['llm_calls'] == 0, 'nothing is new, so the LLM is not needed'
@@ -133,7 +145,7 @@ def test_it_keeps_learning_when_the_llm_is_down_and_asks_on_the_next_run(tmp_pat
 
     working = FakeLlm()
     run(tmp_path, browser, working)
-    assert working.calls == ['PageAnswer']
+    assert working.calls == ['PageAnswer', 'SiteOverviewAnswer']
 
 
 def test_a_control_with_a_new_identity_is_found_by_its_saved_locators():
@@ -296,9 +308,9 @@ def field(name, kind='text', index=1, **extra):
     return {**button(name, index=index), 'tag_name': 'input', 'role': 'textbox', 'attributes': {'type': kind, **extra}}
 
 
-def flows_for(steps, shown, has_login=False):
+def flows_for(steps, shown, has_login=False, intent='normal'):
     notes = []
-    flows = _flows_from([FlowAnswer(goal='g', importance=3, steps=steps)], shown, {'scroll': {'needs_control': False, 'params': []}}, has_login, notes.append)
+    flows = _flows_from([FlowAnswer(goal='g', importance=3, steps=steps, intent=intent)], shown, {'scroll': {'needs_control': False, 'params': []}}, has_login, notes.append)
     return (flows[0].steps if flows else []), notes
 
 
@@ -313,11 +325,13 @@ def test_a_dropdown_value_must_be_one_of_its_options():
     assert flows_for([{'control': 1, 'value': 'India'}], [country])[0][0]['value'] == 'India'
 
 
-def test_a_value_the_field_cannot_hold_is_replaced_but_a_bad_email_is_kept():
+def test_a_value_the_field_cannot_hold_is_replaced_but_a_bad_email_is_kept_to_test_validation():
     shown = [field('Born', 'date', index=1), field('Email', 'email', index=2)]
     steps, notes = flows_for([{'control': 1, 'value': 'Jane'}, {'control': 2, 'value': 'not-an-email'}], shown)
-    assert steps[0]['value'] == '' and steps[1]['value'] == 'not-an-email'
-    assert notes == ['llm_step_corrected', 'llm_step_used']
+    assert steps[0]['value'] == '' and steps[1]['value'] == '', 'a normal flow means to succeed, so both get values that fit'
+    assert notes == ['llm_step_corrected', 'llm_step_corrected']
+    steps, _ = flows_for([{'control': 1, 'value': 'Jane'}, {'control': 2, 'value': 'not-an-email'}], shown, intent='negative')
+    assert steps[1]['value'] == 'not-an-email', 'a negative flow breaks it on purpose'
 
 
 def test_a_password_step_is_left_out_unless_there_is_a_test_login():
@@ -347,10 +361,10 @@ def test_what_was_already_tried_is_told_to_the_llm_and_usage_is_measured(tmp_pat
             return SimpleNamespace(completion=reply.completion, usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20))
 
     browser, llm = FakeBrowser([button('Save', 'save')]), TalkingLlm()
-    assert run(tmp_path, browser, llm)[-1]['llm_tokens'] == 120
+    assert run(tmp_path, browser, llm)[-1]['llm_tokens'] == 240, 'the page and the site overview, 120 each'
     browser.controls.append(button('Compare', 'compare', index=2))
     run(tmp_path, browser, llm)
-    prompt = llm.calls[-2]  # FakeLlm then records the answer type after it
+    prompt = next(c for c in reversed(llm.calls) if isinstance(c, str) and 'Controls on the page' in c)
     assert 'Already tried' in prompt and 'Use the first control' in prompt
 
 
@@ -380,7 +394,7 @@ def test_a_control_that_leaves_the_site_is_not_recorded_or_used_again(tmp_path):
     run(tmp_path, browser, FakeLlm())
     assert browser.used == ['Sign in with Google'], 'one try ever'
     memory = LearningMemory(tmp_path, 'site', read_only=True)
-    assert memory.flows()[0].status == 'blocked' and 'leaves the site' in memory.flows()[0].last_result
+    assert memory.flows()[0].status == 'blocked' and 'LEAVES_THE_SITE' in memory.flows()[0].last_result
     assert memory.known_effects(button('Sign in with Google', 'google'))['blocked']
     memory.close()
 
@@ -683,7 +697,7 @@ def test_a_step_that_times_out_does_not_lose_the_run(tmp_path):
             return await super().read_page()
 
     browser = FlakyBrowser([button('Save', 'save')])
-    assert run(tmp_path, browser, FakeLlm())[-1]['llm_calls'] == 1
+    assert run(tmp_path, browser, FakeLlm())[-1]['llm_calls'] == 2, 'the page and the site overview'
     assert 'Save' in browser.used, 'it carried on after the timeout'
 
 
@@ -872,3 +886,480 @@ def test_an_unranked_link_to_a_page_already_opened_is_skipped(tmp_path):
 def test_a_run_always_ends_within_its_budget(tmp_path, budget):
     browser = FakeBrowser([button(f'Control {i}', f'c{i}', index=i) for i in range(1, 9)])
     assert run(tmp_path, browser, FakeLlm(), actions=budget)[-1]['actions'] <= budget
+
+
+def test_a_negative_flow_waits_even_when_the_normal_one_failed_this_run(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    send = button('Send', 'send')
+    step = {'component': component_id(send), 'name': 'Send', 'value': ''}
+    memory.remember_page_meaning('http://x/', 'A form')
+    memory.remember_controls_understood([send])
+    memory.see_page('http://x/', 'T', [send])
+    memory.add_flow('http://x/', 'break it', 5, [step], 'llm', '', 'negative')
+    memory.add_flow('http://x/', 'use it', 1, [{'component': 'component:input:#a', 'name': 'A', 'value': ''}, step], 'llm', '', 'normal')
+    normal = next(f for f in memory.flows() if f.goal == 'use it')
+    memory.finish_flow(normal, 'todo', 'could not find A', failed=True)  # ran this run and failed, so it is not waiting for a later run
+    assert decide_next_step(memory, 'http://x/', [send], set(), set()).kind == 'finished', 'nothing may break the form before it was used properly'
+    memory.close()
+
+
+def test_a_negative_flow_from_the_llm_does_not_stop_the_form_getting_a_normal_one(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    note, send = placed(field('Note'), 1), placed(button('Send', 'send', index=2), 1)
+    memory.add_flow('http://x/', 'leave note out', 3, [{'component': component_id(send), 'name': 'Send', 'value': ''}], 'llm', 'shows_message', 'negative')
+    assert ('normal', ['Note', 'Send']) in [(f.intent, [s['name'] for s in f.steps]) for f in structural_flows([note, send], 'http://x/', memory)]
+    memory.close()
+
+
+@pytest.mark.parametrize('expect, effects, outcome, tone, verdict', [
+    ('shows_message', ['shows_message'], 'success', 'error', 'did_not_work'),  # a valid email answered with "invalid"
+    ('shows_message', ['shows_message'], 'error', 'error', 'worked'),
+    ('shows_message', ['shows_message'], 'error', 'success', 'did_not_work'),  # the site accepted what it should refuse
+    ('shows_message', ['shows_message'], 'success', '', 'worked'),  # meaning unknown, so the kind of effect decides
+    ('', ['shows_message'], 'success', 'error', 'did_not_work'),
+])
+def test_a_verdict_reads_what_the_reply_meant(expect, effects, outcome, tone, verdict):
+    assert judge_flow(expect, effects, outcome, tone) == verdict
+
+
+class SubmittingLlm(FakeLlm):
+    """Plans a normal submit that should succeed, and says a message is an error."""
+
+    async def ainvoke(self, messages, output_format=None):
+        self.calls.append(output_format.__name__)
+        if output_format is MessageTonesAnswer:
+            return SimpleNamespace(completion=MessageTonesAnswer(tones=['error']))
+        if output_format is PageAnswer:
+            return SimpleNamespace(completion=PageAnswer(purpose='Sign up', flows=[{'goal': 'Join', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1}]}], harmful_controls=[]))
+        return SimpleNamespace(completion=FollowUpAnswer(flows=[]))
+
+
+class ReplyingBrowser(FakeBrowser):
+    """Shows a line of text after the first click."""
+
+    async def read_page(self):
+        page = await super().read_page()
+        page.text = 'Email is not valid' if self.used else ''
+        return page
+
+
+def test_a_field_the_browser_refused_fails_a_normal_flow_without_asking_the_llm(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    browser = FakeBrowser([button('Join', 'join')])
+    browser.problems = ['Please fill out this field.']
+    llm = SubmittingLlm()
+    run(tmp_path, browser, llm, actions=2)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    flow = next(f for f in memory.flows() if f.goal == 'Join')
+    assert flow.verdict == 'did_not_work' and 'Please fill out this field.' in flow.last_result
+    assert 'MessageTonesAnswer' not in llm.calls
+    memory.close()
+
+
+def test_what_a_message_means_is_asked_once_and_then_known(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    llm = SubmittingLlm()
+    run(tmp_path, ReplyingBrowser([button('Join', 'join')]), llm, actions=2)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    assert next(f for f in memory.flows() if f.goal == 'Join').verdict == 'did_not_work'
+    assert memory.recall_answer('tone:email is not valid') == 'error'
+    memory.close()
+    assert llm.calls.count('MessageTonesAnswer') == 1
+
+
+def test_tones_that_do_not_line_up_are_not_kept(tmp_path):
+    class Short(FakeLlm):
+        async def ainvoke(self, messages, output_format=None):
+            return SimpleNamespace(completion=MessageTonesAnswer(tones=['error']))
+    memory = LearningMemory(tmp_path, 'site')
+    assert asyncio.run(LlmAdvisor(Short(), memory).message_tones(['a', 'b'])) is None
+    memory.close()
+
+
+def _three_flows(memory):
+    for goal in ('Read help', 'Add to cart', 'Check out'):
+        memory.add_flow('http://x/', goal, 3, [{'component': f'component:button:{goal}', 'name': goal, 'value': ''}], 'llm', 'shows_message', 'normal', 'success')
+    return {f.goal: f for f in memory.flows()}
+
+
+def test_what_a_flow_needs_is_learned_from_failing_then_working(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    flows = _three_flows(memory)
+    help_, cart, checkout = flows['Read help'], flows['Add to cart'], flows['Check out']
+    memory.note_failure(checkout, [help_.id])  # failed with only help read: "your cart is empty"
+    memory.note_success(checkout, [help_.id, cart.id])
+    assert memory.needs_of(checkout.id) == [cart.id]
+    assert any('Check out works only after Add to cart' in line for line in memory.site_summary())
+    memory.close()
+
+
+def test_a_flow_that_was_learned_to_need_another_gets_it_run_first(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_page_meaning('http://x/', 'A shop')
+    flows = _three_flows(memory)
+    memory.note_failure(flows['Check out'], [])
+    memory.note_success(flows['Check out'], [flows['Add to cart'].id])
+    memory.db.execute("UPDATE learned_flows SET importance = 5 WHERE goal = 'Check out'")
+    assert decide_next_step(memory, 'http://x/', [], set(), set()).flow.goal == 'Add to cart'
+    memory.close()
+
+
+def test_a_second_observation_keeps_only_what_both_agree_on(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    flows = _three_flows(memory)
+    help_, cart, checkout = flows['Read help'], flows['Add to cart'], flows['Check out']
+    memory.note_failure(checkout, [])
+    memory.note_success(checkout, [help_.id, cart.id])
+    memory.note_failure(checkout, [])
+    memory.note_success(checkout, [cart.id])
+    assert memory.needs_of(checkout.id) == [cart.id]
+    memory.close()
+
+
+def test_a_flow_failing_twice_in_a_row_takes_fewer_turns(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    flow = _three_flows(memory)['Check out']
+    memory.revise_from_verdict(flow, 'did_not_work')
+    memory.finish_flow(flow, 'done', 'nothing', verdict='did_not_work')
+    memory.revise_from_verdict(next(f for f in memory.flows() if f.id == flow.id), 'did_not_work')
+    assert next(f for f in memory.flows() if f.id == flow.id).importance == 2
+    memory.close()
+
+
+class TwoFailingFlowsLlm(FakeLlm):
+    async def ainvoke(self, messages, output_format=None):
+        self.calls.append(output_format.__name__)
+        flows = [{'goal': f'Open it {n}', 'importance': 5, 'expect': 'goes_to_page', 'steps': [{'control': n}]} for n in (1, 2)]
+        return SimpleNamespace(completion=PageAnswer(purpose='Shop', flows=flows, harmful_controls=[]))
+
+
+def test_a_page_whose_planned_flows_keep_failing_is_read_again_next_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    browser, llm = FakeBrowser([button('Dead', 'dead'), button('Also dead', 'also', index=2)]), TwoFailingFlowsLlm()
+    run(tmp_path, browser, llm)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    assert memory.page_meaning('http://x/') == 'Shop', 'kept between visits, so nothing known is lost'
+    assert memory.needs_rethinking('http://x/')
+    memory.close()
+    asked = llm.calls.count('PageAnswer')
+    run(tmp_path, browser, llm)
+    assert llm.calls.count('PageAnswer') == asked + 1, 'asked again once on the next visit'
+
+
+def test_a_flow_starts_clean_when_an_earlier_reply_is_still_on_screen(tmp_path):
+    class ShowingBrowser(FakeBrowser):
+        async def read_page(self):
+            page = await super().read_page()
+            page.text = 'Thanks for joining'  # left from an earlier flow, and the same reply would hide this flow's answer
+            return page
+
+        async def open_url(self, url):
+            self.opened = [*getattr(self, 'opened', []), url]
+            return ActionResult(True)
+
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_answer('tone:thanks for joining', 'success')
+    memory.close()
+    browser = ShowingBrowser([button('Join', 'join')])
+    run(tmp_path, browser, FakeLlm(), actions=3)
+    assert len(browser.opened) >= 2, 'the start page, then a fresh load before the flow'
+
+
+def test_the_site_overview_is_redrawn_only_when_the_evidence_changes(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    flows = _three_flows(memory)
+    assert memory.overview_is_stale(), 'never drawn'
+    memory.remember_overview('A shop', ['/ then /cart: buy'], ['Can an order finish?'])
+    assert not memory.overview_is_stale()
+    memory.finish_flow(flows['Add to cart'], 'done', 'Added, at 10:01', verdict='worked')
+    assert memory.overview_is_stale(), 'a new verdict is new evidence'
+    memory.remember_overview('A shop', [], [])
+    memory.finish_flow(next(f for f in memory.flows() if f.goal == 'Add to cart'), 'done', 'Added, at 10:02', verdict='worked')
+    assert not memory.overview_is_stale(), 'the same result in other words is not'
+    assert 'Open question' not in ' '.join(memory.site_summary())
+    memory.close()
+
+
+def test_open_questions_reach_the_prompt_so_later_visits_plan_for_them(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_overview('A shop', ['/ then /cart: buy'], ['Can an order finish?'])
+    assert 'Open question: Can an order finish?' in ContextBuilder(memory).known_about_site('http://x/', [])
+    memory.close()
+
+
+def test_trust_in_a_page_reading_follows_results_across_visits(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_page_meaning('http://x/cart', 'A basket')
+    assert not memory.weigh_page_meaning('/cart', 'worked')
+    assert not memory.weigh_page_meaning('/cart', 'did_not_work')
+    assert memory.weigh_page_meaning('/cart', 'did_not_work'), 'two failures outweigh one success'
+    assert memory.meaning_confidence('http://x/cart') == 0.4
+    memory.close()
+
+
+def test_a_flow_that_revealed_something_new_moves_up(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    flow = _three_flows(memory)['Read help']
+    memory.revise_from_verdict(flow, 'unclear', taught=2)
+    assert next(f for f in memory.flows() if f.id == flow.id).importance == 4
+    memory.close()
+
+
+def test_a_learned_dependency_is_scored_against_the_answer_key(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    flows = _three_flows(memory)
+    memory.note_failure(flows['Check out'], [])
+    memory.note_success(flows['Check out'], [flows['Add to cart'].id])
+    key = AnswerKey([], [], [], {}, {}, dependencies=[('Check out', 'Add to cart'), ('Read help', 'Check out')])
+    assert score_learning(memory, key, set())['dependencies'] == 50.0
+    memory.close()
+
+
+class AnsweringBrowser(FakeBrowser):
+    """After the first click the page has sent something to the server, which answered with the status the test sets."""
+
+    async def read_page(self):
+        page = await super().read_page()
+        page.api_calls = [{'method': 'POST', 'url': 'http://x/api/join', 'status': self.status}] if self.used else []
+        return page
+
+
+def test_a_server_refusing_what_was_sent_fails_a_normal_flow_without_asking_the_llm(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    browser, llm = AnsweringBrowser([button('Join', 'join')]), SubmittingLlm()
+    browser.status = 422
+    run(tmp_path, browser, llm, actions=2)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    flow = next(f for f in memory.flows() if f.goal == 'Join')
+    assert flow.verdict == 'did_not_work' and 'The server answered 422 to POST /api/join' in flow.last_result
+    assert 'MessageTonesAnswer' not in llm.calls
+    memory.close()
+
+
+def test_a_prediction_stops_counting_once_the_agent_fills_what_the_flow_left_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+
+    class FormBrowser(ReplyingBrowser):
+        async def use_control(self, control, value, url):
+            if control['ax_name'] == 'Join' and not getattr(self, 'filled', False):
+                self.filled = True
+                return ActionResult(False, refused='REQUIRED_FIELDS_EMPTY', deferred=True, missing=[field('Name', index=2)])
+            return await super().use_control(control, value, url)
+
+    class ExpectsRefusal(SubmittingLlm):
+        async def ainvoke(self, messages, output_format=None):
+            if output_format is PageAnswer:
+                self.calls.append('PageAnswer')
+                return SimpleNamespace(completion=PageAnswer(purpose='Sign up', flows=[{'goal': 'Join without a name', 'importance': 5, 'expect': 'shows_message', 'outcome': 'error', 'steps': [{'control': 1}]}], harmful_controls=[]))
+            return await super().ainvoke(messages, output_format)
+
+    run(tmp_path, FormBrowser([button('Join', 'join')]), ExpectsRefusal(), actions=4)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    assert next(f for f in memory.flows() if f.goal == 'Join without a name').verdict != 'did_not_work', 'the name was filled by the agent, so "refused" was never tested'
+    memory.close()
+
+
+def test_a_live_feed_line_called_success_still_gets_no_credit(tmp_path, monkeypatch):
+    """The news trap: a refresh button that does nothing, on a page whose headline changes by itself, must not be called working."""
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+
+    class LiveFeedBrowser(FakeBrowser):
+        async def read_page(self):
+            page = await super().read_page()
+            self.tick = getattr(self, 'tick', 0) + 1
+            page.text = f'Headlines updated {self.tick} minutes ago'
+            return page
+
+    class FeedLlm(FakeLlm):
+        async def ainvoke(self, messages, output_format=None):  # the feed line's tone is already known as success, below
+            return SimpleNamespace(completion=PageAnswer(purpose='News', flows=[{'goal': 'Refresh', 'importance': 5, 'expect': 'changes_content', 'outcome': 'success', 'steps': [{'control': 1}]}], harmful_controls=[]))
+
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_answer('tone:headlines updated # minutes ago', 'success')
+    memory.close()
+    run(tmp_path, LiveFeedBrowser([button('Refresh', 'refresh')]), FeedLlm())
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    assert next(f for f in memory.flows() if f.goal == 'Refresh').verdict == 'unclear'
+    memory.close()
+
+
+def test_text_sent_as_keys_is_dropped_but_a_key_is_kept():
+    shown = [field('Email'), button('Send', index=2)]
+    flows = _flows_from([FlowAnswer(goal='g', importance=3, steps=[{'action': 'send_keys', 'value': 'me@example.com'}, {'action': 'send_keys', 'value': 'Enter'}])], shown, {'send_keys': {'needs_control': False}})
+    assert [s['value'] for s in flows[0].steps] == ['Enter']
+
+
+class BasketBrowser(FakeBrowser):
+    """Reviewing says the basket is empty until Add was used in this session, and ready after."""
+
+    async def read_page(self):
+        page = await super().read_page()
+        last = self.used[-1] if self.used else ''
+        page.text = {'Review': 'Basket ready' if 'Add' in self.used else 'Basket is empty', 'Add': 'Added'}.get(last, '')
+        return page
+
+    async def open_url(self, url):
+        return ActionResult(True)
+
+    async def session_state(self):
+        return 'basket: 1' if 'Add' in self.used else 'basket: empty'
+
+
+class BasketLlm(FakeLlm):
+    async def ainvoke(self, messages, output_format=None):
+        self.calls.append(output_format.__name__)
+        if output_format is MessageTonesAnswer:
+            text = messages[0].content
+            return SimpleNamespace(completion=MessageTonesAnswer(tones=['error' if 'empty' in text else 'success']))
+        if output_format is PageAnswer:
+            flows = [{'goal': 'Review the basket', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1}]},
+                     {'goal': 'Add an item', 'importance': 4, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 2}]}]
+            return SimpleNamespace(completion=PageAnswer(purpose='Shop', flows=flows, harmful_controls=[]))
+        return await super().ainvoke(messages, output_format)
+
+
+def test_a_failed_flow_is_tried_again_after_another_worked_so_what_it_needs_is_learned(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    browser = BasketBrowser([button('Review', 'review'), button('Add', 'add', index=2)])
+    run(tmp_path, browser, BasketLlm(), actions=8)
+    assert browser.used.count('Review') == 2, 'failed once, then again after Add worked'
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    flows = {f.goal: f for f in memory.flows()}
+    assert flows['Review the basket'].verdict == 'worked'
+    assert memory.needs_of(flows['Review the basket'].id) == [flows['Add an item'].id]
+    memory.close()
+
+
+class BrowsingLlm(BasketLlm):
+    """Also plans a flow that only looks at something, which changes nothing in the session."""
+
+    async def ainvoke(self, messages, output_format=None):
+        if output_format is PageAnswer:
+            self.calls.append('PageAnswer')
+            flows = [{'goal': 'Review the basket', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1}]},
+                     {'goal': 'Read the help', 'importance': 4, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 3}]},
+                     {'goal': 'Add an item', 'importance': 3, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 2}]}]
+            return SimpleNamespace(completion=PageAnswer(purpose='Shop', flows=flows, harmful_controls=[]))
+        return await super().ainvoke(messages, output_format)
+
+
+def test_a_flow_that_changes_nothing_does_not_use_up_the_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    browser = BasketBrowser([button('Review', 'review'), button('Add', 'add', index=2), button('Help', 'help', index=3)])
+    run(tmp_path, browser, BrowsingLlm(), actions=10)
+    review_uses = [n for n, name in enumerate(browser.used) if name == 'Review']
+    assert len(review_uses) == 2 and browser.used.index('Add') < review_uses[1], 'tried again after Add, not after Help'
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    flows = {f.goal: f for f in memory.flows()}
+    assert memory.needs_of(flows['Review the basket'].id) == [flows['Add an item'].id], 'reading the help changed nothing, so it is not a need'
+    memory.close()
+
+
+def test_what_failed_on_an_earlier_visit_is_tried_again_once_the_session_changes(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_page_meaning('http://x/', 'Shop')
+    review, add = button('Review', 'review'), button('Add', 'add', index=2)
+    memory.remember_controls_understood([review, add])
+    memory.add_flow('http://x/', 'Review the basket', 5, [{'component': component_id(review), 'name': 'Review', 'value': ''}], 'llm', 'shows_message', 'normal', 'success')
+    memory.add_flow('http://x/', 'Add an item', 3, [{'component': component_id(add), 'name': 'Add', 'value': ''}], 'llm', 'shows_message', 'normal', 'success')
+    old = next(f for f in memory.flows() if f.goal == 'Review the basket')
+    memory.finish_flow(old, 'done', 'Basket is empty', verdict='did_not_work')  # last visit, in another browser
+    memory.close()
+    browser = BasketBrowser([review, add])
+    browser.used.append('earlier visit')
+    run(tmp_path, browser, BasketLlm(), actions=4)
+    assert browser.used[1:3] == ['Add', 'Review'], 'Add changed the session, so the old failure got its retry straight away'
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    assert next(f for f in memory.flows() if f.goal == 'Review the basket').verdict == 'worked'
+    memory.close()
+
+
+@pytest.mark.parametrize('attrs, value', [
+    ({'type': 'text', 'autocomplete': 'shipping postal-code'}, '10001'),
+    ({'type': 'text', 'inputmode': 'numeric'}, '12345'),
+    ({'type': 'email'}, 'learning.agent@example.com'),
+    ({'type': 'text', 'pattern': '[0-9]{7}'}, '5550100'),
+    ({'type': 'text', 'pattern': '[A-Z]{3}[0-9]{3}'}, 'ABC123'),
+    ({'type': 'number', 'min': '3'}, '3'),
+    ({'type': 'text', 'maxlength': '2'}, 'Te'),
+    ({'type': 'text'}, 'Test'),
+])
+def test_a_value_comes_from_what_html_says_the_field_holds(attrs, value):
+    assert value_that_fits(attrs) == value
+
+
+def test_the_agent_fills_a_field_from_its_html_not_with_test_everywhere(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
+    phone = field('Phone', 'text', inputmode='tel')
+    assert agent._value_for({'name': 'Phone', 'value': ''}, phone) == '5550100'
+    memory.close()
+
+
+def test_after_sending_a_form_the_reply_on_the_next_page_is_read():
+    """Like a login answered on another page: the lines that page adds are the reply, the layout both share is not."""
+    agent = LearningAgent.__new__(LearningAgent)
+    agent.test_password, agent.site_profile, agent.api_calls_seen = '', None, set()
+    agent.memory = SimpleNamespace(see_messages=lambda control, lines: None)
+    before = view('http://x/', text='Menu\nLog in to your bank')
+    after = view('http://x/login', text='Menu\nError!\nThe username and password could not be verified.')
+    assert agent._record_what_appeared(button('Log In'), before, after) == ['Error!', 'The username and password could not be verified.']
+    assert agent._record_what_appeared({**button('About'), 'tag_name': 'a', 'role': 'link', 'attributes': {'href': '/about'}}, before, after) == [], 'a link only opens content'
+
+
+class RegisterBrowser(FakeBrowser):
+    """A phone field with no HTML hints, refused unless it holds only digits, as some real sites do in their own script."""
+
+    async def use_control(self, control, value, url):
+        self.typed = [*getattr(self, 'typed', []), (control['ax_name'], value)]
+        return await super().use_control(control, value, url)
+
+    async def read_page(self):
+        page = await super().read_page()
+        phone = [v for name, v in getattr(self, 'typed', []) if name == 'Phone']
+        if self.used and self.used[-1] == 'Join':
+            page.text = 'Welcome aboard' if phone and phone[-1].isdigit() else 'Only numbers are allowed'
+        return page
+
+
+class FixingLlm(FakeLlm):
+    """Plans joining with a bad phone, then proposes digits once the site says only numbers are allowed."""
+
+    async def ainvoke(self, messages, output_format=None):
+        self.calls.append(output_format.__name__)
+        steps = lambda phone: [{'control': 1, 'value': phone}, {'control': 2}]
+        if output_format is PageAnswer:
+            return SimpleNamespace(completion=PageAnswer(purpose='Sign up', flows=[{'goal': 'Join', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': steps('555-0100')}], harmful_controls=[]))
+        if output_format is FollowUpAnswer:
+            return SimpleNamespace(completion=FollowUpAnswer(flows=[{'goal': 'Join with digits only', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': steps('5550100')}]))
+        if output_format is MessageTonesAnswer:
+            return SimpleNamespace(completion=MessageTonesAnswer(tones=['error' if 'Only' in messages[0].content else 'success']))
+        return await super().ainvoke(messages, output_format)
+
+
+def test_a_value_proposed_after_a_refusal_is_used_wherever_that_field_appears(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    phone, join = placed(field('Phone'), 1), placed(button('Join', 'join', index=2), 1)
+    browser = RegisterBrowser([phone, join])
+    run(tmp_path, browser, FixingLlm(), actions=8)
+    run(tmp_path, browser, FixingLlm(), actions=8)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    flows = {f.goal: f for f in memory.flows()}
+    assert flows['Join with digits only'].verdict == 'worked'
+    assert memory.recall_answer('field value:' + component_id(phone)) == '5550100'
+    assert flows['Join'].verdict == 'worked', 'the first plan, rechecked on the next visit, now uses the digits the site accepted'
+    memory.close()
+
+
+def test_a_negative_flow_keeps_its_own_value_and_passwords_are_never_remembered(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    email, secret = field('Email', 'email'), field('Password', 'password', index=2)
+    memory.remember_answer('field value:' + component_id(email), 'good@example.com')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    assert agent._value_for({'name': 'Email', 'value': 'bad'}, email) == 'good@example.com'
+    agent.flow_intent = 'negative'
+    assert agent._value_for({'name': 'Email', 'value': 'bad'}, email) == 'bad'
+    agent._value_for({'name': 'Password', 'value': ''}, secret)
+    assert component_id(secret) not in agent.typed_this_flow
+    memory.close()

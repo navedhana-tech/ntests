@@ -11,19 +11,20 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from browser_use.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, SiteMemory, component_id, page_type_of
+from browser_use.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, SiteMemory, component_id, confidence, page_type_of
 from browser_use.learning_agent.control_locators import locators_of
 
 TODO, DONE, BLOCKED, DROPPED, NEEDS_LOGIN = 'todo', 'done', 'blocked', 'dropped', 'needs_login'
 MAX_FAILURES = 3
+MAX_NEEDS = 3  # flows a flow may depend on, the most recent first
 
 LEARNING_SCHEMA = """
-CREATE TABLE IF NOT EXISTS page_meanings (website TEXT, page TEXT, purpose TEXT, run INTEGER, PRIMARY KEY (website, page));
+CREATE TABLE IF NOT EXISTS page_meanings (website TEXT, page TEXT, purpose TEXT, run INTEGER, support INTEGER DEFAULT 0, doubts INTEGER DEFAULT 0, PRIMARY KEY (website, page));
 CREATE TABLE IF NOT EXISTS controls_understood (website TEXT, component TEXT, avoid INTEGER DEFAULT 0, PRIMARY KEY (website, component));
 CREATE TABLE IF NOT EXISTS learned_flows (
     website TEXT, id TEXT, page TEXT, url TEXT, goal TEXT, importance INTEGER, steps TEXT, source TEXT, status TEXT DEFAULT 'todo',
     failures INTEGER DEFAULT 0, times_done INTEGER DEFAULT 0, last_run INTEGER DEFAULT 0, last_result TEXT DEFAULT '',
-    expect TEXT DEFAULT '', verdict TEXT DEFAULT '', intent TEXT DEFAULT 'normal', PRIMARY KEY (website, id)
+    expect TEXT DEFAULT '', verdict TEXT DEFAULT '', intent TEXT DEFAULT 'normal', outcome TEXT DEFAULT '', PRIMARY KEY (website, id)
 );
 CREATE TABLE IF NOT EXISTS control_locators (
     website TEXT, component TEXT, locator TEXT, works INTEGER DEFAULT 0, fails INTEGER DEFAULT 0, PRIMARY KEY (website, component, locator)
@@ -34,6 +35,8 @@ CREATE TABLE IF NOT EXISTS discipline_log (
     website TEXT, run INTEGER, page TEXT, flow TEXT, intent TEXT, control TEXT, submit_type INTEGER, fields INTEGER, empty_fields TEXT,
     page_ready INTEGER, control_ready INTEGER, before_normal_flow INTEGER, unreadable INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS flow_needs (website TEXT, flow TEXT, needs TEXT DEFAULT '[]', failed_after TEXT, PRIMARY KEY (website, flow));
+CREATE TABLE IF NOT EXISTS site_overview (website TEXT PRIMARY KEY, run INTEGER, purpose TEXT, journeys TEXT, questions TEXT, evidence TEXT);
 CREATE TABLE IF NOT EXISTS run_activity (website TEXT, run INTEGER, activity TEXT, times INTEGER DEFAULT 0, PRIMARY KEY (website, run, activity));
 """
 
@@ -56,6 +59,7 @@ class LearnedFlow:
     expect: str = ''  # what should happen if the site works, as the LLM predicted
     verdict: str = ''  # what the evidence says: worked, did_not_work or unclear
     intent: str = 'normal'  # normal uses a feature properly, negative breaks one thing on purpose
+    outcome: str = ''  # what the site's reply should mean: success or error
 
 
 class LearningMemory(SiteMemory):
@@ -67,9 +71,13 @@ class LearningMemory(SiteMemory):
             if column not in columns:
                 self.db.execute(f'ALTER TABLE llm_usage ADD COLUMN {column} INTEGER DEFAULT 0')
         flow_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(learned_flows)')}
-        for column in ('expect', 'verdict'):
+        for column in ('expect', 'verdict', 'outcome'):
             if column not in flow_columns:
                 self.db.execute(f"ALTER TABLE learned_flows ADD COLUMN {column} TEXT DEFAULT ''")
+        meaning_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(page_meanings)')}
+        for column in ('support', 'doubts'):
+            if column not in meaning_columns:
+                self.db.execute(f'ALTER TABLE page_meanings ADD COLUMN {column} INTEGER DEFAULT 0')
         if 'intent' not in flow_columns:
             self.db.execute("ALTER TABLE learned_flows ADD COLUMN intent TEXT DEFAULT 'normal'")
 
@@ -80,13 +88,37 @@ class LearningMemory(SiteMemory):
         return row['purpose'] if row else None
 
     def remember_page_meaning(self, url: str, purpose: str) -> None:
-        self.db.execute('INSERT OR REPLACE INTO page_meanings VALUES (?, ?, ?, ?)', (self.website, page_type_of(url), purpose, self.run))
+        self.db.execute('INSERT OR REPLACE INTO page_meanings VALUES (?, ?, ?, ?, 0, 0)', (self.website, page_type_of(url), purpose, self.run))
         self.db.commit()
 
     def forget_page_meaning(self, url: str) -> None:
         """What was believed stopped holding, so the next visit asks again."""
         self.db.execute('DELETE FROM page_meanings WHERE website = ? AND page = ?', (self.website, page_type_of(url)))
         self.db.commit()
+
+    def rethink_page(self, url: str) -> None:
+        """The reading of this page looks wrong. It's kept until a better one comes, and the next visit asks again."""
+        self.db.execute('UPDATE page_meanings SET run = -1 WHERE website = ? AND page = ?', (self.website, page_type_of(url)))
+        self.db.commit()
+
+    def weigh_page_meaning(self, page: str, verdict: str) -> bool:
+        """A flow planned from this page's meaning worked or didn't, which is evidence for or against the meaning. Returns
+        whether the meaning is now more doubted than supported, by at least 2 results, across all visits."""
+        column = {'worked': 'support', 'did_not_work': 'doubts'}.get(verdict)
+        if column is None:
+            return False
+        self.db.execute(f'UPDATE page_meanings SET {column} = {column} + 1 WHERE website = ? AND page = ?', (self.website, page))
+        self.db.commit()
+        row = self.db.execute('SELECT support, doubts FROM page_meanings WHERE website = ? AND page = ?', (self.website, page)).fetchone()
+        return bool(row) and row['doubts'] >= 2 and row['doubts'] > row['support']
+
+    def meaning_confidence(self, url: str) -> float | None:
+        row = self.db.execute('SELECT support, doubts FROM page_meanings WHERE website = ? AND page = ?', (self.website, page_type_of(url))).fetchone()
+        return round(confidence(row['support'], row['doubts']), 2) if row else None
+
+    def needs_rethinking(self, url: str) -> bool:
+        row = self.db.execute('SELECT run FROM page_meanings WHERE website = ? AND page = ?', (self.website, page_type_of(url))).fetchone()
+        return bool(row) and row['run'] == -1
 
     def forget_unanswered_pages(self) -> None:
         """Pages the LLM couldn't answer about last time get asked about again."""
@@ -113,14 +145,14 @@ class LearningMemory(SiteMemory):
 
     # --- flows -------------------------------------------------------------------------------------
 
-    def add_flow(self, url: str, goal: str, importance: int, steps: list[dict[str, Any]], source: str, expect: str = '', intent: str = 'normal') -> bool:
+    def add_flow(self, url: str, goal: str, importance: int, steps: list[dict[str, Any]], source: str, expect: str = '', intent: str = 'normal', outcome: str = '') -> bool:
         """Returns whether this flow is new. One control alone is one flow, whichever page it was seen on, so a menu isn't repeated per page."""
         identity = [(s['component'], s.get('action') or '', s.get('value') or '') for s in steps]
         scope = '' if len(steps) == 1 and steps[0]['component'] and not steps[0].get('value') else page_type_of(url)
         flow_id = hashlib.sha256(repr((scope, identity)).encode()).hexdigest()[:16]
         added = self.db.execute(
-            'INSERT OR IGNORE INTO learned_flows (website, id, page, url, goal, importance, steps, source, expect, intent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            (self.website, flow_id, page_type_of(url), url, goal[:200], max(1, min(5, importance)), json.dumps(steps), source, expect, intent),
+            'INSERT OR IGNORE INTO learned_flows (website, id, page, url, goal, importance, steps, source, expect, intent, outcome) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (self.website, flow_id, page_type_of(url), url, goal[:200], max(1, min(5, importance)), json.dumps(steps), source, expect, intent, outcome),
         ).rowcount
         self.db.commit()
         return bool(added)
@@ -152,6 +184,93 @@ class LearningMemory(SiteMemory):
             (status, failures, int(status == DONE), self.run, result[:300], verdict, self.website, flow.id),
         )
         self.db.commit()
+
+    # --- what a flow depends on, learned from evidence ------------------------------------------------
+
+    def note_failure(self, flow: LearnedFlow, done_before: list[str]) -> None:
+        """What this browser session had done when the flow failed. If it works later, the difference is what it needed."""
+        self.db.execute(
+            'INSERT INTO flow_needs (website, flow, failed_after) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET failed_after = excluded.failed_after',
+            (self.website, flow.id, json.dumps(done_before)),
+        )
+        self.db.commit()
+
+    def note_success(self, flow: LearnedFlow, done_before: list[str]) -> None:
+        """Failed after one set of flows, worked after another: what it gained in between is what it needs, like an item in a cart.
+        Each new observation keeps only what both agree on, so an unrelated flow drops out."""
+        row = self.db.execute('SELECT needs, failed_after FROM flow_needs WHERE website = ? AND flow = ?', (self.website, flow.id)).fetchone()
+        if not row or row['failed_after'] is None:
+            return
+        # ponytail: the most recent flows only, which misses a need done long before; intersecting observations narrows it either way
+        gained = [f for f in reversed(done_before) if f not in json.loads(row['failed_after']) and f != flow.id][:MAX_NEEDS]
+        known = json.loads(row['needs'])
+        needs = ([f for f in known if f in gained] or gained) if known else gained
+        self.db.execute('UPDATE flow_needs SET needs = ?, failed_after = NULL WHERE website = ? AND flow = ?', (json.dumps(needs), self.website, flow.id))
+        self.db.commit()
+
+    def needs_of(self, flow_id: str) -> list[str]:
+        row = self.db.execute('SELECT needs FROM flow_needs WHERE website = ? AND flow = ?', (self.website, flow_id)).fetchone()
+        return json.loads(row['needs']) if row else []
+
+    # --- beliefs revised from results ----------------------------------------------------------------
+
+    def revise_from_verdict(self, flow: LearnedFlow, verdict: str, taught: int = 0) -> None:
+        """Importance follows results: a flow that revealed something new moves up, as there's likely more behind it, and one
+        that failed twice in a row is confirmed, so it stops taking turns from what hasn't been tried."""
+        change = 1 if taught else -1 if verdict == 'did_not_work' and flow.verdict == 'did_not_work' else 0
+        if change:
+            self.db.execute('UPDATE learned_flows SET importance = MAX(1, MIN(5, importance + ?)) WHERE website = ? AND id = ?', (change, self.website, flow.id))
+            self.db.commit()
+
+    def remember_overview(self, purpose: str, journeys: list[str], questions: list[str]) -> None:
+        self.db.execute(
+            'INSERT OR REPLACE INTO site_overview VALUES (?, ?, ?, ?, ?, ?)',
+            (self.website, self.run, purpose, json.dumps(journeys), json.dumps(questions), self._evidence_fingerprint()),
+        )
+        self.db.commit()
+
+    def overview_is_stale(self) -> bool:
+        """Only a change in what the evidence says redraws the picture. New relationships come every run on a real site, and asking
+        after each would keep the LLM busy forever."""
+        row = self.db.execute('SELECT evidence FROM site_overview WHERE website = ?', (self.website,)).fetchone()
+        return row is None or row['evidence'] != self._evidence_fingerprint()
+
+    def _evidence_fingerprint(self) -> str:
+        # Facts only: which pages mean what, which flows worked or not, what needs what. A result's wording changes on every replay
+        facts = [*self.db.execute("SELECT page, purpose FROM page_meanings WHERE website = ? AND purpose != ''", (self.website,)).fetchall()]
+        facts += [(f.id, f.verdict, f.status == NEEDS_LOGIN, *self.needs_of(f.id)) for f in self.flows() if f.verdict in ('worked', 'did_not_work') or f.status == NEEDS_LOGIN]
+        return hashlib.sha256(repr(sorted(tuple(f) for f in facts)).encode()).hexdigest()[:16]
+
+    def overview(self) -> dict[str, Any] | None:
+        row = self.db.execute('SELECT * FROM site_overview WHERE website = ?', (self.website,)).fetchone()
+        return {'run': row['run'], 'purpose': row['purpose'], 'journeys': json.loads(row['journeys']), 'questions': json.loads(row['questions'])} if row else None
+
+    def site_summary(self) -> list[str]:
+        """The site as a whole, rebuilt from evidence after every run: what it is, what works, what doesn't, and what depends on what."""
+        overview = self.overview()
+        lines = self._evidence_lines()
+        if overview:
+            lines.insert(0, f"The site as a whole (after run {overview['run']}): {overview['purpose'][:200]}")
+            lines += [f'Main journey: {j[:150]}' for j in overview['journeys'][:4]]
+            lines += [f'Open question: {q[:150]}' for q in overview['questions'][:4]]
+        return lines
+
+    def _evidence_lines(self) -> list[str]:
+        purposes = dict(self.db.execute("SELECT page, purpose FROM page_meanings WHERE website = ? AND purpose != ''", (self.website,)).fetchall())
+        flows = self.flows()
+        by_id = {f.id: f for f in flows}
+        lines = [f"Pages understood: {len(purposes)}" + (f". Front page: {purposes['/'][:150]}" if purposes.get('/') else '')]
+        worked = sorted((f for f in flows if f.verdict == 'worked'), key=lambda f: -f.importance)
+        broken = sorted((f for f in flows if f.verdict == 'did_not_work'), key=lambda f: -f.importance)
+        login = sorted({f.page for f in flows if f.status == NEEDS_LOGIN})
+        lines += [f'Works: {f.page} {f.goal[:80]}' for f in worked[:8]]
+        lines += [f'Did not work (check by hand): {f.page} {f.goal[:80]} => {f.last_result[:80]}' for f in broken[:8]]
+        lines += [f'Needs a login: {page}' for page in login]
+        for f in flows:
+            needs = [by_id[n].goal[:50] for n in self.needs_of(f.id) if n in by_id]
+            if needs:
+                lines.append(f"Order learned: {f.goal[:50]} works only after {'; '.join(needs)}")
+        return lines
 
     def reopen_blocked_flows(self) -> None:
         """Forms are now allowed, so flows that stopped at a submit button may go ahead. Anything else refused stays refused."""
@@ -255,6 +374,15 @@ class LearningMemory(SiteMemory):
             'negative_before_normal': count("intent = 'negative' AND submit_type = 1 AND before_normal_flow = 1"),
         }
 
+    def coverage(self) -> dict[str, int]:
+        """How much of what was seen has been tried. Low coverage means the agent remembers pages it never really tested."""
+        count = lambda where: self.db.execute(f"SELECT COUNT(*) FROM nodes WHERE website = ? AND type = 'component' AND {where}", (self.website,)).fetchone()[0]
+        pages = lambda where: self.db.execute(f"SELECT COUNT(*) FROM nodes WHERE website = ? AND type = 'page' AND {where}", (self.website,)).fetchone()[0]
+        return {
+            'controls_seen': count('1'), 'controls_tried': count("json_extract(props, '$.tried') > 0"), 'controls_blocked': count("json_extract(props, '$.blocked') = 1"),
+            'pages_known': pages('1'), 'pages_opened': pages("json_extract(props, '$.opened') = 1"),
+        }
+
     def count_activity(self, activity: str) -> None:
         self.db.execute(
             'INSERT INTO run_activity VALUES (?, ?, ?, 1) ON CONFLICT DO UPDATE SET times = times + 1', (self.website, self.run, activity),
@@ -275,17 +403,20 @@ class LearningMemory(SiteMemory):
                 'controls_found_again': activity.get('control_found_again', 0), 'surprises': run['surprises'], 'new_relationships': run['new_edges'],
                 'llm_tokens': calls['tokens'], 'llm_steps_used': activity.get('llm_step_used', 0), 'llm_steps_corrected': activity.get('llm_step_corrected', 0),
                 'llm_steps_dropped': activity.get('llm_step_dropped', 0),
+                # Falling calls are good only while learning goes on. Calls per new relationship rising means asking without learning
+                'llm_calls_per_new_relationship': round(calls['calls'] / run['new_edges'], 2) if run['new_edges'] else (None if calls['calls'] else 0),
             })
         return rows
 
     def learning_report(self) -> str:
         """The agent's own view first, then everything the graph knows."""
         lines = [
+            '# What the site is, as learned so far', '', *[f'- {line}' for line in self.site_summary()], f'- Coverage: {self.coverage()}', '',
             '# How much the agent still needs the LLM', '',
-            '| Run | Actions | LLM calls | LLM seconds | New flows tried | Known flows replayed | Controls found again | Surprises | New relationships | LLM tokens | LLM steps used | Corrected | Dropped |',
-            '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+            '| Run | Actions | LLM calls | LLM seconds | New flows tried | Known flows replayed | Controls found again | Surprises | New relationships | LLM tokens | LLM steps used | Corrected | Dropped | Calls per new relationship |',
+            '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
             *['| ' + ' | '.join(str(v) for v in row.values()) + ' |' for row in self.learning_by_run()], '',
             '## Learned flows', '| Importance | Status | Verdict | Expected | Page | Goal | Last result |', '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
-            *[f'| {f.importance} | {f.status} | {f.verdict} | {f.expect} | {f.page} | {f.goal[:80]} | {f.last_result[:80]} |'.replace('\n', ' ') for f in sorted(self.flows(), key=lambda f: -f.importance)], '',
+            *[f'| {f.importance} | {f.status} | {f.verdict} | {f.expect} {f.outcome} | {f.page} | {f.goal[:80]} | {f.last_result[:80]} |'.replace('\n', ' ') for f in sorted(self.flows(), key=lambda f: -f.importance)], '',
         ]
         return '\n'.join(lines) + '\n' + self.report()

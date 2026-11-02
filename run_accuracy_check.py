@@ -4,6 +4,7 @@ Runs the learning agent on local sites from different sectors and scores it agai
 
     python run_accuracy_check.py --runs 2 --actions 25
     python run_accuracy_check.py --sites clinic bank --label before-change
+    python run_accuracy_check.py --runs 5 --label learning-curve    # is each visit better than the last?
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from browser_use.learning_agent.accuracy_score import score_learning
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.tests.sector_sites import SECTOR_SITES, RunningSite
 
-COLUMNS = ('pages', 'messages', 'relationships', 'understanding', 'outcomes_judged', 'outcomes_right')
+COLUMNS = ('pages', 'messages', 'relationships', 'understanding', 'outcomes_judged', 'outcomes_right', 'dependencies')
 
 
 async def check_site(name: str, args: argparse.Namespace) -> dict:
@@ -30,9 +31,15 @@ async def check_site(name: str, args: argparse.Namespace) -> dict:
     url = site.start()
     site_dir = Path(tempfile.mkdtemp(prefix=f'accuracy_{name}_'))
     options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=True, allow_scripts=False, upload_file=[], vision=False, no_prompt_library=args.no_prompt_library, allow_test_passwords=args.allow_test_passwords)
+    by_visit = []  # scored after every visit, so learning shows as a curve and not one number at the end
     try:
         for _ in range(args.runs):
             (await run_once(options, site_dir, '127.0.0.1', None)).close()
+            visit = LearningMemory(site_dir, '127.0.0.1', read_only=True)
+            score = score_learning(visit, site.key, site.requested)
+            last = visit.learning_by_run()[-1]
+            by_visit.append({**{c: score[c] for c in COLUMNS}, 'llm_calls': last['llm_calls'], 'new_relationships': last['new_relationships'], 'verdicts': score['verdict_counts'], **visit.coverage()})
+            visit.close()
     finally:
         site.stop()
     memory = LearningMemory(site_dir, '127.0.0.1', read_only=True)
@@ -41,6 +48,7 @@ async def check_site(name: str, args: argparse.Namespace) -> dict:
     result = {
         **score_learning(memory, site.key, site.requested), 'llm_calls_by_run': [r['llm_calls'] for r in by_run], 'llm_calls_failed': failed_calls, 'discipline': memory.discipline(),
         'llm_seconds': round(sum(r['llm_seconds'] for r in by_run), 1), 'llm_tokens': sum(r['llm_tokens'] for r in by_run),
+        'by_visit': by_visit, 'coverage': memory.coverage(),
         'llm_steps_used': sum(r['llm_steps_used'] for r in by_run), 'llm_steps_corrected': sum(r['llm_steps_corrected'] for r in by_run), 'llm_steps_dropped': sum(r['llm_steps_dropped'] for r in by_run),
     }
     memory.close()
@@ -53,7 +61,8 @@ async def main() -> int:
     parser.add_argument('--runs', type=int, default=2)
     parser.add_argument('--actions', type=int, default=25)
     parser.add_argument('--headless', action='store_true')
-    parser.add_argument('--allow-test-passwords', action='store_true', help='Fill password fields with a made-up password for each site')
+    parser.add_argument('--allow-test-passwords', action='store_true', default=True, help=argparse.SUPPRESS)  # the default now, kept so old commands still work
+    parser.add_argument('--no-test-passwords', dest='allow_test_passwords', action='store_false', help='Leave password fields empty, as results before 2026-11-02 did')
     parser.add_argument('--no-prompt-library', action='store_true', help='Leave out the page guidance, to measure what it adds')
     parser.add_argument('--label', default='', help='A name for this result, to compare later')
     args = parser.parse_args()
@@ -69,6 +78,11 @@ async def main() -> int:
         print(f"         discipline: {result['discipline']}")
         print(f"         all flows: {result['verdict_counts']}")
         print(f"         understood as: {result['understood_as']}")
+        print(f"         coverage: {result['coverage']}")
+        print('         visit | ' + ' | '.join(f'{c[:12]:>12}' for c in COLUMNS) + ' | LLM calls | new relationships | controls tried')
+        for number, visit in enumerate(result['by_visit'], 1):
+            cells = ' | '.join(f"{'n/a' if visit[c] is None else str(visit[c]) + '%':>12}" for c in COLUMNS)
+            print(f"         {number:>5} | {cells} | {visit['llm_calls']:>9} | {visit['new_relationships']:>17} | {visit['controls_tried']}/{visit['controls_seen']}")
     history = WORKSPACE.parent / 'accuracy_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
         output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'runs': args.runs, 'actions': args.actions, 'results': results}) + '\n')

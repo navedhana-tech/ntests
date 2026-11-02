@@ -62,7 +62,9 @@ CREATE TABLE IF NOT EXISTS understanding (website TEXT PRIMARY KEY, purpose TEXT
 def page_type_of(url_or_path: str) -> str:
     """/product/12 and /product/99 are one kind of page: /product/{id}."""
     path = urlsplit(url_or_path).path or '/'
-    parts = ['{id}' if _ID_SEGMENT.match(p) else p for p in path.split('/') if p]
+    # A ;parameter on a path segment, like ;jsessionid=3D51, is the URL standard's place for session state, not another page
+    segments = [p.split(';')[0] for p in path.split('/')]
+    parts = ['{id}' if _ID_SEGMENT.match(p) else p for p in segments if p]
     return '/' + '/'.join(parts)
 
 

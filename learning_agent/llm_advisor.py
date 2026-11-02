@@ -15,7 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from browser_use.knowledge.memory_graph import component_id, component_name
-from browser_use.learning_agent.browser_actions_kinds import action_kind
+from browser_use.learning_agent.browser_actions_kinds import action_kind, fits
 from browser_use.learning_agent.context_builder import LLM_ACTIONS, ContextBuilder, controls_for_llm
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type
@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 MAX_FLOW_STEPS = 8  # longer ones mix several purposes, and then a result can't be tied to anything
 VALUE_FORMATS = {'date': r'\d{4}-\d{2}-\d{2}', 'number': r'-?\d+(\.\d+)?', 'range': r'-?\d+(\.\d+)?', 'tel': r'[\d\s+()-]+'}
 MAX_FAILED_CALLS = 2  # in a row, then this run carries on without it
+# Key values from the web's KeyboardEvent standard, alone or with modifiers, like Enter, Tab, ArrowDown or Control+a
+KEY_NAMES = re.compile(r'((Control|Shift|Alt|Meta)\+)*(Enter|Tab|Escape|Backspace|Delete|Space|Home|End|PageUp|PageDown|Arrow(Up|Down|Left|Right)|F\d{1,2}|\w)', re.IGNORECASE)
 
 
 class FlowStepAnswer(BaseModel):
@@ -39,6 +41,7 @@ class FlowAnswer(BaseModel):
     importance: int
     expect: Literal['', 'goes_to_page', 'shows_message', 'changes_content'] = ''  # never "nothing": a dead button would then count as working
     intent: Literal['normal', 'negative'] = 'normal'
+    outcome: Literal['', 'success', 'error'] = ''  # what the site's reply should mean, so a reply saying the opposite fails the flow
     steps: list[FlowStepAnswer]
 
 
@@ -56,6 +59,16 @@ class MovedControlAnswer(BaseModel):
     control: int
 
 
+class SiteOverviewAnswer(BaseModel):
+    purpose: str
+    journeys: list[str]  # each the pages in order and what the journey achieves
+    open_questions: list[str]  # what isn't known yet and matters, so later visits plan flows to answer it
+
+
+class MessageTonesAnswer(BaseModel):
+    tones: list[Literal['success', 'error', 'neutral']]
+
+
 @dataclass
 class ProposedFlow:
     goal: str
@@ -64,6 +77,7 @@ class ProposedFlow:
     expect: str = ''
     intent: str = 'normal'
     needs_login: bool = False  # a normal use of this flow needs a password nobody has
+    outcome: str = ''  # success or error, what the site's reply should mean
 
 
 @dataclass
@@ -100,6 +114,9 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
             name = s.action.split('(')[0].strip()  # models copy wait() as it would be written in code
             action = name if name in actions and name in LLM_ACTIONS else ''
             control = shown[s.control - 1] if 1 <= s.control <= len(shown) else None
+            if action == 'send_keys' and not KEY_NAMES.fullmatch(s.value.strip()):
+                note('llm_step_dropped')  # text sent as keys goes wherever focus happens to be. Typing belongs in a field, by its number
+                continue
             if control is None:
                 if action and not actions[action]['needs_control']:
                     steps.append({'component': None, 'name': action, 'value': s.value, 'action': action})
@@ -114,6 +131,8 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
                 needs_login = answer.intent == 'normal'
                 continue
             value, value_fixed = _usable_value(control, s.value)
+            if value and answer.intent == 'normal' and action_kind(control) == 'input' and not fits(control.get('attributes') or {}, value):
+                value, value_fixed = '', True  # a normal flow means to succeed, so a value the field's own rules refuse is replaced by one they accept
             if str((control.get('attributes') or {}).get('type') or '').lower() == 'password':
                 value = ''  # always supplied by the agent, so the LLM's guess is never kept or used
             if not s.value and not action and action_kind(control) == 'input' and answer.intent == 'negative':
@@ -128,7 +147,7 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
             steps.append({'component': component_id(submit), 'name': component_name(submit), 'value': '', 'action': ''})
             note('llm_step_added')
         if steps:
-            flows.append(ProposedFlow(answer.goal, answer.importance, steps, expect, answer.intent, needs_login))
+            flows.append(ProposedFlow(answer.goal, answer.importance, steps, expect, answer.intent, needs_login, answer.outcome))
     return flows
 
 
@@ -194,3 +213,14 @@ class LlmAdvisor:
         shown, _ = controls_for_llm(controls, [])
         answer = await self._ask('find_moved_control', self.context.find_moved_control(url, name, goal, shown), MovedControlAnswer)
         return shown[answer.control - 1] if answer and 1 <= answer.control <= len(shown) else None
+
+    async def site_overview(self) -> SiteOverviewAnswer | None:
+        """The site as a whole, from everything the evidence says. Asked only after a run that learned something new."""
+        answer = await self._ask('site_overview', self.context.site_overview(), SiteOverviewAnswer)
+        return answer if isinstance(answer, SiteOverviewAnswer) else None
+
+    async def message_tones(self, messages: list[str], goal: str = '') -> list[str] | None:
+        """Does each reply say it worked, or that something was wrong? Asked once per kind of message, then remembered."""
+        answer = await self._ask('message_tones', self.context.message_tones(messages, goal), MessageTonesAnswer)
+        # A list that doesn't line up can't say which message is which, so none of it is kept
+        return answer.tones if answer and len(answer.tones) == len(messages) else None

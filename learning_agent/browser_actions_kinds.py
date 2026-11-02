@@ -2,9 +2,66 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from browser_use.knowledge.flows import FILLABLE_TYPES_EXCLUDED
+
+# Sample values for what HTML's own vocabularies say a field holds: autocomplete tokens, inputmode and type. Card tokens are
+# left out on purpose, as card fields are refused anyway. Passwords never come from here.
+BY_AUTOCOMPLETE = {
+    'email': 'learning.agent@example.com', 'username': 'learningagent', 'name': 'Alex Tester', 'given-name': 'Alex', 'family-name': 'Tester',
+    'tel': '5550100', 'tel-national': '5550100', 'postal-code': '10001', 'street-address': '1 Test Street', 'address-line1': '1 Test Street',
+    'address-level2': 'Springfield', 'address-level1': 'CA', 'country': 'US', 'country-name': 'United States', 'organization': 'Example Org',
+    'url': 'https://example.com', 'bday': '1990-01-15', 'one-time-code': '123456',
+}
+BY_INPUTMODE = {'numeric': '12345', 'decimal': '10.5', 'tel': '5550100', 'email': 'learning.agent@example.com', 'url': 'https://example.com'}
+BY_TYPE = {'email': 'learning.agent@example.com', 'number': '1', 'tel': '5550100', 'url': 'https://example.com', 'date': '2030-01-15'}
+# Tried in turn when a field's pattern refuses the value its kind suggests
+PATTERN_CANDIDATES = ('12345', '5550100', 'Test', 'test123', 'ABC123', 'learning.agent@example.com', '2030-01-15')
+
+
+def fits(attrs: dict[str, Any], value: str) -> bool:
+    """Whether the field's own rules accept this value: its pattern, length limits, and the kind of text it asks for."""
+    pattern = attrs.get('pattern')
+    try:
+        if pattern and not re.fullmatch(str(pattern), value):
+            return False
+    except re.error:
+        pass  # a JavaScript-only pattern Python can't read says nothing either way
+    if attrs.get('maxlength') and str(attrs['maxlength']).isdigit() and len(value) > int(attrs['maxlength']):
+        return False
+    if attrs.get('minlength') and str(attrs['minlength']).isdigit() and len(value) < int(attrs['minlength']):
+        return False
+    wants = _kind_of(attrs)
+    if wants == 'email':
+        return '@' in value
+    if wants in ('numeric', 'tel', 'decimal'):
+        return bool(re.fullmatch(r'[\d\s+().,-]+', value))
+    return True
+
+
+def _kind_of(attrs: dict[str, Any]) -> str:
+    token = str(attrs.get('autocomplete') or '').split()[-1:] or ['']
+    if token[0] in ('email', 'tel', 'tel-national', 'postal-code', 'one-time-code'):
+        return {'tel-national': 'tel', 'postal-code': 'numeric', 'one-time-code': 'numeric'}.get(token[0], token[0])
+    return str(attrs.get('inputmode') or attrs.get('type') or '').lower()
+
+
+def value_that_fits(attrs: dict[str, Any]) -> str:
+    """A valid value from what HTML says the field holds, checked against its own rules."""
+    # ponytail: postal-code and tel samples are US-shaped; a site wanting another country's format refuses them, and its reply
+    # then reaches the LLM, which suggests a value that fits
+    token = (str(attrs.get('autocomplete') or '').split() or [''])[-1]
+    kind = str(attrs.get('type') or '').lower()
+    value = BY_AUTOCOMPLETE.get(token) or BY_INPUTMODE.get(str(attrs.get('inputmode') or '').lower()) or BY_TYPE.get(kind) or 'Test'
+    if kind in ('number', 'range') and attrs.get('min') not in (None, ''):
+        value = str(attrs['min'])
+    if not fits(attrs, value):
+        value = next((v for v in PATTERN_CANDIDATES if fits(attrs, v)), value)
+    if attrs.get('maxlength') and str(attrs['maxlength']).isdigit():
+        value = value[: int(attrs['maxlength'])]
+    return value
 
 
 def action_kind(control: dict[str, Any]) -> str:

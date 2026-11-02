@@ -21,7 +21,7 @@ SEEN_AS_CONTROLS = {
 SEEN_AS_TEXT = {'Main heading of the page': 'heading', 'A plain paragraph of information': 'paragraph', 'Cell in a table': 'table cell'}
 NAMELESS_LINK_HREF = '/help'
 NAMELESS_BUTTON_CLASS = 'icon-cart'
-CANNOT_SEE_YET = {'hover-item': 'menu item that only shows on hover'}
+CANNOT_SEE_YET = {'hover-item': 'menu item that only shows on hover, as a control: its page is still learned from hidden_links'}
 
 PAGE = """<!doctype html><html><head><title>Hidden elements</title>
 <style>.menu .item{display:none}.menu:hover .item{display:block}</style></head><body>

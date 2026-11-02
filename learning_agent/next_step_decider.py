@@ -12,7 +12,7 @@ from typing import Any
 from browser_use.knowledge.memory_graph import page_type_of
 from browser_use.learning_agent.learning_memory import DONE, TODO, LearnedFlow, LearningMemory
 
-MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN = 2
+MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN = 1  # exploration learns what a form requires; more breaking is for the bug finder
 MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN = 2
 ASK_LLM, NOTE_CONTROLS, RUN_FLOW, OPEN_PAGE, FINISHED = 'ask_llm', 'note_controls', 'run_flow', 'open_page', 'finished'
 
@@ -24,9 +24,20 @@ def _negative_may_run(flow: LearnedFlow, flows: list[LearnedFlow], run: int) -> 
     if flow.intent != 'negative':
         # Several flows that all end on one button mostly repeat each other, and other features are waiting
         return sum(f.intent == 'normal' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN
-    if any(f.intent == 'normal' and f.status == TODO and f.last_run < run for f in same_target) and not any(f.intent == 'normal' and f.times_done for f in same_target):
+    # Waits until a normal flow on the same button has really run, however it was ranked, and even if it failed this run
+    if any(f.intent == 'normal' for f in same_target) and not any(f.intent == 'normal' and f.times_done for f in same_target):
         return False
     return sum(f.intent == 'negative' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN
+
+
+def _needs_first(flow: LearnedFlow, flows: list[LearnedFlow], memory: LearningMemory) -> LearnedFlow:
+    """A flow learned to work only after another, like checkout after adding to the cart, gets that one run first in this session."""
+    by_id = {f.id: f for f in flows}
+    for need in memory.needs_of(flow.id):
+        needed = by_id.get(need)
+        if needed is not None and needed.last_run < memory.run and needed.status in (TODO, DONE):
+            return needed
+    return flow
 
 
 @dataclass
@@ -40,7 +51,7 @@ class NextStep:
 def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, Any]], urls_tried: set[str], pages_asked_this_run: set[str]) -> NextStep:
     new_controls = memory.controls_not_understood(controls)
     here = page_type_of(url)
-    if memory.page_meaning(url) is None:
+    if memory.page_meaning(url) is None or (memory.needs_rethinking(url) and here not in pages_asked_this_run):
         return NextStep(ASK_LLM, new_controls=new_controls)
     if new_controls:
         # New links on a known page are usually more content, like results after a filter. Only something new to operate is a new
@@ -58,9 +69,9 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     # Staying on this page wins ties, so one flow follows on from the last
     not_this_run.sort(key=lambda f: (-f.importance, f.page != here))
     if not_this_run:
-        return NextStep(RUN_FLOW, flow=not_this_run[0])
+        return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory))
 
     # Nothing new left, so check known flows still hold. This costs no LLM calls and is how a change on the site gets noticed.
     known = [f for f in all_flows if f.status == DONE and f.last_run < memory.run]
     known.sort(key=lambda f: (-f.importance, f.page != here))
-    return NextStep(RUN_FLOW, flow=known[0]) if known else NextStep(FINISHED)
+    return NextStep(RUN_FLOW, flow=_needs_first(known[0], all_flows, memory)) if known else NextStep(FINISHED)

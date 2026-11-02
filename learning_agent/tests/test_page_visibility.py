@@ -13,7 +13,7 @@ from browser_use.learning_agent.learning_agent import LearningAgent
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.llm_advisor import LlmAdvisor
 from browser_use.learning_agent.task_groups import is_submit_type
-from browser_use.learning_agent.tests.sector_sites import BankSite, NewsSite, PortalSite, RunningSite
+from browser_use.learning_agent.tests.sector_sites import BankSite, NewsSite, PortalSite, RunningSite, _page, _Site
 from browser_use.learning_agent.tests.hidden_elements_site import (
     CANNOT_SEE_YET,
     NAMELESS_BUTTON_CLASS,
@@ -79,6 +79,12 @@ def test_nameless_controls_are_kept_but_only_readable_ones_can_be_clicked(seen):
 
 def test_a_page_with_a_canvas_is_marked_as_hard_to_read(seen):
     assert seen['page'].hard_to_read
+
+
+def test_a_link_shown_only_on_hover_is_known_as_a_page_to_open(seen):
+    """It still can't be clicked, as it isn't on show, but where it goes is learned and opened by URL."""
+    assert '/hidden' in [link['href'] for link in seen['page'].hidden_links]
+    assert NAMELESS_LINK_HREF not in [link['href'] for link in seen['page'].hidden_links], 'links on show are controls, not hidden links'
 
 
 def test_what_still_cannot_be_seen_is_known(seen):
@@ -216,3 +222,135 @@ def test_a_made_up_password_really_signs_in_and_stays_out_of_what_is_saved(tmp_p
     assert '/account' in requested
     for path in tmp_path.iterdir():
         assert b'Made-Up-Secret-1a' not in path.read_bytes(), path.name
+
+
+class _ValiditySite(_Site):
+    """One form with a required email, checked only by the browser itself."""
+    key = None
+
+    def get(self, path):
+        form = '<form method="post" action="/joined"><label for="e">Email</label><input id="e" name="email" type="email" required><button type="submit">Join</button></form>'
+        return _page('Join', '', form) if path == '/' else None
+
+    def post(self, path, fields):
+        return _page('Joined', '', '<p>Welcome</p>'), None
+
+
+def test_what_the_browser_refuses_in_a_field_is_read_only_after_a_submit():
+    """Real browser: HTML's own validation says a field was refused, in any language, and an untouched form says nothing."""
+
+    async def look():
+        site = RunningSite(_ValiditySite())
+        url = site.start()
+        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+        await session.start()
+        try:
+            gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True, defer_ambiguous_submissions=False))
+            actions = BrowserActions(session, gate, allow_forms=True)
+            await actions.open_url(url)
+            page = await actions.read_page()
+            join = next(c for c in page.controls if is_submit_type(c))
+            untouched = await actions.field_problems(join)
+            actions.flow_intent = 'negative'
+            await actions.use_control(join, '', page.url)
+            page = await actions.read_page()
+            return untouched, await actions.field_problems(next(c for c in page.controls if is_submit_type(c)))
+        finally:
+            await session.kill()
+            site.stop()
+
+    untouched, refused = asyncio.run(look())
+    assert untouched == []
+    assert len(refused) == 1 and refused[0]
+
+
+class _ScriptedSite(_Site):
+    """Buttons that say nothing about where they go, and reach /checkout by script: one loads it, one only changes the URL."""
+    key = None
+
+    def get(self, path):
+        body = ('<button onclick="location.href=\'/checkout\'">Go on</button>'
+                '<button onclick="history.pushState({}, \'\', \'/checkout\')">Next step</button>')
+        return _page('Cart', '', body) if path == '/' else _page('Checkout', '', '<p>Pay here</p>')
+
+    def post(self, path, fields):
+        return _page('Nothing', '', ''), None
+
+
+def test_a_page_reached_by_script_meets_the_same_rules_as_a_link():
+    """Real browser: the gate judged each button by what it says about itself, and both say nothing. Where they go decides."""
+
+    async def look():
+        site = RunningSite(_ScriptedSite())
+        url = site.start()
+        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+        await session.start()
+        try:
+            gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
+            actions = BrowserActions(session, gate)
+            await actions.guard_page_loads()
+            await actions.open_url(url)
+            page = await actions.read_page()
+            await actions.use_control(next(c for c in page.controls if c.get('ax_name') == 'Go on'), '', page.url)
+            await asyncio.sleep(1)
+            after_load = await actions.place_refusal(url)
+            await actions.open_url(url)
+            page = await actions.read_page()
+            await actions.use_control(next(c for c in page.controls if c.get('ax_name') == 'Next step'), '', page.url)
+            return after_load, await actions.place_refusal(url), set(site.requested)
+        finally:
+            await session.kill()
+            site.stop()
+
+    after_load, after_url_change, requested = asyncio.run(look())
+    assert '/checkout' not in requested, 'the page load was stopped before it reached the site'
+    assert after_load == 'CONSEQUENTIAL_PAYMENT_OR_ORDER', 'the blocked page is left too, so the agent goes back'
+    assert after_url_change == 'CONSEQUENTIAL_PAYMENT_OR_ORDER'
+
+
+def test_what_the_server_is_sent_and_answers_is_recorded():
+    """Real browser: without the capture switched on, API calls were never seen, and verdicts couldn't use the server's answer."""
+
+    async def look():
+        site = RunningSite(_ValiditySite())
+        url = site.start()
+        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+        await session.start()
+        try:
+            gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
+            actions = BrowserActions(session, gate)
+            await actions.capture_calls_and_errors()
+            await actions.open_url(url)
+            browser_page = await session.get_current_page()
+            await browser_page.evaluate("() => fetch('/joined', {method: 'POST', body: new URLSearchParams({email: 'a@b.c'})}).then(() => 'sent')")
+            await asyncio.sleep(0.5)
+            return (await actions.read_page()).api_calls
+        finally:
+            await session.kill()
+            site.stop()
+
+    calls = asyncio.run(look())
+    assert [(c['method'], c['status'], c['fields']) for c in calls] == [('POST', 200, ['email'])], 'field names only, never values'
+
+
+def test_storing_something_for_the_site_changes_the_session_fingerprint():
+    """Real browser, browser-use's own storage reader: filling a basket kept in localStorage counts as changing the session."""
+
+    async def look():
+        site = RunningSite(_ValiditySite())
+        url = site.start()
+        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+        await session.start()
+        try:
+            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            await actions.open_url(url)
+            before, again = await actions.session_state(), await actions.session_state()
+            await (await session.get_current_page()).evaluate("() => { localStorage.basket = '1'; return 'stored'; }")
+            return before, again, await actions.session_state()
+        finally:
+            await session.kill()
+            site.stop()
+
+    before, again, after = asyncio.run(look())
+    assert before and before == again, 'looking changes nothing'
+    assert after != before

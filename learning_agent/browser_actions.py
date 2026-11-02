@@ -15,7 +15,8 @@ from urllib.parse import urlsplit
 import browser_use.agent.service  # noqa: F401  # tools and agent import each other, so the agent has to load first
 from browser_use.browser import BrowserSession
 from browser_use.dom.service import DomService
-from browser_use.exploration.live_page import collect_page_evidence
+from browser_use.exploration.live_page import ERROR_CAPTURE_SCRIPT, collect_page_evidence
+from browser_use.exploration.precommit import PreCommitNavigationEnforcer
 from browser_use.exploration.safety import ExplorationSafetyGate, SafetyDecisionStatus
 from browser_use.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
@@ -40,7 +41,18 @@ _LIVE_STATE_JS = """function() {
         enabled: !this.disabled,
         required: !!this.required || this.getAttribute('aria-required') === 'true',
         page_loaded: document.readyState === 'complete',
+        problem: problem(this),
     };
+    // HTML's own validity, and aria-invalid, say a field was refused in any language. :user-invalid only holds after a submit
+    // attempt or an edit, so a form that cleared itself after succeeding doesn't count as refused
+    function problem(field) {
+        let invalid = field.getAttribute('aria-invalid') === 'true';
+        try { invalid = invalid || field.matches(':user-invalid'); } catch (e) {}
+        if (!invalid) return '';
+        const ids = [field.getAttribute('aria-errormessage'), field.getAttribute('aria-describedby')].join(' ').split(/\\s+/).filter(Boolean);
+        const said = ids.map(id => (document.getElementById(id)?.innerText || '').trim()).filter(Boolean).join(' ');
+        return (field.validationMessage || said || `${(field.labels?.[0]?.innerText || field.name || 'A field').trim()} was marked invalid`).slice(0, 200);
+    }
 }"""
 # Outside <body> and letting clicks through, so it isn't read as the site's text and can't get in the way of a click
 _STATUS_JS = """(message) => {
@@ -73,7 +85,17 @@ _SURVEY_JS = """() => {
         texts.push({tag: element.tagName.toLowerCase(), text});
     }
     const dialog = [...document.querySelectorAll('dialog[open],[role=dialog],[aria-modal=true]')].some(e => e.getClientRects().length);
-    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog});
+    // Links hidden until hovered or opened, like a menu's items, kept when what holds them is on show and small. A hidden link
+    // on its own, which a site may set as a trap for bots, has no such holder
+    const hidden_links = [];
+    for (const a of document.querySelectorAll('a[href]')) {
+        if (hidden_links.length >= 40 || a.getClientRects().length) continue;
+        let holder = a.parentElement;
+        while (holder && !holder.getClientRects().length) holder = holder.parentElement;
+        if (!holder || holder === document.body || holder === document.documentElement || holder.querySelectorAll('a[href]').length > 30) continue;
+        hidden_links.push({href: a.getAttribute('href'), text: (a.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80)});
+    }
+    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links});
 }"""
 
 
@@ -87,6 +109,8 @@ class PageView:
     texts: list[dict[str, str]] = field(default_factory=list)  # headings, paragraphs and other text that isn't a control
     hard_to_read: bool = False  # its meaning may be in pictures or canvas, not in text
     dialog_open: bool = False
+    hidden_links: list[dict[str, str]] = field(default_factory=list)  # in menus that open on hover, say: pages to open by URL, never controls to click
+    errors: list[str] = field(default_factory=list)  # JavaScript errors and failed requests since this page started loading
 
 
 @dataclass
@@ -125,6 +149,24 @@ def name_the_nameless(controls: list[dict[str, Any]]) -> None:
         counts[kind] = counts.get(kind, 0) + 1
         control['label'] = f'unnamed {kind} {counts[kind]}'
         control['unnamed'] = True
+
+
+class _EveryPageLoadAsALink:
+    """The gate, judging each page load as if a link went there. A control that reaches /checkout through JavaScript then meets
+    the same rule as a link to /checkout, before the page loads. Everything else is the gate's own network policy."""
+
+    def __init__(self, actions: BrowserActions):
+        self.actions = actions
+        self.policy = actions.safety_gate.policy
+
+    def validate_url(self, url: str, action_type: str = '', **_: Any) -> Any:
+        return self.actions._judge_as_link(url, url)
+
+    def validate_network_request(self, url: str, resource_type: str | None = None, is_redirect: bool = False, **_: Any) -> Any:
+        decision = self.actions.safety_gate.validate_network_request(url, resource_type, is_redirect)
+        if decision.decision == SafetyDecisionStatus.ALLOWED and (is_redirect or resource_type == 'Document'):
+            return self.validate_url(url)
+        return decision
 
 
 class BrowserActions:
@@ -333,6 +375,15 @@ class BrowserActions:
         self.on_check(check)  # written only for what actually goes ahead, so the score reports what the agent did
         return None
 
+    async def field_problems(self, button: dict[str, Any]) -> list[str]:
+        """What the browser or the page says is wrong with the fields this button sends. Errors, known without asking anyone."""
+        problems = []
+        for field in fields_for(button, self.controls):
+            state = await self._live_state(field)
+            if state and state['visible'] and state.get('problem') and state['problem'] not in problems:
+                problems.append(state['problem'])
+        return problems
+
     async def _focused_field_is_empty(self) -> bool:
         page = await self.session.get_current_page()
         if page is None:
@@ -385,6 +436,7 @@ class BrowserActions:
         return PageView(
             state.url, evidence.get('title') or state.title or '', text, controls, evidence.get('calls') or [],
             survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
+            survey.get('hidden_links') or [], evidence.get('errors') or [],
         )
 
     async def open_url(self, url: str) -> ActionResult:
@@ -406,5 +458,36 @@ class BrowserActions:
                 return
             await asyncio.sleep(0.2)
 
+    async def session_state(self) -> str:
+        """A fingerprint of what the browser keeps for this site: cookies, including those scripts can't read, and local and session
+        storage, from browser-use's own reader. When it changes, an action changed the session, like filling a basket or signing in."""
+        # ponytail: a tracking cookie that changes on every page makes every flow look like it changed the session; ignore such
+        # cookies by name if that shows up
+        try:
+            state = await self.session._cdp_get_storage_state()
+        except Exception:
+            return ''
+        cookies = sorted((c.get('name'), c.get('value')) for c in state.get('cookies') or [])
+        return json.dumps([cookies, state.get('origins') or []], sort_keys=True, default=str)
+
+    async def capture_calls_and_errors(self) -> None:
+        """Records every API call and JavaScript error from the moment each page starts, since neither can be read afterwards.
+        Without it the server's answers, the plainest evidence of what an action did, are never seen."""
+        await self.session._cdp_add_init_script(ERROR_CAPTURE_SCRIPT)
+
+    async def guard_page_loads(self) -> None:
+        """Stops a page load that isn't allowed before it happens, whatever started it: a script, a redirect, or a new tab."""
+        await PreCommitNavigationEnforcer(self.session, _EveryPageLoadAsALink(self)).attach()  # type: ignore[arg-type]
+
     async def left_the_site(self, start_url: str) -> bool:
         return urlsplit(await self.session.get_current_page_url()).hostname != urlsplit(start_url).hostname
+
+    async def place_refusal(self, start_url: str) -> str:
+        """Why the browser must not stay where it is now, or ''. A single-page app changes its URL without loading a page, so
+        guard_page_loads can't see it, and this catches it straight after the action, before anything else is done there."""
+        # ponytail: after the fact for in-app URL changes; wrapping history.pushState would stop them before, if this proves too late
+        if await self.left_the_site(start_url):
+            return 'LEAVES_THE_SITE'
+        url = await self.session.get_current_page_url()
+        decision = self._judge_as_link(url, url)
+        return '' if decision.decision == SafetyDecisionStatus.ALLOWED else decision.reason_code

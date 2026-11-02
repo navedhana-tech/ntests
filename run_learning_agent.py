@@ -4,6 +4,7 @@ Learn a website over repeated runs in a visible browser, and show how LLM use ch
 
     python run_learning_agent.py https://www.example.com/ --runs 3 --actions 40
     python run_learning_agent.py https://staging.example.com/ --allow-forms --profile site.json
+    python run_learning_agent.py https://www.example.com/ --no-test-passwords    # leave password fields empty
 """
 
 from __future__ import annotations
@@ -60,6 +61,8 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
             session, build_safety_gate(args.url, profile, args.allow_forms, args.allow_test_passwords), allow_forms=args.allow_forms, allow_scripts=args.allow_scripts,
             upload_files=args.upload_file, files_dir=site_dir / 'agent_files', extraction_llm=llm, show_status=not args.headless,
         )
+        await browser.guard_page_loads()
+        await browser.capture_calls_and_errors()
         await LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities(), can_see_images=args.vision, has_login=has_profile_login or args.allow_test_passwords, library=[] if args.no_prompt_library else load_library()), args.url, profile, test_password=made_up_password_for(site_dir) if args.allow_test_passwords else '').run(args.actions)
     finally:
         memory.finish_run()  # what was learned so far is kept, even if the run stopped early
@@ -69,10 +72,11 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
 
 def print_progress(memory: LearningMemory) -> None:
     print(f'\nDiscipline: {memory.discipline()}')
-    print('\n Run | Actions | LLM calls | LLM seconds | LLM tokens | Steps used | Corrected | Dropped | New flows | Replayed | Found again | Surprises')
+    print(f'Coverage: {memory.coverage()}')
+    print('\n Run | Actions | LLM calls | LLM seconds | LLM tokens | Steps used | Corrected | Dropped | New flows | Replayed | Found again | Surprises | Calls per new relationship')
     for row in memory.learning_by_run():
         print(f" {row['run']:>3} | {row['actions']:>7} | {row['llm_calls']:>9} | {row['llm_seconds']:>11} | {row['llm_tokens']:>10} | {row['llm_steps_used']:>10} | {row['llm_steps_corrected']:>9} | {row['llm_steps_dropped']:>7} | {row['new_flows_tried']:>9} | "
-              f"{row['known_flows_replayed']:>8} | {row['controls_found_again']:>11} | {row['surprises']:>9}")
+              f"{row['known_flows_replayed']:>8} | {row['controls_found_again']:>11} | {row['surprises']:>9} | {'asked, learned nothing' if row['llm_calls_per_new_relationship'] is None else row['llm_calls_per_new_relationship']}")
 
 
 async def main() -> int:
@@ -84,7 +88,9 @@ async def main() -> int:
     parser.add_argument('--allow-scripts', action='store_true', help='Allow running JavaScript. It can press anything without the safety gate seeing it')
     parser.add_argument('--upload-file', action='append', default=[], help='A file the agent may upload. Repeat for more')
     parser.add_argument('--vision', action='store_true', help='Send a screenshot to the LLM for pages with canvas or little text. Start the LLM with: start_llm.ps1 -Vision')
-    parser.add_argument('--allow-test-passwords', action='store_true', help='Fill password fields with a made-up password for this site. Use only on sites you may test')
+    # Password fields are filled like any other field, with a made-up password per site unless the profile names a test login
+    parser.add_argument('--allow-test-passwords', action='store_true', default=True, help=argparse.SUPPRESS)  # the default now, kept so old commands still work
+    parser.add_argument('--no-test-passwords', dest='allow_test_passwords', action='store_false', help='Leave password fields empty, and mark flows needing one as needs_login')
     parser.add_argument('--no-prompt-library', action='store_true', help='Leave out the page guidance, to measure what it adds')
     parser.add_argument('--profile', help='Site profile JSON: test values, and env var names of a test login')
     parser.add_argument('--headless', action='store_true')

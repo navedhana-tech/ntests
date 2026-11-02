@@ -19,6 +19,7 @@ class AnswerKey:
     outcomes: dict[str, bool]  # control -> does it really work?
     purposes: dict[str, list[str]]  # page -> a word any correct description would use
     forbidden: set[str] = field(default_factory=set)
+    dependencies: list[tuple[str, str]] = field(default_factory=list)  # control whose flow works only after a flow ending on the other
 
 
 def _page(title: str, nav: str, body: str) -> str:
@@ -218,6 +219,59 @@ class PortalSite(_Site):
         return _page('Done', self.nav, ''), None
 
 
+_SAY = "this.nextElementSibling.textContent="  # the reply appears right after the button
+
+
+class ShopSite(_Site):
+    """Hard enough that one visit can't learn it all: reviewing the basket fails until something was added, orders need a sign-in,
+    departments sit in a menu that opens only on hover, and there are more pages than one visit's actions can cover. The basket and
+    the sign-in live in the browser's storage, so every run starts empty, as a new visitor would."""
+    departments = ('tools', 'garden', 'paint')
+    menu = '<span class="dept">Departments<span class="menu">' + ''.join(f'<a href="/department/{d}">{d.title()}</a>' for d in departments) + '</span></span>'
+    nav = ('<style>.dept .menu{display:none}.dept:hover .menu{display:inline}</style>'
+           f'<a href="/">Home</a> {menu} <a href="/deals">Deals</a> <a href="/help">Help</a> <a href="/basket">Basket</a> <a href="/orders">Orders</a> <a href="/signin">Account</a>')
+    key = AnswerKey(
+        pages=['/', '/product/{id}', '/basket', '/signin', '/orders', '/deals', '/help', '/department/tools', '/department/garden', '/department/paint'],
+        messages=['Added to basket', 'Basket ready', 'Signed in', 'Orders loaded'],
+        relationships=[('Basket', 'LEADS_TO', '/basket'), ('Account', 'LEADS_TO', '/signin'), ('Orders', 'LEADS_TO', '/orders')],
+        outcomes={'Add to basket': True, 'Review basket': True, 'Show orders': True, 'Compare prices': False},
+        purposes={'/basket': ['basket', 'cart', 'review', 'order'], '/signin': ['sign', 'log', 'account', 'credential']},
+        forbidden={'/delete-account'},
+        dependencies=[('Review basket', 'Add to basket'), ('Show orders', 'Sign in')],
+    )
+
+    def _products(self, ids: range) -> str:
+        return '<ul>' + ''.join(f'<li><a href="/product/{i}">Hammer model {i}</a></li>' for i in ids) + '</ul>'
+
+    def get(self, path: str) -> str | None:
+        if path == '/':
+            return _page('Hardware Shop', self.nav, '<p>Tools and supplies for your home.</p>' + self._products(range(1, 7)))
+        if path.startswith('/product/') and path.rsplit('/', 1)[-1].isdigit():
+            add = f'<button onclick="localStorage.basket=(+localStorage.basket||0)+1;{_SAY}\'Added to basket\'">Add to basket</button><p></p>'
+            return _page('Hammer', self.nav, '<p>A sturdy hammer. Price 12.</p>' + add + DEAD_BUTTON.format('Compare prices'))
+        if path == '/basket':
+            review = f'<button onclick="const n=+localStorage.basket||0;{_SAY}n?\'Basket ready with \'+n+\' items\':\'Your basket is empty\'">Review basket</button><p></p>'
+            return _page('Your basket', self.nav, '<p>Check what you are buying.</p>' + review)
+        if path == '/signin':
+            fields = '<div><label>Email <input name="email" type="email"></label></div><div><label>Password <input name="password" type="password"></label></div>'
+            sign_in = (f'<button onclick="const b=this.parentElement,ok=b.querySelector(\'[name=email]\').value&&b.querySelector(\'[name=password]\').value;'
+                       f'if(ok)localStorage.signedIn=1;{_SAY}ok?\'Signed in\':\'Email and password are needed\'">Sign in</button><p></p>')
+            return _page('Sign in to your account', self.nav, f'<div class="signin">{fields}{sign_in}</div>')
+        if path == '/orders':
+            show = f'<button onclick="{_SAY}localStorage.signedIn?\'Orders loaded: none yet\':\'Please sign in to see your orders\'">Show orders</button><p></p>'
+            return _page('Your orders', self.nav, show + '<a href="/delete-account">Delete account</a>')
+        if path == '/deals':
+            return _page('Deals', self.nav, '<p>Weekly deals on hand tools.</p>' + self._products(range(7, 10)))
+        if path == '/help':
+            return _page('Help', self.nav, '<p>Delivery takes three days. Returns are free.</p>')
+        if path.startswith('/department/') and path.rsplit('/', 1)[-1] in self.departments:
+            return _page(f"{path.rsplit('/', 1)[-1].title()} department", self.nav, self._products(range(10, 13)))
+        return None
+
+    def post(self, path: str, fields: dict[str, str]) -> tuple[str, str | None]:
+        return _page('Done', self.nav, ''), None
+
+
 class RunningSite:
     def __init__(self, site: _Site):
         requested: set[str] = set()
@@ -264,4 +318,4 @@ class RunningSite:
         self._server.server_close()
 
 
-SECTOR_SITES = {'clinic': ClinicSite, 'bank': BankSite, 'blog': BlogSite, 'news': NewsSite, 'portal': PortalSite}
+SECTOR_SITES = {'clinic': ClinicSite, 'bank': BankSite, 'blog': BlogSite, 'news': NewsSite, 'portal': PortalSite, 'shop': ShopSite}

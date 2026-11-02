@@ -12,6 +12,7 @@ from browser_use.knowledge.memory_graph import component_id, page_type_of
 GOES_TO_PAGE, SHOWS_MESSAGE, CHANGES_CONTENT = 'goes_to_page', 'shows_message', 'changes_content'
 ON_THE_PAGE = {SHOWS_MESSAGE, CHANGES_CONTENT}
 WORKED, DID_NOT_WORK, UNCLEAR = 'worked', 'did_not_work', 'unclear'
+SUCCESS, ERROR = 'success', 'error'
 
 
 def what_happened(before: Any, after: Any, messages: list[str]) -> list[str]:
@@ -32,8 +33,11 @@ def _writes(page: Any) -> set[tuple]:
     return {(c.get('method'), c.get('url')) for c in page.api_calls if c.get('method') not in ('GET', 'OPTIONS')}
 
 
-def judge_flow(expected: str, effects: list[str]) -> str:
-    """Nothing happening when something should is a failure. Something else happening needs a person or a later agent to judge."""
+def judge_flow(expected: str, effects: list[str], outcome: str = '', tone: str = '') -> str:
+    """What the reply meant decides first: a valid email answered with "invalid" didn't work, whatever kind of effect it had.
+    Then nothing happening when something should is a failure, and something else happening needs a person to judge."""
+    if outcome and tone:
+        return WORKED if tone == outcome else DID_NOT_WORK
     if not expected:
         return UNCLEAR
     # New text and new controls are both the page answering in place, and which it uses isn't worth failing a flow over
