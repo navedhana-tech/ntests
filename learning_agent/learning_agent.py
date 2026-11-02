@@ -101,8 +101,7 @@ class LearningAgent:
         self.facts: set[str] = set()  # the state this session is in now, as facts: see understanding/site_state.py
         self.facts_before: set[str] = set()
         self.signed_in = False
-        self.current_form = ''  # the submit button of the flow running now: rules and accounts belong to a form, not only a field
-        self.form_has_password = False
+        self.submitted: tuple[str, bool] | None = None  # the form the running flow sent, if any: its button, and whether it has a password
         self.experiment_queue: list[tuple[str, LearnedFlow]] = []  # (kind, flow) to run first in this visit: see understanding/experiments.py
         self.journey: Journey | None = None  # the journey run end to end in this visit: see understanding/journeys.py
         self.journey_verdicts: list[str] = []
@@ -280,8 +279,7 @@ class LearningAgent:
             page = await self._read_and_record_page()
         self.state_before = await self.browser.session_state()
         self.facts_before = await self._current_facts()
-        self.current_form = flow.steps[-1].get('component') or ''
-        self.form_has_password = self._form_has_password()  # read while the form is on screen: after sending, the site may move on
+        self.submitted = None
         self.browser.flow_intent = self.flow_intent = flow.intent
         self.browser.left_empty = set()
         self.typed_this_flow = {}
@@ -452,7 +450,11 @@ class LearningAgent:
         """What this flow needed and changed. Signing in is a flow with a password that worked and left something in the browser,
         like a session token. Registering usually leaves nothing there, so it isn't taken for signing in."""
         new_calls = [c for c in end.api_calls if c not in start.api_calls]
-        self.memory.state.remember_server_facts(accepted_write_facts(new_calls), self.memory.run)
+        writes = accepted_write_facts(new_calls, self.memory.state.background())
+        if self.submitted is None:
+            self.memory.state.note_background(writes)  # nothing was sent, so the site wrote these by itself
+            writes = set()
+        self.memory.state.remember_server_facts(writes, self.memory.run)
         has_password = self._has_password_step(flow)
         after = await self._current_facts()
         if verdict == WORKED and flow.intent == 'normal' and has_password and {f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))}:
@@ -462,10 +464,10 @@ class LearningAgent:
             if first_time:
                 self.facts = after
                 await self._check_reload_keeps_session(flow)
-        if verdict == WORKED and flow.intent == 'normal' and self.form_has_password and accepted_write_facts(new_calls):
+        if verdict == WORKED and flow.intent == 'normal' and self.submitted and self.submitted[1] and writes:
             email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
             if email:
-                self.memory.identities.created(email, self.current_form)  # the server took it: an account now exists with this email
+                self.memory.identities.created(email, self.submitted[0])  # the server took it: an account now exists with this email
         unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
         self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
         self.facts = after
@@ -569,6 +571,10 @@ class LearningAgent:
         return bool(component) and any(e['dst'] == here for e in self.memory.edges_from(component, LINKS_TO))
 
     async def _do_step(self, action: str, control: dict[str, Any] | None, step: dict[str, Any], page: PageView) -> ActionResult:
+        if control is not None and is_submit_type(control):
+            self.submitted = self._form_of(control)  # read before sending, while the form is still on screen
+        if action == 'send_keys' and 'enter' in str(step.get('value')).lower() and self.submitted is None:
+            self.submitted = ('', False)  # Enter in a field sends its form too
         if not action:
             result = await self.browser.use_control(control, self._value_for(step, control), page.url)
             if result.missing:
@@ -652,29 +658,40 @@ class LearningAgent:
             # After a refusal, something different, as a person would: the next candidate that fits the field and wasn't refused
             # Then every rule the site taught for this field in this form: a value built to them when no candidate keeps them all
             refused = set(self._refused_in(field))
-            rules = self.memory.field_rules.of(field, self.current_form)
+            form, has_password = self._form_of(control)
+            rules = self.memory.field_rules.of(field, form)
             candidates = [self.memory.recall_answer(FIELD_VALUE + field), step.get('value'), value_that_fits(attrs), *PATTERN_CANDIDATES]
             value = next((v for v in candidates if v and v not in refused and fits(attrs, v) and satisfies(v, rules)), None)
             if value is None or any(rule == 'unique' for rule, _ in rules):
                 value = build_value(value or next(v for v in candidates if v), rules, self.memory.identities.fresh_suffix())
-            value = self._account_email(value, attrs, rules)
+            value = self._account_email(value, attrs, rules, form, has_password)
         self.typed_this_flow[field] = value
         return value
 
-    def _account_email(self, value: str, attrs: dict[str, Any], rules: list[tuple[str, str]]) -> str:
+    def _account_email(self, value: str, attrs: dict[str, Any], rules: list[tuple[str, str]], form: str, has_password: bool) -> str:
         """An email in a form with a password: a fresh one where accounts are made, so "already exists" can't block it, and
         the account the agent made everywhere else, like signing in."""
-        if ('@' not in value and str(attrs.get('type')).lower() != 'email') or not self.form_has_password:
+        if ('@' not in value and str(attrs.get('type')).lower() != 'email') or not has_password:
             return value
-        if self.memory.identities.creates_accounts(self.current_form):
+        if self.memory.identities.creates_accounts(form):
             if any(rule == 'unique' for rule, _ in rules):
                 return value  # already made fresh
             return build_value(value if '@' in value else 'learning.agent@example.com', [('unique', '')], self.memory.identities.fresh_suffix())
         return self.memory.identities.latest_email() or value
 
-    def _form_has_password(self) -> bool:
-        button, _ = find_control(self.current_form, [], self.browser.controls) if self.current_form else (None, None)
-        return button is not None and any(str((f.get('attributes') or {}).get('type')).lower() == 'password' for f in fields_for(button, self.browser.controls))
+    def _form_of(self, control: dict[str, Any]) -> tuple[str, bool]:
+        """The form a control belongs to, from the page's structure: the submit button that sends it (or the control itself, if it
+        is one), and whether that form has a password field. Rules and accounts belong to a form, not to whatever the flow did last."""
+        controls = self.browser.controls
+        if is_submit_type(control):
+            button = control
+        else:
+            # By its place on this page, not its name: a sign-in and a sign-up form can both have a field called Email
+            same = lambda f: f is control or (f.get('index') is not None and f.get('index') == control.get('index'))
+            button = next((b for b in controls if is_submit_type(b) and any(same(f) for f in fields_for(b, controls))), None)
+        if button is None:
+            return '', False
+        return str(component_id(button)), any(str((f.get('attributes') or {}).get('type')).lower() == 'password' for f in fields_for(button, controls))
 
     def _refused_in(self, field: str) -> list[str]:
         return json.loads(self.memory.recall_answer(FIELD_REFUSED + field) or '[]')

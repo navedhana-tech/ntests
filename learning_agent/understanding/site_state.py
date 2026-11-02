@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS flow_state (
     failed_with TEXT, worked_with TEXT, PRIMARY KEY (website, flow)
 );
 CREATE TABLE IF NOT EXISTS server_facts (website TEXT, fact TEXT, run INTEGER, PRIMARY KEY (website, fact));
+CREATE TABLE IF NOT EXISTS background_writes (website TEXT, fact TEXT, PRIMARY KEY (website, fact));
 """
 
 
@@ -37,10 +38,15 @@ def facts_from_storage(state: dict[str, Any]) -> set[str]:
     return facts
 
 
-def accepted_write_facts(calls: list[dict[str, Any]]) -> set[str]:
-    """A write the server accepted leaves something on the server, like a new account: one fact per kind of request."""
-    return {f"accepted:{c.get('method')} {page_type_of(urlsplit(str(c.get('url'))).path)}" for c in calls
-            if c.get('method') not in ('GET', 'OPTIONS', None) and 200 <= (c.get('status') or 0) < 400}
+WRITE_METHODS = ('POST', 'PUT', 'PATCH', 'DELETE')  # HTTP's unsafe methods. GET, HEAD, OPTIONS and QUERY only read
+
+
+def accepted_write_facts(calls: list[dict[str, Any]], background: set[str] = frozenset()) -> set[str]:
+    """A write the server accepted leaves something on the server, like a new account: one fact per kind of request. Writes the
+    site makes by itself, like an analytics beacon on every page, are background and say nothing about what was done."""
+    facts = {f"accepted:{c.get('method')} {page_type_of(urlsplit(str(c.get('url'))).path)}" for c in calls
+             if str(c.get('method')).upper() in WRITE_METHODS and 200 <= (c.get('status') or 0) < 400}
+    return facts - background
 
 
 @dataclass
@@ -137,7 +143,16 @@ class SiteState:
         self.db.commit()
 
     def server_facts(self) -> set[str]:
-        return {row['fact'] for row in self.db.execute('SELECT fact FROM server_facts WHERE website = ?', (self.website,))}
+        return {row['fact'] for row in self.db.execute('SELECT fact FROM server_facts WHERE website = ?', (self.website,))} - self.background()
+
+    def note_background(self, facts: set[str]) -> None:
+        """Writes seen after an action that sent nothing, like clicking a link: the site makes them by itself, on every page."""
+        for fact in facts:
+            self.db.execute('INSERT OR IGNORE INTO background_writes VALUES (?, ?)', (self.website, fact))
+        self.db.commit()
+
+    def background(self) -> set[str]:
+        return {row['fact'] for row in self.db.execute('SELECT fact FROM background_writes WHERE website = ?', (self.website,))}
 
     def summary(self, goals: dict[str, str]) -> list[str]:
         """Lines for the site summary: what each flow needs, confirmed or guessed."""

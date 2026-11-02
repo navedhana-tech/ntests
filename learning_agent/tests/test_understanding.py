@@ -205,11 +205,9 @@ def test_an_account_making_form_gets_a_fresh_email_and_signing_in_uses_the_accou
     email, secret, register = placed(field('Email', 'email'), 1), placed(field('Password', 'password', index=2), 1), placed(button('Register', 'register', index=3), 1)
     login_email, login_secret, sign_in = placed(field('Email', 'email', index=4), 2), placed(field('Password', 'password', index=5), 2), placed(button('Sign in', 'signin', index=6), 2)
     agent = LearningAgent(FakeBrowser([email, secret, register, login_email, login_secret, sign_in]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
-    agent.current_form, agent.form_has_password = component_id(register), True
     memory.identities.created('learning.agent+r1n0c1@example.com', component_id(register))
     fresh = agent._value_for({'name': 'Email', 'value': 'user@example.com'}, email)
     assert fresh != 'learning.agent+r1n0c1@example.com' and '+' in fresh, 'a form that makes accounts never reuses an email'
-    agent.current_form = component_id(sign_in)
     assert agent._value_for({'name': 'Email', 'value': 'user@example.com'}, login_email) == 'learning.agent+r1n0c1@example.com'
     memory.close()
 
@@ -415,4 +413,32 @@ def test_a_journey_in_the_key_is_found_in_the_order_given(tmp_path):
     memory.journeys.build()
     key = AnswerKey([], [], [], {}, {}, journeys=[('Register', 'Login'), ('Login', 'Register')])
     assert score_learning(memory, key, set())['journeys'] == 50.0
+    memory.close()
+
+
+def test_writes_the_site_makes_by_itself_are_background_not_state(tmp_path):
+    from browser_use.learning_agent.understanding.site_state import accepted_write_facts
+    memory = LearningMemory(tmp_path, 'site')
+    beacon = [{'method': 'POST', 'url': 'http://x/cdn-cgi/rum', 'status': 204}, {'method': 'QUERY', 'url': 'http://x/products', 'status': 200}]
+    assert accepted_write_facts(beacon) == {'accepted:POST /cdn-cgi/rum'}, 'QUERY only reads'
+    memory.state.remember_server_facts({'accepted:POST /cdn-cgi/rum', 'accepted:POST /users/register'}, 1)
+    memory.state.note_background({'accepted:POST /cdn-cgi/rum'})
+    assert memory.state.server_facts() == {'accepted:POST /users/register'}
+    assert accepted_write_facts(beacon, memory.state.background()) == set()
+    memory.close()
+
+
+def test_a_click_that_sends_nothing_teaches_which_writes_are_background(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+
+    class BeaconBrowser(FakeBrowser):
+        async def read_page(self):
+            page = await super().read_page()
+            page.api_calls = [{'method': 'POST', 'url': 'http://x/cdn-cgi/rum', 'status': 204, 'n': len(self.used)}]
+            return page
+
+    link = {**button('Help', 'help'), 'tag_name': 'a', 'role': 'link', 'attributes': {'href': '/help'}}
+    run(tmp_path, BeaconBrowser([link]), FakeLlm(), actions=3)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    assert memory.state.background() == {'accepted:POST /cdn-cgi/rum'} and memory.state.server_facts() == set()
     memory.close()
