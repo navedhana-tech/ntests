@@ -36,17 +36,18 @@ class Experiments:
         flows = sorted((f for f in self.memory.flows() if f.status == 'done' and f.intent == 'normal'), key=lambda f: -f.importance)
         tested_cold = {row['flow'] for row in self.db.execute('SELECT flow FROM experiments WHERE website = ? AND kind = ?', (self.website, COLD))}
         planned: list[tuple[str, Any]] = []
+        cold: list[Any] = []
         for flow in flows:
-            if len(planned) >= MAX_PER_RUN:
-                break
             known = state.of(flow.id)
             if known.requires and not known.confirmed and flow.verdict in ('worked', 'did_not_work'):
                 planned.append((CONFIRM, flow))
                 continue
             held_then = {f for f in state.worked_with(flow.id) if f.startswith(SESSION_FACTS)}
             if flow.verdict == 'worked' and not known.requires and flow.id not in tested_cold and held_then - facts:
-                planned.append((COLD, flow))
-        return planned
+                cold.append(flow)
+        # A flow the site answered in place says more about the session than one that only opened a page, so it is tested first
+        cold.sort(key=lambda f: f.last_result.startswith('goes to'))
+        return (planned + [(COLD, f) for f in cold])[:MAX_PER_RUN]
 
     def record(self, kind: str, flow: Any, verdict: str) -> None:
         self.db.execute('INSERT OR REPLACE INTO experiments VALUES (?, ?, ?, ?, ?)', (self.website, flow.id, kind, self.memory.run, verdict))

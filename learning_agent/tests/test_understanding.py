@@ -175,6 +175,18 @@ def test_each_cold_experiment_runs_once_and_only_a_few_per_visit(tmp_path):
     memory.close()
 
 
+def test_cold_experiments_prefer_flows_the_site_answered_in_place(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    for n, result in enumerate(['goes to /product/{id}', 'goes to /deals', 'nothing visible: Orders loaded']):
+        memory.add_flow('http://x/', f'Flow {n}', 5 - n, [{'component': f'component:button:f{n}', 'name': f'F{n}', 'value': ''}], 'llm')
+    for flow in memory.flows():
+        result = {'Flow 0': 'goes to /product/{id}', 'Flow 1': 'goes to /deals', 'Flow 2': 'nothing visible: Orders loaded'}[flow.goal]
+        memory.finish_flow(flow, 'done', result, verdict='worked')
+        memory.state.learn(flow.id, 'worked', {'local:signedIn'}, {'local:signedIn'})
+    assert memory.experiments.plan(set())[0][1].goal == 'Flow 2', 'a reply in place first, even when less important'
+    memory.close()
+
+
 # --- field rules and test accounts -----------------------------------------------------------------
 
 from browser_use.learning_agent.understanding.field_rules import build_value, satisfies  # noqa: E402
