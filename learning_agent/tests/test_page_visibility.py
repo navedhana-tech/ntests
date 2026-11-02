@@ -413,3 +413,32 @@ def test_a_normal_submit_waits_for_every_empty_field_unless_left_empty_on_purpos
     held, allowed = asyncio.run(look())
     assert held.refused == 'REQUIRED_FIELDS_EMPTY' and [f.get('ax_name') for f in held.missing] == ['Phone'] and held.required == []
     assert allowed is None
+
+
+class _ListSite(_Site):
+    key = None
+
+    def get(self, path):
+        nav = '<a href="/a">One</a> <a href="/b">Two</a> <a href="/c">Three</a> <a href="/d">Four</a>'
+        cards = ''.join(f'<div class="card"><h3>Tool {n}</h3><p>Price {n * 10}</p></div>' for n in (3, 1, 2))
+        return _page('Tools', nav, f'<div class="grid">{cards}</div>') if path == '/' else None
+
+    def post(self, path, fields):
+        return _page('Nothing', '', ''), None
+
+
+def test_the_repeated_items_of_a_page_are_read_in_order_and_navigation_is_not():
+    async def look():
+        site = RunningSite(_ListSite())
+        url = site.start()
+        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+        await session.start()
+        try:
+            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            await actions.open_url(url)
+            return (await actions.read_page()).items
+        finally:
+            await session.kill()
+            site.stop()
+
+    assert asyncio.run(look()) == ['Tool 3 Price 30', 'Tool 1 Price 10', 'Tool 2 Price 20']

@@ -237,3 +237,49 @@ def test_a_refusal_becomes_a_rule_and_the_next_value_keeps_it(tmp_path, monkeypa
     assert llm.calls.count('FieldRulesAnswer') == 1, 'one question per kind of message'
     assert [v for name, v in browser.typed if name == 'Phone'][-1].isdigit()
     memory.close()
+
+
+# --- data checks ----------------------------------------------------------------------------------
+
+from browser_use.learning_agent.understanding.data_checks import check_reorder, check_results  # noqa: E402
+
+
+def test_a_sort_must_leave_the_list_in_order_and_a_filter_is_not_judged():
+    before = ['Hammer $12', 'Saw $30', 'Drill $55']
+    assert check_reorder(before, ['Drill $55', 'Saw $30', 'Hammer $12'])[0] is True
+    assert check_reorder(before, ['Saw $30', 'Drill $55', 'Hammer $12'])[0] is False
+    assert check_reorder(before, ['Hammer $12', 'Saw $30']) is None, 'different items: a filter, nothing to judge'
+    assert check_reorder(['b', 'c', 'a'], ['a', 'b', 'c'])[0] is True, 'in order of words when there are no numbers'
+
+
+def test_results_should_mention_the_word_typed():
+    assert check_results(['hammer'], [], ['Claw Hammer', 'Saw', 'Drill'])[0] is True
+    assert check_results(['hammer'], [], ['Saw', 'Drill', 'Wrench'])[0] is False
+    assert check_results(['12345'], [], ['a', 'b', 'c']) is None, 'only words are checked, not numbers or codes'
+
+
+def test_an_unclear_sort_is_judged_by_the_order_of_the_list(tmp_path, monkeypatch):
+    from browser_use.learning_agent.tests.test_learning_agent import ActionResult
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+
+    class SortBrowser(FakeBrowser):
+        async def read_page(self):
+            page = await super().read_page()
+            page.items = ['Saw $30', 'Drill $55', 'Hammer $12'] if self.used else ['Hammer $12', 'Saw $30', 'Drill $55']
+            return page
+
+    sort = {**button('Sort', 'sort'), 'tag_name': 'select', 'role': 'combobox', 'options': [{'text': 'Price'}]}
+    browser = SortBrowser([sort])
+    browser.use_control = lambda control, value, url: _used(browser, control)
+    run(tmp_path, browser, FakeLlm(), actions=3)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    flow = memory.flows()[0]
+    assert flow.verdict == 'did_not_work' and 'in no order' in flow.last_result
+    assert memory.data_checks.findings()[0]['kind'] == 'reorder'
+    memory.close()
+
+
+async def _used(browser, control):
+    from browser_use.learning_agent.tests.test_learning_agent import ActionResult
+    browser.used.append(control['ax_name'])
+    return ActionResult(True)

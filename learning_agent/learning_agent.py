@@ -23,6 +23,7 @@ from browser_use.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGI
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step
+from browser_use.learning_agent.understanding.data_checks import RELOAD, REORDER, RESULTS, check_reorder, check_results
 from browser_use.learning_agent.understanding.experiments import CONFIRM
 from browser_use.learning_agent.understanding.field_rules import build_value, satisfies
 from browser_use.learning_agent.understanding.site_state import SIGNED_IN, accepted_write_facts, facts_from_storage
@@ -365,6 +366,7 @@ class LearningAgent:
             await self._tied_to_fields(flow, said, end, all_errors=self.tone_from_browser)  # every refusal teaches which value a field won't take, not only those asked about
         if verdict == WORKED and not self.tone_from_browser and GOES_TO_PAGE not in effects and await self._changes_by_itself(end):
             verdict = UNCLEAR  # a live feed or a timer could explain the change, so this flow can't take credit for it
+        verdict, result_text = self._check_data(flow, start, end, verdict, result_text)
         print(f"    {result_text[:120]}{f' [{verdict}]' if flow.expect else ''}", flush=True)
         await self.browser.show_status(f"Result: {verdict.replace('_', ' ') if flow.expect else 'recorded'}")
         self.memory.finish_flow(flow, DONE, result_text, verdict=verdict)
@@ -391,6 +393,30 @@ class LearningAgent:
             queue.append((kind, flow))
         return queue
 
+    def _check_data(self, flow: LearnedFlow, start: PageView, end: PageView, verdict: str, result_text: str) -> tuple[str, str]:
+        """What the page shows against what was done: a sort must leave the list in order, a search's results should mention the
+        word. A failed check decides an unclear flow; on one that worked it is kept as a finding, as relevance can explain it."""
+        if page_type_of(start.url) != page_type_of(end.url) and not end.items:
+            return verdict, result_text
+        for kind, outcome in ((REORDER, check_reorder(start.items, end.items)), (RESULTS, check_results(list(self.typed_this_flow.values()), start.items, end.items))):
+            if outcome is None:
+                continue
+            passed, detail = outcome
+            self.memory.data_checks.record(flow.id, kind, passed, detail)
+            result_text = f'{result_text} | check: {detail}'[:300]
+            if verdict == UNCLEAR or not flow.expect:
+                verdict = WORKED if passed else DID_NOT_WORK
+        return verdict, result_text
+
+    async def _check_reload_keeps_session(self, flow: LearnedFlow) -> None:
+        """Signing in must survive a reload. Checked once per visit, right after it first happens."""
+        before = {f for f in self.facts if f.startswith(('cookie:', 'local:', 'session:'))}
+        await self.browser.open_url(await self.browser.current_url())
+        self.actions_left -= 1
+        after = facts_from_storage(await self.browser.storage_state() or {})
+        lost = before - after
+        self.memory.data_checks.record(flow.id, RELOAD, not lost, 'signed in survives a reload' if not lost else f"a reload lost {', '.join(sorted(lost))}")
+
     async def _current_facts(self) -> set[str]:
         """What the site holds for this session now: browser storage, what its server accepted, and whether the agent is signed in."""
         facts = facts_from_storage(await self.browser.storage_state() or {}) | self.memory.state.server_facts()
@@ -404,8 +430,12 @@ class LearningAgent:
         has_password = self._has_password_step(flow)
         after = await self._current_facts()
         if verdict == WORKED and flow.intent == 'normal' and has_password and {f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))}:
+            first_time = not self.signed_in
             self.signed_in = True
             after |= {SIGNED_IN}
+            if first_time:
+                self.facts = after
+                await self._check_reload_keeps_session(flow)
         if verdict == WORKED and flow.intent == 'normal' and self.form_has_password and accepted_write_facts(new_calls):
             email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
             if email:
@@ -583,7 +613,8 @@ class LearningAgent:
             return ''
         if action_kind(control) == 'select_dropdown':
             options = [o['text'] for o in control.get('options') or [] if o.get('text')]
-            return step.get('value') if step.get('value') in options else (options[-1] if options else '')
+            chosen = step.get('value') if step.get('value') in options else (options[-1] if options else '')
+            return chosen  # chosen, not typed: a search word is checked against results, an option isn't
         if kind == 'password':
             return self.test_password  # with neither, the flow is marked as needing a login and isn't attempted
         # What this site already accepted in this field, or what the LLM proposed after the site refused it, beats a fresh guess,

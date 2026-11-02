@@ -105,7 +105,20 @@ _SURVEY_JS = """() => {
         if (!holder || holder === document.body || holder === document.documentElement || holder.querySelectorAll('a[href]').length > 30) continue;
         hidden_links.push({href: a.getAttribute('href'), text: (a.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80)});
     }
-    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links});
+    // The page's repeated items, like product cards or result rows: the container with the most look-alike children on show,
+    // outside navigation. Found by structure, so it works on any site
+    const kind = c => c.tagName + '.' + String(c.className || '').split(' ')[0];
+    let best = null, looked = 0;
+    for (const el of document.body ? document.body.querySelectorAll('*') : []) {
+        if (++looked > 4000) break;
+        if (el.children.length < 3 || el.closest('nav,header,footer,select,[role=navigation],[role=menu]')) continue;
+        const counts = {};
+        for (const c of el.children) if (c.getClientRects().length) counts[kind(c)] = (counts[kind(c)] || 0) + 1;
+        for (const [k, n] of Object.entries(counts)) if (n >= 3 && (!best || n > best.n)) best = {el, k, n};
+    }
+    const items = best ? [...best.el.children].filter(c => kind(c) === best.k && c.getClientRects().length)
+        .map(c => (c.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 150)).filter(Boolean).slice(0, 30) : [];
+    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items});
 }"""
 
 
@@ -121,6 +134,7 @@ class PageView:
     dialog_open: bool = False
     hidden_links: list[dict[str, str]] = field(default_factory=list)  # in menus that open on hover, say: pages to open by URL, never controls to click
     errors: list[str] = field(default_factory=list)  # JavaScript errors and failed requests since this page started loading
+    items: list[str] = field(default_factory=list)  # the page's repeated items, like product cards or result rows, in order
 
 
 @dataclass
@@ -463,7 +477,7 @@ class BrowserActions:
         return PageView(
             state.url, evidence.get('title') or state.title or '', text, controls, evidence.get('calls') or [],
             survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
-            survey.get('hidden_links') or [], evidence.get('errors') or [],
+            survey.get('hidden_links') or [], evidence.get('errors') or [], survey.get('items') or [],
         )
 
     async def open_url(self, url: str) -> ActionResult:
