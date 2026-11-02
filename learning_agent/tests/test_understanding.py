@@ -498,3 +498,11 @@ def test_201_created_is_success_without_asking_anyone(tmp_path, monkeypatch):
     flow = next(f for f in memory.flows() if f.goal == 'Join')
     assert flow.verdict == 'worked' and '201 Created' in flow.last_result and 'MessageTonesAnswer' not in llm.calls
     memory.close()
+
+
+def test_rule_numbers_are_read_however_written_and_values_are_bent_to_a_pattern():
+    assert not satisfies('Hello', [('min_length', '{50}')]) and len(build_value('Hello', [('min_length', '{50}')])) >= 50
+    assert build_value('x' * 30, [('max_length', 'at most 10 characters')]) == 'x' * 10
+    assert not satisfies('+1234567890', [('pattern', r'^\d+$')])
+    assert build_value('+1234567890', [('pattern', r'^\d+$')]) == '1234567890', 'its digits alone first'
+    assert build_value('Test', [('pattern', r'[A-Z]{3}\d{3}')]) == 'ABC123'

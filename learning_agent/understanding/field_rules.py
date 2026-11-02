@@ -20,22 +20,31 @@ CREATE TABLE IF NOT EXISTS field_rules (
 """
 
 
+def _number(arg: str) -> int | None:
+    """The number in a rule's value, however it was written: 50, {50} or "50 characters"."""
+    match = re.search(r'\d+', str(arg))
+    return int(match.group()) if match else None
+
+
+def _matches(pattern: str, value: str) -> bool:
+    try:
+        return re.fullmatch(pattern, value) is not None
+    except re.error:
+        return True  # a pattern Python can't read says nothing either way
+
+
 def satisfies(value: str, rules: list[tuple[str, str]]) -> bool:
     for rule, arg in rules:
         if rule == 'numeric' and not value.isdigit():
             return False
-        if rule == 'min_length' and arg.isdigit() and len(value) < int(arg):
+        if rule == 'min_length' and _number(arg) is not None and len(value) < _number(arg):
             return False
-        if rule == 'max_length' and arg.isdigit() and len(value) > int(arg):
+        if rule == 'max_length' and _number(arg) is not None and len(value) > _number(arg):
             return False
         if rule == 'format' and arg and not re.fullmatch(_format_pattern(arg), value):
             return False
-        if rule == 'pattern' and arg:
-            try:
-                if not re.fullmatch(arg, value):
-                    return False
-            except re.error:
-                pass
+        if rule == 'pattern' and arg and not _matches(arg, value):
+            return False
     return True
 
 
@@ -54,11 +63,16 @@ def build_value(base: str, rules: list[tuple[str, str]], fresh: str = '') -> str
         value = re.sub(r'\D', '', value) or '5550100'
     if 'unique' in rule and fresh:
         value = value.replace('@', f'+{fresh}@', 1) if '@' in value else f'{value}{fresh}'
-    if rule.get('min_length', '').isdigit() and len(value) < int(rule['min_length']):
+    shortest, longest = _number(rule.get('min_length', '')), _number(rule.get('max_length', ''))
+    if shortest is not None and len(value) < shortest:
         filler = '7' if 'numeric' in rule else ' This is a test message written by the learning agent.'
-        value = (value + filler * int(rule['min_length']))[: max(int(rule['min_length']), len(value))]
-    if rule.get('max_length', '').isdigit():
-        value = value[: int(rule['max_length'])]
+        value = (value + filler * shortest)[: max(shortest, len(value))]
+    if longest is not None:
+        value = value[:longest]
+    if rule.get('pattern') and not _matches(rule['pattern'], value):
+        # Bent to the pattern: its digits alone, then common shapes, the first the pattern takes
+        tries = [re.sub(r'\D', '', value), '12345', '5550100', 'Test', 'test123', 'ABC123', 'learning.agent@example.com', '1990-05-15']
+        value = next((t for t in tries if t and _matches(rule['pattern'], t)), value)
     return value
 
 
