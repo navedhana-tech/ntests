@@ -183,6 +183,7 @@ class LearningAgent:
         page = await self.browser.read_page()
         page.texts = [{**item, 'text': self._without_secrets(item['text'])} for item in page.texts]
         self.memory.see_texts(page.url, page.texts)
+        self.memory.templates.see(page.url, page.structure)
         hidden = [{'tag_name': 'a', 'ax_name': link['text'], 'attributes': {'href': link['href']}} for link in page.hidden_links if link.get('text')]
         self.memory.see_page(page.url, page.title, page.controls + hidden)  # a hidden link's page is known and gets opened, by URL
         self.memory.name_page(page.url, page.title)

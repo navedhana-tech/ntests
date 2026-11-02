@@ -6,6 +6,7 @@ the LLM gave each flow, not from rules about kinds of control.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -67,13 +68,18 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
 
     # The whole site comes first: a page nobody has seen could matter more than anything on this one
     unopened = [g for g in memory.gaps()['unopened_pages'] if g['url'] and g['url'] not in urls_tried]
+    # Probably another copy of a template already understood, like the 5th category page: opened only when nothing else is left
+    unopened.sort(key=lambda g: memory.templates.likely_known(g['url']))
     if unopened:
         return NextStep(OPEN_PAGE, url=unopened[0]['url'])
 
     all_flows = memory.flows()
     not_this_run = [f for f in all_flows if f.status == TODO and f.last_run < memory.run and not memory.only_reopens_known_pages(f) and _negative_may_run(f, all_flows, memory.run)]
     # Staying on this page wins ties, so one flow follows on from the last
-    not_this_run.sort(key=lambda f: (-f.importance, f.page != here))
+    # At equal importance, the template tried least comes first, so the budget spreads over the site's features
+    template_of = {page: n for n, pages in enumerate(memory.templates.groups()) for page in pages}
+    tried = Counter(template_of.get(f.page, f.page) for f in all_flows if f.times_done)
+    not_this_run.sort(key=lambda f: (-f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
     if not_this_run:
         return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
 

@@ -442,3 +442,21 @@ def test_the_repeated_items_of_a_page_are_read_in_order_and_navigation_is_not():
             site.stop()
 
     assert asyncio.run(look()) == ['Tool 3 Price 30', 'Tool 1 Price 10', 'Tool 2 Price 20']
+
+
+def test_a_page_structure_is_read_without_its_navigation():
+    async def look():
+        site = RunningSite(_ListSite())
+        url = site.start()
+        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+        await session.start()
+        try:
+            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            await actions.open_url(url)
+            return (await actions.read_page()).structure
+        finally:
+            await session.kill()
+            site.stop()
+
+    structure = asyncio.run(look())
+    assert 'body>div>div>h3' in structure and not any('>nav' in path or path.endswith('>a') for path in structure)

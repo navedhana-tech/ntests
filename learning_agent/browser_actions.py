@@ -118,7 +118,18 @@ _SURVEY_JS = """() => {
     }
     const items = best ? [...best.el.children].filter(c => kind(c) === best.k && c.getClientRects().length)
         .map(c => (c.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 150)).filter(Boolean).slice(0, 30) : [];
-    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items});
+    // The page's structure as tag paths outside navigation, for telling pages built from one template apart from others
+    const structure = [], skip = new Set(['NAV', 'HEADER', 'FOOTER', 'SCRIPT', 'STYLE', 'SVG', 'NOSCRIPT']);
+    const walk = (el, path, depth) => {
+        for (const c of el.children) {
+            if (structure.length >= 800 || depth > 12 || skip.has(c.tagName)) continue;
+            const p = path + '>' + c.tagName.toLowerCase();
+            structure.push(p);
+            walk(c, p, depth + 1);
+        }
+    };
+    if (document.body) walk(document.body, 'body', 0);
+    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items, structure});
 }"""
 
 
@@ -135,6 +146,7 @@ class PageView:
     hidden_links: list[dict[str, str]] = field(default_factory=list)  # in menus that open on hover, say: pages to open by URL, never controls to click
     errors: list[str] = field(default_factory=list)  # JavaScript errors and failed requests since this page started loading
     items: list[str] = field(default_factory=list)  # the page's repeated items, like product cards or result rows, in order
+    structure: list[str] = field(default_factory=list)  # tag paths outside navigation, to tell templates apart
 
 
 @dataclass
@@ -477,7 +489,7 @@ class BrowserActions:
         return PageView(
             state.url, evidence.get('title') or state.title or '', text, controls, evidence.get('calls') or [],
             survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
-            survey.get('hidden_links') or [], evidence.get('errors') or [], survey.get('items') or [],
+            survey.get('hidden_links') or [], evidence.get('errors') or [], survey.get('items') or [], survey.get('structure') or [],
         )
 
     async def open_url(self, url: str) -> ActionResult:

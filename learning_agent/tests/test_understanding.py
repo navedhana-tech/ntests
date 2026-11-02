@@ -283,3 +283,32 @@ async def _used(browser, control):
     from browser_use.learning_agent.tests.test_learning_agent import ActionResult
     browser.used.append(control['ax_name'])
     return ActionResult(True)
+
+
+# --- page templates -------------------------------------------------------------------------------
+
+from browser_use.learning_agent.understanding.page_templates import fingerprint, same_template  # noqa: E402
+
+PRODUCT = ['body>main', 'body>main>h1', 'body>main>img', 'body>main>p', 'body>main>button', 'body>main>div', 'body>main>div>span']
+FORM = ['body>main', 'body>main>form', 'body>main>form>label', 'body>main>form>input', 'body>main>form>button', 'body>main>h2']
+
+
+def test_copies_of_a_template_match_and_other_templates_do_not():
+    assert same_template(fingerprint(PRODUCT), fingerprint(PRODUCT + ['body>main>div>span']))
+    assert not same_template(fingerprint(PRODUCT), fingerprint(FORM))
+
+
+def test_once_two_copies_are_known_the_rest_under_that_path_are_opened_last(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.templates.see('http://x/category/tools', PRODUCT)
+    assert not memory.templates.likely_known('http://x/category/paint')
+    memory.templates.see('http://x/category/garden', PRODUCT)
+    assert memory.templates.likely_known('http://x/category/paint')
+    assert not memory.templates.likely_known('http://x/account/orders')
+    memory.see_page('http://x/', 'Home', [{'tag_name': 'a', 'ax_name': name, 'attributes': {'href': f'/{path}'}} for name, path in (('Paint', 'category/paint'), ('Orders', 'account/orders'))])
+    memory.remember_page_meaning('http://x/', 'Shop')
+    memory.remember_page_meaning('http://x/category/tools', 'Tools')
+    memory.remember_page_meaning('http://x/category/garden', 'Garden')
+    assert decide_next_step(memory, 'http://x/', [], set(), set()).url == 'http://x/account/orders'
+    assert memory.coverage()['templates_seen'] == 1
+    memory.close()

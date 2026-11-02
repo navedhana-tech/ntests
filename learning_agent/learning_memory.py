@@ -15,6 +15,7 @@ from browser_use.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, S
 from browser_use.learning_agent.control_locators import locators_of
 from browser_use.learning_agent.understanding.data_checks import DataChecks
 from browser_use.learning_agent.understanding.experiments import Experiments
+from browser_use.learning_agent.understanding.page_templates import PageTemplates
 from browser_use.learning_agent.understanding.field_rules import FieldRules
 from browser_use.learning_agent.understanding.test_identities import TestIdentities
 from browser_use.learning_agent.understanding.site_state import SiteState
@@ -77,6 +78,7 @@ class LearningMemory(SiteMemory):
         self.field_rules = FieldRules(self)  # what each field must hold
         self.identities = TestIdentities(self)  # accounts the agent made
         self.data_checks = DataChecks(self)  # what pages showed, checked against what was done
+        self.templates = PageTemplates(self)  # pages built from one template
         columns = {row['name'] for row in self.db.execute('PRAGMA table_info(llm_usage)')}
         for column in ('prompt_tokens', 'answer_tokens'):  # databases from before these were measured
             if column not in columns:
@@ -414,6 +416,7 @@ class LearningMemory(SiteMemory):
         return {
             'controls_seen': count('1'), 'controls_tried': count("json_extract(props, '$.tried') > 0"), 'controls_blocked': count("json_extract(props, '$.blocked') = 1"),
             'pages_known': pages('1'), 'pages_opened': pages("json_extract(props, '$.opened') = 1"),
+            **self.templates.coverage({f.page for f in self.flows() if f.times_done}),
         }
 
     def count_activity(self, activity: str) -> None:
