@@ -26,7 +26,33 @@ run_learning_agent.py        Command line: sets up the LLM, browser and safety r
     browser_actions.py       Reads the page and acts on it, always through the safety gate
     control_locators.py      Finds a saved control again after the page changes
     learning_memory.py       Stores page meanings, flows, locators and LLM usage
+      understanding/         What the agent understands beyond pages, one file per kind, each with its own tables:
+        site_state.py        States as facts, and what each flow needs and changes
+        experiments.py       Flows run on purpose to test a guess
+        journeys.py          Chains of flows across pages that reach a goal, run end to end
+        field_rules.py       What each field must hold, learned from refusals
+        test_identities.py   Accounts the agent made, and which forms make them
+        data_checks.py       Sorts, search results and sessions checked against what was done
+        page_templates.py    Pages built from one template
+        entities.py          What the site deals in, from schema.org and tables
+run_accuracy_check.py        Scores on local test sites with answer keys, after every visit
+run_site_bench.py            Scores on real sites with hand-checked keys in site_keys/, with repeats
 ```
+
+## Understanding a site like a QA engineer
+
+| What a senior QA knows | How the agent learns it | Where |
+| :--- | :--- | :--- |
+| What state the site is in, and what each step needs | Facts: cookies and storage keys that hold something, writes the server accepted, being signed in. A flow requires what was present when it worked but missing when it failed; a 401 or 403 means it needs signing in. Confirmed by a second observation, dropped when it fails anyway | `site_state.py` |
+| Testing a guess instead of waiting for luck | A flow that worked while the session held something runs first in a fresh visit, and a need seen once runs again with its producer first. Up to 2 per visit | `experiments.py` |
+| The main journeys, end to end | Chains built back from a goal: producers of what it needs, and creators of what it used on the server. One runs end to end each visit, stopping at the first step that fails | `journeys.py` |
+| The rules each field follows | A refusal tied to a field becomes rules (numeric, lengths, format, unique) once, via the LLM; values are built to them | `field_rules.py` |
+| Which test accounts exist | A normal flow with a password whose write the server accepted made one; forms that make accounts get fresh emails, sign-in uses the account made | `test_identities.py` |
+| Whether the data is right, not only the reply | A sort must leave the list in order, results should mention the word searched, signing in must survive a reload | `data_checks.py` |
+| One template is one thing to test | Pages fingerprinted by structure (SimHash of tag paths); copies under a known parent path are opened last, and the least-tried template goes first | `page_templates.py` |
+| What the site deals in, and its business rules | schema.org types and table columns per page; the site overview names the rules the evidence shows | `entities.py`, site overview |
+
+Everything here is learned per site from evidence and web standards, and shown in `site_knowledge.md`.
 
 ## Reused from the rest of the project
 
