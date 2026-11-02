@@ -312,3 +312,25 @@ def test_once_two_copies_are_known_the_rest_under_that_path_are_opened_last(tmp_
     assert decide_next_step(memory, 'http://x/', [], set(), set()).url == 'http://x/account/orders'
     assert memory.coverage()['templates_seen'] == 1
     memory.close()
+
+
+# --- entities and business rules ------------------------------------------------------------------
+
+
+def test_what_a_page_declares_reaches_the_summary_and_the_prompt(tmp_path):
+    from browser_use.learning_agent.context_builder import ContextBuilder
+    memory = LearningMemory(tmp_path, 'site')
+    memory.entities.see('http://x/product/12', {'types': ['Product', 'Offer'], 'tables': []}, 0)
+    memory.entities.see('http://x/accounts', {'types': [], 'tables': [['Account', 'Balance', 'Available']]}, 0)
+    memory.entities.see('http://x/about', {'types': [], 'tables': []}, 1)
+    summary = ' '.join(memory.site_summary())
+    assert 'Offer, Product (schema.org)' in summary and 'a table of Account, Balance, Available' in summary and '/about' not in summary
+    assert 'declares Offer, Product' in ContextBuilder(memory).known_about_site('http://x/product/99', [])
+    memory.close()
+
+
+def test_business_rules_from_the_overview_are_kept_and_shown(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_overview('A shop', ['/ then /cart'], [], ['An email can register only once'])
+    assert 'Business rule: An email can register only once' in memory.site_summary()
+    memory.close()

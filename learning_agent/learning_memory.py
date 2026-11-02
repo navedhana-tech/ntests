@@ -14,6 +14,7 @@ from typing import Any
 from browser_use.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, SiteMemory, component_id, confidence, page_type_of
 from browser_use.learning_agent.control_locators import locators_of
 from browser_use.learning_agent.understanding.data_checks import DataChecks
+from browser_use.learning_agent.understanding.entities import Entities
 from browser_use.learning_agent.understanding.experiments import Experiments
 from browser_use.learning_agent.understanding.page_templates import PageTemplates
 from browser_use.learning_agent.understanding.field_rules import FieldRules
@@ -43,7 +44,7 @@ CREATE TABLE IF NOT EXISTS discipline_log (
     page_ready INTEGER, control_ready INTEGER, before_normal_flow INTEGER, unreadable INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS flow_needs (website TEXT, flow TEXT, needs TEXT DEFAULT '[]', failed_after TEXT, support INTEGER DEFAULT 1, PRIMARY KEY (website, flow));
-CREATE TABLE IF NOT EXISTS site_overview (website TEXT PRIMARY KEY, run INTEGER, purpose TEXT, journeys TEXT, questions TEXT, evidence TEXT);
+CREATE TABLE IF NOT EXISTS site_overview (website TEXT PRIMARY KEY, run INTEGER, purpose TEXT, journeys TEXT, questions TEXT, evidence TEXT, rules TEXT DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS run_activity (website TEXT, run INTEGER, activity TEXT, times INTEGER DEFAULT 0, PRIMARY KEY (website, run, activity));
 """
 
@@ -79,6 +80,7 @@ class LearningMemory(SiteMemory):
         self.identities = TestIdentities(self)  # accounts the agent made
         self.data_checks = DataChecks(self)  # what pages showed, checked against what was done
         self.templates = PageTemplates(self)  # pages built from one template
+        self.entities = Entities(self)  # what the site deals in
         columns = {row['name'] for row in self.db.execute('PRAGMA table_info(llm_usage)')}
         for column in ('prompt_tokens', 'answer_tokens'):  # databases from before these were measured
             if column not in columns:
@@ -89,6 +91,8 @@ class LearningMemory(SiteMemory):
                 self.db.execute(f"ALTER TABLE learned_flows ADD COLUMN {column} TEXT DEFAULT ''")
         if 'support' not in {row['name'] for row in self.db.execute('PRAGMA table_info(flow_needs)')}:
             self.db.execute('ALTER TABLE flow_needs ADD COLUMN support INTEGER DEFAULT 1')
+        if 'rules' not in {row['name'] for row in self.db.execute('PRAGMA table_info(site_overview)')}:
+            self.db.execute("ALTER TABLE site_overview ADD COLUMN rules TEXT DEFAULT '[]'")
         meaning_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(page_meanings)')}
         for column in ('support', 'doubts'):
             if column not in meaning_columns:
@@ -250,10 +254,10 @@ class LearningMemory(SiteMemory):
             self.db.execute('UPDATE learned_flows SET importance = MAX(1, MIN(5, importance + ?)) WHERE website = ? AND id = ?', (change, self.website, flow.id))
             self.db.commit()
 
-    def remember_overview(self, purpose: str, journeys: list[str], questions: list[str]) -> None:
+    def remember_overview(self, purpose: str, journeys: list[str], questions: list[str], rules: list[str] = ()) -> None:
         self.db.execute(
-            'INSERT OR REPLACE INTO site_overview VALUES (?, ?, ?, ?, ?, ?)',
-            (self.website, self.run, purpose, json.dumps(journeys), json.dumps(questions), self._evidence_fingerprint()),
+            'INSERT OR REPLACE INTO site_overview VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (self.website, self.run, purpose, json.dumps(journeys), json.dumps(questions), self._evidence_fingerprint(), json.dumps(list(rules))),
         )
         self.db.commit()
 
@@ -271,7 +275,7 @@ class LearningMemory(SiteMemory):
 
     def overview(self) -> dict[str, Any] | None:
         row = self.db.execute('SELECT * FROM site_overview WHERE website = ?', (self.website,)).fetchone()
-        return {'run': row['run'], 'purpose': row['purpose'], 'journeys': json.loads(row['journeys']), 'questions': json.loads(row['questions'])} if row else None
+        return {'run': row['run'], 'purpose': row['purpose'], 'journeys': json.loads(row['journeys']), 'questions': json.loads(row['questions']), 'rules': json.loads(row['rules'] or '[]')} if row else None
 
     def site_summary(self) -> list[str]:
         """The site as a whole, rebuilt from evidence after every run: what it is, what works, what doesn't, and what depends on what."""
@@ -280,6 +284,7 @@ class LearningMemory(SiteMemory):
         if overview:
             lines.insert(0, f"The site as a whole (after run {overview['run']}): {overview['purpose'][:200]}")
             lines += [f'Main journey: {j[:150]}' for j in overview['journeys'][:4]]
+            lines += [f'Business rule: {r[:150]}' for r in overview['rules'][:6]]
             lines += [f'Open question: {q[:150]}' for q in overview['questions'][:4]]
         lines += self.experiments.summary({f.id: f.goal for f in self.flows()})
         lines += self.field_rules.summary({n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))})
@@ -305,6 +310,7 @@ class LearningMemory(SiteMemory):
                 seen = f'seen {support} times' if support >= CONFIRMED_NEEDS else 'seen once, not confirmed'
                 lines.append(f"Order learned ({seen}): {f.goal[:50]} works only after {'; '.join(needs)}")
         lines += self.state.summary({f.id: f.goal for f in flows})
+        lines += self.entities.summary()
         return lines
 
     def reopen_blocked_flows(self) -> None:

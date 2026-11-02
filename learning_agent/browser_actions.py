@@ -129,7 +129,18 @@ _SURVEY_JS = """() => {
         }
     };
     if (document.body) walk(document.body, 'body', 0);
-    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items, structure});
+    // What the page declares it is about, by web standards: schema.org types and the columns of its tables
+    const types = new Set(), collect = node => {
+        if (Array.isArray(node)) return node.forEach(collect);
+        if (!node || typeof node !== 'object') return;
+        [].concat(node['@type'] || []).forEach(t => types.add(String(t).split('/').pop()));
+        if (node['@graph']) collect(node['@graph']);
+    };
+    for (const s of document.querySelectorAll('script[type="application/ld+json"]')) { try { collect(JSON.parse(s.textContent)); } catch (e) {} }
+    for (const e of document.querySelectorAll('[itemtype]')) types.add(String(e.getAttribute('itemtype')).split('/').pop());
+    const tables = [...document.querySelectorAll('table')].filter(t => t.getClientRects().length).slice(0, 3)
+        .map(t => [...t.querySelectorAll('th')].map(th => (th.innerText || '').trim()).filter(Boolean).slice(0, 8));
+    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items, structure, entities: {types: [...types].slice(0, 10), tables}});
 }"""
 
 
@@ -147,6 +158,7 @@ class PageView:
     errors: list[str] = field(default_factory=list)  # JavaScript errors and failed requests since this page started loading
     items: list[str] = field(default_factory=list)  # the page's repeated items, like product cards or result rows, in order
     structure: list[str] = field(default_factory=list)  # tag paths outside navigation, to tell templates apart
+    entities: dict[str, Any] = field(default_factory=dict)  # schema.org types and table columns the page declares
 
 
 @dataclass
@@ -489,7 +501,7 @@ class BrowserActions:
         return PageView(
             state.url, evidence.get('title') or state.title or '', text, controls, evidence.get('calls') or [],
             survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
-            survey.get('hidden_links') or [], evidence.get('errors') or [], survey.get('items') or [], survey.get('structure') or [],
+            survey.get('hidden_links') or [], evidence.get('errors') or [], survey.get('items') or [], survey.get('structure') or [], survey.get('entities') or {},
         )
 
     async def open_url(self, url: str) -> ActionResult:

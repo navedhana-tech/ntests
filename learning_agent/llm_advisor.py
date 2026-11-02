@@ -63,6 +63,7 @@ class SiteOverviewAnswer(BaseModel):
     purpose: str
     journeys: list[str]  # each the pages in order and what the journey achieves
     open_questions: list[str]  # what isn't known yet and matters, so later visits plan flows to answer it
+    business_rules: list[str] = []  # what the evidence shows the site enforces, like one account per email
 
 
 class FieldRuleItem(BaseModel):

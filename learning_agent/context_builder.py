@@ -144,6 +144,9 @@ class ContextBuilder:
         lines = []
         if here != '/' and purposes.get('/'):
             lines.append(f"The site's front page: {purposes['/'][:150]}")
+        declared = self.memory.entities.on(url)
+        if declared:
+            lines.append(f'This page {self.memory.entities.describe(here, declared).split(": ", 1)[1]}')
         if purposes.get(here):
             trust = self.memory.meaning_confidence(url)
             lines.append(f'This page was understood as: {purposes[here][:150]}' + (f' (confidence {trust}, from results of flows planned on it)' if trust is not None else ''))
@@ -164,7 +167,7 @@ class ContextBuilder:
             lines.append('Pages these controls lead to:')
             lines += nearby
 
-        order = [line for line in self.memory.site_summary() if line.startswith(('The site as a whole', 'Main journey', 'Open question', 'Order learned', 'Needs state', 'Needs a login'))]
+        order = [line for line in self.memory.site_summary() if line.startswith(('The site as a whole', 'Main journey', 'Open question', 'Order learned', 'Needs state', 'Needs a login', 'Business rule'))]
         if order:
             lines.append('Learned about the site as a whole:')
             lines += [f'- {line}' for line in order[:MAX_RESULTS_SHOWN]]
@@ -250,7 +253,8 @@ class ContextBuilder:
             f'{INSTRUCTIONS}\n\n<site_data>\nWhat is known about this website from using it:\n{_without_tag(fit(facts, OVERVIEW_LIMIT))}\n</site_data>\n\n'
             'Goal: say in one sentence what this website is for. Give its main journeys, up to 4, each as the pages in order and what the journey '
             'achieves, using only pages listed above. Give up to 4 open questions: what is not known yet and matters most, like a journey not seen '
-            'to finish, or why something did not work.'
+            'to finish, or why something did not work. Give up to 6 business rules the evidence shows the site enforces, like a field rule, '
+            'one account per email, or a step that needs another first, each in one sentence.'
         )
 
     def field_rules(self, field: str, message: str) -> str:

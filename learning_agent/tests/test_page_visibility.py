@@ -460,3 +460,33 @@ def test_a_page_structure_is_read_without_its_navigation():
 
     structure = asyncio.run(look())
     assert 'body>div>div>h3' in structure and not any('>nav' in path or path.endswith('>a') for path in structure)
+
+
+class _DeclaringSite(_Site):
+    key = None
+
+    def get(self, path):
+        data = '<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Product"}, {"@type": "Offer"}]}</script>'
+        table = '<table><tr><th>Account</th><th>Balance</th></tr><tr><td>1</td><td>5</td></tr></table>'
+        return _page('Item', '', data + '<div itemscope itemtype="https://schema.org/Review">Good</div>' + table) if path == '/' else None
+
+    def post(self, path, fields):
+        return _page('Nothing', '', ''), None
+
+
+def test_what_a_page_declares_is_read_from_schema_org_and_its_tables():
+    async def look():
+        site = RunningSite(_DeclaringSite())
+        url = site.start()
+        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+        await session.start()
+        try:
+            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            await actions.open_url(url)
+            return (await actions.read_page()).entities
+        finally:
+            await session.kill()
+            site.stop()
+
+    found = asyncio.run(look())
+    assert set(found['types']) == {'Product', 'Offer', 'Review'} and found['tables'] == [['Account', 'Balance']]

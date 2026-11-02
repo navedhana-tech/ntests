@@ -140,7 +140,7 @@ class LearningAgent:
         overview = await self.advisor.site_overview()
         if overview is not None:
             print(f'  Site overview: {overview.purpose[:120]}', flush=True)
-            self.memory.remember_overview(overview.purpose, overview.journeys, overview.open_questions)
+            self.memory.remember_overview(overview.purpose, overview.journeys, overview.open_questions, overview.business_rules)
 
     async def _take_one_step(self) -> bool:
         """Returns whether there is more to do."""
@@ -184,6 +184,7 @@ class LearningAgent:
         page.texts = [{**item, 'text': self._without_secrets(item['text'])} for item in page.texts]
         self.memory.see_texts(page.url, page.texts)
         self.memory.templates.see(page.url, page.structure)
+        self.memory.entities.see(page.url, page.entities, len(page.items))
         hidden = [{'tag_name': 'a', 'ax_name': link['text'], 'attributes': {'href': link['href']}} for link in page.hidden_links if link.get('text')]
         self.memory.see_page(page.url, page.title, page.controls + hidden)  # a hidden link's page is known and gets opened, by URL
         self.memory.name_page(page.url, page.title)
