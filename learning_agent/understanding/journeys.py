@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS journeys (
 """
 
 
+def _family(path: str) -> str:
+    """The resource a request works on: its path without the last part, /users for /users/login and /users/register."""
+    return path.rstrip('/').rsplit('/', 1)[0] or '/'
+
+
 @dataclass
 class Journey:
     id: str
@@ -43,7 +48,11 @@ class Journeys:
     def _before(self, flow: Any, flows: list[Any]) -> list[Any]:
         """Flows that must come before this one: producers of what it needs, and creators of server facts it worked with."""
         state = self.memory.state
-        wanted = set(state.of(flow.id).requires) | {f for f in state.worked_with(flow.id) if f.startswith('accepted:')}
+        # A server fact counts only if this flow sent its own requests to the same resource, like /users/login after /users/register.
+        # Being visited after a message was sent doesn't make a flow use it
+        families = {_family(path) for path in state.touches(flow.id)}
+        used = {f for f in state.worked_with(flow.id) if f.startswith('accepted:') and _family(f.split(' ', 1)[-1]) in families}
+        wanted = set(state.of(flow.id).requires) | used
         earlier = []
         for fact in sorted(wanted):
             producer = state.producer_for(fact, [f for f in flows if f.id != flow.id and f.verdict == 'worked'])

@@ -349,6 +349,7 @@ def test_a_journey_links_signing_in_to_the_account_registering_made(tmp_path):
     register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
     memory.state.learn(register.id, 'worked', set(), {'accepted:POST /users/register'})
     memory.state.learn(sign_in.id, 'worked', {'accepted:POST /users/register'}, {'accepted:POST /users/register', 'local:token'})
+    memory.state.note_touched(sign_in.id, {'/users/login'})  # signing in works on the same resource registering wrote to
     journeys = memory.journeys.build()
     assert [j.steps for j in journeys] == [[register.id, sign_in.id]]
     memory.close()
@@ -384,6 +385,7 @@ def test_a_journey_stops_at_the_first_step_that_fails(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     add, review = _worked(memory, 'Add'), _worked(memory, 'Review')
     memory.state.learn(review.id, 'worked', {'accepted:POST /cart'}, set())
+    memory.state.note_touched(review.id, {'/checkout'})
     memory.state.learn(add.id, 'worked', set(), {'accepted:POST /cart'})
     journey = memory.journeys.build()[0]
     assert memory.journeys.finish(journey, ['did_not_work']) == 'did_not_work'
@@ -410,6 +412,7 @@ def test_a_journey_in_the_key_is_found_in_the_order_given(tmp_path):
     register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Login', 5)
     memory.state.learn(register.id, 'worked', set(), {'accepted:POST /users/register'})
     memory.state.learn(sign_in.id, 'worked', {'accepted:POST /users/register'}, set())
+    memory.state.note_touched(sign_in.id, {'/users/login'})
     memory.journeys.build()
     key = AnswerKey([], [], [], {}, {}, journeys=[('Register', 'Login'), ('Login', 'Register')])
     assert score_learning(memory, key, set())['journeys'] == 50.0
@@ -506,3 +509,25 @@ def test_rule_numbers_are_read_however_written_and_values_are_bent_to_a_pattern(
     assert not satisfies('+1234567890', [('pattern', r'^\d+$')])
     assert build_value('+1234567890', [('pattern', r'^\d+$')]) == '1234567890', 'its digits alone first'
     assert build_value('Test', [('pattern', r'[A-Z]{3}\d{3}')]) == 'ABC123'
+
+
+def test_a_flow_merely_visited_after_a_server_write_is_not_linked_to_it(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    contact, rentals = _worked(memory, 'Send a message'), _worked(memory, 'View rentals', 5)
+    memory.state.learn(contact.id, 'worked', set(), {'accepted:POST /messages'})
+    memory.state.learn(rentals.id, 'worked', {'accepted:POST /messages'}, set())  # the server keeps the message, so it is present
+    memory.state.note_touched(rentals.id, {'/rentals/filter'})
+    assert memory.journeys.build() == []
+    memory.close()
+
+
+def test_a_normal_flow_expecting_an_error_is_a_negative_one():
+    from browser_use.learning_agent.llm_advisor import FlowAnswer, _flows_from
+    from browser_use.learning_agent.tests.test_learning_agent import field
+    flows = _flows_from([FlowAnswer(goal='Fix the login', importance=3, outcome='error', steps=[{'control': 1, 'value': 'x@example.com'}])], [field('Email', 'email')], {})
+    assert flows[0].intent == 'negative'
+
+
+def test_the_agents_own_record_of_calls_is_never_site_state():
+    state = {'cookies': [], 'origins': [{'origin': 'http://x', 'localStorage': [], 'sessionStorage': [{'name': '__explorationCalls', 'value': '[{}]'}, {'name': 'cart', 'value': '1'}]}]}
+    assert facts_from_storage(state) == {'session:cart'}

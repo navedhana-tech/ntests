@@ -532,7 +532,10 @@ class BrowserActions:
         if state is None:
             return ''
         cookies = sorted((c.get('name'), c.get('value')) for c in state.get('cookies') or [])
-        return json.dumps([cookies, state.get('origins') or []], sort_keys=True, default=str)
+        # The agent's own record of calls lives in session storage and changes on every request, so it isn't the site's state
+        origins = [{**o, 'sessionStorage': [i for i in o.get('sessionStorage') or [] if not str(i.get('name')).startswith('__exploration')]}
+                   for o in state.get('origins') or []]
+        return json.dumps([cookies, origins], sort_keys=True, default=str)
 
     async def storage_state(self) -> dict[str, Any] | None:
         """Cookies and local and session storage, from browser-use's own reader. None if the browser can't say."""

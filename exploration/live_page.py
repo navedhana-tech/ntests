@@ -121,7 +121,10 @@ ERROR_CAPTURE_SCRIPT = r"""(() => {
     window.addEventListener('unhandledrejection', e => add('Unhandled rejection: ' + e.reason));
 
     // API calls. Of what is sent, only field names: the values can be secrets.
-    const calls = window.__explorationCalls = [];
+    // Kept in the tab's session storage too, so a form whose answer loads a new page still shows what the server said
+    let kept = [];
+    try { kept = JSON.parse(sessionStorage.getItem('__explorationCalls') || '[]'); } catch (e) {}
+    const calls = window.__explorationCalls = kept;
     const fieldNames = body => {
         try {
             if (body instanceof URLSearchParams || body instanceof FormData) return Array.from(body.keys());
@@ -130,10 +133,12 @@ ERROR_CAPTURE_SCRIPT = r"""(() => {
         return [];
     };
     const record = (method, url, fields, status, started, response) => {
-        if (calls.length < 100) calls.push({
+        if (calls.length >= 100) calls.splice(0, calls.length - 99);
+        calls.push({
             method: (method || 'GET').toUpperCase(), url: String(url), fields, status,
-            ms: Math.round(performance.now() - started), response: String(response || '').slice(0, 2000),
+            ms: Math.round(performance.now() - started), response: String(response || '').slice(0, 2000), at: Date.now(),
         });
+        try { sessionStorage.setItem('__explorationCalls', JSON.stringify(calls.map(c => ({...c, response: c.response.slice(0, 200)})))); } catch (e) {}
     };
     const realFetch = window.fetch;
     window.fetch = async (input, init = {}) => {

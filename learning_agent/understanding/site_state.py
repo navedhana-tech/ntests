@@ -16,12 +16,13 @@ from browser_use.knowledge.memory_graph import page_type_of
 
 SIGNED_IN = 'signed_in'
 EMPTY_VALUES = ('', '0', '[]', '{}', 'null', 'false', 'undefined')  # a key holding these holds nothing
+OWN_KEYS = ('__exploration',)  # what the agent itself keeps in the page, never part of the site's state
 CONFIRMED = 2  # observations before a requirement counts as learned rather than guessed
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS flow_state (
     website TEXT, flow TEXT, produces TEXT DEFAULT '[]', requires TEXT DEFAULT '[]', held INTEGER DEFAULT 0, failed INTEGER DEFAULT 0,
-    failed_with TEXT, worked_with TEXT, PRIMARY KEY (website, flow)
+    failed_with TEXT, worked_with TEXT, touches TEXT DEFAULT '[]', PRIMARY KEY (website, flow)
 );
 CREATE TABLE IF NOT EXISTS server_facts (website TEXT, fact TEXT, run INTEGER, PRIMARY KEY (website, fact));
 CREATE TABLE IF NOT EXISTS background_writes (website TEXT, fact TEXT, PRIMARY KEY (website, fact));
@@ -34,7 +35,8 @@ def facts_from_storage(state: dict[str, Any]) -> set[str]:
     for origin in state.get('origins') or []:
         for kind in ('localStorage', 'sessionStorage'):
             prefix = 'local' if kind == 'localStorage' else 'session'
-            facts |= {f"{prefix}:{item.get('name')}" for item in origin.get(kind) or [] if str(item.get('value', '')).strip() not in EMPTY_VALUES}
+            facts |= {f"{prefix}:{item.get('name')}" for item in origin.get(kind) or []
+                      if str(item.get('value', '')).strip() not in EMPTY_VALUES and not str(item.get('name')).startswith(OWN_KEYS)}
     return facts
 
 
@@ -69,8 +71,11 @@ class SiteState:
         self.db = memory.db
         self.website = memory.website
         self.db.executescript(SCHEMA)
-        if 'worked_with' not in {row['name'] for row in self.db.execute('PRAGMA table_info(flow_state)')}:
+        columns = {row['name'] for row in self.db.execute('PRAGMA table_info(flow_state)')}
+        if 'worked_with' not in columns:
             self.db.execute('ALTER TABLE flow_state ADD COLUMN worked_with TEXT')
+        if 'touches' not in columns:
+            self.db.execute("ALTER TABLE flow_state ADD COLUMN touches TEXT DEFAULT '[]'")
 
     def of(self, flow_id: str) -> FlowState:
         row = self.db.execute('SELECT * FROM flow_state WHERE website = ? AND flow = ?', (self.website, flow_id)).fetchone()
@@ -122,6 +127,20 @@ class SiteState:
         if state.requires and set(state.requires) <= before:
             state.held += 1  # worked again with what it needs present: the requirement holds
         self._save(flow_id, state)
+
+    def note_touched(self, flow_id: str, paths: set[str]) -> None:
+        """The API paths a flow itself sent writes to, whatever the answer: the resources it works on."""
+        if not paths:
+            return
+        self.db.execute('INSERT OR IGNORE INTO flow_state (website, flow) VALUES (?, ?)', (self.website, flow_id))
+        row = self.db.execute('SELECT touches FROM flow_state WHERE website = ? AND flow = ?', (self.website, flow_id)).fetchone()
+        merged = sorted(set(json.loads(row['touches'] or '[]')) | paths)
+        self.db.execute('UPDATE flow_state SET touches = ? WHERE website = ? AND flow = ?', (json.dumps(merged), self.website, flow_id))
+        self.db.commit()
+
+    def touches(self, flow_id: str) -> set[str]:
+        row = self.db.execute('SELECT touches FROM flow_state WHERE website = ? AND flow = ?', (self.website, flow_id)).fetchone()
+        return set(json.loads(row['touches'] or '[]')) if row else set()
 
     def worked_with(self, flow_id: str) -> set[str]:
         """The state the flow was last in when it worked."""

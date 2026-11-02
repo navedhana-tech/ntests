@@ -479,6 +479,8 @@ class LearningAgent:
                 self.memory.identities.created(email, self.submitted[0])  # the server took it: an account now exists with this email
         unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
         self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
+        if self.submitted is not None:
+            self.memory.state.note_touched(flow.id, {page_type_of(urlsplit(str(c.get('url'))).path) for c in new_calls if str(c.get('method')).upper() in WRITE_METHODS})
         self.facts = after
         return after != self.facts_before  # whether it changed the state of the session
 

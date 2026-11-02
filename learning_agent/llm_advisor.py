@@ -159,7 +159,9 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
             steps.append({'component': component_id(submit), 'name': component_name(submit), 'value': '', 'action': ''})
             note('llm_step_added')
         if steps and not all(step.get('action') == 'wait' for step in steps):  # only waiting tests nothing
-            flows.append(ProposedFlow(answer.goal, answer.importance, steps, expect, answer.intent, needs_login, answer.outcome))
+            # A flow meant to provoke an error is breaking something on purpose, whatever the LLM called it: a normal flow means to succeed
+            intent = 'negative' if answer.outcome == 'error' else answer.intent
+            flows.append(ProposedFlow(answer.goal, answer.importance, steps, expect, intent, needs_login and intent == 'normal', answer.outcome))
     return flows
 
 
