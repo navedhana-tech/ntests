@@ -24,6 +24,7 @@ from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step
 from browser_use.learning_agent.understanding.experiments import CONFIRM
+from browser_use.learning_agent.understanding.field_rules import build_value, satisfies
 from browser_use.learning_agent.understanding.site_state import SIGNED_IN, accepted_write_facts, facts_from_storage
 
 NEEDS_TEST_LOGIN = 'NEEDS_TEST_LOGIN'
@@ -97,6 +98,8 @@ class LearningAgent:
         self.facts: set[str] = set()  # the state this session is in now, as facts: see understanding/site_state.py
         self.facts_before: set[str] = set()
         self.signed_in = False
+        self.current_form = ''  # the submit button of the flow running now: rules and accounts belong to a form, not only a field
+        self.form_has_password = False
         self.experiment_queue: list[tuple[str, LearnedFlow]] = []  # (kind, flow) to run first in this visit: see understanding/experiments.py
         self.actions_left = 0
 
@@ -267,6 +270,8 @@ class LearningAgent:
             page = await self._read_and_record_page()
         self.state_before = await self.browser.session_state()
         self.facts_before = await self._current_facts()
+        self.current_form = flow.steps[-1].get('component') or ''
+        self.form_has_password = self._form_has_password()  # read while the form is on screen: after sending, the site may move on
         self.browser.flow_intent = self.flow_intent = flow.intent
         self.browser.left_empty = set()
         self.typed_this_flow = {}
@@ -401,6 +406,10 @@ class LearningAgent:
         if verdict == WORKED and flow.intent == 'normal' and has_password and {f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))}:
             self.signed_in = True
             after |= {SIGNED_IN}
+        if verdict == WORKED and flow.intent == 'normal' and self.form_has_password and accepted_write_facts(new_calls):
+            email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
+            if email:
+                self.memory.identities.created(email, self.current_form)  # the server took it: an account now exists with this email
         unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
         self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
         self.facts = after
@@ -584,11 +593,31 @@ class LearningAgent:
             value = step.get('value') or value_that_fits(attrs)
         else:
             # After a refusal, something different, as a person would: the next candidate that fits the field and wasn't refused
+            # Then every rule the site taught for this field in this form: a value built to them when no candidate keeps them all
             refused = set(self._refused_in(field))
+            rules = self.memory.field_rules.of(field, self.current_form)
             candidates = [self.memory.recall_answer(FIELD_VALUE + field), step.get('value'), value_that_fits(attrs), *PATTERN_CANDIDATES]
-            value = next((v for v in candidates if v and v not in refused and fits(attrs, v)), None) or next(v for v in candidates if v)
+            value = next((v for v in candidates if v and v not in refused and fits(attrs, v) and satisfies(v, rules)), None)
+            if value is None or any(rule == 'unique' for rule, _ in rules):
+                value = build_value(value or next(v for v in candidates if v), rules, self.memory.identities.fresh_suffix())
+            value = self._account_email(value, attrs, rules)
         self.typed_this_flow[field] = value
         return value
+
+    def _account_email(self, value: str, attrs: dict[str, Any], rules: list[tuple[str, str]]) -> str:
+        """An email in a form with a password: a fresh one where accounts are made, so "already exists" can't block it, and
+        the account the agent made everywhere else, like signing in."""
+        if ('@' not in value and str(attrs.get('type')).lower() != 'email') or not self.form_has_password:
+            return value
+        if self.memory.identities.creates_accounts(self.current_form):
+            if any(rule == 'unique' for rule, _ in rules):
+                return value  # already made fresh
+            return build_value(value if '@' in value else 'learning.agent@example.com', [('unique', '')], self.memory.identities.fresh_suffix())
+        return self.memory.identities.latest_email() or value
+
+    def _form_has_password(self) -> bool:
+        button, _ = find_control(self.current_form, [], self.browser.controls) if self.current_form else (None, None)
+        return button is not None and any(str((f.get('attributes') or {}).get('type')).lower() == 'password' for f in fields_for(button, self.browser.controls))
 
     def _refused_in(self, field: str) -> list[str]:
         return json.loads(self.memory.recall_answer(FIELD_REFUSED + field) or '[]')
@@ -659,7 +688,21 @@ class LearningAgent:
                 typed = self.typed_this_flow.get(component)
                 if typed and typed not in self._refused_in(component):
                     self.memory.remember_answer(FIELD_REFUSED + component, json.dumps([*self._refused_in(component), typed][-10:]))
+                rules = await self._rules_from(component_name(field), message)
+                if rules:
+                    self.memory.field_rules.learn(component, last, rules, 'message')
         return tied
+
+    async def _rules_from(self, field_name: str, message: str) -> list[tuple[str, str]]:
+        """What a refusal says the field must hold, asked once per kind of message and kept."""
+        key = 'rule:' + re.sub(r'\d+', '#', message.lower())
+        known = self.memory.recall_answer(key)
+        if known is None and self.advisor.available:
+            rules = await self.advisor.field_rules(field_name, message)
+            if rules is not None:
+                known = json.dumps(rules)
+                self.memory.remember_answer(key, known)
+        return [tuple(rule) for rule in json.loads(known)] if known else []
 
     def _is_form_step(self, step: dict[str, Any], page: PageView) -> bool:
         control, _ = find_control(step.get('component') or '', [], page.controls)

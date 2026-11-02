@@ -253,6 +253,15 @@ class ContextBuilder:
             'to finish, or why something did not work.'
         )
 
+    def field_rules(self, field: str, message: str) -> str:
+        """One refusal and the field it sits by, nothing else, as the rule is in those words."""
+        return (
+            f'{INSTRUCTIONS}\n\n<site_data>\nField: {_without_tag(field[:60])}\nThe website said: {_without_tag(message[:200])}\n</site_data>\n\n'
+            'Goal: turn what the website said into rules for this field. Use numeric for digits only, min_length or max_length with a number '
+            'as value, format with the shape as value (like YYYY-MM-DD), required, unique for a value that must not exist already, or pattern '
+            'with a regular expression as value. Give no rules if it states none.'
+        )
+
     def message_tones(self, messages: list[str], goal: str = '') -> str:
         """The lines and what was just done, as "Enter a code first" is a refusal only to someone who submitted nothing."""
         listed = '\n'.join(f'{n}. {_without_tag(m[:150])}' for n, m in enumerate(messages, 1))

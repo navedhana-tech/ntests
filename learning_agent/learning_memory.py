@@ -14,6 +14,8 @@ from typing import Any
 from browser_use.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, SiteMemory, component_id, confidence, page_type_of
 from browser_use.learning_agent.control_locators import locators_of
 from browser_use.learning_agent.understanding.experiments import Experiments
+from browser_use.learning_agent.understanding.field_rules import FieldRules
+from browser_use.learning_agent.understanding.test_identities import TestIdentities
 from browser_use.learning_agent.understanding.site_state import SiteState
 
 TODO, DONE, BLOCKED, DROPPED, NEEDS_LOGIN = 'todo', 'done', 'blocked', 'dropped', 'needs_login'
@@ -71,6 +73,8 @@ class LearningMemory(SiteMemory):
         self.db.executescript(LEARNING_SCHEMA)
         self.state = SiteState(self)  # what each flow needs and changes
         self.experiments = Experiments(self)  # flows run on purpose to test a guess
+        self.field_rules = FieldRules(self)  # what each field must hold
+        self.identities = TestIdentities(self)  # accounts the agent made
         columns = {row['name'] for row in self.db.execute('PRAGMA table_info(llm_usage)')}
         for column in ('prompt_tokens', 'answer_tokens'):  # databases from before these were measured
             if column not in columns:
@@ -274,6 +278,8 @@ class LearningMemory(SiteMemory):
             lines += [f'Main journey: {j[:150]}' for j in overview['journeys'][:4]]
             lines += [f'Open question: {q[:150]}' for q in overview['questions'][:4]]
         lines += self.experiments.summary({f.id: f.goal for f in self.flows()})
+        lines += self.field_rules.summary({n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))})
+        lines += self.identities.summary()
         return lines
 
     def _evidence_lines(self) -> list[str]:

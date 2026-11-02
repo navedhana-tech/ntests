@@ -173,3 +173,67 @@ def test_each_cold_experiment_runs_once_and_only_a_few_per_visit(tmp_path):
     assert planned[0][1].id not in [f.id for _, f in memory.experiments.plan(set())]
     assert memory.experiments.plan({'cookie:sid'}) == [], 'nothing to test when the session already holds it'
     memory.close()
+
+
+# --- field rules and test accounts -----------------------------------------------------------------
+
+from browser_use.learning_agent.understanding.field_rules import build_value, satisfies  # noqa: E402
+
+
+def test_values_are_built_to_the_rules_a_site_taught():
+    assert build_value('Test', [('format', 'YYYY-MM-DD')]) == '1990-05-15'
+    assert build_value('+1 555-0100', [('numeric', '')]) == '15550100'
+    assert len(build_value('Hello', [('min_length', '50')])) >= 50
+    assert build_value('a@example.com', [('unique', '')], fresh='r2n0c1') == 'a+r2n0c1@example.com'
+    assert satisfies('1990-05-15', [('format', 'YYYY-MM-DD')]) and not satisfies('15/05/1990', [('format', 'YYYY-MM-DD')])
+    assert not satisfies('+1555', [('numeric', '')])
+
+
+def test_rules_belong_to_a_field_in_a_form(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.field_rules.learn('component:input:#phone', 'component:button:register', [('numeric', '')], 'message')
+    assert memory.field_rules.of('component:input:#phone', 'component:button:register') == [('numeric', '')]
+    assert memory.field_rules.of('component:input:#phone', 'component:button:search') == []
+    assert any('Field rule' in line and 'numeric' in line for line in memory.site_summary())
+    memory.close()
+
+
+def test_an_account_making_form_gets_a_fresh_email_and_signing_in_uses_the_account_made(tmp_path):
+    from browser_use.learning_agent.llm_advisor import LlmAdvisor
+    from browser_use.learning_agent.tests.test_learning_agent import field, placed
+    memory = LearningMemory(tmp_path, 'site')
+    email, secret, register = placed(field('Email', 'email'), 1), placed(field('Password', 'password', index=2), 1), placed(button('Register', 'register', index=3), 1)
+    login_email, login_secret, sign_in = placed(field('Email', 'email', index=4), 2), placed(field('Password', 'password', index=5), 2), placed(button('Sign in', 'signin', index=6), 2)
+    agent = LearningAgent(FakeBrowser([email, secret, register, login_email, login_secret, sign_in]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    agent.current_form, agent.form_has_password = component_id(register), True
+    memory.identities.created('learning.agent+r1n0c1@example.com', component_id(register))
+    fresh = agent._value_for({'name': 'Email', 'value': 'user@example.com'}, email)
+    assert fresh != 'learning.agent+r1n0c1@example.com' and '+' in fresh, 'a form that makes accounts never reuses an email'
+    agent.current_form = component_id(sign_in)
+    assert agent._value_for({'name': 'Email', 'value': 'user@example.com'}, login_email) == 'learning.agent+r1n0c1@example.com'
+    memory.close()
+
+
+def test_a_refusal_becomes_a_rule_and_the_next_value_keeps_it(tmp_path, monkeypatch):
+    from browser_use.learning_agent.llm_advisor import FieldRulesAnswer
+    from browser_use.learning_agent.tests.test_learning_agent import RegisterBrowser, StubbornLlm, field, placed
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+
+    class RuleLlm(StubbornLlm):
+        async def ainvoke(self, messages, output_format=None):
+            if output_format is FieldRulesAnswer:
+                self.calls.append('FieldRulesAnswer')
+                return SimpleNamespace(completion=FieldRulesAnswer(rules=[{'rule': 'numeric'}]))
+            return await super().ainvoke(messages, output_format)
+
+    phone, join = placed(field('Phone'), 1), placed(button('Join', 'join', index=2), 1)
+    browser = RegisterBrowser([phone, join])
+    browser.around = [(phone, 'Phone\nOnly numbers are allowed')]
+    llm = RuleLlm()
+    run(tmp_path, browser, llm, actions=6)
+    run(tmp_path, browser, llm, actions=6)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    assert memory.field_rules.of(component_id(phone), component_id(join)) == [('numeric', '')]
+    assert llm.calls.count('FieldRulesAnswer') == 1, 'one question per kind of message'
+    assert [v for name, v in browser.typed if name == 'Phone'][-1].isdigit()
+    memory.close()

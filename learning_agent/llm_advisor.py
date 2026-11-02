@@ -65,6 +65,15 @@ class SiteOverviewAnswer(BaseModel):
     open_questions: list[str]  # what isn't known yet and matters, so later visits plan flows to answer it
 
 
+class FieldRuleItem(BaseModel):
+    rule: Literal['numeric', 'min_length', 'max_length', 'format', 'required', 'unique', 'pattern']
+    value: str = ''
+
+
+class FieldRulesAnswer(BaseModel):
+    rules: list[FieldRuleItem]
+
+
 class MessageTonesAnswer(BaseModel):
     tones: list[Literal['success', 'error', 'neutral']]
 
@@ -220,6 +229,11 @@ class LlmAdvisor:
         """The site as a whole, from everything the evidence says. Asked only after a run that learned something new."""
         answer = await self._ask('site_overview', self.context.site_overview(), SiteOverviewAnswer)
         return answer if isinstance(answer, SiteOverviewAnswer) else None
+
+    async def field_rules(self, field: str, message: str) -> list[tuple[str, str]] | None:
+        """What a refusal says a field must hold, as rules. Asked once per kind of message, then kept."""
+        answer = await self._ask('field_rules', self.context.field_rules(field, message), FieldRulesAnswer)
+        return [(item.rule, item.value) for item in answer.rules] if isinstance(answer, FieldRulesAnswer) else None
 
     async def message_tones(self, messages: list[str], goal: str = '') -> list[str] | None:
         """Does each reply say it worked, or that something was wrong? Asked once per kind of message, then remembered."""
