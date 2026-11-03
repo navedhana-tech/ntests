@@ -1378,7 +1378,7 @@ def test_a_value_proposed_after_a_refusal_is_used_wherever_that_field_appears(tm
     memory.close()
 
 
-def test_a_negative_flow_keeps_its_own_value_and_passwords_are_never_remembered(tmp_path):
+def test_a_negative_flow_keeps_its_own_value_and_the_password_typed_is_remembered(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     email, secret = field('Email', 'email'), field('Password', 'password', index=2)
     memory.remember_answer('field value:' + component_id(email), 'good@example.com')
@@ -1387,7 +1387,7 @@ def test_a_negative_flow_keeps_its_own_value_and_passwords_are_never_remembered(
     agent.flow_intent = 'negative'
     assert agent._value_for({'name': 'Email', 'value': 'bad'}, email) == 'bad'
     agent._value_for({'name': 'Password', 'value': ''}, secret)
-    assert component_id(secret) not in agent.typed_this_flow
+    assert agent.typed_this_flow[component_id(secret)] == 'made-up', 'kept with the account it makes; protected from the 2nd release'
     memory.close()
 
 

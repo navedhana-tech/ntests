@@ -48,11 +48,11 @@ run_site_bench.py            Scores on real sites with hand-checked keys in site
 | Testing a guess instead of waiting for luck | A flow that worked while the session held something runs first in a fresh visit, and a need seen once runs again with its producer first. Up to 2 per visit | `experiments.py` |
 | The main journeys, end to end | Chains built back from a goal: producers of what it needs, and creators of what it used on the server. One runs end to end each visit, stopping at the first step that fails | `journeys.py` |
 | The rules each field follows | A refusal tied to a field becomes rules (numeric, lengths, format, unique) once, via the LLM; values are built to them | `field_rules.py` |
-| Which test accounts exist | A normal flow with a password whose write the server accepted made one; forms that make accounts get fresh emails, sign-in uses the account made | `test_identities.py` |
+| Which test accounts exist | A normal flow with a password whose write the server accepted made one; forms that make accounts get fresh emails, sign-in uses the account made, with the password it was made with | `test_identities.py` |
 | Whether the data is right, not only the reply | A sort must leave the list in order, results should mention the word searched, signing in must survive a reload | `data_checks.py` |
 | One template is one thing to test | Pages fingerprinted by structure (SimHash of tag paths); copies under a known parent path are opened last, and the least-tried template goes first | `page_templates.py` |
 | What the site deals in, and its business rules | schema.org types and table columns per page; the site overview names the rules the evidence shows | `entities.py`, site overview |
-| Every result read in context | Each flow run goes into an append-only log: values typed (never passwords), facts before and after, where it went, what the site said, server writes, verdict, and the run before it. Any result that says something is explained by the LLM with the steps that led to it; the rule it shows is kept as a belief | `observations.py` |
+| Every result read in context | Each flow run goes into an append-only log: every value typed, passwords too, facts before and after, where it went, what the site said, server writes, verdict, and the run before it. Any result that says something is explained by the LLM with the steps that led to it; the rule it shows is kept as a belief | `observations.py` |
 | What the site does, as a model | Per page and controls: where runs went, replies, facts gained, verdicts, over every visit | `observations.py` |
 | An answer that depends on state | One action answering two ways, split by exactly one fact, like an empty basket against a full one: the fuller answer needs that fact | `observations.py`, `site_state.py` |
 | Which pages share data | A value typed on one page (6 or more characters) seen later on another | `observations.py` |
@@ -189,7 +189,7 @@ In a visible browser, one line at the bottom of the page says what's happening, 
 
 Every value comes from what HTML says the field holds, never from a list of field names in one language: the `autocomplete`
 token first (`email`, `postal-code`, `given-name`…), then `inputmode`, then `type`, checked against the field's own `pattern`,
-`min` and length limits. Rules are in `browser_actions_kinds.py`. Before any of that, normal flows use what the site taught: a value it accepted in that field, or the LLM's fix after it refused one ("Only numbers are allowed"). So each attempt keeps the fixes before it, and a form gets through within a few tries. Negative flows keep their own values, and passwords are never remembered. A reply that sits in one field's own box on the page (the largest container holding that field and no other), or that the field points to with `aria-describedby` or `aria-errormessage`, is tied to it: the LLM is told "Phone: Only numbers are allowed", and the value it refused there is recorded, at every refusal, and never typed in that field again by a normal flow. The next candidate that fits the field and wasn't refused is used instead, so a stubborn wrong guess from the LLM can't block a form. A site profile's values come first, and passwords never come
+`min` and length limits. Rules are in `browser_actions_kinds.py`. Before any of that, normal flows use what the site taught: a value it accepted in that field, or the LLM's fix after it refused one ("Only numbers are allowed"). So each attempt keeps the fixes before it, and a form gets through within a few tries. Negative flows keep their own values. Passwords typed are remembered too. A reply that sits in one field's own box on the page (the largest container holding that field and no other), or that the field points to with `aria-describedby` or `aria-errormessage`, is tied to it: the LLM is told "Phone: Only numbers are allowed", and the value it refused there is recorded, at every refusal, and never typed in that field again by a normal flow. The next candidate that fits the field and wasn't refused is used instead, so a stubborn wrong guess from the LLM can't block a form. A site profile's values come first, and passwords never come
 from here.
 
 ## Passwords
@@ -202,7 +202,7 @@ Password fields are filled like any other field, by default.
 | Default | A random one per site, in `made_up_password.txt` in that site's workspace |
 | `--no-test-passwords` | None, and normal flows needing one are marked `needs_login` |
 
-The LLM is never given the value, and any password it suggests is ignored. It's removed from text the agent saves. A made-up password only signs in to an account the agent itself registered, or on a site that doesn't check.
+The LLM is never given the value, and any password it suggests is ignored. It's removed from page text the agent reads. Each account the agent makes is kept in the site memory with its email and password, and signing in uses that pair, so an account still works if the made-up password changes. The memory keeps them in plain text for now; protecting them is planned for the 2nd release. A made-up password only signs in to an account the agent itself registered, or on a site that doesn't check.
 
 ## Preconditions
 

@@ -1,8 +1,8 @@
 """
 The accounts the agent has made on a site. A normal flow with a password that worked, and whose write the server accepted,
-created one: its email is kept, and that form is known to create accounts. Creating forms get a fresh email each time, so
-"already exists" doesn't block them, and other forms with a password, like signing in, use an account that exists.
-The password is never kept here: it is the site's made-up one, or the profile's.
+created one: its email and password are kept, and that form is known to create accounts. Creating forms get a fresh email
+each time, so "already exists" doesn't block them, and other forms with a password, like signing in, use an account that exists
+with the password it was made with. ponytail: kept in plain text in the local memory; protecting it is planned for the 2nd release.
 """
 
 from __future__ import annotations
@@ -24,9 +24,12 @@ class TestIdentities:
         self.db = memory.db
         self.website = memory.website
         self.db.executescript(SCHEMA)
+        if 'password' not in {row[1] for row in self.db.execute('PRAGMA table_info(test_identities)')}:
+            self.db.execute("ALTER TABLE test_identities ADD COLUMN password TEXT DEFAULT ''")  # memories made before passwords were kept
 
-    def created(self, email: str, form: str) -> None:
-        self.db.execute('INSERT OR IGNORE INTO test_identities VALUES (?, ?, ?, ?)', (self.website, email, form, self.memory.run))
+    def created(self, email: str, form: str, password: str = '') -> None:
+        self.db.execute('INSERT OR IGNORE INTO test_identities (website, email, form, created_run, password) VALUES (?, ?, ?, ?, ?)',
+                        (self.website, email, form, self.memory.run, password))
         self.db.execute('INSERT OR IGNORE INTO creating_forms VALUES (?, ?)', (self.website, form))
         self.db.commit()
 
@@ -38,9 +41,14 @@ class TestIdentities:
     def creates_accounts(self, form: str) -> bool:
         return self.db.execute('SELECT 1 FROM creating_forms WHERE website = ? AND form = ?', (self.website, form)).fetchone() is not None
 
+    def latest_account(self) -> tuple[str, str] | None:
+        """The email and password of the account made last, to sign in with."""
+        row = self.db.execute('SELECT email, password FROM test_identities WHERE website = ? ORDER BY created_run DESC, rowid DESC LIMIT 1', (self.website,)).fetchone()
+        return (row['email'], row['password'] or '') if row else None
+
     def latest_email(self) -> str | None:
-        row = self.db.execute('SELECT email FROM test_identities WHERE website = ? ORDER BY created_run DESC, rowid DESC LIMIT 1', (self.website,)).fetchone()
-        return row['email'] if row else None
+        account = self.latest_account()
+        return account[0] if account else None
 
     def fresh_suffix(self) -> str:
         """Different on every call, so two accounts made in one visit don't collide either, and with the time in it, so a memory

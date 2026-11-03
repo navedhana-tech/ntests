@@ -409,7 +409,7 @@ class LearningAgent:
         that says something, with the steps that led to it, as a QA engineer reads each result before going on."""
         calls = [f"{c.get('method')} {page_type_of(urlsplit(str(c.get('url'))).path)} {c.get('status')}" for c in end.api_calls
                  if c not in start.api_calls and str(c.get('method')).upper() in WRITE_METHODS]
-        typed = {field: value for field, value in self.typed_this_flow.items() if value and value != self.test_password}
+        typed = {field: value for field, value in self.typed_this_flow.items() if value}
         observations = self.memory.observations
         observation_id = observations.record(flow, typed, self.facts_before, self.facts, page_type_of(end.url), said, tone, calls, verdict, self.last_observation)
         self.last_observation = observation_id
@@ -511,8 +511,9 @@ class LearningAgent:
                 await self._check_reload_keeps_session(flow)
         if verdict == WORKED and flow.intent == 'normal' and self.submitted and self.submitted[1] and writes:
             email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
+            password = next((v for c, v in self.typed_this_flow.items() if (self.memory.node(c) or {'props': {}})['props'].get('type') == 'password'), '')
             if email:
-                self.memory.identities.created(email, self.submitted[0])  # the server took it: an account now exists with this email
+                self.memory.identities.created(email, self.submitted[0], password)  # the server took it: an account now exists with these
         unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
         self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
         if self.submitted is not None:
@@ -703,9 +704,17 @@ class LearningAgent:
             chosen = step.get('value') if step.get('value') in options else (options[-1] if options else '')
             return chosen  # chosen, not typed: a search word is checked against results, an option isn't
         if kind == 'password':
+            form, _ = self._form_of(control)
+            account = self.memory.identities.latest_account()
             if self.flow_intent == 'negative' and step.get('value'):
-                return step['value']  # a wrong password, planned by the agent to see how the site refuses it; never the real one
-            return self.test_password  # with neither, the flow is marked as needing a login and isn't attempted
+                value = step['value']  # a wrong password, planned by the agent to see how the site refuses it; never the real one
+            elif account and account[1] and not self.memory.identities.creates_accounts(form):
+                value = account[1]  # signing in: the password the account was made with, even if the made-up one has changed since
+            else:
+                value = self.test_password
+            if value:
+                self.typed_this_flow[str(component_id(control))] = value  # remembered like any value, so an account keeps its password
+            return value  # with neither, the flow is marked as needing a login and isn't attempted
         # What this site already accepted in this field, or what the LLM proposed after the site refused it, beats a fresh guess,
         # so each attempt keeps the fixes before it. A negative flow keeps its own value, as it's wrong on purpose
         field = str(component_id(control))

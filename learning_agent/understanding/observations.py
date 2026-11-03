@@ -2,7 +2,7 @@
 The observation log: one row per flow run, never edited, holding everything seen before and after it. The site model, replies
 that depend on state, and data that travels between pages are all read from it, so a better reading later needs no new visit.
 
-- Observation: what was done (page, controls, values typed but never passwords), the state facts before and after, where it
+- Observation: what was done (page, controls, every value typed, passwords too), the state facts before and after, where it
   went, what the site said and in which tone, the writes the server answered, the verdict, the run before it in this visit,
   and what the LLM made of it.
 - Site model: for each (page, controls) the places it led to, replies, facts it changed and verdicts, over every run.

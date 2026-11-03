@@ -710,3 +710,18 @@ def test_a_memory_started_again_makes_an_email_the_site_has_not_seen(tmp_path, m
     monkeypatch.setattr(time, 'time', lambda: 2_000_000_000)
     again = LearningMemory(tmp_path / 'b', 'site').identities.fresh_suffix()
     assert first != again, 'a real site keeps accounts from an earlier start, so the same email would already exist'
+
+
+def test_signing_in_uses_the_password_the_account_was_made_with(tmp_path):
+    from browser_use.learning_agent.llm_advisor import LlmAdvisor
+    from browser_use.learning_agent.tests.test_learning_agent import field, placed
+    memory = LearningMemory(tmp_path, 'site')
+    secret, register = placed(field('Password', 'password', index=2), 1), placed(button('Register', 'register', index=3), 1)
+    login_secret, sign_in = placed(field('Password', 'password', index=5), 2), placed(button('Sign in', 'signin', index=6), 2)
+    agent = LearningAgent(FakeBrowser([secret, register, login_secret, sign_in]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='new-made-up')
+    memory.identities.created('learning.agent+r1@example.com', component_id(register), 'old-made-up')
+    assert memory.identities.latest_account() == ('learning.agent+r1@example.com', 'old-made-up'), 'the account is kept with its password'
+    assert agent._value_for({'name': 'Password', 'value': ''}, login_secret) == 'old-made-up', 'signing in uses the account it was made with'
+    assert agent.typed_this_flow[str(component_id(login_secret))] == 'old-made-up', 'a password typed is remembered like any value'
+    assert agent._value_for({'name': 'Password', 'value': ''}, secret) == 'new-made-up', 'a new account gets the current password'
+    memory.close()
