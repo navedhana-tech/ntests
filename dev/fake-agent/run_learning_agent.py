@@ -8,6 +8,7 @@ small site_memory.db in --workspace with what the run showed: pages, flows and e
     NTESTS_FAKE_DELAY=0.05      faster
     NTESTS_FAKE_FAIL=1          stops the way a missing model does
     NTESTS_FAKE_BREAK=Register  flows whose goal contains this fail from the second visit on: a regression
+    NTESTS_FAKE_JSON=1          also prints events and findings as JSON lines, as in docs/AGENT_PROTOCOL.md
 """
 
 import argparse
@@ -116,4 +117,14 @@ if flow:
     remember(visit, flow)
 db.execute("UPDATE runs SET ended = ? WHERE website = ? AND run = ? AND ended IS NULL", (datetime.now().isoformat(), host, visit))
 db.commit()
+if os.environ.get('NTESTS_FAKE_JSON'):
+    for event in (
+        {'type': 'note', 'text': 'Checking images and labels on every page read'},
+        {'type': 'finding', 'severity': 'low', 'text': 'Images without alt text', 'page': '/', 'number': visit,
+         'evidence': '3 of 12 product images have no alt text', 'nextStep': 'Open the page with a screen reader and listen to the product list.'},
+        {'type': 'finding', 'severity': 'high', 'text': 'Checkout button has no accessible name', 'page': '/checkout', 'number': visit,
+         'evidence': '<button class="btn-primary"><svg/></button>', 'nextStep': 'Tab to the button with a screen reader on.'},
+    ):
+        print(json.dumps(event), flush=True)
+        time.sleep(delay)
 print(f'\nEverything learned: {site_dir / "site_memory.db"} and {site_dir / "site_knowledge.md"}', flush=True)

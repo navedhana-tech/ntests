@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { AlertTriangle, ArrowLeft, BookOpen, Brain, CheckCircle2, CircleDashed, Compass, FileSearch, HelpCircle, Lightbulb, Route, ShieldAlert, Square, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpen, Brain, Bug, CheckCircle2, CircleDashed, Compass, FileSearch, HelpCircle, Lightbulb, Route, ShieldAlert, Square, XCircle } from "lucide-react";
 import { api, onRunUpdate } from "../api/client";
 import type { RunDetail, RunEvent } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
@@ -47,6 +47,7 @@ function nowDoing(e: RunEvent | undefined): string {
     case "journey": return `Journey ${e.text}`;
     case "note": return e.text;
     case "refused": return "Refused an action for safety; choosing another";
+    case "finding": return `Found: ${e.text}`;
     default: return "Working";
   }
 }
@@ -94,6 +95,16 @@ function EventRow({ e }: { e: RunEvent }) {
     page_opened: "Opened", page_understood: "Read", journey: "Journey", experiment: "Testing a guess:", overview: "The site:", fatal: "Stopped:", error: "Problem:",
   }[e.kind];
   if (e.kind === "visit") return <li className="tl-visit">{icon} {e.text}</li>;
+  if (e.kind === "finding") {
+    return (
+      <li className="tl-event tl-finding">
+        <Bug size={14} className={e.severity === "high" ? "tone-fail" : e.severity === "low" ? "muted" : "tone-warn"} />
+        <span className="muted">Found{e.severity ? ` (${e.severity})` : ""}:</span> <span className="selectable">{e.text}</span>
+        {e.page && <> <span className="mono muted small">{e.page}</span></>}
+        {e.evidence && <div className="tl-detail selectable">{e.evidence}</div>}
+      </li>
+    );
+  }
   if (e.kind === "done") return <li className="tl-event"><CheckCircle2 size={14} className="tone-pass" /> Saved what the agents learned. It shows in the project.</li>;
   return (
     <li className={`tl-event tl-${e.kind}`}>

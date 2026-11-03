@@ -13,6 +13,7 @@ const KINDS: Record<string, string> = {
   data_check: "Wrong data",
   broken_journey: "Journey broke",
   changed_behaviour: "Changed behaviour",
+  reported: "Reported by an agent",
 };
 
 const SEVERITY_TONE = { high: "fail", medium: "warn", low: "muted" } as const;

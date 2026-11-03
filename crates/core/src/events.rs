@@ -1,17 +1,25 @@
-//! The agent's printed lines, read as events. This is the one place that knows the wording of
-//! `run_learning_agent.py`'s output, so a change there means a change here only. A line nobody recognizes is still
+//! The agent's printed lines, read as events. Any agent can print one JSON object per line, as described in
+//! docs/AGENT_PROTOCOL.md, and is read without the app knowing its wording. The site learner prints text, so this is
+//! also the one place that knows the wording of `run_learning_agent.py`'s output. A line nobody recognizes is still
 //! kept, as `output`, so nothing the agent says is lost.
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
+/// The kinds of event, which are also the `type`s an agent may print.
+pub const KINDS: [&str; 19] = [
+    "visit", "page_opened", "page_understood", "flow_started", "flow_result", "understood", "refused", "surprise", "experiment",
+    "journey", "overview", "model", "error", "fatal", "note", "summary", "done", "output", "finding",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Event {
-    /// visit, page_opened, page_understood, flow_started, flow_result, understood, refused, surprise, experiment,
-    /// journey, overview, model, error, fatal, note, summary, done, output
+    /// One of KINDS. An agent's JSON names it `type`.
+    #[serde(alias = "type")]
     pub kind: String,
+    /// What happened in a sentence; a finding's title
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<String>,
@@ -25,6 +33,34 @@ pub struct Event {
     pub replay: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
+    /// For a finding: high, medium or low
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<String>,
+    /// For a finding: where, like /checkout
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    /// For a finding: what was seen
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    /// For a finding: what a tester should do to confirm it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_step: Option<String>,
+}
+
+/// A line an agent printed as JSON. A type the app doesn't know yet still shows, as a note.
+fn from_json(line: &str) -> Option<Event> {
+    let mut event: Event = serde_json::from_str(line).ok()?;
+    if event.kind.is_empty() {
+        return None;
+    }
+    if !KINDS.contains(&event.kind.as_str()) {
+        event.text = if event.text.is_empty() { event.kind.clone() } else { event.text };
+        event.kind = "note".into();
+    }
+    if event.verdict.as_deref().is_some_and(|v| !["worked", "did_not_work", "unclear"].contains(&v)) {
+        event.verdict = None;
+    }
+    Some(event)
 }
 
 macro_rules! re {
@@ -54,6 +90,11 @@ pub fn parse(raw: &str) -> Option<Event> {
     }
     let indent = line.len() - line.trim_start().len();
     let text = line.trim_start();
+    if text.starts_with('{') {
+        if let Some(event) = from_json(text) {
+            return Some(event);
+        }
+    }
 
     if let Some(c) = VISIT.captures(text) {
         return Some(Event { number: c[1].parse().ok(), ..event("visit", format!("Visit {} to {}", &c[1], &c[2])) });
@@ -134,8 +175,12 @@ pub fn ending(events: &[Event], exit_code: Option<i32>) -> String {
     let visits = count(events.iter().filter(|e| e.kind == "visit").count(), "visit", "visits");
     let flows = count(events.iter().filter(|e| e.kind == "flow_started").count(), "flow", "flows");
     let broken = events.iter().filter(|e| e.kind == "flow_result" && e.verdict.as_deref() == Some("did_not_work")).count();
+    let found = match events.iter().filter(|e| e.kind == "finding").count() {
+        0 => String::new(),
+        n => format!(", {}", count(n, "finding reported", "findings reported")),
+    };
     match exit_code {
-        Some(0) => format!("{visits}, {flows} run, {broken} did not work"),
+        Some(0) => format!("{visits}, {flows} run, {broken} did not work{found}"),
         Some(code) => format!("Ended with an error (exit code {code}) after {visits} visits and {flows} flows"),
         None => format!("Ended after {visits} visits and {flows} flows"),
     }
@@ -172,6 +217,19 @@ mod tests {
         assert_eq!(parse("   1 |      40 |        12 |").unwrap().kind, "summary");
         assert_eq!(parse("   "), None);
         assert_eq!(parse("Something new the agent prints").unwrap().kind, "output");
+    }
+
+    #[test]
+    fn an_agent_can_print_json_lines() {
+        let finding = parse(r#"{"type":"finding","text":"Images without alt text","severity":"low","page":"/","evidence":"3 of 12","nextStep":"Add alt text","extra":1}"#).unwrap();
+        assert_eq!((finding.kind.as_str(), finding.severity.as_deref(), finding.next_step.as_deref()), ("finding", Some("low"), Some("Add alt text")));
+        let result = parse(r#"  {"type":"flow_result","text":"Signed in","verdict":"worked"}"#).unwrap();
+        assert_eq!(result.verdict.as_deref(), Some("worked"));
+        assert_eq!(parse(r#"{"type":"flow_result","text":"?","verdict":"great"}"#).unwrap().verdict, None);
+        let unknown = parse(r#"{"type":"heartbeat"}"#).unwrap();
+        assert_eq!((unknown.kind.as_str(), unknown.text.as_str()), ("note", "heartbeat"));
+        assert_eq!(parse(r#"{"no":"type"}"#).unwrap().kind, "output", "JSON that isn't an event is kept as printed");
+        assert_eq!(parse("{ not json").unwrap().kind, "output");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! A real run of the fake agent in dev/fake-agent: started, followed line by line, ended with its exit code, and a
 //! second one stopped by the user, which must end the process too. Skipped when no Python is installed.
 
+use ntests_core::findings;
 use ntests_core::models::{ProjectInput, RunOptions};
 use ntests_core::runner::{self, Update};
 use ntests_core::store::Store;
@@ -20,6 +21,7 @@ fn a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process() {
     unsafe {
         std::env::set_var("NTESTS_HOME", home.path());
         std::env::set_var("NTESTS_FAKE_DELAY", "0.01");
+        std::env::set_var("NTESTS_FAKE_JSON", "1");
     }
     let db = ntests_core::paths::app_db();
     let store = Store::open(&db).unwrap();
@@ -51,6 +53,12 @@ fn a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process() {
     assert!(runner::events_of(&ended).iter().any(|e| e.kind == "flow_started"), "the log rebuilds the run");
     let note = store.notifications(5).unwrap().into_iter().find(|n| n.run_id.as_deref() == Some(ended.id.as_str())).expect("a finished run is notified");
     assert!(!note.read && note.title.starts_with("Shop: "), "{}", note.title);
+
+    // What the agent printed as JSON findings becomes findings, most severe first
+    assert!(ended.summary.ends_with("2 findings reported"), "{}", ended.summary);
+    let reported: Vec<_> = findings::of_project(&store, &project).unwrap().into_iter().filter(|f| f.kind == "reported").collect();
+    assert_eq!(reported.iter().map(|f| f.severity.as_str()).collect::<Vec<_>>(), ["high", "low"]);
+    assert_eq!(reported[0].page, "/checkout");
 
     unsafe { std::env::set_var("NTESTS_FAKE_DELAY", "1") };
     let slow = runner::start(&store, &db, &project, &options, Arc::new(|_| {})).unwrap();

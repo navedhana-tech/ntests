@@ -69,8 +69,9 @@ Status: **Built** works end to end now. **Next** is planned for the following it
   `{url}`, `{workspace}`, run options, needs). The site learner is built in; added agents are folders under
   `<data>/agents`. Agents page and `ntests agents [on|off <id>]`: readiness per agent, turn on or off, a broken
   `agent.json` shown with why. A run of the learner refuses to start while it is off.
-- Next: agents print JSON lines (`{"type":"finding",...}`) in one shared format, so the app reads any agent without
-  knowing its wording; the learner's text stays readable as a fallback.
+- Built: agents print JSON lines in one shared format (docs/AGENT_PROTOCOL.md), so the app reads any agent without
+  knowing its wording; the learner's text stays readable. A `finding` line shows live on the run page and in the
+  CLI, and becomes a project finding (kind "reported") with the same triage, from the latest completed run.
 - Next: pick a task or agents in the run dialog, with options from each manifest; one lane per agent on the run page;
   findings tagged with the agent that found them, filter by agent; one run per agent per project.
 - Later: test plans, a saved sequence of agents (learn, then regressions, then accessibility), from the app, the CLI

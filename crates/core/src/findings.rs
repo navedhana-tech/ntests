@@ -1,7 +1,9 @@
 //! Findings: what a tester should look at, drawn from the evidence the agent kept. Each has a stable id, so how a person
 //! triaged it (open, not a bug, fixed) holds across runs. These are evidence, not judged bugs: the screens say so.
 
+use crate::events::Event;
 use crate::knowledge::{Change, Site};
+use crate::runner;
 use std::collections::HashMap;
 use crate::models::Project;
 use crate::store::Store;
@@ -12,7 +14,8 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct Finding {
     pub id: String,
-    /// regression, broken_flow, accepted_bad_input, page_error, data_check, broken_journey, changed_behaviour
+    /// regression, broken_flow, accepted_bad_input, page_error, data_check, broken_journey, changed_behaviour, or
+    /// reported: printed by an agent as a finding
     pub kind: String,
     /// high, medium or low
     pub severity: String,
@@ -157,11 +160,42 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
     found
 }
 
-/// A project's findings with their triage, most severe first.
+/// What agents printed as `finding` events, as findings.
+pub fn of_events(events: &[Event]) -> Vec<Finding> {
+    let mut seen = std::collections::HashSet::new();
+    events
+        .iter()
+        .filter(|e| e.kind == "finding" && !e.text.trim().is_empty())
+        .map(|e| {
+            let page = e.page.clone().unwrap_or_default();
+            let severity = e.severity.as_deref().filter(|s| ["high", "medium", "low"].contains(s)).unwrap_or("medium");
+            Finding {
+                id: stable_id(&["reported", &e.text, &page]),
+                kind: "reported".into(),
+                severity: severity.into(),
+                title: e.text.clone(),
+                page,
+                evidence: e.evidence.clone().unwrap_or_default(),
+                next_step: e.next_step.clone().unwrap_or_else(|| "Check it by hand on the page named.".into()),
+                last_seen_visit: e.number.map_or(0, i64::from),
+                status: "open".into(),
+                note: String::new(),
+            }
+        })
+        .filter(|f| seen.insert(f.id.clone()))
+        .collect()
+}
+
+/// A project's findings with their triage, most severe first: from what the agents learned about the site, and what
+/// they reported in the project's latest completed run.
 pub fn of_project(store: &Store, project: &Project) -> Result<Vec<Finding>> {
-    let Some(site) = Site::open(project)? else { return Ok(vec![]) };
+    let mut findings = Site::open(project)?.map(|site| of_site(&site)).unwrap_or_default();
+    // ponytail: reads the latest run's whole log on each call; keep reported findings in app.db if logs get large
+    if let Some(run) = store.runs(Some(&project.id), 20)?.into_iter().find(|r| r.status == "completed") {
+        let known: std::collections::HashSet<String> = findings.iter().map(|f| f.id.clone()).collect();
+        findings.extend(of_events(&runner::events_of(&run)).into_iter().filter(|f| !known.contains(&f.id)));
+    }
     let triage = store.triage(&project.id)?;
-    let mut findings = of_site(&site);
     for finding in &mut findings {
         if let Some((status, note)) = triage.get(&finding.id) {
             finding.status = status.clone();

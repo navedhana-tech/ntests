@@ -258,6 +258,10 @@ export interface RunEvent {
   rule?: string;
   replay?: boolean;
   number?: number;
+  severity?: "high" | "medium" | "low";
+  page?: string;
+  evidence?: string;
+  nextStep?: string;
 }
 
 export interface RunDetail {

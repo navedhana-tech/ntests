@@ -47,6 +47,7 @@ pnpm dev                            # http://localhost:1420
 
 To try runs without a browser or a model, point the agents folder at `dev/fake-agent`. It leaves a small site memory
 like the real agents. `NTESTS_FAKE_BREAK=register` breaks matching flows from the second visit, to see a regression.
+`NTESTS_FAKE_JSON=1` also prints findings as JSON lines, the format any agent can use (docs/AGENT_PROTOCOL.md).
 `NTESTS_FAKE_DELAY=0.05` makes
 it fast. `NTESTS_HOME` moves the whole data folder, for trying things without touching your real projects.
 

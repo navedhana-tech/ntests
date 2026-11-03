@@ -173,6 +173,12 @@ fn show(event: &Event) {
         "page_opened" => println!("  {} {}", color("2", "open"), event.text),
         "journey" | "experiment" => println!("  {} {}", color("35", &event.kind), event.text),
         "overview" => println!("  {} {}", color("1", "site:"), event.text),
+        "finding" => println!(
+            "  {} {}{}",
+            color("31", &format!("found ({}):", event.severity.as_deref().unwrap_or("medium"))),
+            event.text,
+            event.page.as_ref().map(|p| format!(" on {p}")).unwrap_or_default()
+        ),
         "fatal" | "error" => println!("  {} {}", color("31", "error:"), event.text),
         "summary" | "output" => {}
         _ => println!("  {}", event.text),
