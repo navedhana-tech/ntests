@@ -56,6 +56,10 @@ def flow_action(flow: LearnedFlow) -> tuple[str, dict[str, Any]]:
     return 'flow', {'controls': [step.get('component') for step in flow.steps]}
 
 
+def _check_of(flow: LearnedFlow) -> tuple:
+    return tuple((step.get('component'), step.get('value') or '') for step in flow.steps)
+
+
 def times_done(loops: ActionLoopDetector | None, flow: LearnedFlow) -> int:
     return loops.recent_action_hashes.count(compute_action_hash(*flow_action(flow))) if loops else 0
 
@@ -97,7 +101,13 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     # A flow made only of controls already used, like the 3rd way to open one product page, waits until nothing new is left
     used = {step.get('component') for f in all_flows if f.times_done for step in f.steps}
     is_new = lambda f: f.intent == 'negative' or any(step.get('component') not in used for step in f.steps)
-    not_this_run.sort(key=lambda f: (not is_new(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
+    # The same controls with the same values, like one sign-in form shown on every page, is one check however many pages list it
+    done_checks = {_check_of(f) for f in all_flows if f.times_done}
+    not_this_run = [f for f in not_this_run if _check_of(f) not in done_checks]
+    # A form already used the normal way is broken on purpose next, as a QA engineer would, before more new normal flows
+    sent = {f.steps[-1].get('component') for f in all_flows if f.times_done and f.intent == 'normal' and f.steps}
+    breaks_known_form = lambda f: f.intent == 'negative' and bool(f.steps) and f.steps[-1].get('component') in sent
+    not_this_run.sort(key=lambda f: (not is_new(f), not breaks_known_form(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
     if not_this_run:
         return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
 

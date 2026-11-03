@@ -681,3 +681,24 @@ def test_a_flow_using_a_control_never_used_comes_before_a_more_important_repeat(
     step = decide_next_step(memory, 'http://x/', [], set(), set())
     assert step.kind == RUN_FLOW and step.flow.goal == 'Open product 1 from the menu', 'something new before a more important repeat'
     memory.close()
+
+
+def test_a_form_used_once_is_broken_next_and_the_same_check_on_another_page_runs_once(tmp_path):
+    from browser_use.learning_agent.next_step_decider import RUN_FLOW, decide_next_step
+
+    memory = LearningMemory(tmp_path, 'site')
+    for page in ('http://x/', 'http://x/about'):
+        memory.remember_page_meaning(page, 'A bank')
+    step = lambda name, value='': {'component': f'component:a:{name}', 'name': name, 'value': value}
+    memory.add_flow('http://x/', 'Sign in', 5, [step('user'), step('password'), step('login')], 'llm')
+    memory.add_flow('http://x/', 'Wrong password', 3, [step('user'), step('password', 'bad'), step('login')], 'structure', intent='negative')
+    memory.add_flow('http://x/about', 'Wrong password', 3, [step('user'), step('password', 'bad'), step('login')], 'structure', intent='negative')
+    memory.add_flow('http://x/', 'Open transfers', 5, [step('transfers')], 'llm')
+    memory.finish_flow(next(f for f in memory.flows() if f.goal == 'Sign in'), 'done', 'ok', verdict='worked')
+    memory.finish_run()
+    first = decide_next_step(memory, 'http://x/', [], set(), set())
+    assert first.kind == RUN_FLOW and first.flow.goal == 'Wrong password', 'a form that worked is broken next'
+    memory.finish_flow(first.flow, 'done', 'refused', verdict='worked')
+    memory.finish_run()
+    assert decide_next_step(memory, 'http://x/', [], set(), set()).flow.goal == 'Open transfers', 'the copy on another page is the same check'
+    memory.close()
