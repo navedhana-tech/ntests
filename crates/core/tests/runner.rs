@@ -49,6 +49,8 @@ fn a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process() {
     assert_eq!((ended.status.as_str(), ended.exit_code, visits), ("completed", Some(0), 2));
     assert!(ended.summary.starts_with("2 visits"), "{}", ended.summary);
     assert!(runner::events_of(&ended).iter().any(|e| e.kind == "flow_started"), "the log rebuilds the run");
+    let note = store.notifications(5).unwrap().into_iter().find(|n| n.run_id.as_deref() == Some(ended.id.as_str())).expect("a finished run is notified");
+    assert!(!note.read && note.title.starts_with("Shop: "), "{}", note.title);
 
     unsafe { std::env::set_var("NTESTS_FAKE_DELAY", "1") };
     let slow = runner::start(&store, &db, &project, &options, Arc::new(|_| {})).unwrap();

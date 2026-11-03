@@ -9,7 +9,7 @@ use ntests_core::knowledge::Site;
 use ntests_core::models::{Project, ProjectInput, RunOptions};
 use ntests_core::runner::{self, Update};
 use ntests_core::store::Store;
-use ntests_core::{findings, health, paths, report, secrets};
+use ntests_core::{findings, health, housekeeping, paths, report, secrets};
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::{Arc, mpsc};
@@ -91,6 +91,20 @@ enum Command {
         /// A browser origin allowed to call it, like http://localhost:1420. Repeat for more
         #[arg(long)]
         allow_origin: Vec<String>,
+    },
+    /// Save all projects to a file a teammate can import. Logins are not included
+    Export {
+        #[arg(short, long)]
+        output: Option<std::path::PathBuf>,
+    },
+    /// Add the projects in a file made by export
+    Import { file: std::path::PathBuf },
+    /// Versions, settings, readiness and recent runs, for a bug report. No login values
+    Diagnostics,
+    /// Delete run logs older than some days; the runs stay in the history
+    Clean {
+        #[arg(long, default_value_t = 30)]
+        days: u32,
     },
 }
 
@@ -383,6 +397,43 @@ fn main() -> ExitCode {
         }
         Command::Triage { project, finding, status, note } => match project_named(&project).and_then(|p| store.set_triage(&p.id, &finding, &status, &note)) {
             Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
+        },
+        Command::Export { output } => match housekeeping::export_projects(&store) {
+            Ok(text) => match output {
+                Some(path) => match std::fs::write(&path, text) {
+                    Ok(()) => {
+                        println!("Wrote {}", path.display());
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => fail(e),
+                },
+                None => {
+                    println!("{text}");
+                    ExitCode::SUCCESS
+                }
+            },
+            Err(e) => fail(e),
+        },
+        Command::Import { file } => match std::fs::read_to_string(&file).map_err(ntests_core::Error::from).and_then(|t| housekeeping::import_projects(&store, &t)) {
+            Ok(added) => {
+                println!("Added {added} projects");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(e),
+        },
+        Command::Diagnostics => match housekeeping::diagnostics(&store) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(e),
+        },
+        Command::Clean { days } => match housekeeping::delete_old_logs(&store, days) {
+            Ok(n) => {
+                println!("Deleted {n} run logs older than {days} days");
+                ExitCode::SUCCESS
+            }
             Err(e) => fail(e),
         },
         Command::Serve { port, allow_origin } => match serve::serve(port, allow_origin) {

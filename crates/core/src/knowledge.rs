@@ -61,6 +61,8 @@ pub struct Flow {
     pub steps: Vec<String>,
     pub requires: Vec<String>,
     pub produces: Vec<String>,
+    /// Its verdict on each visit that ran it, oldest first: the last result of that visit
+    pub history: Vec<(i64, String)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -283,6 +285,7 @@ impl Site {
     }
 
     pub fn flows(&self) -> Vec<Flow> {
+        let history = self.history();
         let state: HashMap<String, (Vec<String>, Vec<String>)> = self
             .rows("SELECT flow, requires, produces FROM flow_state WHERE website = ?1", [&self.website], |r| Ok((r.get::<_, String>(0)?, (list(r.get(1)?), list(r.get(2)?)))))
             .into_iter()
@@ -304,6 +307,7 @@ impl Site {
                     _ => vec![],
                 };
                 let (requires, produces) = state.get(&id).cloned().unwrap_or_default();
+                let history = history.get(&id).cloned().unwrap_or_default();
                 Ok(Flow {
                     page: r.get(1)?,
                     goal: r.get(2)?,
@@ -317,6 +321,7 @@ impl Site {
                     steps,
                     requires,
                     produces,
+                    history,
                     id,
                 })
             },
@@ -433,6 +438,22 @@ impl Site {
                 llm_tokens,
             })
         })
+    }
+
+    /// Each flow's verdict per visit, oldest first, from the observation log. Within a visit the last result counts.
+    fn history(&self) -> HashMap<String, Vec<(i64, String)>> {
+        let mut by_flow: HashMap<String, Vec<(i64, String)>> = HashMap::new();
+        let rows = self.rows("SELECT flow, run, verdict FROM observations WHERE website = ?1 ORDER BY id", [&self.website], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0), r.get::<_, Option<String>>(2)?.unwrap_or_default()))
+        });
+        for (flow, visit, verdict) in rows {
+            let visits = by_flow.entry(flow).or_default();
+            match visits.last_mut() {
+                Some((v, last)) if *v == visit => *last = verdict,
+                _ => visits.push((visit, verdict)),
+            }
+        }
+        by_flow
     }
 
     /// Flows that broke or were fixed between the last two visits that judged them, read from the observation log.

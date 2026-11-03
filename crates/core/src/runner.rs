@@ -201,11 +201,34 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
                 w.retain(|id| id != &run_id);
             }
             if let Ok(run) = store.run(&run_id) {
+                notify_end(&store, &run);
                 listener(Update::Ended { run });
             }
         }
     });
     Ok(run)
+}
+
+/// A notification for a run that ended by itself: what broke since the last visit first, as that is what to act on.
+fn notify_end(store: &Store, run: &Run) {
+    if run.status == "stopped" {
+        return; // the user did it, so there's nothing to tell them
+    }
+    let Ok(project) = store.project(&run.project_id) else { return };
+    let regressions: Vec<String> = crate::findings::of_project(store, &project)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|f| f.kind == "regression" && f.status == "open")
+        .map(|f| f.title)
+        .collect();
+    let (tone, title, body) = if run.status != "completed" {
+        ("fail", format!("{}: the run failed", project.name), run.summary.clone())
+    } else if !regressions.is_empty() {
+        ("fail", format!("{}: {} flow{} broke since an earlier visit", project.name, regressions.len(), if regressions.len() == 1 { "" } else { "s" }), regressions.join("\n"))
+    } else {
+        ("pass", format!("{}: run finished", project.name), run.summary.clone())
+    };
+    let _ = store.notify(tone, &title, &body, Some(&project.id), Some(&run.id));
 }
 
 pub fn stop(store: &Store, run_id: &str) -> Result<Run> {

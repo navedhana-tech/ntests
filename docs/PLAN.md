@@ -99,6 +99,32 @@ Status: **Built** works end to end now. **Next** is planned for the following it
 - Built: exit code 1 when a run ends with flows broken, so CI can gate on it.
 - Built: `--json` output for CI tools, and exit code 3 when a flow that worked before broke.
 
+### What every desktop app needs
+Built and type-checked; the parts only the desktop shell can do (single copy, window size, tray, close guard, OS
+notifications, save and open dialogs) wait for a Windows build to be tried, as Smart App Control blocks it on this machine.
+- Built: command palette (Ctrl+K): jump to any project, run or screen, and run actions by name.
+- Built: keyboard shortcuts (Ctrl+N new project, Ctrl+, settings, Ctrl+1..9 projects, ? for the list), Esc closes dialogs.
+- Built: theme follows the system, or light or dark by choice.
+- Built: notification center: runs that ended, regressions found, runs that failed; unread count; kept across restarts.
+- Built: OS notifications when a run ends while the app is in the background.
+- Built: only one copy of the app runs; opening it again brings the window forward.
+- Built: the window opens where and as large as it was left.
+- Built: closing while a run goes on asks whether to stop it or keep it running in the tray.
+- Built: tray icon: show the window, see runs going on, quit.
+- Built: About: version, data folder, open the data folder, copy diagnostics.
+- Built: diagnostics: versions, settings without secrets, readiness, recent runs and their last lines, to attach to a bug report.
+- Built: disk use per project and for run logs; delete old run logs.
+- Built: export projects to a file a teammate can import (no logins, which stay in each person's keychain).
+- Next: scheduled runs while the app is open (nightly, or every few hours), with the same notifications.
+- Next: updates: check for a new version and install it (needs a signed release and an update server).
+- Next: start with Windows, minimized to the tray, for scheduled runs.
+- Later: crash reports sent with consent; usage that never includes site data.
+
+### Testing work
+- Built: flow history: each flow's verdict on every visit, to see flaky flows and when something broke.
+- Next: compare two runs side by side: pages, flows and verdicts that differ.
+- Next: tags and notes on flows, like "known issue" or "skip".
+
 ### Later, once the Python side has it
 - Generated Playwright tests: view, run, results (Test Studio).
 - Scheduled runs and comparing two runs of the same site.

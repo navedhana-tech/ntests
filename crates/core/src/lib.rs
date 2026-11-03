@@ -7,6 +7,7 @@ pub mod api;
 pub mod events;
 pub mod findings;
 pub mod health;
+pub mod housekeeping;
 pub mod knowledge;
 pub mod models;
 pub mod paths;

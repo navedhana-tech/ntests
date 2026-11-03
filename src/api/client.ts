@@ -2,7 +2,7 @@
 // a browser (pnpm dev). Same command names and arguments either way.
 
 import type {
-  ApiError, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate,
+  About, ApiError, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate,
   Settings, TriageStatus, Understanding,
 } from "./types";
 
@@ -91,4 +91,63 @@ export const api = {
   reportMarkdown: (projectId: string) => call<string>("report_markdown", { projectId }),
   exportReport: (projectId: string) => call<string>("export_report", { projectId }),
   dataFolder: () => call<string>("data_folder"),
+  notifications: (limit = 50) => call<AppNotification[]>("notifications", { limit }),
+  markNotificationsRead: () => call<void>("mark_notifications_read"),
+  clearNotifications: () => call<void>("clear_notifications"),
+  about: () => call<About>("about"),
+  diskUse: () => call<DiskUse>("disk_use"),
+  deleteOldLogs: (days: number) => call<number>("delete_old_logs", { days }),
+  diagnostics: () => call<string>("diagnostics"),
+  exportProjects: () => call<string>("export_projects"),
+  importProjects: (text: string) => call<number>("import_projects", { text }),
+};
+
+/** The desktop window: quitting, hiding to the tray, and the close button pressed while runs go on. */
+export const desktop = {
+  quit: (stopRuns: boolean) => (inTauri ? call<void>("quit_app", { stopRuns }) : Promise.resolve()),
+  hideToTray: () => (inTauri ? call<void>("hide_to_tray") : Promise.resolve()),
+  onCloseRequested(handler: (running: number) => void): () => void {
+    if (!inTauri) return () => {};
+    let stop: (() => void) | undefined;
+    import("@tauri-apps/api/event").then(({ listen }) => listen<number>("close-requested", (e) => handler(e.payload)).then((u) => (stop = u)));
+    return () => stop?.();
+  },
+  /** Saves text where the user picks, or downloads it in a browser. Returns where, or null if cancelled. */
+  async saveText(name: string, text: string): Promise<string | null> {
+    if (inTauri) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const path = await save({ defaultPath: name, filters: [{ name: "File", extensions: [name.split(".").pop() ?? "txt"] }] });
+      if (!path) return null;
+      await call<void>("save_text", { path, text });
+      return path;
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(link.href);
+    return name;
+  },
+  /** A JSON file the user picks, as text, or null if cancelled. */
+  async openJson(): Promise<string | null> {
+    if (inTauri) {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const path = await open({ multiple: false, filters: [{ name: "ntests projects", extensions: ["json"] }] });
+      return typeof path === "string" ? call<string>("read_text", { path }) : null;
+    }
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.onchange = () => (input.files?.[0] ? input.files[0].text().then(resolve) : resolve(null));
+      input.click();
+    });
+  },
+  async openFolder(path: string) {
+    if (inTauri) {
+      // Revealing is in the opener plugin's default permissions; opening any path is not
+      const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+      await revealItemInDir(path);
+    }
+  },
 };

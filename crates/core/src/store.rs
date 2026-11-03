@@ -19,7 +19,26 @@ CREATE TABLE IF NOT EXISTS triage (
     project_id TEXT, finding TEXT, status TEXT, note TEXT DEFAULT '', updated_at TEXT, PRIMARY KEY (project_id, finding)
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, tone TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+    project_id TEXT, run_id TEXT, read INTEGER NOT NULL DEFAULT 0
+);
 ";
+
+/// Something the user should hear about, like a run that ended or a regression, kept until read or cleared.
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Notification {
+    pub id: i64,
+    pub at: String,
+    /// pass, fail or info
+    pub tone: String,
+    pub title: String,
+    pub body: String,
+    pub project_id: Option<String>,
+    pub run_id: Option<String>,
+    pub read: bool,
+}
 
 pub struct Store {
     pub db: Connection,
@@ -232,6 +251,46 @@ impl Store {
             "INSERT INTO triage VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = excluded.updated_at",
             params![project_id, finding, status, note, now()],
         )?;
+        Ok(())
+    }
+
+    // --- notifications --------------------------------------------------------------------------------------------
+
+    pub fn notify(&self, tone: &str, title: &str, body: &str, project_id: Option<&str>, run_id: Option<&str>) -> Result<Notification> {
+        self.db.execute(
+            "INSERT INTO notifications (at, tone, title, body, project_id, run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![now(), tone, title, body, project_id, run_id],
+        )?;
+        // Only the latest few hundred are kept: this is a list of what happened lately, not an archive
+        self.db.execute("DELETE FROM notifications WHERE id <= (SELECT MAX(id) - 300 FROM notifications)", [])?;
+        let id = self.db.last_insert_rowid();
+        Ok(self.notifications(1)?.into_iter().find(|n| n.id == id).unwrap())
+    }
+
+    pub fn notifications(&self, limit: u32) -> Result<Vec<Notification>> {
+        let mut statement = self.db.prepare("SELECT * FROM notifications ORDER BY id DESC LIMIT ?1")?;
+        let rows = statement.query_map([limit], |r| {
+            Ok(Notification {
+                id: r.get("id")?,
+                at: r.get("at")?,
+                tone: r.get("tone")?,
+                title: r.get("title")?,
+                body: r.get("body")?,
+                project_id: r.get("project_id")?,
+                run_id: r.get("run_id")?,
+                read: r.get::<_, i64>("read")? != 0,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn mark_notifications_read(&self) -> Result<()> {
+        self.db.execute("UPDATE notifications SET read = 1 WHERE read = 0", [])?;
+        Ok(())
+    }
+
+    pub fn clear_notifications(&self) -> Result<()> {
+        self.db.execute("DELETE FROM notifications", [])?;
         Ok(())
     }
 

@@ -1,9 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
-import { Activity, Circle, FolderPlus, History, LayoutGrid, Minus, Moon, Settings as SettingsIcon, Square, Sun, X } from "lucide-react";
+import { Activity, Circle, FolderPlus, History, LayoutGrid, Minus, Search, Settings as SettingsIcon, Square, X } from "lucide-react";
 import { api, inTauri, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { NewProjectModal } from "../screens/NewProject";
+import { CloseGuard, NotificationBell, ShortcutsHelp, ThemeButton, useShortcuts, useTheme } from "./Desktop";
+import { Palette } from "./Palette";
 
 interface Toast {
   id: number;
@@ -39,19 +41,6 @@ export function Logo({ size = 22 }: { size?: number }) {
   );
 }
 
-function useTheme() {
-  const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem("ntests-theme") as "dark" | "light") ?? "dark");
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem("ntests-theme", theme);
-    } catch {
-      /* private mode: the theme just isn't remembered */
-    }
-  }, [theme]);
-  return { theme, toggle: () => setTheme((t) => (t === "dark" ? "light" : "dark")) };
-}
-
 function WindowButtons() {
   if (!inTauri) return null;
   const act = async (what: "minimize" | "toggleMaximize" | "close") => {
@@ -76,7 +65,9 @@ function projectDot(p: ProjectSummary): { tone: string; label: string } {
 
 export function Shell() {
   const navigate = useNavigate();
-  const { theme, toggle } = useTheme();
+  const theme = useTheme();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [health, setHealth] = useState<Health | null>();
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -119,6 +110,7 @@ export function Shell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useShortcuts(projects, { palette: () => setPaletteOpen(true), newProject: () => setNewProject(true), help: () => setHelpOpen(true) });
   const model = health?.checks.find((c) => c.name === "Model");
   const value: AppContext = { projects, reloadProjects, health, reloadHealth, toast, openNewProject: () => setNewProject(true) };
 
@@ -128,11 +120,12 @@ export function Shell() {
         <header className="titlebar" data-tauri-drag-region>
           <Logo />
           <span className="brand" data-tauri-drag-region>ntests</span>
-          <span className="titlebar-hint" data-tauri-drag-region>AI agents that learn and test your website</span>
+          <button className="search-trigger" onClick={() => setPaletteOpen(true)}>
+            <Search size={14} /> <span className="grow">Go to a project, screen or action</span> <kbd>Ctrl K</kbd>
+          </button>
           <div className="titlebar-right">
-            <button className="icon-btn" onClick={toggle} aria-label={theme === "dark" ? "Light theme" : "Dark theme"} title="Switch theme">
-              {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
-            </button>
+            <NotificationBell />
+            <ThemeButton choice={theme.choice} cycle={theme.cycle} />
             <WindowButtons />
           </div>
         </header>
@@ -178,6 +171,9 @@ export function Shell() {
           }}
         />
       )}
+      {paletteOpen && <Palette projects={projects} onClose={() => setPaletteOpen(false)} actions={{ newProject: () => setNewProject(true), toggleTheme: theme.cycle, shortcuts: () => setHelpOpen(true) }} />}
+      {helpOpen && <ShortcutsHelp onClose={() => setHelpOpen(false)} />}
+      <CloseGuard />
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className={`toast toast-${t.tone}`}>{t.text}</div>)}
       </div>

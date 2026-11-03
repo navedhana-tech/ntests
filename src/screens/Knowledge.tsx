@@ -56,7 +56,7 @@ export function FlowsTab({ u }: { u: Understanding }) {
       </div>
       {shown.length === 0 ? <Empty title="No flows here" /> : (
         <table className="table">
-          <thead><tr><th /><th>Flow</th><th>Page</th><th>Kind</th><th>Result</th><th>Times</th></tr></thead>
+          <thead><tr><th /><th>Flow</th><th>Page</th><th>Kind</th><th>Result</th><th title="Its result on each visit, oldest first">By visit</th></tr></thead>
           <tbody>
             {shown.map((f) => (
               <Fragment key={f.id}>
@@ -66,7 +66,7 @@ export function FlowsTab({ u }: { u: Understanding }) {
                   <td className="mono small">{f.page}</td>
                   <td><Badge tone={f.intent === "negative" ? "info" : "muted"}>{f.intent}</Badge></td>
                   <td>{f.status === "needs_login" ? <Badge tone="warn">Needs a login</Badge> : f.timesDone ? <VerdictBadge verdict={f.verdict} intent={f.intent} /> : <Badge>Not tried</Badge>}</td>
-                  <td>{f.timesDone}</td>
+                  <td><History visits={f.history} /></td>
                 </tr>
                 {open === f.id && (
                   <tr className="detail-row">
@@ -208,5 +208,18 @@ export function LearnedTab({ project, u }: { project: Project; u: Understanding 
         {(observations.data?.length ?? 0) >= limit && <Button small onClick={() => setLimit(limit + PAGE)}>Show more</Button>}
       </div>
     </div>
+  );
+}
+
+const VERDICT_WORDS: Record<string, string> = { worked: "worked", did_not_work: "did not work", unclear: "unclear", "": "not judged" };
+
+/** One square per visit that ran the flow: a flaky flow and the visit something broke on show at a glance. */
+function History({ visits }: { visits: [number, string][] }) {
+  if (visits.length === 0) return <span className="muted small">none</span>;
+  const shown = visits.slice(-12);
+  return (
+    <span className="history" aria-label={shown.map(([v, d]) => `visit ${v}: ${VERDICT_WORDS[d] ?? d}`).join(", ")}>
+      {shown.map(([visit, verdict]) => <span key={visit} className={`h-${verdict}`} title={`Visit ${visit}: ${VERDICT_WORDS[verdict] ?? verdict}`} />)}
+    </span>
   );
 }

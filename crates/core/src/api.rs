@@ -5,8 +5,8 @@ use crate::findings::{self, Finding};
 use crate::knowledge::{self, Site};
 use crate::models::*;
 use crate::runner::{self, Listener};
-use crate::store::Store;
-use crate::{Error, Result, events::Event, health, paths, report, secrets};
+use crate::store::{Notification, Store};
+use crate::{Error, Result, events::Event, health, housekeeping, paths, report, secrets};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -219,9 +219,57 @@ pub fn data_folder() -> Result<String> {
     Ok(paths::data_dir().display().to_string())
 }
 
+pub fn notifications(limit: u32) -> Result<Vec<Notification>> {
+    store()?.notifications(limit)
+}
+
+pub fn mark_notifications_read() -> Result<()> {
+    store()?.mark_notifications_read()
+}
+
+pub fn clear_notifications() -> Result<()> {
+    store()?.clear_notifications()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct About {
+    pub version: String,
+    pub data_dir: String,
+    pub os: String,
+}
+
+pub fn about() -> Result<About> {
+    Ok(About { version: housekeeping::VERSION.into(), data_dir: paths::data_dir().display().to_string(), os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH) })
+}
+
+pub fn disk_use() -> Result<housekeeping::DiskUse> {
+    housekeeping::disk_use(&store()?)
+}
+
+pub fn delete_old_logs(days: u32) -> Result<u32> {
+    housekeeping::delete_old_logs(&store()?, days)
+}
+
+pub fn diagnostics() -> Result<String> {
+    housekeeping::diagnostics(&store()?)
+}
+
+pub fn export_projects() -> Result<String> {
+    housekeeping::export_projects(&store()?)
+}
+
+pub fn import_projects(text: String) -> Result<u32> {
+    housekeeping::import_projects(&store()?, &text)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Args {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    days: u32,
     #[serde(default)]
     id: String,
     #[serde(default)]
@@ -286,6 +334,15 @@ pub fn dispatch(name: &str, args: Value, listener: Listener) -> Result<Value> {
         "report_markdown" => answer(report_markdown(a.project_id)),
         "export_report" => answer(export_report(a.project_id)),
         "data_folder" => answer(data_folder()),
+        "notifications" => answer(notifications(a.limit.unwrap_or(50))),
+        "mark_notifications_read" => answer(mark_notifications_read()),
+        "clear_notifications" => answer(clear_notifications()),
+        "about" => answer(about()),
+        "disk_use" => answer(disk_use()),
+        "delete_old_logs" => answer(delete_old_logs(a.days)),
+        "diagnostics" => answer(diagnostics()),
+        "export_projects" => answer(export_projects()),
+        "import_projects" => answer(import_projects(a.text)),
         other => Err(Error::not_found(format!("No command {other}"))),
     }
 }

@@ -7,7 +7,10 @@ use ntests_core::models::*;
 use ntests_core::runner::Update;
 use ntests_core::Result;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
+use ntests_core::housekeeping::DiskUse;
+use ntests_core::store::Notification;
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 
 #[tauri::command]
 pub fn health() -> Result<Health> {
@@ -67,8 +70,104 @@ pub fn remove_login(project_id: String, keyword: String) -> Result<Project> {
 #[tauri::command]
 pub fn start_run(app: AppHandle, project_id: String, options: RunOptions) -> Result<Run> {
     api::start_run(project_id, options, Arc::new(move |update: Update| {
+        if let Update::Ended { run } = &update {
+            notify_os(&app, run);
+        }
         let _ = app.emit("run-update", &update);
     }))
+}
+
+/// The run's notification on the desktop too, when the window isn't in front, as runs take minutes.
+fn notify_os(app: &AppHandle, run: &Run) {
+    let in_front = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false) && w.is_visible().unwrap_or(false));
+    if in_front {
+        return;
+    }
+    let Some(note) = api::notifications(5).ok().and_then(|all| all.into_iter().find(|n| n.run_id.as_deref() == Some(&run.id))) else { return };
+    let _ = app.notification().builder().title(&note.title).body(&note.body).show();
+}
+
+#[tauri::command]
+pub fn notifications(limit: u32) -> Result<Vec<Notification>> {
+    api::notifications(limit)
+}
+
+#[tauri::command]
+pub fn mark_notifications_read() -> Result<()> {
+    api::mark_notifications_read()
+}
+
+#[tauri::command]
+pub fn clear_notifications() -> Result<()> {
+    api::clear_notifications()
+}
+
+#[tauri::command]
+pub fn about() -> Result<api::About> {
+    api::about()
+}
+
+#[tauri::command]
+pub fn disk_use() -> Result<DiskUse> {
+    api::disk_use()
+}
+
+#[tauri::command]
+pub fn delete_old_logs(days: u32) -> Result<u32> {
+    api::delete_old_logs(days)
+}
+
+#[tauri::command]
+pub fn diagnostics() -> Result<String> {
+    api::diagnostics()
+}
+
+#[tauri::command]
+pub fn export_projects() -> Result<String> {
+    api::export_projects()
+}
+
+#[tauri::command]
+pub fn import_projects(text: String) -> Result<u32> {
+    api::import_projects(text)
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle, stop_runs: bool) {
+    crate::quit(&app, stop_runs);
+}
+
+const TEXT_FILES: [&str; 4] = ["json", "md", "txt", "log"];
+
+fn text_file(path: &str) -> Result<std::path::PathBuf> {
+    let path = std::path::PathBuf::from(path);
+    let kind = path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).unwrap_or_default();
+    if !TEXT_FILES.contains(&kind.as_str()) {
+        return Err(ntests_core::Error::invalid("Only .json, .md, .txt and .log files."));
+    }
+    Ok(path)
+}
+
+/// Writes text to a file the user picked in the save dialog. Only text files, so the screens can't write anything else.
+#[tauri::command]
+pub fn save_text(path: String, text: String) -> Result<()> {
+    Ok(std::fs::write(text_file(&path)?, text)?)
+}
+
+/// Reads a text file the user picked in the open dialog, up to 5 MB.
+#[tauri::command]
+pub fn read_text(path: String) -> Result<String> {
+    let path = text_file(&path)?;
+    if std::fs::metadata(&path)?.len() > 5 * 1024 * 1024 {
+        return Err(ntests_core::Error::invalid("That file is too large."));
+    }
+    Ok(std::fs::read_to_string(path)?)
+}
+
+/// Keeps the app and its runs going with the window hidden; the tray icon brings it back.
+#[tauri::command]
+pub fn hide_to_tray(window: tauri::WebviewWindow) -> Result<()> {
+    window.hide().map_err(|e| ntests_core::Error::internal(e.to_string()))
 }
 
 #[tauri::command]

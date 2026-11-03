@@ -125,6 +125,7 @@ export interface Flow {
   steps: string[];
   requires: string[];
   produces: string[];
+  history: [number, Verdict][];
 }
 
 export interface Journey {
@@ -247,4 +248,29 @@ export type RunUpdate =
 export interface ApiError {
   code: string;
   message: string;
+}
+
+export interface AppNotification {
+  id: number;
+  at: string;
+  tone: "pass" | "fail" | "info";
+  title: string;
+  body: string;
+  projectId: string | null;
+  runId: string | null;
+  read: boolean;
+}
+
+export interface About {
+  version: string;
+  dataDir: string;
+  os: string;
+}
+
+export interface DiskUse {
+  dataDir: string;
+  totalBytes: number;
+  runLogsBytes: number;
+  runLogs: number;
+  sites: [string, number][];
 }
