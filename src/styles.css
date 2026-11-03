@@ -335,3 +335,20 @@ kbd { font: 11px "Geist Mono Variable", ui-monospace, monospace; background: var
 .history .h-worked { background: var(--pass); }
 .history .h-did_not_work { background: var(--fail); }
 .history .h-unclear { background: var(--warn); }
+
+/* Tabs scroll sideways when narrow, without a scrollbar in the way */
+.tabs { scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+@media (max-width: 1000px) {
+  .app { grid-template-columns: 196px 1fr; }
+  .page { padding: 18px 18px 32px; }
+  .search-trigger kbd, .search-trigger .grow { display: none; }
+  .search-trigger { width: auto; }
+}
+
+/* The run page keeps its numbers on one line, so the timeline gets the room */
+.page-run .stats { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.page-run .stat { padding: 7px 10px; }
+.page-run .stat-value { font-size: 17px; }
+.page-run .stat-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.runs-table td:not(:last-child) { white-space: nowrap; }

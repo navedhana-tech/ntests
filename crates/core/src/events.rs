@@ -56,7 +56,7 @@ pub fn parse(raw: &str) -> Option<Event> {
     let text = line.trim_start();
 
     if let Some(c) = VISIT.captures(text) {
-        return Some(Event { number: c[1].parse().ok(), ..event("visit", format!("Visit {} of {}", &c[1], &c[2])) });
+        return Some(Event { number: c[1].parse().ok(), ..event("visit", format!("Visit {} to {}", &c[1], &c[2])) });
     }
     if let Some(c) = FLOW.captures(text) {
         return Some(Event { importance: c[2].parse().ok(), replay: &c[1] == "Checking", ..event("flow_started", &c[3]) });
@@ -130,11 +130,12 @@ pub fn ending(events: &[Event], exit_code: Option<i32>) -> String {
     if let Some(fatal) = events.iter().rev().find(|e| e.kind == "fatal") {
         return format!("Stopped before opening the browser: {}", fatal.text);
     }
-    let visits = events.iter().filter(|e| e.kind == "visit").count();
-    let flows = events.iter().filter(|e| e.kind == "flow_started").count();
+    let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let visits = count(events.iter().filter(|e| e.kind == "visit").count(), "visit", "visits");
+    let flows = count(events.iter().filter(|e| e.kind == "flow_started").count(), "flow", "flows");
     let broken = events.iter().filter(|e| e.kind == "flow_result" && e.verdict.as_deref() == Some("did_not_work")).count();
     match exit_code {
-        Some(0) => format!("{visits} visits, {flows} flows run, {broken} did not work"),
+        Some(0) => format!("{visits}, {flows} run, {broken} did not work"),
         Some(code) => format!("Ended with an error (exit code {code}) after {visits} visits and {flows} flows"),
         None => format!("Ended after {visits} visits and {flows} flows"),
     }
@@ -179,7 +180,7 @@ mod tests {
             .iter()
             .filter_map(|l| parse(l))
             .collect();
-        assert_eq!(ending(&events, Some(0)), "1 visits, 1 flows run, 1 did not work");
+        assert_eq!(ending(&events, Some(0)), "1 visit, 1 flow run, 1 did not work");
         assert!(ending(&[event("fatal", "no model")], Some(1)).contains("no model"));
     }
 }

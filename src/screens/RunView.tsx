@@ -43,8 +43,19 @@ function nowDoing(e: RunEvent | undefined): string {
     case "understood": return "Explained the result; choosing the next step";
     case "model": return e.text;
     case "overview": return "Writing down what the site is";
+    case "experiment": return `Testing a guess: ${plainExperiment(e.text)}`;
+    case "journey": return `Journey ${e.text}`;
+    case "note": return e.text;
+    case "refused": return "Refused an action for safety; choosing another";
     default: return "Working";
   }
+}
+
+/** "cold: Sign in" as people say it: an experiment's kind is the agent's word for why it runs the flow now. */
+function plainExperiment(text: string): string {
+  const [kind, ...rest] = text.split(": ");
+  const why: Record<string, string> = { cold: "in a fresh visit", confirm: "again to confirm what it needs", setup: "first, to set up the next one" };
+  return why[kind] ? `${rest.join(": ")} (${why[kind]})` : text;
 }
 
 function FlowRow({ item }: { item: FlowItem }) {
@@ -58,14 +69,14 @@ function FlowRow({ item }: { item: FlowItem }) {
     <li className="tl-flow">
       <div className="tl-head">
         {icon}
-        <span className="selectable">{item.start.replay ? "Checked" : "Tried"}: <strong>{item.start.text}</strong></span>
+        <span className="selectable">{item.results.length ? (item.start.replay ? "Checked" : "Tried") : item.start.replay ? "Checking" : "Trying"}: <strong>{item.start.text}</strong></span>
         <span className="muted small">importance {item.start.importance}</span>
       </div>
       {item.results.map((r, n) => (
         <div key={n} className={`tl-detail tl-${r.kind}`}>
           {r.kind === "understood" ? <><Brain size={13} /> <span className="selectable">{r.text}</span>{r.rule && <div className="obs-rule"><Lightbulb size={13} /> {r.rule}</div>}</> :
             r.kind === "refused" ? <><ShieldAlert size={13} /> Refused by the safety rules: {r.text}</> :
-            r.kind === "surprise" ? <><AlertTriangle size={13} /> Behaved differently than before: {r.text}</> :
+            r.kind === "surprise" ? <><AlertTriangle size={13} /> Behaved differently than before: {r.text.replace(/component:\w+:/g, "").replace(/::/g, ":")}</> :
             <span className="selectable">{r.text}</span>}
         </div>
       ))}
@@ -80,12 +91,13 @@ function EventRow({ e }: { e: RunEvent }) {
     error: <AlertTriangle size={14} className="tone-fail" />,
   }[e.kind];
   const label = {
-    page_opened: "Opened", page_understood: "Read", journey: "Journey", experiment: "Experiment", overview: "The site:", fatal: "Stopped:", error: "Problem:",
+    page_opened: "Opened", page_understood: "Read", journey: "Journey", experiment: "Testing a guess:", overview: "The site:", fatal: "Stopped:", error: "Problem:",
   }[e.kind];
   if (e.kind === "visit") return <li className="tl-visit">{icon} {e.text}</li>;
+  if (e.kind === "done") return <li className="tl-event"><CheckCircle2 size={14} className="tone-pass" /> Saved what the agents learned. It shows in the project.</li>;
   return (
     <li className={`tl-event tl-${e.kind}`}>
-      {icon} {label && <span className="muted">{label}</span>} <span className="selectable">{e.text}</span>
+      {icon} {label && <span className="muted">{label}</span>} <span className="selectable">{e.kind === "experiment" ? plainExperiment(e.text) : e.text}</span>
     </li>
   );
 }
@@ -181,7 +193,7 @@ export function RunView() {
         <Stat label="Flows run" value={count((e) => e.kind === "flow_started")} />
         <Stat label="Worked" value={count((e) => e.verdict === "worked" && e.kind === "flow_result")} tone="pass" />
         <Stat label="Did not work" value={count((e) => e.verdict === "did_not_work" && e.kind === "flow_result")} tone="fail" />
-        <Stat label="Refused for safety" value={count((e) => e.kind === "refused")} tone="warn" />
+        <Stat label="Refused" hint="Actions the safety rules refused, like paying or deleting" value={count((e) => e.kind === "refused")} tone="warn" />
         <Stat label="Rules learned" value={count((e) => e.kind === "understood" && !!e.rule)} />
       </div>
       <Tabs tabs={[{ id: "timeline", label: "What happened" }, { id: "output", label: "Raw output", count: detail.lines.length }]} value={tab} onChange={setTab} />

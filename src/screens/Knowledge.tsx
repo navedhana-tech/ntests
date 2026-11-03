@@ -128,7 +128,7 @@ export function JourneysTab({ u }: { u: Understanding }) {
           </div>
           <div className="card-foot">
             {j.verdict ? <VerdictBadge verdict={j.verdict} /> : <Badge>Not run end to end yet</Badge>}
-            {j.timesRun > 0 && <span className="muted small">Run {j.timesRun} times, last on visit {j.lastRun}</span>}
+            {j.timesRun > 0 && <span className="muted small">Run {j.timesRun === 1 ? "once" : `${j.timesRun} times`}, last on visit {j.lastRun}</span>}
             {j.failedAt && <span className="tone-fail small">Stopped at: {j.failedAt}</span>}
           </div>
         </div>

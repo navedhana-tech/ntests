@@ -2,7 +2,7 @@
 // center, and asking before closing while runs go on.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { Bell, CheckCheck, Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import { api, desktop, onRunUpdate } from "../api/client";
 import type { AppNotification, ProjectSummary } from "../api/types";
@@ -97,6 +97,7 @@ export function ShortcutsHelp({ onClose }: { onClose: () => void }) {
 /** The bell: what happened while you were elsewhere, kept by the backend so it survives a restart. */
 export function NotificationBell() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [items, setItems] = useState<AppNotification[]>([]);
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
@@ -118,6 +119,8 @@ export function NotificationBell() {
       window.removeEventListener("keydown", esc);
     };
   }, [open]);
+  // Going to another screen closes the panel, as clicking anywhere else does
+  useEffect(() => setOpen(false), [location.pathname, location.search]);
   const unread = items.filter((n) => !n.read).length;
   const toggle = () => {
     setOpen((o) => !o);

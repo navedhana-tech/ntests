@@ -105,7 +105,7 @@ function RunsTab({ project }: { project: ProjectT }) {
   if (loading && !data) return <Loading />;
   if (!data?.length) return <Empty title="No runs yet" />;
   return (
-    <table className="table">
+    <table className="table runs-table">
       <thead><tr><th>Started</th><th>Status</th><th>Visits</th><th>Took</th><th>Result</th></tr></thead>
       <tbody>
         {data.map((r) => (

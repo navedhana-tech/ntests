@@ -15,7 +15,7 @@ export function Runs() {
       {error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Loading /> : !data?.length ? (
         <Empty icon={<History size={28} />} title="No runs yet">Open a project and press Run tests.</Empty>
       ) : (
-        <table className="table">
+        <table className="table runs-table">
           <thead><tr><th>Project</th><th>Started</th><th>Status</th><th>Visits</th><th>Took</th><th>Result</th></tr></thead>
           <tbody>
             {data.map((r) => (
