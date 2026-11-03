@@ -80,6 +80,9 @@ pub struct Settings {
     pub default_headless: bool,
     /// light, dark or system
     pub theme: String,
+    /// Agents turned off on the Agents page
+    #[serde(default)]
+    pub disabled_agents: Vec<String>,
 }
 
 impl Default for Settings {
@@ -92,6 +95,7 @@ impl Default for Settings {
             default_actions: 40,
             default_headless: false,
             theme: "system".into(),
+            disabled_agents: vec![],
         }
     }
 }

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
-import { Activity, Circle, FolderPlus, History, LayoutGrid, Minus, Search, Settings as SettingsIcon, Square, X } from "lucide-react";
+import { Activity, Bot, Circle, FolderPlus, History, LayoutGrid, Minus, Search, Settings as SettingsIcon, Square, X } from "lucide-react";
 import { api, inTauri, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { NewProjectModal } from "../screens/NewProject";
@@ -132,6 +132,7 @@ export function Shell() {
         <nav className="sidebar" aria-label="Main">
           <NavLink to="/" end className="nav-item"><LayoutGrid size={16} /> Projects</NavLink>
           <NavLink to="/runs" className="nav-item"><History size={16} /> Runs</NavLink>
+          <NavLink to="/agents" className="nav-item"><Bot size={16} /> Agents</NavLink>
           <div className="nav-section">
             <span>Projects</span>
             <button className="icon-btn" title="New project" aria-label="New project" onClick={() => setNewProject(true)}><FolderPlus size={15} /></button>

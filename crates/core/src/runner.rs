@@ -91,6 +91,9 @@ pub fn check_can_start(store: &Store, project: &Project, options: &RunOptions) -
         return Err(Error::conflict("A run of this project is going on. Two at once would share one memory of the site."));
     }
     let settings = store.settings()?;
+    if !crate::agents::is_enabled(&settings, crate::agents::LEARNER) {
+        return Err(Error::not_ready("The site learner is turned off. Turn it on in Agents."));
+    }
     let health = health::check(&settings);
     if let Some(problem) = health.checks.iter().find(|c| !c.ok && c.name != "Model") {
         return Err(Error::not_ready(format!("{}: {}. {}", problem.name, problem.detail, problem.fix)));

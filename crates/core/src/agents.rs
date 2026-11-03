@@ -1,0 +1,218 @@
+//! The agents the app can run. Each one describes itself in an `agent.json`, so adding an agent means adding a folder,
+//! not changing the app. The site learner is built in and needs no file, because its folder is the Python project, which
+//! the app doesn't write to; an `agent.json` there replaces the built-in description. Other agents live in folders under
+//! `<data folder>/agents`.
+
+use crate::health;
+use crate::models::{Check, Settings};
+use crate::{Result, paths};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub const LEARNER: &str = "learning";
+pub const MANIFEST: &str = "agent.json";
+
+/// One setting a run of the agent takes, shown as a field in the run dialog.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentOption {
+    pub name: String,
+    pub label: String,
+    /// int, bool or text
+    pub kind: String,
+    #[serde(default)]
+    pub default: Value,
+    #[serde(default)]
+    pub help: String,
+    /// For a bool: allowed only when the project allows it, like submitting forms
+    #[serde(default)]
+    pub needs_consent: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    /// What it does, in a sentence
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub version: String,
+    /// The command line, run in the agent's folder. `{python}`, `{url}` and `{workspace}` are filled in.
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub options: Vec<AgentOption>,
+    /// What it needs to run: python, llm, browser
+    #[serde(default)]
+    pub needs: Vec<String>,
+    #[serde(skip_deserializing)]
+    pub folder: String,
+    #[serde(skip_deserializing)]
+    pub builtin: bool,
+    #[serde(skip_deserializing)]
+    pub enabled: bool,
+    #[serde(skip_deserializing)]
+    pub checks: Vec<Check>,
+    #[serde(skip_deserializing)]
+    pub ready: bool,
+}
+
+fn option(name: &str, label: &str, kind: &str, default: Value, help: &str) -> AgentOption {
+    AgentOption { name: name.into(), label: label.into(), kind: kind.into(), default, help: help.into(), needs_consent: false }
+}
+
+fn learner() -> Agent {
+    Agent {
+        id: LEARNER.into(),
+        name: "Site learner".into(),
+        description: "Explores the site like a senior QA, learns its pages, flows and rules, and finds what broke since the last visit.".into(),
+        version: String::new(),
+        command: ["{python}", "-u", health::AGENT_SCRIPT, "{url}", "--workspace", "{workspace}"].map(String::from).to_vec(),
+        options: vec![
+            option("visits", "Visits", "int", json!(2), "Visits in a row; each one learns from the ones before"),
+            option("actions", "Actions per visit", "int", json!(40), "Most actions in each visit"),
+            option("headless", "Hide the browser", "bool", json!(false), ""),
+            AgentOption { needs_consent: true, ..option("allowForms", "Submit forms", "bool", json!(false), "Only for a site you may test") },
+            option("vision", "Use screenshots", "bool", json!(false), "Send screenshots to the model for pages with little text"),
+        ],
+        needs: ["python", "llm", "browser"].map(String::from).to_vec(),
+        folder: String::new(),
+        builtin: true,
+        enabled: true,
+        checks: vec![],
+        ready: false,
+    }
+}
+
+fn read_manifest(folder: &Path) -> std::result::Result<Agent, String> {
+    let text = std::fs::read_to_string(folder.join(MANIFEST)).map_err(|e| e.to_string())?;
+    let agent: Agent = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let id_ok = !agent.id.is_empty() && agent.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !id_ok {
+        return Err("id must be letters, digits, - or _".into());
+    }
+    if agent.name.trim().is_empty() || agent.command.is_empty() {
+        return Err("name and command are required".into());
+    }
+    Ok(agent)
+}
+
+/// An agent folder whose description can't be read still shows, with why, so it doesn't vanish silently.
+fn broken(folder: &Path, problem: String) -> Agent {
+    let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    Agent {
+        id: name.clone(),
+        name,
+        description: String::new(),
+        version: String::new(),
+        command: vec![],
+        options: vec![],
+        needs: vec![],
+        folder: folder.display().to_string(),
+        builtin: false,
+        enabled: false,
+        checks: vec![Check { name: "Description".into(), ok: false, detail: format!("{MANIFEST}: {problem}"), fix: format!("Fix {MANIFEST} in this folder.") }],
+        ready: false,
+    }
+}
+
+fn check(agent: &mut Agent, settings: &Settings, model_ok: Option<bool>) {
+    let folder = Path::new(&agent.folder);
+    let mut checks = vec![Check {
+        name: "Folder".into(),
+        ok: folder.is_dir(),
+        detail: agent.folder.clone(),
+        fix: if agent.builtin { format!("Set the folder that holds {} in Settings.", health::AGENT_SCRIPT) } else { "The folder is gone. Add it again.".into() },
+    }];
+    if agent.builtin && folder.is_dir() && !folder.join(health::AGENT_SCRIPT).is_file() {
+        checks[0] = Check { ok: false, detail: format!("No {} in {}", health::AGENT_SCRIPT, agent.folder), ..checks[0].clone() };
+    }
+    if agent.command.iter().any(|a| a == "{python}") {
+        let python = health::python_for(settings);
+        let ok = health::quiet_command(&python).arg("--version").output().is_ok_and(|o| o.status.success());
+        checks.push(Check { name: "Python".into(), ok, detail: python.display().to_string(), fix: if ok { String::new() } else { "Set the agents' Python in Settings.".into() } });
+    }
+    if let (true, Some(ok)) = (agent.needs.iter().any(|n| n == "llm"), model_ok) {
+        // A run starts a local model itself, so a model that's down is shown, not counted against being ready
+        checks.push(Check { name: "Model".into(), ok, detail: settings.llm_url.clone(), fix: if ok { String::new() } else { "Start the model, or let a run start it.".into() } });
+    }
+    for c in &mut checks {
+        if c.ok {
+            c.fix.clear();
+        }
+    }
+    agent.ready = checks.iter().filter(|c| c.name != "Model").all(|c| c.ok);
+    agent.checks = checks;
+}
+
+/// Every agent: the built-in learner first, then the added ones by name. `look_at_model` asks the model once, which
+/// takes up to 3 seconds when it's down.
+pub fn list(settings: &Settings, look_at_model: bool) -> Result<Vec<Agent>> {
+    let mut learner = match read_manifest(Path::new(&settings.agent_dir)) {
+        Ok(own) => Agent { id: LEARNER.into(), builtin: true, ..own },
+        Err(_) => learner(),
+    };
+    learner.folder = settings.agent_dir.clone();
+    let mut agents = vec![learner];
+
+    let mut added = vec![];
+    if let Ok(entries) = std::fs::read_dir(paths::agents_dir()) {
+        for folder in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+            added.push(match read_manifest(&folder) {
+                Ok(agent) if agent.id == LEARNER => broken(&folder, format!("id \"{LEARNER}\" is the built-in site learner's")),
+                Ok(agent) => Agent { folder: folder.display().to_string(), ..agent },
+                Err(problem) => broken(&folder, problem),
+            });
+        }
+    }
+    added.sort_by_key(|a| a.name.to_lowercase());
+    agents.extend(added);
+
+    let model_ok = (look_at_model && agents.iter().any(|a| a.needs.iter().any(|n| n == "llm"))).then(|| health::model_answers(&settings.llm_url));
+    for agent in &mut agents {
+        if agent.command.is_empty() {
+            continue; // a broken description, already says why
+        }
+        agent.enabled = !settings.disabled_agents.contains(&agent.id);
+        check(agent, settings, model_ok);
+    }
+    Ok(agents)
+}
+
+pub fn is_enabled(settings: &Settings, id: &str) -> bool {
+    !settings.disabled_agents.iter().any(|d| d == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agents_are_the_built_in_learner_and_the_folders_added() {
+        let home = tempfile::tempdir().unwrap();
+        // SAFETY: tests in this module are the only ones reading NTESTS_HOME
+        unsafe { std::env::set_var("NTESTS_HOME", home.path()) };
+        let add = |folder: &str, text: &str| {
+            let dir = paths::agents_dir().join(folder);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(MANIFEST), text).unwrap();
+        };
+        add("a11y", r#"{"id":"a11y","name":"Accessibility","command":["node","check.js","{url}"],"needs":["browser"]}"#);
+        add("bad", "{ not json");
+        add("copy", r#"{"id":"learning","name":"Mine","command":["x"]}"#);
+
+        let settings = Settings { agent_dir: "Z:/nowhere".into(), disabled_agents: vec!["a11y".into()], ..Settings::default() };
+        let agents = list(&settings, false).unwrap();
+        let ids: Vec<&str> = agents.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["learning", "a11y", "bad", "copy"]);
+
+        assert!(agents[0].builtin && agents[0].enabled && !agents[0].ready);
+        assert_eq!(agents[0].options.len(), 5);
+        assert!(!agents[1].enabled && agents[1].ready, "an agent that's off still says whether it could run");
+        assert!(agents[2].checks[0].detail.starts_with(MANIFEST));
+        assert!(agents[3].checks[0].detail.contains("built-in"));
+        assert!(!is_enabled(&settings, "a11y") && is_enabled(&settings, LEARNER));
+    }
+}

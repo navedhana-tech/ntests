@@ -58,6 +58,7 @@ export interface Settings {
   defaultActions: number;
   defaultHeadless: boolean;
   theme: "light" | "dark" | "system";
+  disabledAgents: string[];
 }
 
 export interface Check {
@@ -65,6 +66,31 @@ export interface Check {
   ok: boolean;
   detail: string;
   fix: string;
+}
+
+export interface AgentOption {
+  name: string;
+  label: string;
+  kind: "int" | "bool" | "text";
+  default: unknown;
+  help: string;
+  needsConsent: boolean;
+}
+
+/** An agent the app can run, from its agent.json, or the built-in site learner. */
+export interface Agent {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  command: string[];
+  options: AgentOption[];
+  needs: string[];
+  folder: string;
+  builtin: boolean;
+  enabled: boolean;
+  checks: Check[];
+  ready: boolean;
 }
 
 export interface Health {

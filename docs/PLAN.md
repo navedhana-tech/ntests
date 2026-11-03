@@ -64,6 +64,18 @@ Status: **Built** works end to end now. **Next** is planned for the following it
 - Built: edit and delete a project (deleting keeps nothing of the app's records, and asks whether to delete what was learned).
 - Next: several environments per project; compare them.
 
+### Agents (more than one kind of testing)
+- Built: each agent describes itself in an `agent.json` (id, name, description, version, command with `{python}`,
+  `{url}`, `{workspace}`, run options, needs). The site learner is built in; added agents are folders under
+  `<data>/agents`. Agents page and `ntests agents [on|off <id>]`: readiness per agent, turn on or off, a broken
+  `agent.json` shown with why. A run of the learner refuses to start while it is off.
+- Next: agents print JSON lines (`{"type":"finding",...}`) in one shared format, so the app reads any agent without
+  knowing its wording; the learner's text stays readable as a fallback.
+- Next: pick a task or agents in the run dialog, with options from each manifest; one lane per agent on the run page;
+  findings tagged with the agent that found them, filter by agent; one run per agent per project.
+- Later: test plans, a saved sequence of agents (learn, then regressions, then accessibility), from the app, the CLI
+  (`ntests run --plan`) and a schedule.
+
 ### Runs
 - Built: start a run: visits, actions per visit, visible or headless browser, forms, screenshots for the model.
 - Built: live view: what the agent is doing now, a timeline of pages read, flows tried and their verdicts, what the

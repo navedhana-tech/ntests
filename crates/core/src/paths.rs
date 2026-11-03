@@ -22,6 +22,11 @@ pub fn runs_dir() -> PathBuf {
     data_dir().join("runs")
 }
 
+/// Agents added besides the built-in site learner, one folder each with an `agent.json`.
+pub fn agents_dir() -> PathBuf {
+    data_dir().join("agents")
+}
+
 pub fn profiles_dir() -> PathBuf {
     data_dir().join("profiles")
 }

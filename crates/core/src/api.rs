@@ -6,7 +6,7 @@ use crate::knowledge::{self, Site};
 use crate::models::*;
 use crate::runner::{self, Listener};
 use crate::store::{Notification, Store};
-use crate::{Error, Result, events::Event, health, housekeeping, paths, report, secrets};
+use crate::{Error, Result, agents, events::Event, health, housekeeping, paths, report, secrets};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -263,6 +263,27 @@ pub fn import_projects(text: String) -> Result<u32> {
     housekeeping::import_projects(&store()?, &text)
 }
 
+pub fn list_agents() -> Result<Vec<agents::Agent>> {
+    agents::list(&store()?.settings()?, true)
+}
+
+pub fn set_agent_enabled(id: String, enabled: bool) -> Result<Vec<agents::Agent>> {
+    let store = store()?;
+    let mut settings = store.settings()?;
+    settings.disabled_agents.retain(|d| d != &id);
+    if !enabled {
+        settings.disabled_agents.push(id);
+    }
+    store.save_settings(&settings)?;
+    agents::list(&settings, false)
+}
+
+/// The folder new agents go in, made if missing, so the app can open it.
+pub fn agents_folder() -> Result<String> {
+    std::fs::create_dir_all(paths::agents_dir())?;
+    Ok(paths::agents_dir().display().to_string())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Args {
@@ -290,6 +311,8 @@ struct Args {
     vision: bool,
     #[serde(default)]
     forget_site: bool,
+    #[serde(default)]
+    enabled: bool,
     #[serde(default)]
     limit: Option<u32>,
     #[serde(default)]
@@ -343,6 +366,9 @@ pub fn dispatch(name: &str, args: Value, listener: Listener) -> Result<Value> {
         "diagnostics" => answer(diagnostics()),
         "export_projects" => answer(export_projects()),
         "import_projects" => answer(import_projects(a.text)),
+        "list_agents" => answer(list_agents()),
+        "set_agent_enabled" => answer(set_agent_enabled(a.id, a.enabled)),
+        "agents_folder" => answer(agents_folder()),
         other => Err(Error::not_found(format!("No command {other}"))),
     }
 }

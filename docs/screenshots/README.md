@@ -19,3 +19,4 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 12-settings-light.jpg | Settings: readiness, agents folder, model, run defaults |
 | 13-settings-share-data-about.jpg | Share projects, data use and cleanup, About and diagnostics |
 | 14-runs.jpg | Every run with status, length and result |
+| 15-agents.jpg | Agents: the built-in site learner, an added agent, and a folder whose agent.json can't be read |

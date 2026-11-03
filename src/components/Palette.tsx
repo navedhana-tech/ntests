@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { FolderPlus, Globe, History, Keyboard, LayoutGrid, Play, Search, Settings, Sun } from "lucide-react";
+import { Bot, FolderPlus, Globe, History, Keyboard, LayoutGrid, Play, Search, Settings, Sun } from "lucide-react";
 import type { ProjectSummary } from "../api/types";
 
 export interface Command {
@@ -29,6 +29,7 @@ export function Palette({ projects, onClose, actions }: { projects: ProjectSumma
     { id: "new", label: "New project", hint: "Ctrl+N", icon: <FolderPlus size={15} />, run: actions.newProject },
     { id: "projects", label: "Projects", icon: <LayoutGrid size={15} />, run: go("/") },
     { id: "runs", label: "Runs", icon: <History size={15} />, run: go("/runs") },
+    { id: "agents", label: "Agents", hint: "Turn agents on or off, add one", icon: <Bot size={15} />, run: go("/agents") },
     { id: "settings", label: "Settings", hint: "Ctrl+,", icon: <Settings size={15} />, run: go("/settings") },
     { id: "theme", label: "Switch light and dark", icon: <Sun size={15} />, run: actions.toggleTheme },
     { id: "shortcuts", label: "Keyboard shortcuts", hint: "?", icon: <Keyboard size={15} />, run: actions.shortcuts },

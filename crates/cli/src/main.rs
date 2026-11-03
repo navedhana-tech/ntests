@@ -9,7 +9,7 @@ use ntests_core::knowledge::Site;
 use ntests_core::models::{Project, ProjectInput, RunOptions};
 use ntests_core::runner::{self, Update};
 use ntests_core::store::Store;
-use ntests_core::{findings, health, housekeeping, paths, report, secrets};
+use ntests_core::{api, findings, health, housekeeping, paths, report, secrets};
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::{Arc, mpsc};
@@ -25,6 +25,11 @@ struct Cli {
 enum Command {
     /// Check that Python, the agents and the model are ready
     Doctor,
+    /// List the agents, or turn one on or off
+    Agents {
+        #[command(subcommand)]
+        action: Option<AgentsAction>,
+    },
     /// Show or change settings
     Settings {
         #[command(subcommand)]
@@ -112,6 +117,12 @@ enum Command {
 enum SettingsAction {
     /// Set one: python, agent-dir, llm-url, visits, actions, headless
     Set { key: String, value: String },
+}
+
+#[derive(Subcommand)]
+enum AgentsAction {
+    On { id: String },
+    Off { id: String },
 }
 
 #[derive(Subcommand)]
@@ -265,6 +276,26 @@ fn main() -> ExitCode {
             }
             println!("Data folder: {}", report.data_dir);
             if report.ready { ExitCode::SUCCESS } else { ExitCode::from(1) }
+        }
+        Command::Agents { action } => {
+            let listed = match action {
+                Some(AgentsAction::On { id }) => api::set_agent_enabled(id, true),
+                Some(AgentsAction::Off { id }) => api::set_agent_enabled(id, false),
+                None => api::list_agents(),
+            };
+            let agents = match listed {
+                Ok(a) => a,
+                Err(e) => return fail(e),
+            };
+            for a in &agents {
+                let state = if a.command.is_empty() { color("31", "error") } else if !a.enabled { color("2", "off  ") } else if a.ready { color("32", "ready") } else { color("31", "no   ") };
+                println!("{state} {:<14} {:<22} {}", a.id, a.name, a.folder);
+                for c in a.checks.iter().filter(|c| !c.ok) {
+                    println!("        {} {}: {} {}", color("31", "no"), c.name, c.detail, c.fix);
+                }
+            }
+            println!("Add an agent: a folder with an agent.json in {}", paths::agents_dir().display());
+            ExitCode::SUCCESS
         }
         Command::Settings { action } => {
             let mut settings = store.settings().unwrap_or_default();

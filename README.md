@@ -19,7 +19,10 @@ Set the agents folder (the one holding `run_learning_agent.py`) in the app's Set
 ```bash
 ntests settings set agent-dir E:\Research_Proects\browser-kernal\browser_use
 ntests doctor
+ntests agents        # every agent and whether it's ready; ntests agents off|on <id>
 ```
+
+To add an agent, put it in a folder under `<data folder>/agents` with an `agent.json`; the Agents page shows an example.
 
 Python is found in a `.venv` next to or above that folder unless set. The model address defaults to the local
 llama-server at `http://127.0.0.1:8080/v1`; a run starts it when it is down.

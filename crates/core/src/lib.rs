@@ -3,6 +3,7 @@
 //! It drives the Python agents through their command line and reads what they store. It never changes the Python
 //! project or the agents' memory.
 
+pub mod agents;
 pub mod api;
 pub mod events;
 pub mod findings;

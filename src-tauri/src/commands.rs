@@ -133,6 +133,22 @@ pub fn import_projects(text: String) -> Result<u32> {
 }
 
 #[tauri::command]
+pub async fn list_agents() -> Result<Vec<ntests_core::agents::Agent>> {
+    // Asks the model, which can take a few seconds, so off the main thread
+    api::list_agents()
+}
+
+#[tauri::command]
+pub fn set_agent_enabled(id: String, enabled: bool) -> Result<Vec<ntests_core::agents::Agent>> {
+    api::set_agent_enabled(id, enabled)
+}
+
+#[tauri::command]
+pub fn agents_folder() -> Result<String> {
+    api::agents_folder()
+}
+
+#[tauri::command]
 pub fn quit_app(app: AppHandle, stop_runs: bool) {
     crate::quit(&app, stop_runs);
 }
