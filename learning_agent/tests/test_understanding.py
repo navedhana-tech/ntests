@@ -543,3 +543,72 @@ def test_a_normal_flow_expecting_an_error_is_a_negative_one():
 def test_the_agents_own_record_of_calls_is_never_site_state():
     state = {'cookies': [], 'origins': [{'origin': 'http://x', 'localStorage': [], 'sessionStorage': [{'name': '__explorationCalls', 'value': '[{}]'}, {'name': 'cart', 'value': '1'}]}]}
     assert facts_from_storage(state) == {'session:cart'}
+
+
+def test_a_check_repeated_with_other_values_counts_as_the_same_loop(tmp_path):
+    from browser_use.agent.views import ActionLoopDetector
+    from browser_use.learning_agent.next_step_decider import flow_action, times_done
+
+    memory = LearningMemory(tmp_path, 'site')
+    for n, value in enumerate(['Ann', 'Bob']):
+        memory.add_flow('http://x/', f'Register {n}', 5, [{'component': 'component:input:name', 'name': 'Name', 'value': value},
+                                                          {'component': 'component:button:join', 'name': 'Join', 'value': ''}], 'llm')
+    first, second = memory.flows()
+    loops = ActionLoopDetector()
+    loops.record_action(*flow_action(first))
+    loops.record_action(*flow_action(first))
+    assert times_done(loops, second) == 2, 'same controls, other value: the same check'
+    assert times_done(None, second) == 0
+    memory.close()
+
+
+def test_a_field_named_in_words_gets_a_sample_of_its_kind():
+    from browser_use.learning_agent.browser_actions_kinds import value_that_fits
+
+    assert value_that_fits({'name': 'firstName'}) == 'Alex'
+    assert value_that_fits({'placeholder': 'Your phone'}) == '5550100'
+    assert value_that_fits({'name': 'username'}) == 'learningagent', 'a user name, not a person'
+    assert value_that_fits({'name': 'q'}) == 'Test', 'nothing said, nothing guessed'
+
+
+# --- observation log ---------------------------------------------------------------------------------
+
+def test_an_answer_split_by_a_fact_teaches_that_the_fuller_answer_needs_it(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/basket', 'Review the basket', 5, [{'component': 'component:button:review', 'name': 'Review', 'value': ''}], 'llm')
+    review = memory.flows()[0]
+    log = memory.observations
+    log.record(review, {}, {'cookie:sid'}, {'cookie:sid'}, '/basket', ['Your basket is empty'], 'neutral', [], 'worked', None)
+    log.record(review, {}, {'cookie:sid', 'local:basket'}, {'cookie:sid', 'local:basket'}, '/basket', ['Basket ready with 1 items'], 'success', [], 'worked', 1)
+    log.record(review, {}, {'local:basket'}, {'local:basket'}, '/basket', ['Basket ready with 3 items'], 'success', [], 'worked', 2)
+    assert log.state_dependent() == [(review.id, 'local:basket', 'basket ready with # items', 'your basket is empty', 1)]
+    memory.state.need_from_answers(review.id, 'local:basket', 1)
+    assert memory.state.of(review.id).requires == ['local:basket']
+    assert any('Answer depends on local:basket' in line for line in memory.site_summary())
+    memory.close()
+
+
+def test_a_value_typed_on_one_page_and_shown_on_another_is_data_flow(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/signup', 'Sign up', 5, [{'component': 'component:input:name', 'name': 'Name', 'value': ''}], 'llm')
+    signup = memory.flows()[0]
+    memory.observations.record(signup, {'component:input:name': 'Alex Tester', 'component:input:code': 'Test'}, set(), set(), '/welcome', [], '', [], 'worked', None)
+    assert memory.observations.follow_values('/account', 'Hello ALEX TESTER, your Test page') == [('component:input:name', '/signup')], 'short values are chance'
+    assert memory.observations.follow_values('/signup', 'Alex Tester') == [], 'the page it was typed on shows nothing new'
+    assert memory.observations.data_flow()[0]['to_page'] == '/account'
+    memory.close()
+
+
+def test_the_trail_and_site_model_come_from_the_log(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/', 'Add to basket', 5, [{'component': 'component:button:add', 'name': 'Add', 'value': ''}], 'llm')
+    add = memory.flows()[0]
+    first = memory.observations.record(add, {}, set(), {'local:basket'}, '/', ['Added'], 'success', ['POST /basket 201'], 'worked', None)
+    second = memory.observations.record(add, {}, {'local:basket'}, {'local:basket'}, '/', ['Added'], 'success', [], 'worked', first)
+    assert [o['id'] for o in memory.observations.trail(second)] == [first]
+    model = memory.observations.site_model()[0]
+    assert model['runs'] == 2 and model['gained'] == {'local:basket': 1} and model['verdicts'] == {'worked': 2}
+    memory.observations.explain(first, 'Adding stores the basket in the browser', 'The basket is kept in the browser')
+    assert memory.observations.explained_before(memory.observations.get(second)), 'same answer and verdict: explained already'
+    assert memory.observations.beliefs() == ['The basket is kept in the browser']
+    memory.close()

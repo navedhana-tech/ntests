@@ -324,13 +324,23 @@ def test_what_the_server_is_sent_and_answers_is_recorded():
             browser_page = await session.get_current_page()
             await browser_page.evaluate("() => fetch('/joined', {method: 'POST', body: new URLSearchParams({email: 'a@b.c'})}).then(() => 'sent')")
             await asyncio.sleep(0.5)
-            return (await actions.read_page()).api_calls
+            fetched = (await actions.read_page()).api_calls
+            # A classic form post loads a new page: only the browser's own network events see it
+            await browser_page.evaluate("() => { document.querySelector('#e').value = 'a@b.c'; document.forms[0].submit(); return 'sent'; }")
+            await asyncio.sleep(1)
+            await browser_page.evaluate("() => { setTimeout(() => alert('Saved for later'), 0); return 'shown'; }")
+            await asyncio.sleep(1)
+            after = await actions.read_page()
+            return fetched, after.api_calls, after.text
         finally:
             await session.kill()
             site.stop()
 
-    calls = asyncio.run(look())
-    assert [(c['method'], c['status'], c['fields']) for c in calls] == [('POST', 200, ['email'])], 'field names only, never values'
+    fetched, calls, text = asyncio.run(look())
+    assert [(c['method'], c['status'], c['fields']) for c in fetched] == [('POST', 200, ['email'])], 'field names only, never values'
+    assert [(c['method'], c['status'], c['fields']) for c in calls] == [('POST', 200, ['email'])] * 2, 'the form post, which loaded a page'
+    assert 'a@b.c' not in str(calls)
+    assert 'Saved for later' in text, 'what an alert said is read as part of the reply'
 
 
 def test_storing_something_for_the_site_changes_the_session_fingerprint():

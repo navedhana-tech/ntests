@@ -22,7 +22,8 @@ from browser_use.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO
 from browser_use.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, TODO, LearnedFlow, LearningMemory
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
-from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step
+from browser_use.agent.views import ActionLoopDetector
+from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action
 from browser_use.learning_agent.understanding.data_checks import RELOAD, REORDER, RESULTS, check_reorder, check_results
 from browser_use.learning_agent.understanding.experiments import CONFIRM
 from browser_use.learning_agent.understanding.journeys import Journey
@@ -107,6 +108,9 @@ class LearningAgent:
         self.journey: Journey | None = None  # the journey run end to end in this visit: see understanding/journeys.py
         self.journey_verdicts: list[str] = []
         self.actions_left = 0
+        self.loops = ActionLoopDetector()  # browser-use's: flows repeated and pages left unchanged in this visit
+        self.last_observation: int | None = None  # the observation before the next one in this visit, so each has its trail
+        self.shown_from: list[str] = []  # pages whose typed values the page now open shows
 
     async def run(self, max_actions: int) -> None:
         self.actions_left = max_actions
@@ -161,7 +165,7 @@ class LearningAgent:
             elif kind != 'setup':
                 self.memory.experiments.record(kind, flow, verdict)
             return True
-        step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts)
+        step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts, self.loops)
         if step.kind == FINISHED:
             retry = self._retry_due()
             if retry is None:
@@ -197,6 +201,7 @@ class LearningAgent:
         self.memory.see_page(page.url, page.title, page.controls + hidden)  # a hidden link's page is known and gets opened, by URL
         self.memory.name_page(page.url, page.title)
         self.memory.save_locators(page.controls)
+        self.shown_from = [source for _, source in self.memory.observations.follow_values(page_type_of(page.url), page.text)]
         return page
 
     async def _open_unseen_page(self, url: str, page: PageView) -> None:
@@ -326,6 +331,7 @@ class LearningAgent:
                     self.memory.mark_blocked(step['component'])
                 self.memory.finish_flow(flow, BLOCKED, f"{step['name']} goes where it may not: {wrong_place}")
                 return
+            await self.browser.settle()
             page = await self._read_and_record_page()
             # An action with no control, like scroll, gets a place in the graph too, so what it reveals is learned
             subject = control or {'tag_name': 'page', 'ax_name': action}
@@ -379,6 +385,8 @@ class LearningAgent:
         print(f"    {result_text[:120]}{f' [{verdict}]' if flow.expect else ''}", flush=True)
         await self.browser.show_status(f"Result: {verdict.replace('_', ' ') if flow.expect else 'recorded'}")
         self.memory.finish_flow(flow, DONE, result_text, verdict=verdict)
+        self.loops.record_action(*flow_action(flow))
+        self.loops.record_page_state(end.url, end.text, len(end.controls))
         self._revise_beliefs(flow, verdict, self.taught_by_flow)
         # The site now holds something new: kept in the browser (cookies, storage), or accepted by its server, like a new account
         accepted = [c for c in end.api_calls if c not in start.api_calls and c.get('method') not in ('GET', 'OPTIONS') and 200 <= (c.get('status') or 0) < 400]
@@ -387,7 +395,29 @@ class LearningAgent:
         if changed_session:
             self.done_this_session.append(flow.id)
             self.session_changes += 1
+        await self._observe(flow, start, end, said, tone, verdict)
         return end
+
+    async def _observe(self, flow: LearnedFlow, start: PageView, end: PageView, said: list[str], tone: str, verdict: str) -> None:
+        """Every run goes into the observation log. What can be read across runs is read again, and the LLM explains any result
+        that says something, with the steps that led to it, as a QA engineer reads each result before going on."""
+        calls = [f"{c.get('method')} {page_type_of(urlsplit(str(c.get('url'))).path)} {c.get('status')}" for c in end.api_calls
+                 if c not in start.api_calls and str(c.get('method')).upper() in WRITE_METHODS]
+        typed = {field: value for field, value in self.typed_this_flow.items() if value and value != self.test_password}
+        observations = self.memory.observations
+        observation_id = observations.record(flow, typed, self.facts_before, self.facts, page_type_of(end.url), said, tone, calls, verdict, self.last_observation)
+        self.last_observation = observation_id
+        for flow_id, fact, _, _, times in observations.state_dependent():
+            self.memory.state.need_from_answers(flow_id, fact, times)
+        observation = observations.get(observation_id)
+        plain = verdict == WORKED and not said and not calls and set(self.facts) == set(self.facts_before) and not self.shown_from
+        if observation is None or plain or observations.explained_before(observation) or not self.advisor.available:
+            return
+        await self.browser.show_status(f'Asking the LLM what this result means: {flow.goal[:60]}')
+        answer = await self.advisor.explain_observation(observation, observations.trail(observation_id), self.memory.page_meaning(flow.url) or '', self.shown_from)
+        if answer is not None:
+            observations.explain(observation_id, answer.meaning, answer.belief)
+            print(f"    Understood: {answer.meaning[:110]}" + (f" | rule: {answer.belief[:80]}" if answer.belief else ''), flush=True)
 
     def _plan_experiments(self) -> list[tuple[str, LearnedFlow]]:
         """Planned at the start, while the session is fresh. A confirm run gets what produces its need queued just before it."""

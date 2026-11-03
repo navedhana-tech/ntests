@@ -266,6 +266,30 @@ class ContextBuilder:
             'with a regular expression as value. Give no rules if it states none.'
         )
 
+    def explain_observation(self, observation: dict[str, Any], trail: list[dict[str, Any]], purpose: str, shown_from: list[str]) -> str:
+        """One result with the path that led to it and what the site already showed, so it is read in context, not alone."""
+        describe = lambda o: (f"{_without_tag(o['goal'][:80])} on {o['page']} -> {o['went_to']}"
+                              + (f", site said ({o['tone'] or 'unread'}): {_without_tag('; '.join(o['reply'])[:120])}" if o['reply'] else '')
+                              + (f", server: {', '.join(o['calls'][:3])}" if o['calls'] else '') + f" [{o['verdict'] or 'unjudged'}]")
+        gained = sorted(set(observation['facts_after']) - set(observation['facts_before']))
+        lost = sorted(set(observation['facts_before']) - set(observation['facts_after']))
+        lines = [f'Page purpose: {_without_tag(purpose[:150]) or "unknown"}',
+                 'Steps just before, oldest first:', *(f'- {describe(o)}' for o in trail), 'This step:', f'- {describe(observation)}',
+                 f"Fields filled: {', '.join(observation['typed']) or 'none'}",
+                 f"Session state before: {', '.join(observation['facts_before']) or 'nothing'}; gained: {', '.join(gained) or 'nothing'}; lost: {', '.join(lost) or 'nothing'}"]
+        if shown_from:
+            lines.append(f"Values typed earlier now shown on this page, from: {', '.join(shown_from)}")
+        known = self.memory.observations.beliefs(6)
+        if known:
+            lines += ['Already believed about the site:', *(f'- {_without_tag(b)}' for b in known)]
+        site_data = '\n'.join(lines)
+        return (
+            f'{INSTRUCTIONS}\n\n<site_data>\n{site_data}\n</site_data>\n\n'
+            "Goal: explain what this step's result means for how the site works, using the steps before it. Say whether it is what a working "
+            'site would do. If it shows a general rule about the site, like what must happen first or what the site keeps, give it as belief '
+            'in one sentence; repeat no rule already believed, and leave belief empty if there is none.'
+        )
+
     def message_tones(self, messages: list[str], goal: str = '') -> str:
         """The lines and what was just done, as "Enter a code first" is a refusal only to someone who submitted nothing."""
         listed = '\n'.join(f'{n}. {_without_tag(m[:150])}' for n, m in enumerate(messages, 1))

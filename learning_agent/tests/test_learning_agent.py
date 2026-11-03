@@ -27,7 +27,7 @@ from browser_use.learning_agent.control_locators import find_control, locators_o
 from browser_use.learning_agent.learning_agent import LearningAgent, structural_flows
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.context_builder import CONTROLS_LIMIT, KNOWN_ABOUT_SITE_LIMIT, ContextBuilder, controls_for_llm, describe_controls, fit
-from browser_use.learning_agent.llm_advisor import FlowAnswer, FollowUpAnswer, LlmAdvisor, MessageTonesAnswer, MovedControlAnswer, PageAnswer, SiteOverviewAnswer, _flows_from
+from browser_use.learning_agent.llm_advisor import FlowAnswer, FollowUpAnswer, LlmAdvisor, MessageTonesAnswer, MovedControlAnswer, ObservationAnswer, PageAnswer, SiteOverviewAnswer, _flows_from
 
 
 def button(name, test_id=None, index=1, **extra):
@@ -52,6 +52,8 @@ class FakeLlm:
             answer = MovedControlAnswer(control=1)
         elif output_format is SiteOverviewAnswer:
             answer = SiteOverviewAnswer(purpose='A shop', journeys=['/ then /cart: buy something'], open_questions=[])
+        elif output_format is ObservationAnswer:
+            answer = ObservationAnswer(meaning='Nothing visible happened', as_expected=False)
         else:
             answer = FollowUpAnswer(flows=[])
         return SimpleNamespace(completion=answer)
@@ -105,6 +107,9 @@ class FakeBrowser:
     async def storage_state(self):
         return getattr(self, 'storage', None)
 
+    async def settle(self):
+        pass
+
     async def text_around_fields(self, button):
         return getattr(self, 'around', [])
 
@@ -124,7 +129,7 @@ def test_a_known_site_needs_no_llm_and_a_new_control_asks_again(tmp_path):
     llm = FakeLlm()
     browser = FakeBrowser([button('Save', 'save'), button('Open', 'open', index=2)])
     first = run(tmp_path, browser, llm)
-    assert first[-1]['llm_calls'] == 2 and first[-1]['new_flows_tried'] == 2, 'the page, then the whole site'
+    assert first[-1]['llm_calls'] == 4 and first[-1]['new_flows_tried'] == 2, 'the page, what each of the 2 results meant, then the whole site'
 
     second = run(tmp_path, browser, llm)
     assert second[-1]['llm_calls'] == 0, 'nothing is new, so the LLM is not needed'
@@ -132,7 +137,7 @@ def test_a_known_site_needs_no_llm_and_a_new_control_asks_again(tmp_path):
 
     browser.controls.append(button('Compare', 'compare', index=3))
     third = run(tmp_path, browser, llm)
-    assert third[-1]['llm_calls'] == 1, 'one new feature costs one question'
+    assert third[-1]['llm_calls'] == 2, 'one new feature costs one question, and its result one explanation'
     assert 'Compare' in browser.used
 
 
@@ -141,7 +146,9 @@ def test_new_links_on_a_known_page_do_not_use_the_llm(tmp_path):
     browser = FakeBrowser([button('Save', 'save')])
     run(tmp_path, browser, llm)
     browser.controls.append({**button('Result', 'result', index=2), 'tag_name': 'a'})
-    assert run(tmp_path, browser, llm)[-1]['llm_calls'] == 0
+    asked = len(llm.calls)
+    run(tmp_path, browser, llm)
+    assert 'PageAnswer' not in llm.calls[asked:], 'the page is not asked about again; only the new result is explained'
 
 
 def test_it_keeps_learning_when_the_llm_is_down_and_asks_on_the_next_run(tmp_path):
@@ -152,7 +159,7 @@ def test_it_keeps_learning_when_the_llm_is_down_and_asks_on_the_next_run(tmp_pat
 
     working = FakeLlm()
     run(tmp_path, browser, working)
-    assert working.calls == ['PageAnswer', 'SiteOverviewAnswer']
+    assert working.calls == ['PageAnswer', 'ObservationAnswer', 'SiteOverviewAnswer']
 
 
 def test_a_control_with_a_new_identity_is_found_by_its_saved_locators():
@@ -164,6 +171,16 @@ def test_a_control_with_a_new_identity_is_found_by_its_saved_locators():
 
     gone = button('Totally different', 'different')
     assert find_control('component:button:#missing', locators_of(old), [gone, other]) == (None, None)
+
+
+def test_a_renamed_control_is_found_by_its_stable_hash_and_then_its_xpath():
+    old = button('Log in', 'login')
+    old.update(stable_hash=42, selector_candidates=['html/body/form/button[1]'])
+    renamed = {**button('Sign in', 'signin'), 'stable_hash': 42}
+    assert find_control(component_id(old), locators_of(old), [renamed]) == (renamed, 'stable_hash=42')
+    moved = {**button('Enter', 'enter'), 'selector_candidates': ['html/body/form/button[1]']}
+    assert find_control(component_id(old), locators_of(old), [moved]) == (moved, 'xpath=html/body/form/button[1]')
+    assert locators_of(old)[0] == 'stable_hash=42' and locators_of(old)[-1].startswith('xpath='), 'stable first, layout last'
 
 
 def test_two_controls_matching_a_locator_is_not_a_match():
@@ -368,7 +385,7 @@ def test_what_was_already_tried_is_told_to_the_llm_and_usage_is_measured(tmp_pat
             return SimpleNamespace(completion=reply.completion, usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20))
 
     browser, llm = FakeBrowser([button('Save', 'save')]), TalkingLlm()
-    assert run(tmp_path, browser, llm)[-1]['llm_tokens'] == 240, 'the page and the site overview, 120 each'
+    assert run(tmp_path, browser, llm)[-1]['llm_tokens'] == 360, 'the page, what the result meant, and the site overview, 120 each'
     browser.controls.append(button('Compare', 'compare', index=2))
     run(tmp_path, browser, llm)
     prompt = next(c for c in reversed(llm.calls) if isinstance(c, str) and 'Controls on the page' in c)
@@ -704,7 +721,7 @@ def test_a_step_that_times_out_does_not_lose_the_run(tmp_path):
             return await super().read_page()
 
     browser = FlakyBrowser([button('Save', 'save')])
-    assert run(tmp_path, browser, FakeLlm())[-1]['llm_calls'] == 2, 'the page and the site overview'
+    assert run(tmp_path, browser, FakeLlm())[-1]['llm_calls'] == 3, 'the page, what the result meant, and the site overview'
     assert 'Save' in browser.used, 'it carried on after the timeout'
 
 

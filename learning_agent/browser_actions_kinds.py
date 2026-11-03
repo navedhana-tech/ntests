@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from browser_use.agent.variable_detector import _detect_from_attributes
 from browser_use.knowledge.flows import FILLABLE_TYPES_EXCLUDED
 
 # Sample values for what HTML's own vocabularies say a field holds: autocomplete tokens, inputmode and type. Card tokens are
@@ -17,6 +18,13 @@ BY_AUTOCOMPLETE = {
 }
 BY_INPUTMODE = {'numeric': '12345', 'decimal': '10.5', 'tel': '5550100', 'email': 'learning.agent@example.com', 'url': 'https://example.com'}
 BY_TYPE = {'email': 'learning.agent@example.com', 'number': '1', 'tel': '5550100', 'url': 'https://example.com', 'date': '2030-01-15'}
+# What browser-use's variable detector calls a field, from its id, name, placeholder or label, as the autocomplete token it means
+BY_DETECTED = {
+    'email': 'email', 'phone': 'tel', 'first_name': 'given-name', 'last_name': 'family-name', 'full_name': 'name', 'name': 'name',
+    'city': 'address-level2', 'state': 'address-level1', 'country': 'country-name', 'zip_code': 'postal-code', 'company': 'organization',
+    'address': 'street-address', 'billing_address': 'street-address', 'shipping_address': 'street-address', 'url': 'url', 'date': 'bday',
+}
+COMMENT = 'This is a test message written by the learning agent.'
 # Tried in turn when a field's pattern refuses the value its kind suggests
 PATTERN_CANDIDATES = ('12345', '5550100', 'Test', 'test123', 'ABC123', 'learning.agent@example.com', '2030-01-15')
 
@@ -54,7 +62,7 @@ def value_that_fits(attrs: dict[str, Any]) -> str:
     # then reaches the LLM, which suggests a value that fits
     token = (str(attrs.get('autocomplete') or '').split() or [''])[-1]
     kind = str(attrs.get('type') or '').lower()
-    value = BY_AUTOCOMPLETE.get(token) or BY_INPUTMODE.get(str(attrs.get('inputmode') or '').lower()) or BY_TYPE.get(kind) or 'Test'
+    value = BY_AUTOCOMPLETE.get(token) or BY_INPUTMODE.get(str(attrs.get('inputmode') or '').lower()) or BY_TYPE.get(kind) or _by_words(attrs) or 'Test'
     if kind in ('number', 'range') and attrs.get('min') not in (None, ''):
         value = str(attrs['min'])
     if not fits(attrs, value):
@@ -62,6 +70,17 @@ def value_that_fits(attrs: dict[str, Any]) -> str:
     if attrs.get('maxlength') and str(attrs['maxlength']).isdigit():
         value = value[: int(attrs['maxlength'])]
     return value
+
+
+def _by_words(attrs: dict[str, Any]) -> str | None:
+    """A sample from what the field's own words say it holds, when HTML's vocabularies say nothing."""
+    words = ' '.join(str(attrs.get(k) or '') for k in ('id', 'name', 'placeholder', 'aria-label')).lower()
+    if 'user' in words:
+        return BY_AUTOCOMPLETE['username']  # the detector would read "username" as a person's name
+    detected = _detect_from_attributes({k: str(v) for k, v in attrs.items() if v is not None})
+    if detected is None:
+        return None
+    return COMMENT if detected[0] == 'comment' else BY_AUTOCOMPLETE.get(BY_DETECTED.get(detected[0], ''))
 
 
 def action_kind(control: dict[str, Any]) -> str:

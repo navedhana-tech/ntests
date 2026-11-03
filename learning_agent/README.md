@@ -35,6 +35,7 @@ run_learning_agent.py        Command line: sets up the LLM, browser and safety r
         data_checks.py       Sorts, search results and sessions checked against what was done
         page_templates.py    Pages built from one template
         entities.py          What the site deals in, from schema.org and tables
+        observations.py      Every flow run as seen, and the site model, data flow and state-dependent answers read from it
 run_accuracy_check.py        Scores on local test sites with answer keys, after every visit
 run_site_bench.py            Scores on real sites with hand-checked keys in site_keys/, with repeats
 ```
@@ -51,6 +52,10 @@ run_site_bench.py            Scores on real sites with hand-checked keys in site
 | Whether the data is right, not only the reply | A sort must leave the list in order, results should mention the word searched, signing in must survive a reload | `data_checks.py` |
 | One template is one thing to test | Pages fingerprinted by structure (SimHash of tag paths); copies under a known parent path are opened last, and the least-tried template goes first | `page_templates.py` |
 | What the site deals in, and its business rules | schema.org types and table columns per page; the site overview names the rules the evidence shows | `entities.py`, site overview |
+| Every result read in context | Each flow run goes into an append-only log: values typed (never passwords), facts before and after, where it went, what the site said, server writes, verdict, and the run before it. Any result that says something is explained by the LLM with the steps that led to it; the rule it shows is kept as a belief | `observations.py` |
+| What the site does, as a model | Per page and controls: where runs went, replies, facts gained, verdicts, over every visit | `observations.py` |
+| An answer that depends on state | One action answering two ways, split by exactly one fact, like an empty basket against a full one: the fuller answer needs that fact | `observations.py`, `site_state.py` |
+| Which pages share data | A value typed on one page (6 or more characters) seen later on another | `observations.py` |
 
 Everything here is learned per site from evidence and web standards, and shown in `site_knowledge.md`.
 
@@ -63,6 +68,11 @@ Everything here is learned per site from evidence and web standards, and shown i
 | `exploration/state_engine.py`: `StateEngine` | Lists the controls on a page |
 | `exploration/live_page.py`: `collect_page_evidence` | Page text and API calls |
 | `exploration/views.py`: `SiteProfile` | Test values and test login, per site |
+| `agent/views.py`: `ActionLoopDetector` | Checks repeated in a visit, and pages no flow changes |
+| `agent/variable_detector.py`: `_detect_from_attributes` | What a field holds from its id, name, placeholder or label |
+| `agent/service.py`: `_update_action_indices` (order only) | Finding a control again: stable hash, attributes, name, then XPath |
+| `browser/watchdogs/popups_watchdog.py` | What an alert or confirm box said, read as the site's reply |
+| `browser/watchdogs/har_recording_watchdog.py` (method) | Server calls from the browser's network events, so form posts and redirects count; field names only |
 
 ## What it can do
 

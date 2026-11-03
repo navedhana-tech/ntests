@@ -128,6 +128,15 @@ class SiteState:
             state.held += 1  # worked again with what it needs present: the requirement holds
         self._save(flow_id, state)
 
+    def need_from_answers(self, flow_id: str, fact: str, times: int) -> None:
+        """A flow that answers fully only with this fact needs it, though its other answer, like "Your basket is empty", isn't an
+        error. Seen on both sides that many times; a need learned from failing first is kept."""
+        state = self.of(flow_id)
+        if state.requires and state.requires != [fact]:
+            return
+        state.requires, state.held = [fact], max(state.held, times)
+        self._save(flow_id, state)
+
     def note_touched(self, flow_id: str, paths: set[str]) -> None:
         """The API paths a flow itself sent writes to, whatever the answer: the resources it works on."""
         if not paths:

@@ -10,11 +10,14 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
+from browser_use.agent.views import ActionLoopDetector, compute_action_hash
 from browser_use.knowledge.memory_graph import page_type_of
 from browser_use.learning_agent.learning_memory import DONE, TODO, LearnedFlow, LearningMemory
 
 MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN = 1  # exploration learns what a form requires; more breaking is for the bug finder
 MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN = 2
+MAX_SAME_CHECKS_PER_VISIT = 2  # checking the same controls again in one visit says nothing new
+STUCK_PAGES = 5  # browser-use's own threshold for a page that no action changes
 ASK_LLM, NOTE_CONTROLS, RUN_FLOW, OPEN_PAGE, FINISHED = 'ask_llm', 'note_controls', 'run_flow', 'open_page', 'finished'
 
 
@@ -47,6 +50,16 @@ def _needs_first(flow: LearnedFlow, flows: list[LearnedFlow], memory: LearningMe
     return flow
 
 
+def flow_action(flow: LearnedFlow) -> tuple[str, dict[str, Any]]:
+    """A flow as one action for browser-use's loop detector: the controls it uses, whatever is typed, so a re-check with another
+    value still counts as the same check."""
+    return 'flow', {'controls': [step.get('component') for step in flow.steps]}
+
+
+def times_done(loops: ActionLoopDetector | None, flow: LearnedFlow) -> int:
+    return loops.recent_action_hashes.count(compute_action_hash(*flow_action(flow))) if loops else 0
+
+
 @dataclass
 class NextStep:
     kind: str
@@ -55,7 +68,8 @@ class NextStep:
     new_controls: list[dict[str, Any]] | None = None
 
 
-def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, Any]], urls_tried: set[str], pages_asked_this_run: set[str], facts: set[str] | None = None) -> NextStep:
+def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, Any]], urls_tried: set[str], pages_asked_this_run: set[str], facts: set[str] | None = None,
+                     loops: ActionLoopDetector | None = None) -> NextStep:
     new_controls = memory.controls_not_understood(controls)
     here = page_type_of(url)
     if memory.page_meaning(url) is None or (memory.needs_rethinking(url) and here not in pages_asked_this_run):
@@ -84,6 +98,8 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
         return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
 
     # Nothing new left, so check known flows still hold. This costs no LLM calls and is how a change on the site gets noticed.
-    known = [f for f in all_flows if f.status == DONE and f.last_run < memory.run]
-    known.sort(key=lambda f: (-f.importance, f.page != here))
+    # Repeating a check already made twice this visit is a loop, and a page no flow has changed in a while is left for another
+    known = [f for f in all_flows if f.status == DONE and f.last_run < memory.run and times_done(loops, f) < MAX_SAME_CHECKS_PER_VISIT]
+    stuck = bool(loops) and loops.consecutive_stagnant_pages >= STUCK_PAGES
+    known.sort(key=lambda f: (-f.importance, (f.page == here) if stuck else (f.page != here)))
     return NextStep(RUN_FLOW, flow=_needs_first(known[0], all_flows, memory, facts)) if known else NextStep(FINISHED)

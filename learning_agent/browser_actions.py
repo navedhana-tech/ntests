@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import browser_use.agent.service  # noqa: F401  # tools and agent import each other, so the agent has to load first
 from browser_use.browser import BrowserSession
@@ -24,6 +25,20 @@ from browser_use.knowledge.memory_graph import component_name
 from browser_use.learning_agent.browser_actions_kinds import action_kind
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.tools.service import Tools
+
+CALL_TYPES = ('XHR', 'Fetch')  # requests a page script sends; a page load counts only when it sends a form
+
+
+def _field_names(post_data: str | None) -> list[str]:
+    """Of what a request sends, only the field names: the values can be secrets."""
+    if not post_data:
+        return []
+    try:
+        body = json.loads(post_data)
+        return list(body) if isinstance(body, dict) else []
+    except ValueError:
+        return list(parse_qs(post_data, keep_blank_values=True))
+
 
 # Actions on a control, judged by the safety gate
 CONTROL_ACTIONS = ('click', 'input', 'select_dropdown')
@@ -246,6 +261,9 @@ class BrowserActions:
         self.flow_intent = 'normal'
         self.left_empty: set[str] = set()  # optional fields the agent chose not to fill in this flow, so they don't stop the submit
         self.on_check: Any = lambda check: None
+        self.calls: list[dict[str, Any]] = []  # what the page sent and the server answered, from the browser's network events
+        self._call_by_request: dict[str, dict[str, Any]] = {}
+        self.network_capture = False
 
     def capabilities(self) -> dict[str, dict[str, Any]]:
         """Every action browser-use has, read from its registry, so what it adds later shows up here too."""
@@ -497,9 +515,11 @@ class BrowserActions:
         if page is not None:
             evidence = await collect_page_evidence(page)
             survey = json.loads(await page.evaluate(_SURVEY_JS))
-        text = evidence.get('text') or ''
+        # What a site said in an alert or a confirm box, closed by browser-use's popups watchdog, is a reply like any text on the page
+        said_in_popups = [m.split('] ', 1)[-1] for m in state.closed_popup_messages or []]
+        text = '\n'.join([evidence.get('text') or '', *said_in_popups]).strip()
         return PageView(
-            state.url, evidence.get('title') or state.title or '', text, controls, evidence.get('calls') or [],
+            state.url, evidence.get('title') or state.title or '', text, controls, list(self.calls) if self.network_capture else evidence.get('calls') or [],
             survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
             survey.get('hidden_links') or [], evidence.get('errors') or [], survey.get('items') or [], survey.get('structure') or [], survey.get('entities') or {},
         )
@@ -544,10 +564,55 @@ class BrowserActions:
         except Exception:
             return None
 
+    async def settle(self, longest: float = 3.0) -> None:
+        """Waits until the requests an action started are answered and the page's text stops changing, up to a few seconds, so
+        what is read next is the site's whole answer, not half of it."""
+        page = await self.session.get_current_page()
+        if page is None:
+            return
+        last, waited = None, 0.0
+        while waited < longest:
+            try:
+                size = await page.evaluate('() => document.body ? document.body.innerText.length : 0')
+            except Exception:
+                return  # the page is loading another; reading it will wait for that
+            pending = any(c['status'] is None and time.time() - c['at'] < longest for c in self.calls)
+            if size == last and not pending:
+                return
+            last, waited = size, waited + 0.3
+            await asyncio.sleep(0.3)
+
     async def capture_calls_and_errors(self) -> None:
         """Records every API call and JavaScript error from the moment each page starts, since neither can be read afterwards.
-        Without it the server's answers, the plainest evidence of what an action did, are never seen."""
+        Without it the server's answers, the plainest evidence of what an action did, are never seen. Calls come from the browser's
+        own network events, as browser-use's HAR watchdog reads them, so a classic form post and its redirect count too, and a page
+        load loses nothing. Each event has one handler in cdp_use, so only events no watchdog listens to are used."""
         await self.session._cdp_add_init_script(ERROR_CAPTURE_SCRIPT)
+        cdp_session = await self.session.get_or_create_cdp_session()
+        await cdp_session.cdp_client.send.Network.enable(session_id=cdp_session.session_id)
+        self.session.cdp_client.register.Network.requestWillBeSent(self._on_request)
+        self.session.cdp_client.register.Network.responseReceivedExtraInfo(self._on_response)
+        self.network_capture = True
+
+    def _on_request(self, params: Any, session_id: str | None = None) -> None:
+        request_id, request = params.get('requestId'), params.get('request') or {}
+        if params.get('redirectResponse') and request_id in self._call_by_request:
+            self._call_by_request[request_id]['status'] = params['redirectResponse'].get('status')  # a form answered with a redirect
+            del self._call_by_request[request_id]
+        if request_id in self._call_by_request:
+            return  # the same event again, from another session watching this tab, like a watchdog's
+        method = str(request.get('method') or 'GET').upper()
+        if params.get('type') not in CALL_TYPES and not (params.get('type') == 'Document' and method != 'GET'):
+            return
+        call = {'method': method, 'url': request.get('url'), 'fields': _field_names(request.get('postData')), 'status': None,
+                'id': request_id, 'at': time.time()}
+        self.calls = [*self.calls[-99:], call]
+        self._call_by_request[request_id] = call
+
+    def _on_response(self, params: Any, session_id: str | None = None) -> None:
+        call = self._call_by_request.get(params.get('requestId'))
+        if call is not None:
+            call['status'] = params.get('statusCode')
 
     async def guard_page_loads(self) -> None:
         """Stops a page load that isn't allowed before it happens, whatever started it: a script, a redirect, or a new tab."""

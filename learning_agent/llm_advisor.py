@@ -75,6 +75,12 @@ class FieldRulesAnswer(BaseModel):
     rules: list[FieldRuleItem]
 
 
+class ObservationAnswer(BaseModel):
+    meaning: str  # what this result says about the site, in a sentence or two
+    as_expected: bool  # whether it is what a working site would do
+    belief: str = ''  # one general rule about the site it shows, or empty
+
+
 class MessageTonesAnswer(BaseModel):
     tones: list[Literal['success', 'error', 'neutral']]
 
@@ -237,6 +243,11 @@ class LlmAdvisor:
         """What a refusal says a field must hold, as rules. Asked once per kind of message, then kept."""
         answer = await self._ask('field_rules', self.context.field_rules(field, message), FieldRulesAnswer)
         return [(item.rule, item.value) for item in answer.rules] if isinstance(answer, FieldRulesAnswer) else None
+
+    async def explain_observation(self, observation: dict[str, Any], trail: list[dict[str, Any]], purpose: str, shown_from: list[str]) -> ObservationAnswer | None:
+        """What one result means, read with the steps that led to it, as a QA engineer reads each result before the next step."""
+        answer = await self._ask('explain_observation', self.context.explain_observation(observation, trail, purpose, shown_from), ObservationAnswer)
+        return answer if isinstance(answer, ObservationAnswer) else None
 
     async def message_tones(self, messages: list[str], goal: str = '') -> list[str] | None:
         """Does each reply say it worked, or that something was wrong? Asked once per kind of message, then remembered."""
