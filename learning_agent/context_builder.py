@@ -286,8 +286,8 @@ class ContextBuilder:
         return (
             f'{INSTRUCTIONS}\n\n<site_data>\n{site_data}\n</site_data>\n\n'
             "Goal: explain what this step's result means for how the site works, using the steps before it. Say whether it is what a working "
-            'site would do. If it shows a general rule about the site, like what must happen first or what the site keeps, give it as belief '
-            'in one sentence; repeat no rule already believed, and leave belief empty if there is none.'
+            'site would do. As belief, give in one sentence the general rule about the site this shows, like what must happen first, what '
+            'a field accepts, or what the site keeps; write none only if it shows nothing new beyond the rules already believed.'
         )
 
     def message_tones(self, messages: list[str], goal: str = '') -> str:

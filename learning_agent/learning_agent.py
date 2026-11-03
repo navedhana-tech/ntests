@@ -416,8 +416,9 @@ class LearningAgent:
         await self.browser.show_status(f'Asking the LLM what this result means: {flow.goal[:60]}')
         answer = await self.advisor.explain_observation(observation, observations.trail(observation_id), self.memory.page_meaning(flow.url) or '', self.shown_from)
         if answer is not None:
-            observations.explain(observation_id, answer.meaning, answer.belief)
-            print(f"    Understood: {answer.meaning[:110]}" + (f" | rule: {answer.belief[:80]}" if answer.belief else ''), flush=True)
+            belief = '' if answer.belief.strip().lower().strip('.') in ('', 'none', 'n/a', 'no') else answer.belief.strip()
+            observations.explain(observation_id, answer.meaning, belief)
+            print(f"    Understood: {answer.meaning[:110]}" + (f" | rule: {belief[:80]}" if belief else ''), flush=True)
 
     def _plan_experiments(self) -> list[tuple[str, LearnedFlow]]:
         """Planned at the start, while the session is fresh. A confirm run gets what produces its need queued just before it."""

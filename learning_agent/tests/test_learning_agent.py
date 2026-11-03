@@ -53,7 +53,7 @@ class FakeLlm:
         elif output_format is SiteOverviewAnswer:
             answer = SiteOverviewAnswer(purpose='A shop', journeys=['/ then /cart: buy something'], open_questions=[])
         elif output_format is ObservationAnswer:
-            answer = ObservationAnswer(meaning='Nothing visible happened', as_expected=False)
+            answer = ObservationAnswer(meaning='Nothing visible happened', as_expected=False, belief='none')
         else:
             answer = FollowUpAnswer(flows=[])
         return SimpleNamespace(completion=answer)

@@ -78,7 +78,7 @@ class FieldRulesAnswer(BaseModel):
 class ObservationAnswer(BaseModel):
     meaning: str  # what this result says about the site, in a sentence or two
     as_expected: bool  # whether it is what a working site would do
-    belief: str = ''  # one general rule about the site it shows, or empty
+    belief: str  # the general rule about the site it shows; asked for every time, as a small model leaves an optional one out
 
 
 class MessageTonesAnswer(BaseModel):
