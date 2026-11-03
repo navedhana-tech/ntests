@@ -61,6 +61,12 @@ enum Command {
         /// One JSON object per line, for CI tools: each event, then the result
         #[arg(long)]
         json: bool,
+        /// The agent to run, by id; the site learner when not given. See: ntests agents
+        #[arg(long)]
+        agent: Option<String>,
+        /// An option of the agent, like --set level=AAA. Repeat for more
+        #[arg(long = "set", value_name = "NAME=VALUE")]
+        set: Vec<String>,
     },
     /// List a project's runs
     Runs { project: String },
@@ -193,9 +199,12 @@ struct RunArgs {
     vision: bool,
     no_fail: bool,
     json: bool,
+    agent: Option<String>,
+    set: Vec<String>,
 }
 
-/// Exit codes for CI: 0 all worked, 1 the run failed, 2 flows did not work, 3 a flow that worked before broke.
+/// Exit codes for CI: 0 all worked, 1 the run failed, 2 flows did not work or an agent reported a high finding, 3 a flow
+/// that worked before broke.
 fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
     let settings = store.settings().unwrap_or_default();
     let options = RunOptions {
@@ -204,7 +213,19 @@ fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
         headless: args.headless || settings.default_headless,
         allow_forms: args.forms,
         vision: args.vision,
+        agent: args.agent.clone().unwrap_or_default(),
+        values: args
+            .set
+            .iter()
+            .filter_map(|pair| pair.split_once('='))
+            // A number or true/false as such, anything else as text
+            .map(|(k, v)| (k.to_string(), serde_json::from_str(v).unwrap_or_else(|_| serde_json::Value::String(v.into()))))
+            .collect(),
+        group_id: String::new(),
     };
+    if let Some(bad) = args.set.iter().find(|p| !p.contains('=')) {
+        return fail(format!("--set takes NAME=VALUE, not {bad}"));
+    }
     let (sender, receiver) = mpsc::channel();
     let listener: runner::Listener = Arc::new(move |update| {
         let _ = sender.send(update);
@@ -216,7 +237,11 @@ fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
     if args.json {
         println!("{}", serde_json::json!({ "type": "Started", "run": started }));
     } else {
-        println!("Run {} of {} ({} visits, up to {} actions each). Log: {}", started.id, project.name, options.visits, options.actions, started.log_path);
+        if started.agent_id == ntests_core::agents::LEARNER {
+            println!("Run {} of {} ({} visits, up to {} actions each). Log: {}", started.id, project.name, options.visits, options.actions, started.log_path);
+        } else {
+            println!("Run {} of {} by {}. Log: {}", started.id, project.name, started.agent_id, started.log_path);
+        }
     }
     let run_id = started.id.clone();
     let _ = ctrlc::set_handler(move || {
@@ -230,7 +255,9 @@ fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
     for update in receiver {
         match update {
             Update::Line { event: Some(event), .. } => {
-                if event.kind == "flow_result" && event.verdict.as_deref() == Some("did_not_work") {
+                // A high finding an agent reported stops CI like a flow that did not work
+                let high_finding = event.kind == "finding" && event.severity.as_deref() == Some("high");
+                if high_finding || event.kind == "flow_result" && event.verdict.as_deref() == Some("did_not_work") {
                     broken += 1;
                 }
                 if args.json {
@@ -242,7 +269,7 @@ fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
             Update::Line { .. } => {}
             Update::Ended { run } => {
                 let found = findings::of_project(store, project).unwrap_or_default();
-                let regressions: Vec<_> = found.iter().filter(|f| f.kind == "regression" && f.status == "open").collect();
+                let regressions: Vec<_> = found.iter().filter(|f| f.kind == "regression" && f.status == "open" && f.agent == run.agent_id).collect();
                 if args.json {
                     println!("{}", serde_json::json!({ "type": "Ended", "run": run, "brokenThisRun": broken, "regressions": regressions }));
                 } else {
@@ -287,7 +314,7 @@ fn main() -> ExitCode {
             let listed = match action {
                 Some(AgentsAction::On { id }) => api::set_agent_enabled(id, true),
                 Some(AgentsAction::Off { id }) => api::set_agent_enabled(id, false),
-                None => api::list_agents(),
+                None => api::list_agents(false),
             };
             let agents = match listed {
                 Ok(a) => a,
@@ -378,8 +405,8 @@ fn main() -> ExitCode {
                 }
             }
         },
-        Command::Run { project, visits, actions, headless, forms, vision, no_fail, json } => match project_named(&project) {
-            Ok(p) => run(&store, &p, RunArgs { visits, actions, headless, forms, vision, no_fail, json }),
+        Command::Run { project, visits, actions, headless, forms, vision, no_fail, json, agent, set } => match project_named(&project) {
+            Ok(p) => run(&store, &p, RunArgs { visits, actions, headless, forms, vision, no_fail, json, agent, set }),
             Err(e) => fail(e),
         },
         Command::Runs { project } => {
@@ -388,7 +415,7 @@ fn main() -> ExitCode {
                 Err(e) => return fail(e),
             };
             for r in store.runs(Some(&project.id), 50).unwrap_or_default() {
-                println!("{}  {:<11} {} visits x {} actions  {}", r.started_at, r.status, r.visits, r.actions, r.summary);
+                println!("{}  {:<15} {:<11} {}", r.started_at, r.agent_id, r.status, r.summary);
             }
             ExitCode::SUCCESS
         }
@@ -426,7 +453,7 @@ fn main() -> ExitCode {
                 println!("{}", serde_json::to_string_pretty(&list).unwrap());
             } else {
                 for f in &list {
-                    println!("{} {:<6} {:<9} {}\n         {}", f.id, f.severity, f.status, f.title, f.evidence);
+                    println!("{} {:<6} {:<9} {:<15} {}\n         {}", f.id, f.severity, f.status, f.agent, f.title, f.evidence);
                 }
                 println!("{} findings", list.len());
             }

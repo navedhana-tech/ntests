@@ -33,7 +33,7 @@ pub struct ProjectInput {
     pub notes: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RunOptions {
     /// Visits in a row; each one learns from the ones before
@@ -44,6 +44,19 @@ pub struct RunOptions {
     pub allow_forms: bool,
     /// Send screenshots to the model for pages with little text
     pub vision: bool,
+    /// The agent to run; empty is the site learner, which the fields above are for
+    #[serde(default)]
+    pub agent: String,
+    /// Another agent's run options, by name, from its agent.json
+    #[serde(default)]
+    pub values: BTreeMap<String, serde_json::Value>,
+    /// Runs started together share it, so the run page can show them side by side. Empty starts a new group.
+    #[serde(default)]
+    pub group_id: String,
+}
+
+fn learner_id() -> String {
+    crate::agents::LEARNER.into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -51,6 +64,11 @@ pub struct RunOptions {
 pub struct Run {
     pub id: String,
     pub project_id: String,
+    #[serde(default = "learner_id")]
+    pub agent_id: String,
+    /// The id of the first run started with it, or its own
+    #[serde(default)]
+    pub group_id: String,
     /// running, completed, failed, stopped or interrupted
     pub status: String,
     pub visits: u32,

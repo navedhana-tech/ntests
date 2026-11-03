@@ -52,7 +52,13 @@ A `type` ntests doesn't know yet is shown as a note, so an agent can add types b
 ## Exit code
 
 0 when the agent did its work, whatever it found. Anything else marks the run failed. Findings don't need a non-zero
-exit; `ntests run` decides its own exit code from them.
+exit: `ntests run` exits 2 when a run reports a `high` finding, so CI can stop on it.
+
+## Options
+
+Each option in `agent.json` reaches the agent as `--name value`, and a `bool` that is on as `--name` alone (off
+passes nothing). The run dialog shows them as fields; `ntests run --agent <id> --set name=value` sets them from the
+CLI. An option with `"needsConsent": true` can be on only when the project allows submitting forms.
 
 ## Environment
 

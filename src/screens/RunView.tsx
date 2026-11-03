@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { AlertTriangle, ArrowLeft, BookOpen, Brain, Bug, CheckCircle2, CircleDashed, Compass, FileSearch, HelpCircle, Lightbulb, Route, ShieldAlert, Square, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, BookOpen, Bot, Brain, Bug, CheckCircle2, CircleDashed, Compass, FileSearch, HelpCircle, Lightbulb, Route, ShieldAlert, Square, XCircle } from "lucide-react";
 import { api, onRunUpdate } from "../api/client";
 import type { RunDetail, RunEvent } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
 import { Button, ErrorBox, Loading, RunStatusBadge, Stat, Tabs, duration } from "../components/ui";
+import { useAgentName } from "./Agents";
 
 interface FlowItem {
   kind: "flow";
@@ -33,7 +34,7 @@ function group(events: RunEvent[]): Item[] {
 }
 
 function nowDoing(e: RunEvent | undefined): string {
-  if (!e) return "Starting Python and the browser";
+  if (!e) return "Starting the agent";
   switch (e.kind) {
     case "visit": return `${e.text}: opening the site`;
     case "page_opened": return `Opening ${e.text}`;
@@ -105,7 +106,11 @@ function EventRow({ e }: { e: RunEvent }) {
       </li>
     );
   }
-  if (e.kind === "done") return <li className="tl-event"><CheckCircle2 size={14} className="tone-pass" /> Saved what the agents learned. It shows in the project.</li>;
+  if (e.kind === "done") {
+    // The learner names the files it saved, which mean nothing to a person; other agents say what they did
+    const text = e.text.includes("site_memory.db") ? "Saved what the agents learned. It shows in the project." : e.text || "Done";
+    return <li className="tl-event"><CheckCircle2 size={14} className="tone-pass" /> {text}</li>;
+  }
   return (
     <li className={`tl-event tl-${e.kind}`}>
       {icon} {label && <span className="muted">{label}</span>} <span className="selectable">{e.kind === "experiment" ? plainExperiment(e.text) : e.text}</span>
@@ -117,6 +122,7 @@ export function RunView() {
   const { runId = "" } = useParams();
   const navigate = useNavigate();
   const { reloadProjects, toast } = useApp();
+  const agentName = useAgentName();
   const [detail, setDetail] = useState<RunDetail>();
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"timeline" | "output">("timeline");
@@ -135,8 +141,9 @@ export function RunView() {
         setLastAt(Date.now());
         if (pending) pending.push({ line: u.line, event: u.event });
         else setDetail((d) => d && { ...d, lines: [...d.lines, u.line], events: u.event ? [...d.events, u.event] : d.events });
-      } else if (u.type === "Ended" && u.run.id === runId) {
-        setDetail((d) => d && { ...d, run: u.run });
+      } else if (u.type === "Ended") {
+        // This run, or one started with it whose lane shows its status
+        setDetail((d) => d && { ...d, run: u.run.id === runId ? u.run : d.run, group: d.group.map((r) => (r.id === u.run.id ? u.run : r)) });
       }
     });
     api.getRun(runId).then((d) => {
@@ -168,6 +175,8 @@ export function RunView() {
   const count = (pred: (e: RunEvent) => boolean) => events.filter(pred).length;
   const last = [...events].reverse().find((e) => !["summary", "output"].includes(e.kind));
   const quietFor = Math.round((Date.now() - lastAt) / 1000);
+  const learner = run.agentId === "learning";
+  const findings = events.filter((e) => e.kind === "finding");
 
   const stop = async () => {
     setStopping(true);
@@ -186,9 +195,22 @@ export function RunView() {
     <div className="page page-run">
       <PageHeader
         title={<><button className="icon-btn" onClick={() => navigate(`/p/${project.id}`)} aria-label="Back to project"><ArrowLeft size={16} /></button> {project.name} <RunStatusBadge status={run.status} /></>}
-        subtitle={<>{run.visits} visits, up to {run.actions} actions each · {run.headless ? "hidden browser" : "visible browser"}{run.allowForms ? " · forms on" : ""} · {duration(run.startedAt, run.endedAt)}</>}
-        actions={running ? <Button kind="danger" onClick={stop} busy={stopping}><Square size={13} /> Stop</Button> : <Button onClick={() => navigate(`/p/${project.id}`)}>See what it learned</Button>}
+        subtitle={learner
+          ? <>{detail.group.length > 1 && "Site learner · "}{run.visits} visits, up to {run.actions} actions each · {run.headless ? "hidden browser" : "visible browser"}{run.allowForms ? " · forms on" : ""} · {duration(run.startedAt, run.endedAt)}</>
+          : <>{agentName(run.agentId)} · {duration(run.startedAt, run.endedAt)}</>}
+        actions={running ? <Button kind="danger" onClick={stop} busy={stopping}><Square size={13} /> Stop</Button> :
+          learner ? <Button onClick={() => navigate(`/p/${project.id}`)}>See what it learned</Button> :
+          <Button onClick={() => navigate(`/p/${project.id}?tab=findings`)}>See findings</Button>}
       />
+      {detail.group.length > 1 && (
+        <div className="lanes" role="tablist" aria-label="Agents in this run">
+          {detail.group.map((r) => (
+            <button key={r.id} role="tab" aria-selected={r.id === run.id} className={`lane${r.id === run.id ? " on" : ""}`} onClick={() => navigate(`/runs/${r.id}`)}>
+              <Bot size={14} /> {agentName(r.agentId)} <RunStatusBadge status={r.status} />
+            </button>
+          ))}
+        </div>
+      )}
       {running ? (
         <div className="now">
           <span className="now-dot" />
@@ -198,7 +220,7 @@ export function RunView() {
       ) : (
         <div className={`banner banner-${run.status === "completed" ? "pass" : run.status === "failed" ? "fail" : "info"} selectable`}>{run.summary || run.status}</div>
       )}
-      <div className="stats">
+      {learner ? <div className="stats">
         <Stat label="Visit" value={`${count((e) => e.kind === "visit")} / ${run.visits}`} />
         <Stat label="Pages read" value={count((e) => e.kind === "page_understood")} />
         <Stat label="Flows run" value={count((e) => e.kind === "flow_started")} />
@@ -206,7 +228,14 @@ export function RunView() {
         <Stat label="Did not work" value={count((e) => e.verdict === "did_not_work" && e.kind === "flow_result")} tone="fail" />
         <Stat label="Refused" hint="Actions the safety rules refused, like paying or deleting" value={count((e) => e.kind === "refused")} tone="warn" />
         <Stat label="Rules learned" value={count((e) => e.kind === "understood" && !!e.rule)} />
-      </div>
+        {findings.length > 0 && <Stat label="Findings" value={findings.length} tone="fail" />}
+      </div> : <div className="stats">
+        <Stat label="Pages checked" value={count((e) => e.kind === "page_understood")} />
+        <Stat label="Findings" value={findings.length} tone={findings.length ? "fail" : undefined} />
+        <Stat label="High" value={findings.filter((e) => e.severity === "high").length} tone="fail" />
+        <Stat label="Medium" value={findings.filter((e) => e.severity === "medium" || !e.severity).length} tone="warn" />
+        <Stat label="Low" value={findings.filter((e) => e.severity === "low").length} />
+      </div>}
       <Tabs tabs={[{ id: "timeline", label: "What happened" }, { id: "output", label: "Raw output", count: detail.lines.length }]} value={tab} onChange={setTab} />
       <div className="run-scroll" ref={listRef} onScroll={(e) => {
         const el = e.currentTarget;

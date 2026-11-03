@@ -6,6 +6,7 @@ import type { Project as ProjectT, Understanding } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
 import { Badge, Button, Empty, ErrorBox, Loading, RunStatusBadge, Stat, Tabs, VerdictBadge, duration, timeAgo, useLoad } from "../components/ui";
 import { RunModal } from "./RunModal";
+import { useAgentName } from "./Agents";
 import { FlowsTab, JourneysTab, LearnedTab, PagesTab } from "./Knowledge";
 import { FindingsTab } from "./Findings";
 import { ProjectSettings } from "./ProjectSettings";
@@ -101,18 +102,20 @@ function Overview({ u, onTab }: { u: Understanding; onTab: (t: Tab) => void }) {
 function RunsTab({ project }: { project: ProjectT }) {
   const navigate = useNavigate();
   const { data, error, loading, reload } = useLoad(() => api.listRuns(project.id), [project.id]);
+  const agentName = useAgentName();
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (loading && !data) return <Loading />;
   if (!data?.length) return <Empty title="No runs yet" />;
   return (
     <table className="table runs-table">
-      <thead><tr><th>Started</th><th>Status</th><th>Visits</th><th>Took</th><th>Result</th></tr></thead>
+      <thead><tr><th>Started</th><th>Agent</th><th>Status</th><th>Visits</th><th>Took</th><th>Result</th></tr></thead>
       <tbody>
         {data.map((r) => (
           <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
             <td>{timeAgo(r.startedAt)}</td>
+            <td>{agentName(r.agentId)}</td>
             <td><RunStatusBadge status={r.status} /></td>
-            <td>{r.visits} x {r.actions}</td>
+            <td>{r.agentId === "learning" ? `${r.visits} x ${r.actions}` : "–"}</td>
             <td>{duration(r.startedAt, r.endedAt)}</td>
             <td className="selectable">{r.summary}</td>
           </tr>
@@ -175,7 +178,11 @@ export function Project() {
           <>
             <Button onClick={exportReport} busy={exporting} title="Save a Markdown report to your Downloads folder"><Download size={15} /> Export report</Button>
             {running ? (
-              <Button kind="primary" onClick={() => navigate(`/runs/${running.id}`)}><Radio size={15} className="pulse" /> Watch run</Button>
+              <>
+                {/* Another agent can start beside the one running */}
+                <Button onClick={() => setRunOpen(true)}><Play size={15} /> Run tests</Button>
+                <Button kind="primary" onClick={() => navigate(`/runs/${running.id}`)}><Radio size={15} className="pulse" /> Watch run</Button>
+              </>
             ) : (
               <Button kind="primary" onClick={() => setRunOpen(true)}><Play size={15} /> Run tests</Button>
             )}

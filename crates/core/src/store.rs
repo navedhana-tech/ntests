@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS projects (
 );
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, status TEXT NOT NULL, visits INTEGER, actions INTEGER, headless INTEGER,
-    allow_forms INTEGER, vision INTEGER, started_at TEXT, ended_at TEXT, exit_code INTEGER, pid INTEGER, log_path TEXT, summary TEXT DEFAULT ''
+    allow_forms INTEGER, vision INTEGER, started_at TEXT, ended_at TEXT, exit_code INTEGER, pid INTEGER, log_path TEXT, summary TEXT DEFAULT '',
+    agent_id TEXT NOT NULL DEFAULT 'learning', group_id TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS triage (
     project_id TEXT, finding TEXT, status TEXT, note TEXT DEFAULT '', updated_at TEXT, PRIMARY KEY (project_id, finding)
@@ -74,6 +75,8 @@ fn run_from(row: &Row) -> rusqlite::Result<Run> {
     Ok(Run {
         id: row.get("id")?,
         project_id: row.get("project_id")?,
+        agent_id: row.get("agent_id")?,
+        group_id: row.get("group_id")?,
         status: row.get("status")?,
         visits: row.get("visits")?,
         actions: row.get("actions")?,
@@ -111,6 +114,13 @@ impl Store {
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch(SCHEMA)?;
+        // Columns added after the first release; an app.db made before gets them here
+        for column in ["agent_id TEXT NOT NULL DEFAULT 'learning'", "group_id TEXT NOT NULL DEFAULT ''"] {
+            match db.execute(&format!("ALTER TABLE runs ADD COLUMN {column}"), []) {
+                Err(e) if !e.to_string().contains("duplicate column") => return Err(e.into()),
+                _ => {}
+            }
+        }
         Ok(Store { db })
     }
 
@@ -193,9 +203,11 @@ impl Store {
 
     pub fn insert_run(&self, run: &Run) -> Result<()> {
         self.db.execute(
-            "INSERT INTO runs VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            "INSERT INTO runs (id, project_id, status, visits, actions, headless, allow_forms, vision, started_at, ended_at, exit_code, pid,
+                log_path, summary, agent_id, group_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![run.id, run.project_id, run.status, run.visits, run.actions, run.headless as i64, run.allow_forms as i64,
-                    run.vision as i64, run.started_at, run.ended_at, run.exit_code, run.pid, run.log_path, run.summary],
+                    run.vision as i64, run.started_at, run.ended_at, run.exit_code, run.pid, run.log_path, run.summary,
+                    run.agent_id, run.group_id],
         )?;
         Ok(())
     }
@@ -226,6 +238,13 @@ impl Store {
             "SELECT * FROM runs WHERE (?1 IS NULL OR project_id = ?1) ORDER BY started_at DESC, id DESC LIMIT ?2",
         )?;
         let rows = statement.query_map(params![project_id, limit], run_from)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Runs started together, in the order they started.
+    pub fn group(&self, group_id: &str) -> Result<Vec<Run>> {
+        let mut statement = self.db.prepare("SELECT * FROM runs WHERE group_id = ?1 AND group_id != '' ORDER BY started_at, id")?;
+        let rows = statement.query_map([group_id], run_from)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -326,6 +345,24 @@ mod tests {
     }
 
     #[test]
+    fn an_app_db_from_before_agents_keeps_its_runs_as_the_learners() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE runs (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, status TEXT NOT NULL, visits INTEGER, actions INTEGER, headless INTEGER,
+                 allow_forms INTEGER, vision INTEGER, started_at TEXT, ended_at TEXT, exit_code INTEGER, pid INTEGER, log_path TEXT, summary TEXT DEFAULT '');
+                 INSERT INTO runs VALUES ('r1', 'p1', 'completed', 2, 40, 0, 0, 0, '2026-11-01', NULL, 0, NULL, 'r1.log', 'done');",
+            )
+            .unwrap();
+        let store = Store::open(&path).unwrap();
+        let run = store.run("r1").unwrap();
+        assert_eq!((run.agent_id.as_str(), run.summary.as_str()), ("learning", "done"));
+        assert!(Store::open(&path).is_ok(), "opening it again doesn't add the columns twice");
+    }
+
+    #[test]
     fn projects_runs_triage_and_settings_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("app.db")).unwrap();
@@ -335,7 +372,7 @@ mod tests {
         assert_eq!(store.find_project("shop").unwrap().id, shop.id);
 
         let run = Run {
-            id: new_id("r"), project_id: shop.id.clone(), status: "running".into(), visits: 2, actions: 40, headless: true,
+            id: new_id("r"), project_id: shop.id.clone(), agent_id: "learning".into(), group_id: "g".into(), status: "running".into(), visits: 2, actions: 40, headless: true,
             allow_forms: false, vision: false, started_at: now(), ended_at: None, exit_code: None, pid: None, log_path: "x.log".into(),
             summary: String::new(),
         };

@@ -27,6 +27,11 @@ pub fn agents_dir() -> PathBuf {
     data_dir().join("agents")
 }
 
+/// The folder an added agent may write to, its `{workspace}`.
+pub fn work_dir(agent_id: &str) -> PathBuf {
+    data_dir().join("work").join(agent_id)
+}
+
 pub fn profiles_dir() -> PathBuf {
     data_dir().join("profiles")
 }

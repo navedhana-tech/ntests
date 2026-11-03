@@ -100,7 +100,7 @@ export const api = {
   diagnostics: () => call<string>("diagnostics"),
   exportProjects: () => call<string>("export_projects"),
   importProjects: (text: string) => call<number>("import_projects", { text }),
-  listAgents: () => call<Agent[]>("list_agents"),
+  listAgents: (quick = false) => call<Agent[]>("list_agents", { quick }),
   setAgentEnabled: (id: string, enabled: boolean) => call<Agent[]>("set_agent_enabled", { id, enabled }),
   agentsFolder: () => call<string>("agents_folder"),
 };

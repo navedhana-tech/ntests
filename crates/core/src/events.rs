@@ -179,6 +179,15 @@ pub fn ending(events: &[Event], exit_code: Option<i32>) -> String {
         0 => String::new(),
         n => format!(", {}", count(n, "finding reported", "findings reported")),
     };
+    // An agent that doesn't visit or try flows, like a checker, ends with its own words
+    if !events.iter().any(|e| e.kind == "visit" || e.kind == "flow_started") {
+        let done = events.iter().rev().find(|e| e.kind == "done").map_or("Done".to_string(), |e| e.text.clone());
+        return match exit_code {
+            Some(0) => format!("{done}{found}"),
+            Some(code) => format!("Ended with an error (exit code {code}){found}"),
+            None => format!("Ended{found}"),
+        };
+    }
     match exit_code {
         Some(0) => format!("{visits}, {flows} run, {broken} did not work{found}"),
         Some(code) => format!("Ended with an error (exit code {code}) after {visits} visits and {flows} flows"),

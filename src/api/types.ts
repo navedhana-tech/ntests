@@ -29,6 +29,12 @@ export interface RunOptions {
   headless: boolean;
   allowForms: boolean;
   vision: boolean;
+  /** The agent to run; empty or missing is the site learner, which the fields above are for */
+  agent?: string;
+  /** Another agent's options, by name */
+  values?: Record<string, unknown>;
+  /** Runs started together share it; empty starts a new group */
+  groupId?: string;
 }
 
 export type RunStatus = "running" | "completed" | "failed" | "stopped" | "interrupted";
@@ -36,6 +42,8 @@ export type RunStatus = "running" | "completed" | "failed" | "stopped" | "interr
 export interface Run {
   id: string;
   projectId: string;
+  agentId: string;
+  groupId: string;
   status: RunStatus;
   visits: number;
   actions: number;
@@ -245,6 +253,8 @@ export interface Finding {
   page: string;
   evidence: string;
   nextStep: string;
+  /** The agent that found it */
+  agent: string;
   lastSeenVisit: number;
   status: TriageStatus;
   note: string;
@@ -269,6 +279,8 @@ export interface RunDetail {
   project: Project;
   lines: string[];
   events: RunEvent[];
+  /** The runs started with it, itself included, one per agent */
+  group: Run[];
 }
 
 export type RunUpdate =

@@ -133,9 +133,9 @@ pub fn import_projects(text: String) -> Result<u32> {
 }
 
 #[tauri::command]
-pub async fn list_agents() -> Result<Vec<ntests_core::agents::Agent>> {
-    // Asks the model, which can take a few seconds, so off the main thread
-    api::list_agents()
+pub async fn list_agents(quick: bool) -> Result<Vec<ntests_core::agents::Agent>> {
+    // Asks the model unless quick, which can take a few seconds, so off the main thread
+    api::list_agents(quick)
 }
 
 #[tauri::command]

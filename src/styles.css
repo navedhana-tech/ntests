@@ -203,6 +203,18 @@ code, .mono { font-family: "Geist Mono Variable", ui-monospace, monospace; font-
 .form-row { display: flex; gap: 10px; align-items: flex-start; }
 .form-row > * { flex: 1; }
 .form-row > .btn { flex: 0 0 auto; }
+.form-section { font-size: 13.5px; font-weight: 600; margin: 4px 0 -4px; padding-top: 10px; border-top: 1px solid var(--line); }
+.block { display: block; }
+.pre-line { white-space: pre-line; }
+.agent-picks { display: flex; flex-direction: column; gap: 6px; }
+.agent-pick { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+.agent-pick input { margin-top: 3px; }
+.agent-pick svg { margin-top: 2px; flex-shrink: 0; }
+.agent-pick.on { border-color: var(--accent); background: var(--raised); }
+.agent-pick.disabled { opacity: 0.55; cursor: not-allowed; }
+.lanes { display: flex; gap: 6px; flex-wrap: wrap; }
+.lane { display: flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.lane.on { border-color: var(--accent); background: var(--raised); }
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field-label { font-weight: 550; font-size: 12.5px; }
 .field-hint { display: block; color: var(--faint); font-size: 12px; }

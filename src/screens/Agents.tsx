@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Bot, CheckCircle2, FolderOpen, Plus, RefreshCw, XCircle } from "lucide-react";
 import { api, desktop, inTauri } from "../api/client";
 import type { Agent } from "../api/types";
@@ -16,6 +16,18 @@ const EXAMPLE = `{
   ],
   "needs": ["browser"]
 }`;
+
+let names: Promise<Record<string, string>> | null = null;
+
+/** An agent's name from its id, for runs and findings. Asked once per app start; an unknown id shows as itself. */
+export function useAgentName(): (id: string) => string {
+  const [known, setKnown] = useState<Record<string, string>>({});
+  useEffect(() => {
+    names ??= api.listAgents(true).then((all) => Object.fromEntries(all.map((a) => [a.id, a.name]))).catch(() => ((names = null), {}));
+    names.then(setKnown);
+  }, []);
+  return (id: string) => known[id] ?? (id === "learning" ? "Site learner" : id);
+}
 
 function AgentCard({ agent, onToggle, busy }: { agent: Agent; onToggle: (on: boolean) => void; busy: boolean }) {
   const broken = agent.command.length === 0;

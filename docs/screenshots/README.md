@@ -20,3 +20,8 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 13-settings-share-data-about.jpg | Share projects, data use and cleanup, About and diagnostics |
 | 14-runs.jpg | Every run with status, length and result |
 | 15-agents.jpg | Agents: the built-in site learner, an added agent, and a folder whose agent.json can't be read |
+| 16-run-dialog-agents.jpg | Run dialog: pick the agents to run together |
+| 17-run-dialog-agent-options.jpg | An added agent's options, drawn from its agent.json |
+| 18-run-lanes.jpg | Two agents run at once, one lane each; the checker's findings by severity |
+| 19-findings-by-agent.jpg | Findings filtered to one agent, each tagged with who found it |
+| 20-runs-by-agent.jpg | Run history with the agent of each run |

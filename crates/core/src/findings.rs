@@ -24,6 +24,8 @@ pub struct Finding {
     pub evidence: String,
     /// What a tester should do to confirm it
     pub next_step: String,
+    /// The agent that found it: the site learner for what it learned, or the agent that reported it
+    pub agent: String,
     pub last_seen_visit: i64,
     /// open, not_a_bug or fixed
     pub status: String,
@@ -55,6 +57,7 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
             page,
             evidence,
             next_step: next_step.into(),
+            agent: crate::agents::LEARNER.into(),
             last_seen_visit: visit,
             status: "open".into(),
             note: String::new(),
@@ -160,8 +163,8 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
     found
 }
 
-/// What agents printed as `finding` events, as findings.
-pub fn of_events(events: &[Event]) -> Vec<Finding> {
+/// What an agent printed as `finding` events, as findings.
+pub fn of_events(agent: &str, events: &[Event]) -> Vec<Finding> {
     let mut seen = std::collections::HashSet::new();
     events
         .iter()
@@ -170,13 +173,14 @@ pub fn of_events(events: &[Event]) -> Vec<Finding> {
             let page = e.page.clone().unwrap_or_default();
             let severity = e.severity.as_deref().filter(|s| ["high", "medium", "low"].contains(s)).unwrap_or("medium");
             Finding {
-                id: stable_id(&["reported", &e.text, &page]),
+                id: stable_id(&["reported", agent, &e.text, &page]),
                 kind: "reported".into(),
                 severity: severity.into(),
                 title: e.text.clone(),
                 page,
                 evidence: e.evidence.clone().unwrap_or_default(),
                 next_step: e.next_step.clone().unwrap_or_else(|| "Check it by hand on the page named.".into()),
+                agent: agent.into(),
                 last_seen_visit: e.number.map_or(0, i64::from),
                 status: "open".into(),
                 note: String::new(),
@@ -187,13 +191,19 @@ pub fn of_events(events: &[Event]) -> Vec<Finding> {
 }
 
 /// A project's findings with their triage, most severe first: from what the agents learned about the site, and what
-/// they reported in the project's latest completed run.
+/// each agent reported in its latest completed run.
 pub fn of_project(store: &Store, project: &Project) -> Result<Vec<Finding>> {
     let mut findings = Site::open(project)?.map(|site| of_site(&site)).unwrap_or_default();
-    // ponytail: reads the latest run's whole log on each call; keep reported findings in app.db if logs get large
-    if let Some(run) = store.runs(Some(&project.id), 20)?.into_iter().find(|r| r.status == "completed") {
+    // ponytail: reads each agent's latest whole log on each call; keep reported findings in app.db if logs get large
+    let mut latest: Vec<crate::models::Run> = vec![];
+    for run in store.runs(Some(&project.id), 200)?.into_iter().filter(|r| r.status == "completed") {
+        if !latest.iter().any(|l| l.agent_id == run.agent_id) {
+            latest.push(run);
+        }
+    }
+    for run in &latest {
         let known: std::collections::HashSet<String> = findings.iter().map(|f| f.id.clone()).collect();
-        findings.extend(of_events(&runner::events_of(&run)).into_iter().filter(|f| !known.contains(&f.id)));
+        findings.extend(of_events(&run.agent_id, &runner::events_of(run)).into_iter().filter(|f| !known.contains(&f.id)));
     }
     let triage = store.triage(&project.id)?;
     for finding in &mut findings {

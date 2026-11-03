@@ -46,6 +46,8 @@ pub struct RunDetail {
     pub project: Project,
     pub lines: Vec<String>,
     pub events: Vec<Event>,
+    /// The runs started with it, itself included, one per agent
+    pub group: Vec<Run>,
 }
 
 pub fn health() -> Result<Health> {
@@ -160,7 +162,8 @@ pub fn get_run(run_id: String) -> Result<RunDetail> {
     let project = store.project(&run.project_id)?;
     let lines = runner::log_lines(&run);
     let events = lines.iter().filter_map(|l| crate::events::parse(l)).collect();
-    Ok(RunDetail { run, project, lines, events })
+    let group = store.group(&run.group_id)?;
+    Ok(RunDetail { run, project, lines, events, group })
 }
 
 pub fn understanding(project_id: String) -> Result<Option<Understanding>> {
@@ -263,8 +266,9 @@ pub fn import_projects(text: String) -> Result<u32> {
     housekeeping::import_projects(&store()?, &text)
 }
 
-pub fn list_agents() -> Result<Vec<agents::Agent>> {
-    agents::list(&store()?.settings()?, true)
+/// Every agent and whether it can run. `quick` skips asking the model, which takes up to 3 seconds when it is down.
+pub fn list_agents(quick: bool) -> Result<Vec<agents::Agent>> {
+    agents::list(&store()?.settings()?, !quick)
 }
 
 pub fn set_agent_enabled(id: String, enabled: bool) -> Result<Vec<agents::Agent>> {
@@ -313,6 +317,8 @@ struct Args {
     forget_site: bool,
     #[serde(default)]
     enabled: bool,
+    #[serde(default)]
+    quick: bool,
     #[serde(default)]
     limit: Option<u32>,
     #[serde(default)]
@@ -366,7 +372,7 @@ pub fn dispatch(name: &str, args: Value, listener: Listener) -> Result<Value> {
         "diagnostics" => answer(diagnostics()),
         "export_projects" => answer(export_projects()),
         "import_projects" => answer(import_projects(a.text)),
-        "list_agents" => answer(list_agents()),
+        "list_agents" => answer(list_agents(a.quick)),
         "set_agent_enabled" => answer(set_agent_enabled(a.id, a.enabled)),
         "agents_folder" => answer(agents_folder()),
         other => Err(Error::not_found(format!("No command {other}"))),

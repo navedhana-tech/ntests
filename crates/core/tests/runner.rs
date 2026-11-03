@@ -33,7 +33,7 @@ fn a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process() {
     let project = store
         .create_project(&ProjectInput { name: "Shop".into(), url: "https://shop.test/".into(), environment: "staging".into(), ..Default::default() })
         .unwrap();
-    let options = RunOptions { visits: 2, actions: 5, headless: true, allow_forms: false, vision: false };
+    let options = RunOptions { visits: 2, actions: 5, headless: true, ..Default::default() };
     assert!(runner::start(&store, &db, &project, &RunOptions { allow_forms: true, ..options.clone() }, Arc::new(|_| {})).is_err(), "forms need the project's consent");
 
     let (sender, receiver) = mpsc::channel();
@@ -68,4 +68,37 @@ fn a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process() {
     std::thread::sleep(Duration::from_millis(800));
     assert!(!runner::pid_alive(slow.pid.unwrap()), "stopping ends the agent's process");
     assert_eq!(store.run(&slow.id).unwrap().status, "stopped", "its watcher doesn't overwrite how it ended");
+
+    // An added agent runs beside the learner, in one group, with its options from agent.json
+    unsafe { std::env::set_var("NTESTS_FAKE_DELAY", "0.01") };
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dev/example-agent");
+    let installed = ntests_core::paths::agents_dir().join("example-checker");
+    std::fs::create_dir_all(&installed).unwrap();
+    for file in ["agent.json", "check.py"] {
+        std::fs::copy(example.join(file), installed.join(file)).unwrap();
+    }
+    let (sender, receiver) = mpsc::channel();
+    let listener: runner::Listener = Arc::new(move |u| drop(sender.send(u)));
+    let learner = runner::start(&store, &db, &project, &options, listener.clone()).unwrap();
+    let checker_options = RunOptions {
+        agent: "example-checker".into(),
+        values: [("level".to_string(), "AAA".into()), ("strict".to_string(), true.into())].into(),
+        group_id: learner.group_id.clone(),
+        ..Default::default()
+    };
+    let checker = runner::start(&store, &db, &project, &checker_options, listener).unwrap();
+    assert!(runner::start(&store, &db, &project, &checker_options, Arc::new(|_| {})).is_err(), "one run per agent per project");
+    assert_eq!(store.group(&learner.group_id).unwrap().iter().map(|r| r.agent_id.as_str()).collect::<Vec<_>>(), ["learning", "example-checker"]);
+    let mut ended = vec![];
+    while ended.len() < 2 {
+        if let Update::Ended { run } = receiver.recv_timeout(Duration::from_secs(60)).expect("both runs end") {
+            ended.push(run);
+        }
+    }
+    let checked = ended.iter().find(|r| r.id == checker.id).unwrap();
+    assert_eq!(checked.status, "completed", "{}", checked.summary);
+    assert_eq!(checked.summary, "Checked 3 pages against WCAG AAA, 3 findings reported");
+    let all = findings::of_project(&store, &project).unwrap();
+    assert_eq!(all.iter().filter(|f| f.agent == "example-checker").count(), 3, "the strict option reached the agent");
+    assert!(all.iter().any(|f| f.agent == "learning" && f.kind == "reported"), "the learner's own reports stay its own");
 }

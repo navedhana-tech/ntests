@@ -72,8 +72,12 @@ Status: **Built** works end to end now. **Next** is planned for the following it
 - Built: agents print JSON lines in one shared format (docs/AGENT_PROTOCOL.md), so the app reads any agent without
   knowing its wording; the learner's text stays readable. A `finding` line shows live on the run page and in the
   CLI, and becomes a project finding (kind "reported") with the same triage, from the latest completed run.
-- Next: pick a task or agents in the run dialog, with options from each manifest; one lane per agent on the run page;
-  findings tagged with the agent that found them, filter by agent; one run per agent per project.
+- Built: pick agents in the run dialog, with each one's options drawn from its agent.json; started together they
+  form a group, shown as one lane per agent on the run page. One run per agent per project, so others can start
+  beside a running one. Findings tagged with the agent that found them, filter by agent; reported findings come from
+  each agent's latest completed run. Runs tables show the agent. CLI: `ntests run --agent <id> --set name=value`,
+  exit 2 on a high finding. `dev/example-agent` is a stand-in added agent that reaches no site.
+- Next: name tasks ("Accessibility", "Regressions") over agents, so the dialog offers what to test, not who.
 - Later: test plans, a saved sequence of agents (learn, then regressions, then accessibility), from the app, the CLI
   (`ntests run --plan`) and a schedule.
 

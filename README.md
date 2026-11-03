@@ -57,6 +57,7 @@ it fast. `NTESTS_HOME` moves the whole data folder, for trying things without to
 ntests project add --name Shop --url https://staging.example.com/ --env staging [--forms]
 ntests project login Shop password        # value read from stdin, kept in the OS keychain
 ntests run Shop --visits 2 --headless     # streams what the agents do; exit 2 if flows did not work, 3 if one broke
+ntests run Shop --agent example-checker --set level=AAA   # another agent; exit 2 on a high finding
 ntests run Shop --json                    # one JSON object per line, for CI tools
 ntests show Shop                          # what the agents understood
 ntests findings Shop [--json]

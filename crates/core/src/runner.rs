@@ -4,13 +4,14 @@
 
 use crate::events::{self, Event};
 use crate::health::{self, AGENT_SCRIPT, quiet_command};
-use crate::models::{Project, Run, RunOptions};
+use crate::agents::{self, Agent};
+use crate::models::{Project, Run, RunOptions, Settings};
 use crate::store::{Store, new_id, now};
 use crate::{Error, Result, paths, secrets};
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,25 +81,96 @@ pub fn recover(store: &Store) -> Result<()> {
     Ok(())
 }
 
-pub fn check_can_start(store: &Store, project: &Project, options: &RunOptions) -> Result<()> {
-    if options.visits == 0 || options.visits > 10 || options.actions == 0 || options.actions > 500 {
+/// The agent a run is for: None for the site learner, which has its own command line.
+fn agent_of(options: &RunOptions) -> &str {
+    if options.agent.is_empty() { agents::LEARNER } else { &options.agent }
+}
+
+/// Whether a run can start, and the added agent it runs, if it isn't the site learner.
+pub fn check_can_start(store: &Store, project: &Project, options: &RunOptions) -> Result<Option<Agent>> {
+    let id = agent_of(options);
+    let settings = store.settings()?;
+    let agent = if id == agents::LEARNER {
+        None
+    } else {
+        Some(agents::list(&settings, false)?.into_iter().find(|a| a.id == id).ok_or_else(|| Error::not_found(format!("No agent {id}. See the Agents page.")))?)
+    };
+    let name = agent.as_ref().map_or("The site learner", |a| a.name.as_str());
+    if agent.is_none() && (options.visits == 0 || options.visits > 10 || options.actions == 0 || options.actions > 500) {
         return Err(Error::invalid("Visits must be 1 to 10, and actions per visit 1 to 500."));
     }
-    if options.allow_forms && !project.allow_forms {
+    let wants_forms = match &agent {
+        None => options.allow_forms,
+        Some(a) => a.options.iter().any(|o| o.needs_consent && options.values.get(&o.name).unwrap_or(&o.default) == &serde_json::Value::Bool(true)),
+    };
+    if wants_forms && !project.allow_forms {
         return Err(Error::invalid("This project doesn't allow submitting forms. Allow it in the project's settings first, only for a site you may test."));
     }
-    if store.running()?.iter().any(|r| r.project_id == project.id && r.pid.is_some_and(pid_alive)) {
-        return Err(Error::conflict("A run of this project is going on. Two at once would share one memory of the site."));
+    if store.running()?.iter().any(|r| r.project_id == project.id && r.agent_id == id && r.pid.is_some_and(pid_alive)) {
+        return Err(Error::conflict(format!("{name} is already running on this project. Two at once would share one memory of the site.")));
     }
-    let settings = store.settings()?;
-    if !crate::agents::is_enabled(&settings, crate::agents::LEARNER) {
-        return Err(Error::not_ready("The site learner is turned off. Turn it on in Agents."));
+    if !agents::is_enabled(&settings, id) {
+        return Err(Error::not_ready(format!("{name} is turned off. Turn it on in Agents.")));
     }
-    let health = health::check(&settings);
-    if let Some(problem) = health.checks.iter().find(|c| !c.ok && c.name != "Model") {
-        return Err(Error::not_ready(format!("{}: {}. {}", problem.name, problem.detail, problem.fix)));
+    let checks = match &agent {
+        None => health::check(&settings).checks,
+        Some(a) => a.checks.clone(),
+    };
+    if let Some(problem) = checks.iter().find(|c| !c.ok && c.name != "Model") {
+        return Err(Error::not_ready(format!("{name}: {}: {}. {}", problem.name, problem.detail, problem.fix)));
     }
-    Ok(())
+    Ok(agent)
+}
+
+/// An added agent's command line from its agent.json, with its options as `--name value`, or `--name` for a bool
+/// that is on.
+fn agent_command(agent: &Agent, project: &Project, options: &RunOptions, python: &Path) -> Result<(Command, PathBuf)> {
+    let workspace = paths::work_dir(&agent.id);
+    std::fs::create_dir_all(&workspace)?;
+    let fill = |part: &str| part.replace("{python}", &python.display().to_string()).replace("{url}", &project.url).replace("{workspace}", &workspace.display().to_string());
+    let mut parts = agent.command.iter().map(|p| fill(p));
+    let program = parts.next().unwrap_or_default();
+    let mut command = quiet_command(&program);
+    command.args(parts).current_dir(&agent.folder);
+    for option in &agent.options {
+        match options.values.get(&option.name).unwrap_or(&option.default) {
+            serde_json::Value::Bool(true) => {
+                command.arg(format!("--{}", option.name));
+            }
+            serde_json::Value::Bool(false) | serde_json::Value::Null => {}
+            serde_json::Value::String(text) => {
+                command.arg(format!("--{}", option.name)).arg(text);
+            }
+            other => {
+                command.arg(format!("--{}", option.name)).arg(other.to_string());
+            }
+        }
+    }
+    Ok((command, PathBuf::from(program)))
+}
+
+fn learner_command(settings: &Settings, options: &RunOptions, python: &Path, profile: Option<&Path>) -> Command {
+    let mut command = quiet_command(python);
+    command
+        .arg("-u")
+        .arg(Path::new(&settings.agent_dir).join(AGENT_SCRIPT))
+        .args(["--runs", &options.visits.to_string(), "--actions", &options.actions.to_string()])
+        .arg("--workspace")
+        .arg(paths::sites_dir())
+        .current_dir(&settings.agent_dir);
+    if options.allow_forms {
+        command.arg("--allow-forms");
+    }
+    if options.headless {
+        command.arg("--headless");
+    }
+    if options.vision {
+        command.arg("--vision");
+    }
+    if let Some(profile) = profile {
+        command.arg("--profile").arg(profile);
+    }
+    command
 }
 
 fn follow(source: impl Read + Send + 'static, run_id: String, log: Arc<Mutex<std::fs::File>>, seen: Arc<Mutex<Vec<Event>>>, listener: Listener) -> std::thread::JoinHandle<()> {
@@ -122,7 +194,7 @@ fn follow(source: impl Read + Send + 'static, run_id: String, log: Arc<Mutex<std
 
 /// Starts a run and returns at once. The listener hears every line, then the end.
 pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOptions, listener: Listener) -> Result<Run> {
-    check_can_start(store, project, options)?;
+    let agent = check_can_start(store, project, options)?;
     let settings = store.settings()?;
     let python = health::python_for(&settings);
     let profile = write_profile(project)?;
@@ -131,32 +203,24 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
     std::fs::create_dir_all(paths::sites_dir())?;
     let log_path = paths::runs_dir().join(format!("{run_id}.log"));
 
-    let mut command = quiet_command(&python);
+    let (mut command, program) = match &agent {
+        None => {
+            let mut command = learner_command(&settings, options, &python, profile.as_deref());
+            command.arg(&project.url);
+            (command, python.clone())
+        }
+        Some(agent) => agent_command(agent, project, options, &python)?,
+    };
     command
-        .arg("-u")
-        .arg(Path::new(&settings.agent_dir).join(AGENT_SCRIPT))
-        .arg(&project.url)
-        .args(["--runs", &options.visits.to_string(), "--actions", &options.actions.to_string()])
-        .arg("--workspace")
-        .arg(paths::sites_dir())
-        .current_dir(&settings.agent_dir)
         .env("PYTHONUNBUFFERED", "1")
         .env("PYTHONIOENCODING", "utf-8")
         .env("LOCAL_LLM_BASE_URL", &settings.llm_url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if options.allow_forms {
-        command.arg("--allow-forms");
-    }
-    if options.headless {
-        command.arg("--headless");
-    }
-    if options.vision {
-        command.arg("--vision");
-    }
     if let Some(profile) = &profile {
-        command.arg("--profile").arg(profile);
+        // Added agents find the site profile here; the learner also gets it as --profile
+        command.env("NTESTS_PROFILE", profile);
     }
     for (n, keyword) in project.logins.iter().enumerate() {
         if let Some(value) = secrets::read(&project.id, keyword)? {
@@ -164,14 +228,17 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
         }
     }
 
-    let mut child = command.spawn().map_err(|e| Error::not_ready(format!("Could not start {}: {e}", python.display())))?;
+    let mut child = command.spawn().map_err(|e| Error::not_ready(format!("Could not start {}: {e}", program.display())))?;
     let pid = child.id();
+    let learner = agent.is_none();
     let run = Run {
         id: run_id.clone(),
         project_id: project.id.clone(),
+        agent_id: agent_of(options).into(),
+        group_id: if options.group_id.is_empty() { run_id.clone() } else { options.group_id.clone() },
         status: "running".into(),
-        visits: options.visits,
-        actions: options.actions,
+        visits: if learner { options.visits } else { 0 },
+        actions: if learner { options.actions } else { 0 },
         headless: options.headless,
         allow_forms: options.allow_forms,
         vision: options.vision,
@@ -218,18 +285,20 @@ fn notify_end(store: &Store, run: &Run) {
         return; // the user did it, so there's nothing to tell them
     }
     let Ok(project) = store.project(&run.project_id) else { return };
+    // An added agent's run is named after it, so runs started together can be told apart
+    let who = if run.agent_id == agents::LEARNER { project.name.clone() } else { format!("{} ({})", project.name, run.agent_id) };
     let regressions: Vec<String> = crate::findings::of_project(store, &project)
         .unwrap_or_default()
         .into_iter()
-        .filter(|f| f.kind == "regression" && f.status == "open")
+        .filter(|f| f.kind == "regression" && f.status == "open" && f.agent == run.agent_id)
         .map(|f| f.title)
         .collect();
     let (tone, title, body) = if run.status != "completed" {
-        ("fail", format!("{}: the run failed", project.name), run.summary.clone())
+        ("fail", format!("{who}: the run failed"), run.summary.clone())
     } else if !regressions.is_empty() {
-        ("fail", format!("{}: {} flow{} broke since an earlier visit", project.name, regressions.len(), if regressions.len() == 1 { "" } else { "s" }), regressions.join("\n"))
+        ("fail", format!("{who}: {} flow{} broke since an earlier visit", regressions.len(), if regressions.len() == 1 { "" } else { "s" }), regressions.join("\n"))
     } else {
-        ("pass", format!("{}: run finished", project.name), run.summary.clone())
+        ("pass", format!("{who}: run finished"), run.summary.clone())
     };
     let _ = store.notify(tone, &title, &body, Some(&project.id), Some(&run.id));
 }
