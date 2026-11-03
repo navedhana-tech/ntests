@@ -639,5 +639,45 @@ def test_a_rule_said_again_in_other_words_counts_as_seen_again_and_opinions_are_
     assert log.explain(ids[3], 'refused', 'The site should reject invalid names') == ''
     assert log.belief_support().most_common() == [('Signing in needs an account registered first', 2)]
     assert 'seen 2x' in ' '.join(memory.site_summary())
+    extra = log.record(flow, {}, set(), set(), '/', ['other'], 'error', [], 'did_not_work', None)
+    log.explain(extra, 'refused', 'Names need two words')
+    assert 'Guess from one result: Names need two words' in memory.site_summary(), 'one result is a guess, not something learned'
     assert not same_rule('Passwords need 8 characters', 'The basket is kept in the browser')
+    memory.close()
+
+
+# --- form checks and coverage --------------------------------------------------------------------------
+
+def test_every_form_gets_the_standard_checks_from_its_html_alone():
+    from browser_use.learning_agent.form_checks import WRONG_PASSWORD, form_checks
+
+    field = lambda name, **attrs: {'tag_name': 'input', 'ax_name': name, 'attributes': {'id': name.lower(), **attrs}}
+    email, password, nickname = field('Email', type='email', required=''), field('Password', type='password', required=''), field('Nickname')
+    button = {'tag_name': 'button', 'ax_name': 'Enter', 'attributes': {'id': 'enter', 'type': 'submit'}}
+    checks = form_checks(button, [email, password, nickname], lambda f: [], can_sign_in=True)
+    goals = [c.goal for c in checks]
+    assert goals == ['Leave Email empty and use Enter', 'Leave Password empty and use Enter',
+                     'Enter a Email of the wrong kind and use Enter', 'Use Enter with a wrong password']
+    assert all(c.intent == 'negative' and c.outcome == 'error' for c in checks)
+    assert [s['name'] for s in checks[0].steps] == ['Password', 'Nickname', 'Enter'], 'only the field under test is left out'
+    assert checks[2].steps[0]['value'] == 'not-an-email' and checks[3].steps[1]['value'] == WRONG_PASSWORD
+    taught = form_checks(button, [nickname], lambda f: [('numeric', '')], can_sign_in=False)
+    assert [c.steps[0]['value'] for c in taught] == ['abc'], 'a rule the site taught gives a wrong value too'
+    assert form_checks(button, [password], lambda f: [], can_sign_in=False) == [], 'nothing it can fill, nothing to check'
+
+
+def test_a_flow_using_a_control_never_used_comes_before_a_more_important_repeat(tmp_path):
+    from browser_use.learning_agent.next_step_decider import RUN_FLOW, decide_next_step
+
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_page_meaning('http://x/', 'A shop')
+    one = lambda name: {'component': f'component:a:{name}', 'name': name, 'value': ''}
+    memory.add_flow('http://x/', 'Open product 1', 5, [one('p1')], 'llm')
+    memory.add_flow('http://x/', 'Open product 1 twice', 5, [one('p1'), one('p1')], 'llm')
+    memory.add_flow('http://x/', 'Open product 1 from the menu', 4, [one('menu'), one('p1')], 'llm')
+    memory.add_flow('http://x/', 'Open help', 3, [one('help')], 'llm')
+    memory.finish_flow(next(f for f in memory.flows() if f.goal == 'Open product 1'), 'done', 'ok', verdict='worked')
+    memory.finish_run()
+    step = decide_next_step(memory, 'http://x/', [], set(), set())
+    assert step.kind == RUN_FLOW and step.flow.goal == 'Open product 1 from the menu', 'something new before a more important repeat'
     memory.close()

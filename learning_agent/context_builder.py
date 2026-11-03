@@ -282,13 +282,17 @@ class ContextBuilder:
         known = self.memory.observations.beliefs(6)
         if known:
             lines += ['Already believed about the site:', *(f'- {_without_tag(b)}' for b in known)]
+        tested = [line for line in self.memory.state.summary({f.id: f.goal for f in self.memory.flows()}) if 'not confirmed' not in line]
+        if tested:
+            lines += ['Tested by running steps with and without something first:', *(f'- {_without_tag(t)}' for t in tested[:6])]
         site_data = '\n'.join(lines)
         return (
             f'{INSTRUCTIONS}\n\n<site_data>\n{site_data}\n</site_data>\n\n'
             "Goal: explain what this step's result means for how the site works, using the steps before it. Say whether it is what a working "
             'site would do. As belief, give in one sentence the rule about this site the results show, as what it does, like what has to '
-            'happen first, what a field accepts, or what it keeps; not what a site ought to do. Write none if it shows no rule beyond those '
-            'already believed.'
+            'happen first, what a field accepts, or what it keeps; not what a site ought to do. Say something has to happen first only if '
+            'a step failed or answered differently without it, not because it happened earlier. Write none if it shows no rule beyond '
+            'those already believed.'
         )
 
     def message_tones(self, messages: list[str], goal: str = '') -> str:

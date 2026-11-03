@@ -18,6 +18,7 @@ from browser_use.knowledge.memory_graph import LINKS_TO, component_id, component
 from browser_use.learning_agent.browser_actions import CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
 from browser_use.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, fits, value_that_fits
 from browser_use.learning_agent.control_locators import find_control
+from browser_use.learning_agent.form_checks import form_checks
 from browser_use.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SHOWS_MESSAGE, SUCCESS, UNCLEAR, WORKED, judge_flow, what_happened
 from browser_use.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, TODO, LearnedFlow, LearningMemory
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type
@@ -60,6 +61,9 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
         if component_id(button) not in alone:
             # Everything left empty is how a site shows what it requires, on any kind of form
             flows.append(ProposedFlow(f'Use {component_name(button)} with nothing filled in', EMPTY_FORM_IMPORTANCE, [step_for(button)], SHOWS_MESSAGE, 'negative', outcome=ERROR))
+        # Then the checks a QA engineer runs on every form, so they never depend on the LLM thinking of them
+        form = str(component_id(button))
+        flows += form_checks(button, fields, lambda field: memory.field_rules.of(str(component_id(field)), form), has_login)
     for control in controls:
         if control.get('unnamed') and not (control.get('attributes') or {}).get('href'):
             continue  # the safety rules won't click it, so it would only use up a turn
@@ -697,12 +701,19 @@ class LearningAgent:
             chosen = step.get('value') if step.get('value') in options else (options[-1] if options else '')
             return chosen  # chosen, not typed: a search word is checked against results, an option isn't
         if kind == 'password':
+            if self.flow_intent == 'negative' and step.get('value'):
+                return step['value']  # a wrong password, planned by the agent to see how the site refuses it; never the real one
             return self.test_password  # with neither, the flow is marked as needing a login and isn't attempted
         # What this site already accepted in this field, or what the LLM proposed after the site refused it, beats a fresh guess,
         # so each attempt keeps the fixes before it. A negative flow keeps its own value, as it's wrong on purpose
         field = str(component_id(control))
         if self.flow_intent == 'negative':
-            value = step.get('value') or value_that_fits(attrs)
+            # Only the field it means to break is wrong: the rest get what this site accepted, and a sign-in form the account made
+            value = step.get('value')
+            if not value:
+                value = self.memory.recall_answer(FIELD_VALUE + field) or value_that_fits(attrs)
+                form, has_password = self._form_of(control)
+                value = self._account_email(value, attrs, self.memory.field_rules.of(field, form), form, has_password)
         else:
             # After a refusal, something different, as a person would: the next candidate that fits the field and wasn't refused
             # Then every rule the site taught for this field in this form: a value built to them when no candidate keeps them all

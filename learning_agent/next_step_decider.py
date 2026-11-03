@@ -14,7 +14,7 @@ from browser_use.agent.views import ActionLoopDetector, compute_action_hash
 from browser_use.knowledge.memory_graph import page_type_of
 from browser_use.learning_agent.learning_memory import DONE, TODO, LearnedFlow, LearningMemory
 
-MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN = 1  # exploration learns what a form requires; more breaking is for the bug finder
+MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN = 3  # a form's standard checks (form_checks.py) spread over a few visits
 MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN = 2
 MAX_SAME_CHECKS_PER_VISIT = 2  # checking the same controls again in one visit says nothing new
 STUCK_PAGES = 5  # browser-use's own threshold for a page that no action changes
@@ -93,7 +93,11 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     # At equal importance, the template tried least comes first, so the budget spreads over the site's features
     template_of = {page: n for n, pages in enumerate(memory.templates.groups()) for page in pages}
     tried = Counter(template_of.get(f.page, f.page) for f in all_flows if f.times_done)
-    not_this_run.sort(key=lambda f: (-f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
+    # Coverage first: a flow that uses a control never used yet, or that checks a form in a way not yet run, teaches something new.
+    # A flow made only of controls already used, like the 3rd way to open one product page, waits until nothing new is left
+    used = {step.get('component') for f in all_flows if f.times_done for step in f.steps}
+    is_new = lambda f: f.intent == 'negative' or any(step.get('component') not in used for step in f.steps)
+    not_this_run.sort(key=lambda f: (not is_new(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
     if not_this_run:
         return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
 

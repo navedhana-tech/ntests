@@ -21,6 +21,7 @@ from typing import Any
 
 MIN_FOLLOWED = 6  # shorter values, like "Test", turn up on pages by chance
 SAME_RULE = 0.5  # rules sharing this share of their words say the same thing
+CONFIRMED_RULE = 2  # results that showed a rule before it counts as learned rather than a guess
 # A rule about what a site ought to do is an opinion, not something seen; the LLM is asked in English, so these words mark it
 PRESCRIPTIVE = re.compile(r'\b(should|ought to)\b|^a working site', re.IGNORECASE)
 
@@ -167,5 +168,7 @@ class Observations:
             lines.append(f'Answer depends on {fact} (seen {times}x): {goal[:45]} says "{said_with[:40]}" with it, "{said_without[:40]}" without')
         for item in self.data_flow()[:6]:
             lines.append(f"Data flows: {field_names.get(item['field'], item['field'])[:30]} typed on {item['from_page']} shows on {item['to_page']} ({item['seen']}x)")
-        lines += [f'Learned from what happened (seen {times}x): {belief}' for belief, times in self.belief_support().most_common(6)]
+        # A rule from one result is a guess; results agreeing on it make it something learned
+        lines += [f'Learned from what happened (seen {times}x): {belief}' if times >= CONFIRMED_RULE else f'Guess from one result: {belief}'
+                  for belief, times in self.belief_support().most_common(8)]
         return lines
