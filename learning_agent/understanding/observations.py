@@ -20,6 +20,9 @@ from collections import Counter
 from typing import Any
 
 MIN_FOLLOWED = 6  # shorter values, like "Test", turn up on pages by chance
+SAME_RULE = 0.5  # rules sharing this share of their words say the same thing
+# A rule about what a site ought to do is an opinion, not something seen; the LLM is asked in English, so these words mark it
+PRESCRIPTIVE = re.compile(r'\b(should|ought to)\b|^a working site', re.IGNORECASE)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS observations (
@@ -31,6 +34,15 @@ CREATE TABLE IF NOT EXISTS data_flow (
     website TEXT, field TEXT, from_page TEXT, to_page TEXT, seen INTEGER DEFAULT 1, PRIMARY KEY (website, field, from_page, to_page)
 );
 """
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r'[a-z]+', text.lower()) if len(w) > 3}
+
+
+def same_rule(one: str, other: str) -> bool:
+    a, b = _words(one), _words(other)
+    return bool(a and b) and len(a & b) / len(a | b) >= SAME_RULE
 
 
 def reply_shape(reply: list[str]) -> str:
@@ -74,9 +86,16 @@ class Observations:
         """What this visit did just before an observation, oldest first: the path that led here."""
         return self._rows('AND run = ? AND id < ?', (self.memory.run, before_id))[-length:]
 
-    def explain(self, observation_id: int, meaning: str, belief: str) -> None:
+    def explain(self, observation_id: int, meaning: str, belief: str) -> str:
+        """Keeps what the LLM made of a result. A rule already believed in other words counts as that rule seen again, and an
+        opinion about what the site ought to do is dropped. Returns the rule kept, or ''."""
+        belief = belief.strip()
+        if PRESCRIPTIVE.search(belief) or belief.lower().strip('.') in ('', 'none', 'n/a', 'no'):
+            belief = ''
+        belief = next((known for known in self.beliefs(limit=1000) if same_rule(known, belief)), belief) if belief else ''
         self.db.execute('UPDATE observations SET explanation = ?, belief = ? WHERE id = ?', (meaning[:400], belief[:200], observation_id))
         self.db.commit()
+        return belief
 
     def explained_before(self, observation: dict[str, Any]) -> bool:
         """The same flow, answer and verdict was already explained: asking again would only repeat it."""
@@ -84,11 +103,11 @@ class Observations:
                    and row['verdict'] == observation['verdict'] for row in self._rows('AND flow = ?', (observation['flow'],)))
 
     def beliefs(self, limit: int = 8) -> list[str]:
-        seen: list[str] = []
-        for row in reversed(self._rows("AND belief != ''")):
-            if row['belief'] not in seen:
-                seen.append(row['belief'])
-        return seen[:limit]
+        """Rules the results showed, those seen in most results first."""
+        return [belief for belief, _ in self.belief_support().most_common(limit)]
+
+    def belief_support(self) -> Counter:
+        return Counter(row['belief'] for row in self.db.execute("SELECT belief FROM observations WHERE website = ? AND belief != ''", (self.website,)))
 
     def follow_values(self, page: str, text: str) -> list[tuple[str, str]]:
         """Values typed on other pages that this page now shows: (field, page it was typed on). Recorded as data flow."""
@@ -148,5 +167,5 @@ class Observations:
             lines.append(f'Answer depends on {fact} (seen {times}x): {goal[:45]} says "{said_with[:40]}" with it, "{said_without[:40]}" without')
         for item in self.data_flow()[:6]:
             lines.append(f"Data flows: {field_names.get(item['field'], item['field'])[:30]} typed on {item['from_page']} shows on {item['to_page']} ({item['seen']}x)")
-        lines += [f'Learned from what happened: {belief}' for belief in self.beliefs(6)]
+        lines += [f'Learned from what happened (seen {times}x): {belief}' for belief, times in self.belief_support().most_common(6)]
         return lines
