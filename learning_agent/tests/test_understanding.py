@@ -408,6 +408,26 @@ def test_a_journey_runs_end_to_end_on_the_next_visit_and_is_reported(tmp_path, m
     memory.close()
 
 
+def test_a_confirm_run_that_is_the_journey_runs_once_and_counts_for_both(tmp_path, monkeypatch):
+    from browser_use.learning_agent.understanding.experiments import CONFIRM, Experiments
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    browser = StoringBasketBrowser([button('Review', 'review'), button('Add', 'add', index=2)])
+    run(tmp_path, browser, BasketLlm(), actions=8)
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    review, add = (next(f for f in memory.flows() if f.goal.startswith(word)) for word in ('Review', 'Add'))
+    memory.close()
+    monkeypatch.setattr(Experiments, 'plan', lambda self, facts: [(CONFIRM, review)])
+    monkeypatch.setattr(SiteState, 'missing_for', lambda self, flow, facts: ['accepted:POST /cart'])
+    monkeypatch.setattr(SiteState, 'producer_for', lambda self, fact, flows: add)
+    browser.used.clear()
+    run(tmp_path, browser, BasketLlm(), actions=2)
+    assert browser.used == ['Add', 'Review']
+    memory = LearningMemory(tmp_path, 'site', read_only=True)
+    assert memory.journeys.all()[0].times_run == 1
+    assert memory.db.execute('SELECT kind FROM experiments WHERE flow = ?', (review.id,)).fetchone()[0] == CONFIRM
+    memory.close()
+
+
 def test_a_journey_stops_at_the_first_step_that_fails(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     add, review = _worked(memory, 'Add'), _worked(memory, 'Review')

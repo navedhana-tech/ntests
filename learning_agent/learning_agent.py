@@ -111,6 +111,7 @@ class LearningAgent:
         self.experiment_queue: list[tuple[str, LearnedFlow]] = []  # (kind, flow) to run first in this visit: see understanding/experiments.py
         self.journey: Journey | None = None  # the journey run end to end in this visit: see understanding/journeys.py
         self.journey_verdicts: list[str] = []
+        self.journey_also: dict[str, str] = {}  # journey steps that are also a planned experiment, by flow: the experiment's kind
         self.actions_left = 0
         self.loops = ActionLoopDetector()  # browser-use's: flows repeated and pages left unchanged in this visit
         self.last_observation: int | None = None  # the observation before the next one in this visit, so each has its trail
@@ -165,8 +166,9 @@ class LearningAgent:
             done = next((f for f in self.memory.flows() if f.id == flow.id), flow)
             verdict = done.verdict if done.last_run == self.memory.run else ''
             if kind == JOURNEY:
+                kind = self.journey_also.pop(flow.id, JOURNEY)
                 self._journey_step_done(verdict)
-            elif kind != 'setup':
+            if kind not in (JOURNEY, 'setup'):
                 self.memory.experiments.record(kind, flow, verdict)
             return True
         step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts, self.loops)
@@ -444,7 +446,13 @@ class LearningAgent:
         by_id = {f.id: f for f in flows}
         if self.journey is not None:
             print(f'  Journey planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)', flush=True)
-            queue += [(JOURNEY, by_id[step]) for step in self.journey.steps if step in by_id]
+            steps = [by_id[step] for step in self.journey.steps if step in by_id]
+            # An experiment that runs the same flows in the same order, like confirming sign-in needs an account, is the journey:
+            # run once, it counts for both, so a visit doesn't spend its steps repeating them
+            if steps and [f.id for _, f in queue[-len(steps):]] == [f.id for f in steps]:
+                self.journey_also = {f.id: kind for kind, f in queue[-len(steps):] if kind != 'setup'}
+                del queue[-len(steps):]
+            queue += [(JOURNEY, f) for f in steps]
         return queue
 
     def _journey_step_done(self, verdict: str) -> None:
@@ -457,6 +465,7 @@ class LearningAgent:
             result = self.memory.journeys.finish(self.journey, self.journey_verdicts)
             print(f'  Journey {result.replace("_", " ")}: {self.journey.goal[:80]}', flush=True)
             self.journey = None
+            self.journey_also = {}
 
     def _check_data(self, flow: LearnedFlow, start: PageView, end: PageView, verdict: str, result_text: str) -> tuple[str, str]:
         """What the page shows against what was done: a sort must leave the list in order, a search's results should mention the
