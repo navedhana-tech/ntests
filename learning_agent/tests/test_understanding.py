@@ -217,6 +217,7 @@ def test_an_account_making_form_gets_a_fresh_email_and_signing_in_uses_the_accou
     email, secret, register = placed(field('Email', 'email'), 1), placed(field('Password', 'password', index=2), 1), placed(button('Register', 'register', index=3), 1)
     login_email, login_secret, sign_in = placed(field('Email', 'email', index=4), 2), placed(field('Password', 'password', index=5), 2), placed(button('Sign in', 'signin', index=6), 2)
     agent = LearningAgent(FakeBrowser([email, secret, register, login_email, login_secret, sign_in]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    assert '+' in agent._value_for({'name': 'Email', 'value': 'user@example.com'}, email), 'with no account yet, any form gets a fresh email'
     memory.identities.created('learning.agent+r1n0c1@example.com', component_id(register))
     fresh = agent._value_for({'name': 'Email', 'value': 'user@example.com'}, email)
     assert fresh != 'learning.agent+r1n0c1@example.com' and '+' in fresh, 'a form that makes accounts never reuses an email'
@@ -498,10 +499,13 @@ def test_a_409_makes_the_form_a_creating_one_and_it_is_retried_with_a_fresh_emai
                 return SimpleNamespace(completion=PageAnswer(purpose='Sign up', flows=[{'goal': 'Register', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': steps}], harmful_controls=[]))
             return await super().ainvoke(messages, output_format)
 
+    earlier = LearningMemory(tmp_path, 'site')
+    earlier.identities.created('old@example.com', 'component:button:elsewhere', 'pw')  # an account exists, so emails aren't fresh by default
+    earlier.close()
     browser = TakenEmailBrowser([email, secret, register])
     run(tmp_path, browser, RegisterLlm(), actions=10)
     emails = [v for name, v in browser.typed if name == 'Email']
-    assert emails[0] == 'user@example.com' and '+' in emails[1], 'retried at once with a fresh email'
+    assert emails[0] == 'old@example.com' and '+' in emails[1], 'tried with the account it has, then at once with a fresh email'
     memory = LearningMemory(tmp_path, 'site', read_only=True)
     assert memory.identities.creates_accounts(component_id(register))
     assert memory.identities.latest_email() == emails[1]

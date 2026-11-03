@@ -276,7 +276,8 @@ class LearningAgent:
         self.memory.count_activity('replayed_flow' if replay else 'new_flow')
         print(f"  {'Checking' if replay else 'Trying'} [{flow.importance}] {flow.goal[:100]}", flush=True)
         await self.browser.show_status(f"{'Checking' if replay else 'Trying'}{' (breaking it on purpose)' if flow.intent == 'negative' else ''}: {flow.goal[:100]}")
-        if page_type_of(page.url) != flow.page:
+        opened = page_type_of(page.url) != flow.page
+        if opened:
             await self._open(flow.url)
             page = await self._read_and_record_page()
             if page_type_of(page.url) != flow.page:
@@ -284,9 +285,10 @@ class LearningAgent:
                 self.memory.finish_flow(flow, flow.status, f'{flow.page} did not open, went to {page_type_of(page.url)}', failed=True)
                 return
 
-        if self._still_shows_a_reply(page):
+        if self._still_shows_a_reply(page) or (self.typed_this_flow and not opened):
             # An earlier flow's "Thanks for joining" still on screen would hide this flow's identical reply, and nothing
-            # changing would then look like failure. Every flow starts from the page as it loads
+            # changing would then look like failure. Values it typed would stay in the boxes too, and only empty fields get
+            # filled, so a retry would send the email that was refused again. Every flow starts from the page as it loads
             await self._open(flow.url)
             page = await self._read_and_record_page()
         self.state_before = await self.browser.session_state()
@@ -744,7 +746,9 @@ class LearningAgent:
         the account the agent made everywhere else, like signing in."""
         if ('@' not in value and str(attrs.get('type')).lower() != 'email') or not has_password:
             return value
-        if self.memory.identities.creates_accounts(form):
+        # A form known to make accounts, or any form before an account exists: with nothing to sign in to, a fresh email costs
+        # nothing, and a sign-up form isn't refused for an email that an earlier start already used
+        if self.memory.identities.creates_accounts(form) or self.memory.identities.latest_account() is None:
             if any(rule == 'unique' for rule, _ in rules):
                 return value  # already made fresh
             return build_value(value if '@' in value else 'learning.agent@example.com', [('unique', '')], self.memory.identities.fresh_suffix())
