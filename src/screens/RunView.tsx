@@ -1,0 +1,204 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router";
+import { AlertTriangle, ArrowLeft, BookOpen, Brain, CheckCircle2, CircleDashed, Compass, FileSearch, HelpCircle, Lightbulb, Route, ShieldAlert, Square, XCircle } from "lucide-react";
+import { api, onRunUpdate } from "../api/client";
+import type { RunDetail, RunEvent } from "../api/types";
+import { PageHeader, useApp } from "../components/Shell";
+import { Button, ErrorBox, Loading, RunStatusBadge, Stat, Tabs, duration } from "../components/ui";
+
+interface FlowItem {
+  kind: "flow";
+  start: RunEvent;
+  results: RunEvent[];
+}
+type Item = FlowItem | { kind: "event"; event: RunEvent };
+
+/** Events in order, with each flow's results, explanations and refusals kept under it. */
+function group(events: RunEvent[]): Item[] {
+  const items: Item[] = [];
+  let flow: FlowItem | null = null;
+  for (const e of events) {
+    if (e.kind === "summary" || e.kind === "output") continue;
+    if (e.kind === "flow_started") {
+      flow = { kind: "flow", start: e, results: [] };
+      items.push(flow);
+    } else if (flow && ["flow_result", "understood", "refused", "surprise", "error"].includes(e.kind)) {
+      flow.results.push(e);
+    } else {
+      if (e.kind !== "note" || !e.text.startsWith("Trying a failed flow")) flow = null;
+      items.push({ kind: "event", event: e });
+    }
+  }
+  return items;
+}
+
+function nowDoing(e: RunEvent | undefined): string {
+  if (!e) return "Starting Python and the browser";
+  switch (e.kind) {
+    case "visit": return `${e.text}: opening the site`;
+    case "page_opened": return `Opening ${e.text}`;
+    case "page_understood": return "Read a page; deciding what to try";
+    case "flow_started": return `${e.replay ? "Checking" : "Trying"}: ${e.text}`;
+    case "flow_result": return "Judging the result";
+    case "understood": return "Explained the result; choosing the next step";
+    case "model": return e.text;
+    case "overview": return "Writing down what the site is";
+    default: return "Working";
+  }
+}
+
+function FlowRow({ item }: { item: FlowItem }) {
+  const verdict = item.results.find((r) => r.verdict)?.verdict;
+  const refused = item.results.find((r) => r.kind === "refused");
+  const icon = refused ? <ShieldAlert size={15} className="tone-warn" /> :
+    verdict === "worked" ? <CheckCircle2 size={15} className="tone-pass" /> :
+    verdict === "did_not_work" ? <XCircle size={15} className="tone-fail" /> :
+    verdict === "unclear" ? <HelpCircle size={15} className="tone-warn" /> : <CircleDashed size={15} className="muted" />;
+  return (
+    <li className="tl-flow">
+      <div className="tl-head">
+        {icon}
+        <span className="selectable">{item.start.replay ? "Checked" : "Tried"}: <strong>{item.start.text}</strong></span>
+        <span className="muted small">importance {item.start.importance}</span>
+      </div>
+      {item.results.map((r, n) => (
+        <div key={n} className={`tl-detail tl-${r.kind}`}>
+          {r.kind === "understood" ? <><Brain size={13} /> <span className="selectable">{r.text}</span>{r.rule && <div className="obs-rule"><Lightbulb size={13} /> {r.rule}</div>}</> :
+            r.kind === "refused" ? <><ShieldAlert size={13} /> Refused by the safety rules: {r.text}</> :
+            r.kind === "surprise" ? <><AlertTriangle size={13} /> Behaved differently than before: {r.text}</> :
+            <span className="selectable">{r.text}</span>}
+        </div>
+      ))}
+    </li>
+  );
+}
+
+function EventRow({ e }: { e: RunEvent }) {
+  const icon = {
+    visit: <Compass size={15} />, page_opened: <FileSearch size={14} className="muted" />, page_understood: <BookOpen size={14} className="muted" />,
+    journey: <Route size={14} />, experiment: <FileSearch size={14} />, overview: <BookOpen size={14} />, fatal: <XCircle size={14} className="tone-fail" />,
+    error: <AlertTriangle size={14} className="tone-fail" />,
+  }[e.kind];
+  const label = {
+    page_opened: "Opened", page_understood: "Read", journey: "Journey", experiment: "Experiment", overview: "The site:", fatal: "Stopped:", error: "Problem:",
+  }[e.kind];
+  if (e.kind === "visit") return <li className="tl-visit">{icon} {e.text}</li>;
+  return (
+    <li className={`tl-event tl-${e.kind}`}>
+      {icon} {label && <span className="muted">{label}</span>} <span className="selectable">{e.text}</span>
+    </li>
+  );
+}
+
+export function RunView() {
+  const { runId = "" } = useParams();
+  const navigate = useNavigate();
+  const { reloadProjects, toast } = useApp();
+  const [detail, setDetail] = useState<RunDetail>();
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState<"timeline" | "output">("timeline");
+  const [stopping, setStopping] = useState(false);
+  const [lastAt, setLastAt] = useState(Date.now());
+  const [, tick] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+
+  useEffect(() => {
+    let alive = true;
+    // Lines that arrive while the log loads are kept, then joined to it without repeating those the log already has
+    let pending: { line: string; event: RunEvent | null }[] | null = [];
+    const stop = onRunUpdate((u) => {
+      if (u.type === "Line" && u.runId === runId) {
+        setLastAt(Date.now());
+        if (pending) pending.push({ line: u.line, event: u.event });
+        else setDetail((d) => d && { ...d, lines: [...d.lines, u.line], events: u.event ? [...d.events, u.event] : d.events });
+      } else if (u.type === "Ended" && u.run.id === runId) {
+        setDetail((d) => d && { ...d, run: u.run });
+      }
+    });
+    api.getRun(runId).then((d) => {
+      if (!alive) return;
+      const early = pending ?? [];
+      pending = null;
+      let overlap = Math.min(early.length, d.lines.length);
+      while (overlap > 0 && early.slice(0, overlap).some((p, n) => p.line !== d.lines[d.lines.length - overlap + n])) overlap--;
+      const fresh = early.slice(overlap);
+      setDetail({ ...d, lines: [...d.lines, ...fresh.map((p) => p.line)], events: [...d.events, ...fresh.flatMap((p) => (p.event ? [p.event] : []))] });
+    }).catch((e) => setError(e.message));
+    const timer = setInterval(() => tick((n) => n + 1), 1000);
+    return () => {
+      alive = false;
+      stop();
+      clearInterval(timer);
+    };
+  }, [runId]);
+
+  const items = useMemo(() => group(detail?.events ?? []), [detail?.events]);
+  useEffect(() => {
+    if (follow.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+  }, [items.length, detail?.lines.length, tab]);
+
+  if (error) return <div className="page"><ErrorBox message={error} /></div>;
+  if (!detail) return <div className="page"><Loading /></div>;
+  const { run, project, events } = detail;
+  const running = run.status === "running";
+  const count = (pred: (e: RunEvent) => boolean) => events.filter(pred).length;
+  const last = [...events].reverse().find((e) => !["summary", "output"].includes(e.kind));
+  const quietFor = Math.round((Date.now() - lastAt) / 1000);
+
+  const stop = async () => {
+    setStopping(true);
+    try {
+      const r = await api.stopRun(run.id);
+      setDetail({ ...detail, run: r });
+      reloadProjects();
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    } finally {
+      setStopping(false);
+    }
+  };
+
+  return (
+    <div className="page page-run">
+      <PageHeader
+        title={<><button className="icon-btn" onClick={() => navigate(`/p/${project.id}`)} aria-label="Back to project"><ArrowLeft size={16} /></button> {project.name} <RunStatusBadge status={run.status} /></>}
+        subtitle={<>{run.visits} visits, up to {run.actions} actions each · {run.headless ? "hidden browser" : "visible browser"}{run.allowForms ? " · forms on" : ""} · {duration(run.startedAt, run.endedAt)}</>}
+        actions={running ? <Button kind="danger" onClick={stop} busy={stopping}><Square size={13} /> Stop</Button> : <Button onClick={() => navigate(`/p/${project.id}`)}>See what it learned</Button>}
+      />
+      {running ? (
+        <div className="now">
+          <span className="now-dot" />
+          <span className="grow selectable">{nowDoing(last)}</span>
+          {quietFor >= 5 && <span className="muted small">{quietFor}s{last?.kind === "flow_result" || last?.kind === "page_understood" ? ", likely waiting for the model" : ""}</span>}
+        </div>
+      ) : (
+        <div className={`banner banner-${run.status === "completed" ? "pass" : run.status === "failed" ? "fail" : "info"} selectable`}>{run.summary || run.status}</div>
+      )}
+      <div className="stats">
+        <Stat label="Visit" value={`${count((e) => e.kind === "visit")} / ${run.visits}`} />
+        <Stat label="Pages read" value={count((e) => e.kind === "page_understood")} />
+        <Stat label="Flows run" value={count((e) => e.kind === "flow_started")} />
+        <Stat label="Worked" value={count((e) => e.verdict === "worked" && e.kind === "flow_result")} tone="pass" />
+        <Stat label="Did not work" value={count((e) => e.verdict === "did_not_work" && e.kind === "flow_result")} tone="fail" />
+        <Stat label="Refused for safety" value={count((e) => e.kind === "refused")} tone="warn" />
+        <Stat label="Rules learned" value={count((e) => e.kind === "understood" && !!e.rule)} />
+      </div>
+      <Tabs tabs={[{ id: "timeline", label: "What happened" }, { id: "output", label: "Raw output", count: detail.lines.length }]} value={tab} onChange={setTab} />
+      <div className="run-scroll" ref={listRef} onScroll={(e) => {
+        const el = e.currentTarget;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      }}>
+        {tab === "timeline" ? (
+          items.length === 0 ? <p className="muted pad">{running ? "Waiting for the agents' first step." : "Nothing was recorded."}</p> : (
+            <ul className="timeline">
+              {items.map((item, n) => item.kind === "flow" ? <FlowRow key={n} item={item} /> : <EventRow key={n} e={item.event} />)}
+            </ul>
+          )
+        ) : (
+          <pre className="raw selectable">{detail.lines.join("\n")}</pre>
+        )}
+      </div>
+    </div>
+  );
+}

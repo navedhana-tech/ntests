@@ -1,0 +1,170 @@
+//! Findings: what a tester should look at, drawn from the evidence the agent kept. Each has a stable id, so how a person
+//! triaged it (open, not a bug, fixed) holds across runs. These are evidence, not judged bugs: the screens say so.
+
+use crate::knowledge::Site;
+use crate::models::Project;
+use crate::store::Store;
+use crate::Result;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Finding {
+    pub id: String,
+    /// broken_flow, accepted_bad_input, page_error, data_check, broken_journey, changed_behaviour
+    pub kind: String,
+    /// high, medium or low
+    pub severity: String,
+    pub title: String,
+    pub page: String,
+    pub evidence: String,
+    /// What a tester should do to confirm it
+    pub next_step: String,
+    pub last_seen_visit: i64,
+    /// open, not_a_bug or fixed
+    pub status: String,
+    pub note: String,
+}
+
+fn stable_id(parts: &[&str]) -> String {
+    // FNV-1a: stable across builds and platforms, unlike the standard hasher
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in parts.join("\u{1f}").bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("f{hash:016x}")
+}
+
+fn page_errors(result: &str) -> Option<&str> {
+    result.split(" | ").find_map(|part| part.strip_prefix("page errors: "))
+}
+
+pub fn of_site(site: &Site) -> Vec<Finding> {
+    let mut found = vec![];
+    let mut add = |kind: &str, severity: &str, title: String, page: String, evidence: String, next_step: &str, visit: i64, key: &str| {
+        found.push(Finding {
+            id: stable_id(&[kind, key]),
+            kind: kind.into(),
+            severity: severity.into(),
+            title,
+            page,
+            evidence,
+            next_step: next_step.into(),
+            last_seen_visit: visit,
+            status: "open".into(),
+            note: String::new(),
+        });
+    };
+    for flow in site.flows() {
+        if flow.verdict == "did_not_work" && flow.intent == "normal" {
+            add(
+                "broken_flow",
+                if flow.importance >= 4 { "high" } else { "medium" },
+                format!("Did not work: {}", flow.goal),
+                flow.page.clone(),
+                flow.last_result.clone(),
+                "Do the same steps by hand. If it works for a person, the agent misread the page; if not, it is a bug.",
+                flow.last_run,
+                &flow.id,
+            );
+        }
+        if flow.verdict == "did_not_work" && flow.intent == "negative" {
+            add(
+                "accepted_bad_input",
+                "medium",
+                format!("Accepted what it should refuse: {}", flow.goal),
+                flow.page.clone(),
+                flow.last_result.clone(),
+                "Enter the same wrong value by hand. The site should refuse it with a message.",
+                flow.last_run,
+                &flow.id,
+            );
+        }
+        if let Some(errors) = page_errors(&flow.last_result) {
+            add(
+                "page_error",
+                "medium",
+                format!("Errors in the page after: {}", flow.goal),
+                flow.page.clone(),
+                errors.to_string(),
+                "Open the browser console on this page and repeat the flow.",
+                flow.last_run,
+                &format!("{}{errors}", flow.id),
+            );
+        }
+    }
+    for check in site.data_checks().into_iter().filter(|c| !c.passed) {
+        add(
+            "data_check",
+            "high",
+            format!("Wrong data after: {}", check.flow),
+            String::new(),
+            format!("{} check: {}", check.kind, check.detail),
+            "Repeat the flow and compare what the page shows with what was done.",
+            check.run,
+            &format!("{}{}", check.flow, check.kind),
+        );
+    }
+    for journey in site.journeys().into_iter().filter(|j| j.verdict == "did_not_work") {
+        add(
+            "broken_journey",
+            "high",
+            format!("Journey broke: {}", journey.goal),
+            String::new(),
+            format!("Steps: {}. Stopped at: {}", journey.steps.join(" -> "), journey.failed_at),
+            "Walk the journey by hand, step by step, from a fresh browser.",
+            journey.last_run,
+            &journey.steps.join(">"),
+        );
+    }
+    for surprise in site.surprises().into_iter().take(30) {
+        add(
+            "changed_behaviour",
+            "low",
+            format!("Behaved differently than before: {}", surprise.component),
+            String::new(),
+            format!("Expected {}, saw {}", surprise.expected, surprise.actual),
+            "Check whether the site changed on purpose.",
+            surprise.run,
+            &format!("{}{}{}", surprise.component, surprise.expected, surprise.actual),
+        );
+    }
+    // The same evidence seen in several places is one finding
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|f| seen.insert(f.id.clone()));
+    found
+}
+
+/// A project's findings with their triage, most severe first.
+pub fn of_project(store: &Store, project: &Project) -> Result<Vec<Finding>> {
+    let Some(site) = Site::open(project)? else { return Ok(vec![]) };
+    let triage = store.triage(&project.id)?;
+    let mut findings = of_site(&site);
+    for finding in &mut findings {
+        if let Some((status, note)) = triage.get(&finding.id) {
+            finding.status = status.clone();
+            finding.note = note.clone();
+        }
+    }
+    let rank = |s: &str| match s {
+        "high" => 0,
+        "medium" => 1,
+        _ => 2,
+    };
+    findings.sort_by_key(|f| (f.status != "open", rank(&f.severity), -f.last_seen_visit));
+    Ok(findings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_stable_and_page_errors_are_read() {
+        assert_eq!(stable_id(&["a", "b"]), stable_id(&["a", "b"]));
+        assert_ne!(stable_id(&["a", "b"]), stable_id(&["ab", ""]));
+        assert_eq!(page_errors("goes to /x | page errors: HTTP 500 /api | site said (error): no"), Some("HTTP 500 /api"));
+        assert_eq!(page_errors("goes to /x"), None);
+    }
+}

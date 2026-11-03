@@ -1,0 +1,289 @@
+//! Everything the screens can ask for, in one place: the desktop app calls these through Tauri, and `ntests serve`
+//! offers the same names over HTTP. Arguments and answers are JSON-shaped, camelCase.
+
+use crate::findings::{self, Finding};
+use crate::knowledge::{self, Site};
+use crate::models::*;
+use crate::runner::{self, Listener};
+use crate::store::Store;
+use crate::{Error, Result, events::Event, health, paths, report, secrets};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+fn store() -> Result<Store> {
+    Store::open_default()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSummary {
+    pub project: Project,
+    pub overview: Option<knowledge::Overview>,
+    pub last_run: Option<Run>,
+    pub running: Option<Run>,
+    pub open_findings: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Understanding {
+    pub overview: knowledge::Overview,
+    pub pages: Vec<knowledge::Page>,
+    pub flows: Vec<knowledge::Flow>,
+    pub journeys: Vec<knowledge::Journey>,
+    pub field_rules: Vec<knowledge::FieldRule>,
+    pub test_accounts: Vec<(String, i64)>,
+    pub data_flow: Vec<knowledge::DataFlow>,
+    pub visits: Vec<knowledge::VisitStats>,
+    pub data_checks: Vec<knowledge::DataCheck>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunDetail {
+    pub run: Run,
+    pub project: Project,
+    pub lines: Vec<String>,
+    pub events: Vec<Event>,
+}
+
+pub fn health() -> Result<Health> {
+    Ok(health::check(&store()?.settings()?))
+}
+
+pub fn start_model(vision: bool) -> Result<()> {
+    health::start_model(&store()?.settings()?, vision)
+}
+
+pub fn get_settings() -> Result<Settings> {
+    store()?.settings()
+}
+
+pub fn save_settings(settings: Settings) -> Result<Settings> {
+    let store = store()?;
+    store.save_settings(&settings)?;
+    store.settings()
+}
+
+pub fn list_projects() -> Result<Vec<ProjectSummary>> {
+    let store = store()?;
+    runner::recover(&store)?;
+    let running = store.running()?;
+    store
+        .projects()?
+        .into_iter()
+        .map(|project| {
+            let overview = Site::open(&project)?.map(|s| s.overview());
+            let open_findings = findings::of_project(&store, &project)?.iter().filter(|f| f.status == "open").count();
+            let last_run = store.runs(Some(&project.id), 1)?.pop();
+            let now_running = running.iter().find(|r| r.project_id == project.id).cloned();
+            Ok(ProjectSummary { project, overview, last_run, running: now_running, open_findings })
+        })
+        .collect()
+}
+
+pub fn get_project(id: String) -> Result<Project> {
+    store()?.project(&id)
+}
+
+pub fn create_project(input: ProjectInput) -> Result<Project> {
+    store()?.create_project(&input)
+}
+
+pub fn update_project(id: String, input: ProjectInput) -> Result<Project> {
+    store()?.update_project(&id, &input)
+}
+
+/// Deletes the project's records and logins. What the agents learned about the site goes too only when asked, as
+/// another project may test the same site.
+pub fn delete_project(id: String, forget_site: bool) -> Result<()> {
+    let store = store()?;
+    let project = store.project(&id)?;
+    if store.running()?.iter().any(|r| r.project_id == id) {
+        return Err(Error::conflict("Stop the project's run first."));
+    }
+    for keyword in &project.logins {
+        secrets::delete(&id, keyword)?;
+    }
+    store.delete_project(&id)?;
+    if forget_site {
+        if let Some(dir) = paths::site_dir(&project.url) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    Ok(())
+}
+
+pub fn save_login(project_id: String, keyword: String, value: String) -> Result<Project> {
+    let store = store()?;
+    let project = store.project(&project_id)?;
+    let keyword = keyword.trim().to_lowercase();
+    secrets::save(&project_id, &keyword, &value)?;
+    let mut logins = project.logins;
+    if !logins.contains(&keyword) {
+        logins.push(keyword);
+    }
+    store.set_logins(&project_id, &logins)?;
+    store.project(&project_id)
+}
+
+pub fn remove_login(project_id: String, keyword: String) -> Result<Project> {
+    let store = store()?;
+    let project = store.project(&project_id)?;
+    secrets::delete(&project_id, &keyword)?;
+    let logins: Vec<String> = project.logins.into_iter().filter(|k| k != &keyword).collect();
+    store.set_logins(&project_id, &logins)?;
+    store.project(&project_id)
+}
+
+pub fn start_run(project_id: String, options: RunOptions, listener: Listener) -> Result<Run> {
+    let store = store()?;
+    let project = store.project(&project_id)?;
+    runner::start(&store, &paths::app_db(), &project, &options, listener)
+}
+
+pub fn stop_run(run_id: String) -> Result<Run> {
+    runner::stop(&store()?, &run_id)
+}
+
+pub fn list_runs(project_id: Option<String>, limit: Option<u32>) -> Result<Vec<Run>> {
+    let store = store()?;
+    runner::recover(&store)?;
+    store.runs(project_id.as_deref(), limit.unwrap_or(100))
+}
+
+pub fn get_run(run_id: String) -> Result<RunDetail> {
+    let store = store()?;
+    runner::recover(&store)?;
+    let run = store.run(&run_id)?;
+    let project = store.project(&run.project_id)?;
+    let lines = runner::log_lines(&run);
+    let events = lines.iter().filter_map(|l| crate::events::parse(l)).collect();
+    Ok(RunDetail { run, project, lines, events })
+}
+
+pub fn understanding(project_id: String) -> Result<Option<Understanding>> {
+    let project = store()?.project(&project_id)?;
+    Ok(Site::open(&project)?.map(|site| Understanding {
+        overview: site.overview(),
+        pages: site.pages(),
+        flows: site.flows(),
+        journeys: site.journeys(),
+        field_rules: site.field_rules(),
+        test_accounts: site.test_accounts(),
+        data_flow: site.data_flow(),
+        visits: site.visits(),
+        data_checks: site.data_checks(),
+    }))
+}
+
+pub fn observations(project_id: String, limit: u32, offset: u32) -> Result<Vec<knowledge::Observation>> {
+    let project = store()?.project(&project_id)?;
+    Ok(Site::open(&project)?.map(|site| site.observations(limit, offset)).unwrap_or_default())
+}
+
+pub fn list_findings(project_id: String) -> Result<Vec<Finding>> {
+    let store = store()?;
+    findings::of_project(&store, &store.project(&project_id)?)
+}
+
+pub fn triage_finding(project_id: String, finding_id: String, status: String, note: String) -> Result<()> {
+    store()?.set_triage(&project_id, &finding_id, &status, &note)
+}
+
+pub fn agent_report(project_id: String) -> Result<Option<String>> {
+    Ok(Site::agent_report(&store()?.project(&project_id)?))
+}
+
+pub fn report_markdown(project_id: String) -> Result<String> {
+    let store = store()?;
+    report::markdown(&store, &store.project(&project_id)?)
+}
+
+/// Writes the report to the Downloads folder and returns where.
+pub fn export_report(project_id: String) -> Result<String> {
+    let store = store()?;
+    let project = store.project(&project_id)?;
+    let text = report::markdown(&store, &project)?;
+    let safe: String = project.name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '-' }).collect();
+    let date: String = crate::store::now().chars().take(10).collect();
+    let folder = dirs::download_dir().unwrap_or_else(paths::data_dir);
+    let path = folder.join(format!("{safe}-test-report-{date}.md"));
+    std::fs::write(&path, text)?;
+    Ok(path.display().to_string())
+}
+
+pub fn data_folder() -> Result<String> {
+    Ok(paths::data_dir().display().to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Args {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    project_id: String,
+    #[serde(default)]
+    run_id: String,
+    #[serde(default)]
+    finding_id: String,
+    #[serde(default)]
+    keyword: String,
+    #[serde(default)]
+    value: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    vision: bool,
+    #[serde(default)]
+    forget_site: bool,
+    #[serde(default)]
+    limit: Option<u32>,
+    #[serde(default)]
+    offset: Option<u32>,
+    input: Option<ProjectInput>,
+    options: Option<RunOptions>,
+    settings: Option<Settings>,
+    project_id_filter: Option<String>,
+}
+
+fn answer<T: Serialize>(result: Result<T>) -> Result<Value> {
+    result.and_then(|v| serde_json::to_value(v).map_err(Error::from))
+}
+
+/// One command by name, for `ntests serve`. Same names and arguments as the Tauri commands.
+pub fn dispatch(name: &str, args: Value, listener: Listener) -> Result<Value> {
+    let a: Args = serde_json::from_value(args).map_err(|e| Error::invalid(format!("Arguments: {e}")))?;
+    fn need<T>(v: Option<T>, what: &str) -> Result<T> {
+        v.ok_or_else(|| Error::invalid(format!("Missing {what}")))
+    }
+    match name {
+        "health" => answer(health()),
+        "start_model" => answer(start_model(a.vision)),
+        "get_settings" => answer(get_settings()),
+        "save_settings" => answer(save_settings(need(a.settings, "settings")?)),
+        "list_projects" => answer(list_projects()),
+        "get_project" => answer(get_project(a.id)),
+        "create_project" => answer(create_project(need(a.input, "input")?)),
+        "update_project" => answer(update_project(a.id, need(a.input, "input")?)),
+        "delete_project" => answer(delete_project(a.id, a.forget_site)),
+        "save_login" => answer(save_login(a.project_id, a.keyword, a.value)),
+        "remove_login" => answer(remove_login(a.project_id, a.keyword)),
+        "start_run" => answer(start_run(a.project_id, need(a.options, "options")?, listener)),
+        "stop_run" => answer(stop_run(a.run_id)),
+        "list_runs" => answer(list_runs(a.project_id_filter.or((!a.project_id.is_empty()).then_some(a.project_id)), a.limit)),
+        "get_run" => answer(get_run(a.run_id)),
+        "understanding" => answer(understanding(a.project_id)),
+        "observations" => answer(observations(a.project_id, a.limit.unwrap_or(50), a.offset.unwrap_or(0))),
+        "list_findings" => answer(list_findings(a.project_id)),
+        "triage_finding" => answer(triage_finding(a.project_id, a.finding_id, a.status, a.note)),
+        "agent_report" => answer(agent_report(a.project_id)),
+        "report_markdown" => answer(report_markdown(a.project_id)),
+        "export_report" => answer(export_report(a.project_id)),
+        "data_folder" => answer(data_folder()),
+        other => Err(Error::not_found(format!("No command {other}"))),
+    }
+}

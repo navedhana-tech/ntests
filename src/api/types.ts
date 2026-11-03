@@ -1,0 +1,239 @@
+// What the Rust backend sends. Mirrors ntests-core's models, camelCase.
+
+export type Environment = "local" | "staging" | "production";
+
+export interface Project {
+  id: string;
+  name: string;
+  url: string;
+  environment: Environment;
+  allowForms: boolean;
+  fieldValues: Record<string, string>;
+  logins: string[];
+  notes: string;
+  createdAt: string;
+}
+
+export interface ProjectInput {
+  name: string;
+  url: string;
+  environment: Environment;
+  allowForms: boolean;
+  fieldValues: Record<string, string>;
+  notes: string;
+}
+
+export interface RunOptions {
+  visits: number;
+  actions: number;
+  headless: boolean;
+  allowForms: boolean;
+  vision: boolean;
+}
+
+export type RunStatus = "running" | "completed" | "failed" | "stopped" | "interrupted";
+
+export interface Run {
+  id: string;
+  projectId: string;
+  status: RunStatus;
+  visits: number;
+  actions: number;
+  headless: boolean;
+  allowForms: boolean;
+  vision: boolean;
+  startedAt: string;
+  endedAt: string | null;
+  exitCode: number | null;
+  pid: number | null;
+  logPath: string;
+  summary: string;
+}
+
+export interface Settings {
+  python: string;
+  agentDir: string;
+  llmUrl: string;
+  defaultVisits: number;
+  defaultActions: number;
+  defaultHeadless: boolean;
+  theme: "light" | "dark" | "system";
+}
+
+export interface Check {
+  name: string;
+  ok: boolean;
+  detail: string;
+  fix: string;
+}
+
+export interface Health {
+  checks: Check[];
+  ready: boolean;
+  python: string;
+  dataDir: string;
+}
+
+export interface Overview {
+  purpose: string;
+  journeys: string[];
+  rules: string[];
+  questions: string[];
+  beliefs: string[];
+  visits: number;
+  pages: number;
+  flowsWorked: number;
+  flowsBroken: number;
+  flowsUnclear: number;
+  flowsUntried: number;
+  needsLogin: number;
+  controlsKnown: number;
+  testAccounts: number;
+  lastVisit: string | null;
+}
+
+export interface ProjectSummary {
+  project: Project;
+  overview: Overview | null;
+  lastRun: Run | null;
+  running: Run | null;
+  openFindings: number;
+}
+
+export type Verdict = "worked" | "did_not_work" | "unclear" | "";
+
+export interface Page {
+  page: string;
+  purpose: string;
+  support: number;
+  doubts: number;
+  flows: number;
+  firstSeen: number | null;
+}
+
+export interface Flow {
+  id: string;
+  page: string;
+  goal: string;
+  importance: number;
+  intent: "normal" | "negative";
+  verdict: Verdict;
+  status: string;
+  lastResult: string;
+  timesDone: number;
+  lastRun: number;
+  steps: string[];
+  requires: string[];
+  produces: string[];
+}
+
+export interface Journey {
+  goal: string;
+  steps: string[];
+  verdict: Verdict;
+  failedAt: string;
+  timesRun: number;
+  lastRun: number;
+}
+
+export interface FieldRule {
+  field: string;
+  rule: string;
+  value: string;
+}
+
+export interface DataFlow {
+  field: string;
+  fromPage: string;
+  toPage: string;
+  seen: number;
+}
+
+export interface VisitStats {
+  run: number;
+  started: string;
+  ended: string;
+  actions: number;
+  newRelationships: number;
+  surprises: number;
+  llmCalls: number;
+  llmSeconds: number;
+  llmTokens: number;
+}
+
+export interface DataCheck {
+  flow: string;
+  kind: string;
+  passed: boolean;
+  detail: string;
+  run: number;
+}
+
+export interface Understanding {
+  overview: Overview;
+  pages: Page[];
+  flows: Flow[];
+  journeys: Journey[];
+  fieldRules: FieldRule[];
+  testAccounts: [string, number][];
+  dataFlow: DataFlow[];
+  visits: VisitStats[];
+  dataChecks: DataCheck[];
+}
+
+export interface Observation {
+  id: number;
+  run: number;
+  goal: string;
+  intent: string;
+  page: string;
+  wentTo: string;
+  reply: string[];
+  tone: string;
+  calls: string[];
+  verdict: Verdict;
+  explanation: string;
+  belief: string;
+  fields: string[];
+}
+
+export type TriageStatus = "open" | "not_a_bug" | "fixed";
+
+export interface Finding {
+  id: string;
+  kind: string;
+  severity: "high" | "medium" | "low";
+  title: string;
+  page: string;
+  evidence: string;
+  nextStep: string;
+  lastSeenVisit: number;
+  status: TriageStatus;
+  note: string;
+}
+
+export interface RunEvent {
+  kind: string;
+  text: string;
+  verdict?: Verdict;
+  importance?: number;
+  rule?: string;
+  replay?: boolean;
+  number?: number;
+}
+
+export interface RunDetail {
+  run: Run;
+  project: Project;
+  lines: string[];
+  events: RunEvent[];
+}
+
+export type RunUpdate =
+  | { type: "Line"; runId: string; line: string; event: RunEvent | null }
+  | { type: "Ended"; run: Run };
+
+export interface ApiError {
+  code: string;
+  message: string;
+}
