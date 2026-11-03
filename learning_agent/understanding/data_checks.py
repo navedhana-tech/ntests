@@ -49,6 +49,8 @@ def check_reorder(before: list[str], after: list[str]) -> tuple[bool, str] | Non
 def check_results(typed: list[str], before: list[str], after: list[str]) -> tuple[bool, str] | None:
     """Only for a word that was typed and a list that changed after it."""
     words = [t for t in typed if re.fullmatch(r'[^\W\d_]{3,}', t.strip())]
+    if len(typed) != 1:
+        return None  # a search is one word in one box; a form like signing up, with a name among its fields, isn't one
     if not words or len(after) < MIN_ITEMS or after == before:
         return None
     if any(word.lower() in item.lower() for word in words for item in after):

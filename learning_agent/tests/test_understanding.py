@@ -197,6 +197,8 @@ def test_values_are_built_to_the_rules_a_site_taught():
     assert build_value('+1 555-0100', [('numeric', '')]) == '15550100'
     assert len(build_value('Hello', [('min_length', '50')])) >= 50
     assert build_value('a@example.com', [('unique', '')], fresh='r2n0c1') == 'a+r2n0c1@example.com'
+    assert build_value('a+r1n0c1@example.com', [('unique', '')], fresh='r2n0c1') == 'a+r2n0c1@example.com', 'an old suffix is replaced, not piled up'
+    assert build_value('agent' + 'r1n0c1t5', [('unique', '')], fresh='r2n0c1') == 'agentr2n0c1'
     assert satisfies('1990-05-15', [('format', 'YYYY-MM-DD')]) and not satisfies('15/05/1990', [('format', 'YYYY-MM-DD')])
     assert not satisfies('+1555', [('numeric', '')])
 
@@ -267,6 +269,7 @@ def test_results_should_mention_the_word_typed():
     assert check_results(['hammer'], [], ['Claw Hammer', 'Saw', 'Drill'])[0] is True
     assert check_results(['hammer'], [], ['Saw', 'Drill', 'Wrench'])[0] is False
     assert check_results(['12345'], [], ['a', 'b', 'c']) is None, 'only words are checked, not numbers or codes'
+    assert check_results(['Doe', 'John', 'Main Street'], [], ['Saw', 'Drill', 'Wrench']) is None, 'a form with a name in it is not a search'
 
 
 def test_an_unclear_sort_is_judged_by_the_order_of_the_list(tmp_path, monkeypatch):

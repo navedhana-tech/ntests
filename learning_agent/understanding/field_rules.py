@@ -62,6 +62,8 @@ def build_value(base: str, rules: list[tuple[str, str]], fresh: str = '') -> str
     if 'numeric' in rule:
         value = re.sub(r'\D', '', value) or '5550100'
     if 'unique' in rule and fresh:
+        # Built from a value that may be fresh already, like the email accepted last visit: its old suffix goes first, or they pile up
+        value = re.sub(r'\+[^@]*@', '@', value, count=1) if '@' in value else re.sub(r'r\d+n\d+c\d+(?:t\d+)?$', '', value)
         value = value.replace('@', f'+{fresh}@', 1) if '@' in value else f'{value}{fresh}'
     shortest, longest = _number(rule.get('min_length', '')), _number(rule.get('max_length', ''))
     if shortest is not None and len(value) < shortest:
