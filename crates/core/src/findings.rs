@@ -1,7 +1,8 @@
 //! Findings: what a tester should look at, drawn from the evidence the agent kept. Each has a stable id, so how a person
 //! triaged it (open, not a bug, fixed) holds across runs. These are evidence, not judged bugs: the screens say so.
 
-use crate::knowledge::Site;
+use crate::knowledge::{Change, Site};
+use std::collections::HashMap;
 use crate::models::Project;
 use crate::store::Store;
 use crate::Result;
@@ -11,7 +12,7 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct Finding {
     pub id: String,
-    /// broken_flow, accepted_bad_input, page_error, data_check, broken_journey, changed_behaviour
+    /// regression, broken_flow, accepted_bad_input, page_error, data_check, broken_journey, changed_behaviour
     pub kind: String,
     /// high, medium or low
     pub severity: String,
@@ -56,7 +57,27 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
             note: String::new(),
         });
     };
+    // A flow that worked before and fails now is the most useful thing to tell a developer after a change
+    let broke: HashMap<String, Change> = site.changes().into_iter().filter(|c| c.kind == "broke").map(|c| (c.flow_id.clone(), c)).collect();
     for flow in site.flows() {
+        if let Some(change) = broke.get(&flow.id).filter(|_| flow.verdict == "did_not_work") {
+            let (title, next_step) = if flow.intent == "negative" {
+                (format!("Stopped refusing bad input: {}", flow.goal), "Enter the same wrong value by hand. It was refused before; find the change that let it through.")
+            } else {
+                (format!("Worked before, broken now: {}", flow.goal), "Do the same steps by hand, then look at what changed since the visit where it worked.")
+            };
+            add(
+                "regression",
+                "high",
+                title,
+                flow.page.clone(),
+                format!("Worked on visit {}, failed on visit {}. Last result: {}", change.before_visit, change.after_visit, flow.last_result),
+                next_step,
+                flow.last_run,
+                &flow.id,
+            );
+            continue;
+        }
         if flow.verdict == "did_not_work" && flow.intent == "normal" {
             add(
                 "broken_flow",

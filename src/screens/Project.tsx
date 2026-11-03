@@ -18,8 +18,25 @@ function Overview({ u, onTab }: { u: Understanding; onTab: (t: Tab) => void }) {
   const rules = [...o.rules, ...o.beliefs.filter((b) => !o.rules.includes(b))];
   const broken = u.flows.filter((f) => f.verdict === "did_not_work" && f.intent === "normal").slice(0, 5);
   const maxCalls = Math.max(1, ...u.visits.map((v) => v.llmCalls));
+  const lastVisit = Math.max(0, ...u.changes.map((c) => c.afterVisit));
+  const recent = u.changes.filter((c) => c.afterVisit === lastVisit);
   return (
     <div className="stack">
+      {recent.length > 0 && (
+        <div className={`card ${recent.some((c) => c.kind === "broke") ? "card-changes-bad" : "card-changes-good"}`}>
+          <h3>Changed on visit {lastVisit}</h3>
+          <ul className="list">
+            {recent.map((c) => (
+              <li key={c.flowId} className="selectable">
+                {c.kind === "broke" ? <Badge tone="fail">Broke</Badge> : <Badge tone="pass">Fixed</Badge>}{" "}
+                {c.intent === "negative" ? (c.kind === "broke" ? "Stopped refusing bad input: " : "Refuses bad input again: ") : ""}
+                {c.goal} <span className="mono muted small">{c.page}</span>{" "}
+                <span className="muted small">{c.kind === "broke" ? "worked" : "failed"} on visit {c.beforeVisit}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="card">
         <h3>What the site is</h3>
         <p className="selectable">{o.purpose || "The agents haven't described the site yet. It is written at the end of the first visit."}</p>

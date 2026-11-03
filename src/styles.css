@@ -298,3 +298,5 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; }
 .tl-surprise { color: var(--warn); }
 .raw { margin: 0; padding: 12px 16px; font: 12px/1.55 "Geist Mono Variable", ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; color: var(--muted); }
 .card .raw { background: var(--raised); border-radius: 8px; padding: 10px 12px; }
+.card-changes-bad { border-color: var(--fail); }
+.card-changes-good { border-color: var(--pass); }

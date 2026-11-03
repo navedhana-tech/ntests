@@ -150,6 +150,49 @@ fn list(text: Option<String>) -> Vec<String> {
     }
 }
 
+/// A flow whose result changed between two visits: it broke, or it was fixed.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    pub flow_id: String,
+    pub goal: String,
+    pub page: String,
+    pub intent: String,
+    /// broke or fixed
+    pub kind: String,
+    pub before_visit: i64,
+    pub after_visit: i64,
+}
+
+/// Changes from per-visit verdicts, given as (flow, visit, verdict) in the order they were seen. A visit's verdict for a
+/// flow is the last one in it; unclear results say nothing either way, so they are skipped.
+pub fn changes_from(observed: &[(String, i64, String)]) -> Vec<(String, String, i64, i64)> {
+    let mut by_flow: Vec<(String, Vec<(i64, String)>)> = vec![];
+    for (flow, visit, verdict) in observed {
+        if verdict != "worked" && verdict != "did_not_work" {
+            continue;
+        }
+        let entry = match by_flow.iter_mut().position(|(f, _)| f == flow) {
+            Some(n) => &mut by_flow[n].1,
+            None => {
+                by_flow.push((flow.clone(), vec![]));
+                &mut by_flow.last_mut().unwrap().1
+            }
+        };
+        match entry.last_mut() {
+            Some((v, last)) if v == visit => *last = verdict.clone(),
+            _ => entry.push((*visit, verdict.clone())),
+        }
+    }
+    by_flow
+        .into_iter()
+        .filter_map(|(flow, visits)| {
+            let [.., (before_visit, before), (after_visit, after)] = visits.as_slice() else { return None };
+            (before != after).then(|| (flow, if after == "worked" { "fixed" } else { "broke" }.to_string(), *before_visit, *after_visit))
+        })
+        .collect()
+}
+
 impl Site {
     /// The memory of a project's site, or None if the agent hasn't visited it yet.
     pub fn open(project: &Project) -> Result<Option<Site>> {
@@ -392,8 +435,46 @@ impl Site {
         })
     }
 
+    /// Flows that broke or were fixed between the last two visits that judged them, read from the observation log.
+    pub fn changes(&self) -> Vec<Change> {
+        let observed = self.rows("SELECT flow, run, verdict FROM observations WHERE website = ?1 ORDER BY id", [&self.website], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0), r.get::<_, Option<String>>(2)?.unwrap_or_default()))
+        });
+        let flows: HashMap<String, Flow> = self.flows().into_iter().map(|f| (f.id.clone(), f)).collect();
+        changes_from(&observed)
+            .into_iter()
+            .filter_map(|(flow_id, kind, before_visit, after_visit)| {
+                let flow = flows.get(&flow_id)?;
+                Some(Change { goal: flow.goal.clone(), page: flow.page.clone(), intent: flow.intent.clone(), flow_id, kind, before_visit, after_visit })
+            })
+            .collect()
+    }
+
     /// The agent's own write-up, `site_knowledge.md`, if it wrote one.
     pub fn agent_report(project: &Project) -> Option<String> {
         std::fs::read_to_string(paths::site_dir(&project.url)?.join("site_knowledge.md")).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(rows: &[(&str, i64, &str)]) -> Vec<(String, i64, String)> {
+        rows.iter().map(|(f, v, d)| (f.to_string(), *v, d.to_string())).collect()
+    }
+
+    #[test]
+    fn a_flow_that_worked_then_failed_broke_and_unclear_says_nothing() {
+        let changes = changes_from(&seen(&[
+            ("login", 1, "worked"), ("login", 2, "worked"), ("login", 3, "did_not_work"),
+            ("search", 1, "did_not_work"), ("search", 2, "unclear"), ("search", 3, "worked"),
+            ("basket", 1, "worked"), ("basket", 2, "unclear"),
+            ("retry", 2, "did_not_work"), ("retry", 2, "worked"), ("retry", 3, "worked"),
+        ]));
+        assert_eq!(changes, vec![
+            ("login".into(), "broke".into(), 2, 3),
+            ("search".into(), "fixed".into(), 1, 3),
+        ], "a visit counts by its last result, so a retry that worked within visit 2 is no change");
     }
 }

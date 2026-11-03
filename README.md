@@ -42,7 +42,9 @@ ntests serve --allow-origin http://localhost:1420
 pnpm dev                            # http://localhost:1420
 ```
 
-To try runs without a browser or a model, point the agents folder at `dev/fake-agent`. `NTESTS_FAKE_DELAY=0.05` makes
+To try runs without a browser or a model, point the agents folder at `dev/fake-agent`. It leaves a small site memory
+like the real agents. `NTESTS_FAKE_BREAK=register` breaks matching flows from the second visit, to see a regression.
+`NTESTS_FAKE_DELAY=0.05` makes
 it fast. `NTESTS_HOME` moves the whole data folder, for trying things without touching your real projects.
 
 ## CLI
@@ -50,7 +52,8 @@ it fast. `NTESTS_HOME` moves the whole data folder, for trying things without to
 ```bash
 ntests project add --name Shop --url https://staging.example.com/ --env staging [--forms]
 ntests project login Shop password        # value read from stdin, kept in the OS keychain
-ntests run Shop --visits 2 --headless     # streams what the agents do; exit 2 if flows did not work, for CI
+ntests run Shop --visits 2 --headless     # streams what the agents do; exit 2 if flows did not work, 3 if one broke
+ntests run Shop --json                    # one JSON object per line, for CI tools
 ntests show Shop                          # what the agents understood
 ntests findings Shop [--json]
 ntests triage Shop <finding-id> not_a_bug "by design"

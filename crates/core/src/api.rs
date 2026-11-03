@@ -36,6 +36,7 @@ pub struct Understanding {
     pub data_flow: Vec<knowledge::DataFlow>,
     pub visits: Vec<knowledge::VisitStats>,
     pub data_checks: Vec<knowledge::DataCheck>,
+    pub changes: Vec<knowledge::Change>,
 }
 
 #[derive(Serialize)]
@@ -174,6 +175,7 @@ pub fn understanding(project_id: String) -> Result<Option<Understanding>> {
         data_flow: site.data_flow(),
         visits: site.visits(),
         data_checks: site.data_checks(),
+        changes: site.changes(),
     }))
 }
 

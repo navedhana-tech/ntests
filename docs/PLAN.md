@@ -75,6 +75,7 @@ Status: **Built** works end to end now. **Next** is planned for the following it
 
 ### Understanding (from the site's memory)
 - Built: overview: what the site is, main journeys, business rules, open questions, numbers per visit.
+- Built: what changed on the last visit: flows that broke (regressions) and flows fixed, from each visit's verdicts.
 - Built: pages: route, what it is for, confidence.
 - Built: flows: goal, page, normal or negative, verdict, last result, times run; filter and search.
 - Built: journeys: steps in order and whether they worked end to end.
@@ -85,6 +86,7 @@ Status: **Built** works end to end now. **Next** is planned for the following it
 - Built: the agent's own report (`site_knowledge.md`).
 
 ### Findings
+- Built: regressions first: a flow that worked on an earlier visit and fails now.
 - Built: from evidence: flows that did not work, negative flows the site wrongly accepted, page and request errors,
   failed data checks, journeys that broke, surprises.
 - Built: triage: open, not a bug, fixed; kept in app.db across runs.
@@ -95,7 +97,7 @@ Status: **Built** works end to end now. **Next** is planned for the following it
 - Built: `ntests doctor`, `ntests project list|add|remove`, `ntests run <project>` (streams the same events),
   `ntests findings <project>`, `ntests report <project> [-o file]`.
 - Built: exit code 1 when a run ends with flows broken, so CI can gate on it.
-- Next: `--json` output for CI tools.
+- Built: `--json` output for CI tools, and exit code 3 when a flow that worked before broke.
 
 ### Later, once the Python side has it
 - Generated Playwright tests: view, run, results (Test Studio).

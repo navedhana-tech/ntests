@@ -6,6 +6,7 @@ import { useApp } from "../components/Shell";
 import { Badge, Button, Empty, ErrorBox, Loading, useLoad } from "../components/ui";
 
 const KINDS: Record<string, string> = {
+  regression: "Regression",
   broken_flow: "Flow did not work",
   accepted_bad_input: "Accepted bad input",
   page_error: "Page or request error",

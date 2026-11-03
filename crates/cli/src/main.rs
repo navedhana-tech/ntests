@@ -53,6 +53,9 @@ enum Command {
         /// Exit 0 even when flows did not work
         #[arg(long)]
         no_fail: bool,
+        /// One JSON object per line, for CI tools: each event, then the result
+        #[arg(long)]
+        json: bool,
     },
     /// List a project's runs
     Runs { project: String },
@@ -158,9 +161,10 @@ struct RunArgs {
     forms: bool,
     vision: bool,
     no_fail: bool,
+    json: bool,
 }
 
-/// Exit codes for CI: 0 all worked, 1 the run failed, 2 the run finished with flows that did not work.
+/// Exit codes for CI: 0 all worked, 1 the run failed, 2 flows did not work, 3 a flow that worked before broke.
 fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
     let settings = store.settings().unwrap_or_default();
     let options = RunOptions {
@@ -178,7 +182,11 @@ fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
         Ok(run) => run,
         Err(e) => return fail(e),
     };
-    println!("Run {} of {} ({} visits, up to {} actions each). Log: {}", started.id, project.name, options.visits, options.actions, started.log_path);
+    if args.json {
+        println!("{}", serde_json::json!({ "type": "Started", "run": started }));
+    } else {
+        println!("Run {} of {} ({} visits, up to {} actions each). Log: {}", started.id, project.name, options.visits, options.actions, started.log_path);
+    }
     let run_id = started.id.clone();
     let _ = ctrlc::set_handler(move || {
         if let Ok(store) = Store::open_default() {
@@ -194,15 +202,32 @@ fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
                 if event.kind == "flow_result" && event.verdict.as_deref() == Some("did_not_work") {
                     broken += 1;
                 }
-                show(&event);
+                if args.json {
+                    println!("{}", serde_json::json!({ "type": "Event", "event": event }));
+                } else {
+                    show(&event);
+                }
             }
             Update::Line { .. } => {}
             Update::Ended { run } => {
-                println!("\n{}: {}", run.status, run.summary);
+                let found = findings::of_project(store, project).unwrap_or_default();
+                let regressions: Vec<_> = found.iter().filter(|f| f.kind == "regression" && f.status == "open").collect();
+                if args.json {
+                    println!("{}", serde_json::json!({ "type": "Ended", "run": run, "brokenThisRun": broken, "regressions": regressions }));
+                } else {
+                    println!("\n{}: {}", run.status, run.summary);
+                    for r in &regressions {
+                        println!("  {} {}", color("31", "regression:"), r.title);
+                    }
+                }
                 if run.status != "completed" {
                     return ExitCode::from(1);
                 }
-                return if broken > 0 && !args.no_fail { ExitCode::from(2) } else { ExitCode::SUCCESS };
+                return match (args.no_fail, regressions.is_empty(), broken) {
+                    (true, _, _) | (false, true, 0) => ExitCode::SUCCESS,
+                    (false, false, _) => ExitCode::from(3),
+                    _ => ExitCode::from(2),
+                };
             }
         }
     }
@@ -302,8 +327,8 @@ fn main() -> ExitCode {
                 }
             }
         },
-        Command::Run { project, visits, actions, headless, forms, vision, no_fail } => match project_named(&project) {
-            Ok(p) => run(&store, &p, RunArgs { visits, actions, headless, forms, vision, no_fail }),
+        Command::Run { project, visits, actions, headless, forms, vision, no_fail, json } => match project_named(&project) {
+            Ok(p) => run(&store, &p, RunArgs { visits, actions, headless, forms, vision, no_fail, json }),
             Err(e) => fail(e),
         },
         Command::Runs { project } => {

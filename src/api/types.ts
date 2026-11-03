@@ -169,6 +169,16 @@ export interface DataCheck {
   run: number;
 }
 
+export interface Change {
+  flowId: string;
+  goal: string;
+  page: string;
+  intent: string;
+  kind: "broke" | "fixed";
+  beforeVisit: number;
+  afterVisit: number;
+}
+
 export interface Understanding {
   overview: Overview;
   pages: Page[];
@@ -179,6 +189,7 @@ export interface Understanding {
   dataFlow: DataFlow[];
   visits: VisitStats[];
   dataChecks: DataCheck[];
+  changes: Change[];
 }
 
 export interface Observation {
