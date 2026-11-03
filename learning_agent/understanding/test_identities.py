@@ -41,6 +41,12 @@ class TestIdentities:
     def creates_accounts(self, form: str) -> bool:
         return self.db.execute('SELECT 1 FROM creating_forms WHERE website = ? AND form = ?', (self.website, form)).fetchone() is not None
 
+    def forget(self, email: str) -> None:
+        """An account the site no longer takes, as demo sites reset their data: signing in falls back to an older one, or with none
+        left, the next sign-up makes a new one."""
+        self.db.execute('DELETE FROM test_identities WHERE website = ? AND email = ?', (self.website, email))
+        self.db.commit()
+
     def latest_account(self) -> tuple[str, str] | None:
         """The email and password of the account made last, to sign in with."""
         row = self.db.execute('SELECT email, password FROM test_identities WHERE website = ? ORDER BY created_run DESC, rowid DESC LIMIT 1', (self.website,)).fetchone()

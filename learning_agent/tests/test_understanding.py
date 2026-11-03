@@ -753,3 +753,14 @@ def test_a_check_meant_to_be_refused_that_the_site_accepts_is_a_likely_bug(tmp_p
     assert agent._check_refused(flow, start, SimpleNamespace(api_calls=[]), ['shows_message'], 'error', 'worked', 'x')[0] == 'worked', 'refused, as it should'
     assert memory.data_checks.findings() == [], 'a later refusal replaces the finding'
     memory.close()
+
+
+def test_an_account_the_site_dropped_is_forgotten(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.identities.created('old@example.com', 'component:button:register', 'pw')
+    memory.identities.created('new@example.com', 'component:button:register', 'pw')
+    memory.identities.forget('new@example.com')
+    assert memory.identities.latest_account() == ('old@example.com', 'pw'), 'signing in falls back to an older account'
+    memory.identities.forget('old@example.com')
+    assert memory.identities.latest_account() is None, 'with none left, the next sign-up makes a new one'
+    memory.close()

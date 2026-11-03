@@ -529,6 +529,11 @@ class LearningAgent:
             password = next((v for c, v in self.typed_this_flow.items() if (self.memory.node(c) or {'props': {}})['props'].get('type') == 'password'), '')
             if email:
                 self.memory.identities.created(email, self.submitted[0], password)  # the server took it: an account now exists with these
+        refused_sign_in = flow.intent == 'normal' and has_password and self.submitted and not self.memory.identities.creates_accounts(self.submitted[0])
+        if refused_sign_in and any(c.get('status') in (401, 403) for c in new_calls):
+            email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
+            if email and email == self.memory.identities.latest_email():
+                self.memory.identities.forget(email)  # it worked before, so the site dropped it; the next sign-up makes another
         unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
         self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
         if self.submitted is not None:
