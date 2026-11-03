@@ -107,6 +107,15 @@ pub fn serve(port: u16, allowed: Vec<String>) -> std::io::Result<()> {
     println!("ntests is serving on http://127.0.0.1:{port}/api, for {}", if allowed.is_empty() { "tools without a browser".into() } else { allowed.join(", ") });
     let allowed = Arc::new(allowed);
     let subscribers: Subscribers = Arc::new(Mutex::new(vec![]));
+    // ponytail: the desktop app runs a scheduler too; with both open a plan could start twice in one 30 s window
+    let fan_out = subscribers.clone();
+    ntests_core::plans::run_scheduler(
+        ntests_core::paths::app_db(),
+        Arc::new(move |update: Update| {
+            let text = serde_json::to_string(&update).unwrap_or_default();
+            fan_out.lock().unwrap().retain(|s| s.send(text.clone()).is_ok());
+        }),
+    );
     for request in server.incoming_requests() {
         let (allowed, subscribers) = (allowed.clone(), subscribers.clone());
         std::thread::spawn(move || handle(request, allowed, subscribers));

@@ -35,6 +35,23 @@ export interface RunOptions {
   values?: Record<string, unknown>;
   /** Runs started together share it; empty starts a new group */
   groupId?: string;
+  /** The plan that starts it */
+  planId?: string;
+}
+
+/** Agents run one after another on a project, by hand, from the CLI or on a schedule. */
+export interface Plan {
+  id: string;
+  projectId: string;
+  name: string;
+  steps: RunOptions[];
+  /** "", "hourly", "daily HH:MM" or "weekdays HH:MM" */
+  schedule: string;
+  stopOnFailure: boolean;
+  lastStartedAt: string | null;
+  createdAt: string;
+  /** Running in the app now; set only when listed */
+  running?: boolean;
 }
 
 export type RunStatus = "running" | "completed" | "failed" | "stopped" | "interrupted";
@@ -44,6 +61,7 @@ export interface Run {
   projectId: string;
   agentId: string;
   groupId: string;
+  planId: string;
   status: RunStatus;
   visits: number;
   actions: number;
@@ -281,11 +299,14 @@ export interface RunDetail {
   events: RunEvent[];
   /** The runs started with it, itself included, one per agent */
   group: Run[];
+  /** The plan that started it, whose later steps show as waiting */
+  plan: Plan | null;
 }
 
 export type RunUpdate =
   | { type: "Line"; runId: string; line: string; event: RunEvent | null }
-  | { type: "Ended"; run: Run };
+  | { type: "Ended"; run: Run }
+  | { type: "PlanEnded"; planId: string; groupId: string; ok: boolean; summary: string };
 
 export interface ApiError {
   code: string;

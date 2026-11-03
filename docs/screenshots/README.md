@@ -25,3 +25,6 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 18-run-lanes.jpg | Two agents run at once, one lane each; the checker's findings by severity |
 | 19-findings-by-agent.jpg | Findings filtered to one agent, each tagged with who found it |
 | 20-runs-by-agent.jpg | Run history with the agent of each run |
+| 21-plans.jpg | Saved test plans: steps in order, schedule, last start, Run now |
+| 22-plan-editor.jpg | Plan editor: each step's agent and options, reorder, schedule |
+| 23-plan-run-steps.jpg | A scheduled plan running: step 1 live, step 2 waiting |

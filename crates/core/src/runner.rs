@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex};
 pub enum Update {
     Line { run_id: String, line: String, event: Option<Event> },
     Ended { run: Run },
+    /// A plan's last step ended, or it stopped early
+    PlanEnded { plan_id: String, group_id: String, ok: bool, summary: String },
 }
 
 pub type Listener = Arc<dyn Fn(Update) + Send + Sync>;
@@ -236,6 +238,7 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
         project_id: project.id.clone(),
         agent_id: agent_of(options).into(),
         group_id: if options.group_id.is_empty() { run_id.clone() } else { options.group_id.clone() },
+        plan_id: options.plan_id.clone(),
         status: "running".into(),
         visits: if learner { options.visits } else { 0 },
         actions: if learner { options.actions } else { 0 },

@@ -2,7 +2,7 @@
 // a browser (pnpm dev). Same command names and arguments either way.
 
 import type {
-  About, Agent, ApiError, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate,
+  About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate,
   Settings, TriageStatus, Understanding,
 } from "./types";
 
@@ -103,6 +103,10 @@ export const api = {
   listAgents: (quick = false) => call<Agent[]>("list_agents", { quick }),
   setAgentEnabled: (id: string, enabled: boolean) => call<Agent[]>("set_agent_enabled", { id, enabled }),
   agentsFolder: () => call<string>("agents_folder"),
+  listPlans: (projectId: string) => call<Plan[]>("list_plans", { projectId }),
+  savePlan: (plan: Plan) => call<Plan>("save_plan", { plan }),
+  deletePlan: (id: string) => call<void>("delete_plan", { id }),
+  runPlan: (id: string) => call<Run>("run_plan", { id }),
 };
 
 /** The desktop window: quitting, hiding to the tray, and the close button pressed while runs go on. */

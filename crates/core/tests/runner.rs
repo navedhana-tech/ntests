@@ -101,4 +101,51 @@ fn a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process() {
     let all = findings::of_project(&store, &project).unwrap();
     assert_eq!(all.iter().filter(|f| f.agent == "example-checker").count(), 3, "the strict option reached the agent");
     assert!(all.iter().any(|f| f.agent == "learning" && f.kind == "reported"), "the learner's own reports stay its own");
+
+    // A plan runs its steps one after another, in one group, and says how it went
+    let plan = ntests_core::plans::save(
+        &store,
+        ntests_core::plans::Plan {
+            id: String::new(),
+            project_id: project.id.clone(),
+            name: "Nightly".into(),
+            steps: vec![options.clone(), RunOptions { agent: "example-checker".into(), ..Default::default() }],
+            schedule: "daily 02:00".into(),
+            stop_on_failure: true,
+            last_started_at: None,
+            created_at: String::new(),
+            running: false,
+        },
+    )
+    .unwrap();
+    let run_plan = |plan: &ntests_core::plans::Plan| {
+        let (sender, receiver) = mpsc::channel();
+        let first = ntests_core::plans::start(&store, &db, plan, Arc::new(move |u| drop(sender.send(u)))).unwrap();
+        assert!(ntests_core::plans::start(&store, &db, plan, Arc::new(|_| {})).is_err(), "a plan runs once at a time");
+        let mut ended = vec![];
+        loop {
+            match receiver.recv_timeout(Duration::from_secs(60)).expect("the plan ends") {
+                Update::Ended { run } => ended.push(run),
+                Update::PlanEnded { ok, group_id, .. } => {
+                    assert_eq!(group_id, first.group_id);
+                    break (ok, ended);
+                }
+                _ => {}
+            }
+        }
+    };
+    let (ok, ended) = run_plan(&plan);
+    assert!(ok);
+    assert_eq!(ended.iter().map(|r| r.agent_id.as_str()).collect::<Vec<_>>(), ["learning", "example-checker"], "in order");
+    assert!(ended[1].started_at >= ended[0].ended_at.clone().unwrap(), "the second step starts after the first ends");
+    assert!(ended.iter().all(|r| r.plan_id == plan.id && r.group_id == ended[0].group_id));
+    assert!(store.plan(&plan.id).unwrap().last_started_at.is_some());
+
+    unsafe { std::env::set_var("NTESTS_FAKE_FAIL", "1") };
+    let (ok, ended) = run_plan(&plan);
+    unsafe { std::env::remove_var("NTESTS_FAKE_FAIL") };
+    assert!(!ok);
+    assert_eq!(ended.len(), 1, "a failed step stops the plan");
+    let note = store.notifications(5).unwrap().into_iter().next().unwrap();
+    assert!(note.title.contains("plan Nightly stopped early"), "{}", note.title);
 }

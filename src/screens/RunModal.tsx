@@ -26,6 +26,42 @@ function OptionField({ option, value, onChange, project }: { option: AgentOption
   );
 }
 
+/** The fields of one agent's run: the site learner's own, or the options from another agent's agent.json. */
+export function StepFields({ agent, step, onChange, project }: { agent?: Agent; step: RunOptions; onChange: (patch: Partial<RunOptions>) => void; project: Project }) {
+  if (!agent || agent.id === LEARNER) {
+    return (
+      <>
+        <div className="form-row">
+          <Field label="Visits" hint="2 or 3 shows what the agents learn over time">
+            <input className="input" type="number" min={1} max={10} value={step.visits} onChange={(e) => onChange({ visits: Number(e.target.value) })} />
+          </Field>
+          <Field label="Actions per visit" hint="Clicks, fills and page openings">
+            <input className="input" type="number" min={1} max={500} value={step.actions} onChange={(e) => onChange({ actions: Number(e.target.value) })} />
+          </Field>
+        </div>
+        <Toggle checked={!step.headless} onChange={(v) => onChange({ headless: !v })} label="Show the browser" hint="Watch the agents work. Hide it to run in the background." />
+        <Toggle
+          checked={step.allowForms}
+          onChange={(v) => onChange({ allowForms: v })}
+          disabled={!project.allowForms}
+          label="Submit forms"
+          hint={project.allowForms ? "Sign-ups, sign-ins and other forms are sent with test data." : "Turned off in this project's settings. The agents fill forms but don't send them."}
+        />
+        <Toggle checked={step.vision} onChange={(v) => onChange({ vision: v })} label="Let the model see screenshots" hint="For pages drawn in pictures or canvas. Needs a model that reads images." />
+      </>
+    );
+  }
+  if (!agent.options.length) return <p className="muted small">{agent.name} has no options.</p>;
+  return (
+    <>
+      {agent.options.map((o) => (
+        <OptionField key={o.name} option={o} project={project} value={step.values?.[o.name] ?? o.default}
+          onChange={(v) => onChange({ values: { ...step.values, [o.name]: v } })} />
+      ))}
+    </>
+  );
+}
+
 export function RunModal({ project, onClose }: { project: Project; onClose: () => void }) {
   const { health, reloadProjects, toast } = useApp();
   const navigate = useNavigate();
@@ -115,23 +151,7 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
           <>
             {agents.length > 1 && <h3 className="form-section">Site learner</h3>}
             <p className="muted">The agents open <span className="mono">{project.url}</span>, read each page, try what it offers, and judge what worked. Each visit starts fresh and uses what the earlier ones learned.</p>
-            <div className="form-row">
-              <Field label="Visits" hint="2 or 3 shows what the agents learn over time">
-                <input className="input" type="number" min={1} max={10} value={options.visits} onChange={(e) => set({ visits: Number(e.target.value) })} />
-              </Field>
-              <Field label="Actions per visit" hint="Clicks, fills and page openings">
-                <input className="input" type="number" min={1} max={500} value={options.actions} onChange={(e) => set({ actions: Number(e.target.value) })} />
-              </Field>
-            </div>
-            <Toggle checked={!options.headless} onChange={(v) => set({ headless: !v })} label="Show the browser" hint="Watch the agents work. Hide it to run in the background." />
-            <Toggle
-              checked={options.allowForms}
-              onChange={(v) => set({ allowForms: v })}
-              disabled={!project.allowForms}
-              label="Submit forms"
-              hint={project.allowForms ? "Sign-ups, sign-ins and other forms are sent with test data." : "Turned off in this project's settings. The agents fill forms but don't send them."}
-            />
-            <Toggle checked={options.vision} onChange={(v) => set({ vision: v })} label="Let the model see screenshots" hint="For pages drawn in pictures or canvas. Needs a model that reads images." />
+            <StepFields step={options} onChange={set} project={project} />
             <div className="callout callout-info">
               <Info size={16} />
               <span>About {minutes} minutes with a local model. {model?.ok ? "The model is answering." : "The model isn't running; the run starts it first, which can take up to 3 minutes."}</span>
@@ -141,10 +161,8 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
         {agents.filter((a) => a.id !== LEARNER && chosen.includes(a.id) && a.options.length > 0).map((a) => (
           <div key={a.id} className="form">
             <h3 className="form-section">{a.name}</h3>
-            {a.options.map((o) => (
-              <OptionField key={o.name} option={o} project={project} value={values[a.id]?.[o.name]}
-                onChange={(v) => setValues((all) => ({ ...all, [a.id]: { ...all[a.id], [o.name]: v } }))} />
-            ))}
+            <StepFields agent={a} step={{ ...options, values: values[a.id] }} project={project}
+              onChange={(patch) => setValues((all) => ({ ...all, [a.id]: patch.values ?? all[a.id] }))} />
           </div>
         ))}
         {project.environment === "production" && (

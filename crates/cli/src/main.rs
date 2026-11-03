@@ -9,6 +9,7 @@ use ntests_core::knowledge::Site;
 use ntests_core::models::{Project, ProjectInput, RunOptions};
 use ntests_core::runner::{self, Update};
 use ntests_core::store::Store;
+use ntests_core::plans::{self, Plan};
 use ntests_core::{api, findings, health, housekeeping, paths, report, secrets};
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
@@ -68,6 +69,11 @@ enum Command {
         #[arg(long = "set", value_name = "NAME=VALUE")]
         set: Vec<String>,
     },
+    /// Saved test plans: agents run one after another, by hand, from CI or on a schedule
+    Plan {
+        #[command(subcommand)]
+        action: PlanAction,
+    },
     /// List a project's runs
     Runs { project: String },
     /// What the agents understood about a project's site
@@ -123,6 +129,35 @@ enum Command {
 enum SettingsAction {
     /// Set one: python, agent-dir, llm-url, visits, actions, headless
     Set { key: String, value: String },
+}
+
+#[derive(Subcommand)]
+enum PlanAction {
+    List { project: String },
+    /// Add a plan; each --step is an agent id, run in the order given with its default options
+    Add {
+        project: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long = "step", required = true)]
+        steps: Vec<String>,
+        /// hourly, "daily HH:MM" or "weekdays HH:MM"; runs while the app or ntests serve is open
+        #[arg(long, default_value = "")]
+        schedule: String,
+        /// Run the next steps even when one fails
+        #[arg(long)]
+        keep_going: bool,
+    },
+    /// Run a plan now and stream every step. Exit codes as for run
+    Run {
+        project: String,
+        plan: String,
+        #[arg(long)]
+        no_fail: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    Remove { project: String, plan: String },
 }
 
 #[derive(Subcommand)]
@@ -222,6 +257,7 @@ fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
             .map(|(k, v)| (k.to_string(), serde_json::from_str(v).unwrap_or_else(|_| serde_json::Value::String(v.into()))))
             .collect(),
         group_id: String::new(),
+        plan_id: String::new(),
     };
     if let Some(bad) = args.set.iter().find(|p| !p.contains('=')) {
         return fail(format!("--set takes NAME=VALUE, not {bad}"));
@@ -251,7 +287,13 @@ fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
         eprintln!("\nStopped. What the agents learned so far is kept.");
         std::process::exit(130);
     });
-    let mut broken = 0;
+    follow(receiver, store, project, args.json, args.no_fail, false)
+}
+
+/// Prints a run's or a whole plan's updates as they come, and gives the exit code for CI: 0 all worked, 1 a run
+/// failed, 2 flows did not work or an agent reported a high finding, 3 a flow that worked before broke.
+fn follow(receiver: mpsc::Receiver<Update>, store: &Store, project: &Project, json: bool, no_fail: bool, plan: bool) -> ExitCode {
+    let (mut broken, mut regressions, mut failed, mut finished) = (0, 0, false, false);
     for update in receiver {
         match update {
             Update::Line { event: Some(event), .. } => {
@@ -260,7 +302,7 @@ fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
                 if high_finding || event.kind == "flow_result" && event.verdict.as_deref() == Some("did_not_work") {
                     broken += 1;
                 }
-                if args.json {
+                if json {
                     println!("{}", serde_json::json!({ "type": "Event", "event": event }));
                 } else {
                     show(&event);
@@ -269,27 +311,70 @@ fn run(store: &Store, project: &Project, args: RunArgs) -> ExitCode {
             Update::Line { .. } => {}
             Update::Ended { run } => {
                 let found = findings::of_project(store, project).unwrap_or_default();
-                let regressions: Vec<_> = found.iter().filter(|f| f.kind == "regression" && f.status == "open" && f.agent == run.agent_id).collect();
-                if args.json {
-                    println!("{}", serde_json::json!({ "type": "Ended", "run": run, "brokenThisRun": broken, "regressions": regressions }));
+                let broke: Vec<_> = found.iter().filter(|f| f.kind == "regression" && f.status == "open" && f.agent == run.agent_id).collect();
+                if json {
+                    println!("{}", serde_json::json!({ "type": "Ended", "run": run, "brokenThisRun": broken, "regressions": broke }));
                 } else {
-                    println!("\n{}: {}", run.status, run.summary);
-                    for r in &regressions {
+                    println!("\n{} {}: {}", run.agent_id, run.status, run.summary);
+                    for r in &broke {
                         println!("  {} {}", color("31", "regression:"), r.title);
                     }
                 }
-                if run.status != "completed" {
-                    return ExitCode::from(1);
+                regressions += broke.len();
+                failed |= run.status != "completed";
+                if !plan {
+                    finished = true;
+                    break;
                 }
-                return match (args.no_fail, regressions.is_empty(), broken) {
-                    (true, _, _) | (false, true, 0) => ExitCode::SUCCESS,
-                    (false, false, _) => ExitCode::from(3),
-                    _ => ExitCode::from(2),
-                };
+            }
+            Update::PlanEnded { ok, summary, .. } => {
+                if json {
+                    println!("{}", serde_json::json!({ "type": "PlanEnded", "ok": ok, "summary": summary }));
+                } else {
+                    println!("\nplan {}:\n{summary}", if ok { "finished" } else { "stopped early" });
+                }
+                failed |= !ok;
+                finished = true;
+                break;
             }
         }
     }
-    ExitCode::from(1)
+    if failed || !finished {
+        return ExitCode::from(1);
+    }
+    match (no_fail, regressions, broken) {
+        (true, _, _) | (false, 0, 0) => ExitCode::SUCCESS,
+        (false, 1.., _) => ExitCode::from(3),
+        _ => ExitCode::from(2),
+    }
+}
+
+/// Runs a plan's steps in order, streaming each like `ntests run`.
+fn run_plan(store: &Store, project: &Project, plan: &Plan, json: bool, no_fail: bool) -> ExitCode {
+    let (sender, receiver) = mpsc::channel();
+    let listener: runner::Listener = Arc::new(move |update| {
+        let _ = sender.send(update);
+    });
+    let first = match plans::start(store, &paths::app_db(), plan, listener) {
+        Ok(run) => run,
+        Err(e) => return fail(e),
+    };
+    if json {
+        println!("{}", serde_json::json!({ "type": "Started", "plan": plan, "run": first }));
+    } else {
+        println!("Plan {} on {}: {} steps", plan.name, project.name, plan.steps.len());
+    }
+    let plan_id = plan.id.clone();
+    let _ = ctrlc::set_handler(move || {
+        if let Ok(store) = Store::open_default() {
+            for run in store.running().unwrap_or_default().into_iter().filter(|r| r.plan_id == plan_id) {
+                let _ = runner::stop(&store, &run.id);
+            }
+        }
+        eprintln!("\nStopped the plan. What the agents learned so far is kept.");
+        std::process::exit(130);
+    });
+    follow(receiver, store, project, json, no_fail, true)
 }
 
 fn main() -> ExitCode {
@@ -409,6 +494,52 @@ fn main() -> ExitCode {
             Ok(p) => run(&store, &p, RunArgs { visits, actions, headless, forms, vision, no_fail, json, agent, set }),
             Err(e) => fail(e),
         },
+        Command::Plan { action } => {
+            let name = match &action {
+                PlanAction::List { project } | PlanAction::Add { project, .. } | PlanAction::Run { project, .. } | PlanAction::Remove { project, .. } => project,
+            };
+            let project = match project_named(name) {
+                Ok(p) => p,
+                Err(e) => return fail(e),
+            };
+            let plan_named = |name: &str| {
+                store.plans(Some(&project.id)).unwrap_or_default().into_iter().find(|p| p.name.eq_ignore_ascii_case(name) || p.id == name)
+            };
+            match action {
+                PlanAction::List { .. } => {
+                    for plan in store.plans(Some(&project.id)).unwrap_or_default() {
+                        let steps: Vec<&str> = plan.steps.iter().map(|s| if s.agent.is_empty() { "learning" } else { s.agent.as_str() }).collect();
+                        let when = if plan.schedule.is_empty() { "by hand" } else { plan.schedule.as_str() };
+                        println!("{:<20} {:<16} {}  last: {}", plan.name, when, steps.join(" -> "), plan.last_started_at.as_deref().unwrap_or("never"));
+                    }
+                    ExitCode::SUCCESS
+                }
+                PlanAction::Add { name, steps, schedule, keep_going, .. } => {
+                    let settings = store.settings().unwrap_or_default();
+                    let steps = steps
+                        .into_iter()
+                        .map(|agent| RunOptions { agent, visits: settings.default_visits, actions: settings.default_actions, headless: true, ..Default::default() })
+                        .collect();
+                    let plan = Plan { id: String::new(), project_id: project.id.clone(), name, steps, schedule, stop_on_failure: !keep_going, last_started_at: None, created_at: String::new(), running: false };
+                    match plans::save(&store, plan) {
+                        Ok(p) => {
+                            println!("Added plan {} ({})", p.name, p.id);
+                            ExitCode::SUCCESS
+                        }
+                        Err(e) => fail(e),
+                    }
+                }
+                PlanAction::Run { plan, no_fail, json, .. } => match plan_named(&plan) {
+                    Some(plan) => run_plan(&store, &project, &plan, json, no_fail),
+                    None => fail(format!("No plan named {plan} in {}", project.name)),
+                },
+                PlanAction::Remove { plan, .. } => match plan_named(&plan).map(|p| store.delete_plan(&p.id)) {
+                    Some(Ok(())) => ExitCode::SUCCESS,
+                    Some(Err(e)) => fail(e),
+                    None => fail(format!("No plan named {plan} in {}", project.name)),
+                },
+            }
+        }
         Command::Runs { project } => {
             let project = match project_named(&project) {
                 Ok(p) => p,

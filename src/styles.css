@@ -212,6 +212,12 @@ code, .mono { font-family: "Geist Mono Variable", ui-monospace, monospace; font-
 .agent-pick svg { margin-top: 2px; flex-shrink: 0; }
 .agent-pick.on { border-color: var(--accent); background: var(--raised); }
 .agent-pick.disabled { opacity: 0.55; cursor: not-allowed; }
+.plan-step { gap: 12px; }
+.plan-step-no { width: 24px; height: 24px; border-radius: 50%; background: var(--raised); display: grid; place-items: center; font-size: 12px; font-weight: 600; flex-shrink: 0; }
+.plan-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; counter-reset: step; }
+.plan-steps li { counter-increment: step; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; }
+.plan-steps li::before { content: counter(step) ". "; color: var(--muted); }
+.lane.waiting { opacity: 0.6; cursor: default; }
 .lanes { display: flex; gap: 6px; flex-wrap: wrap; }
 .lane { display: flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
 .lane.on { border-color: var(--accent); background: var(--raised); }

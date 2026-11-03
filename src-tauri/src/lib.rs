@@ -43,6 +43,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            // Scheduled plans start while the app is open, in the tray too
+            ntests_core::plans::run_scheduler(ntests_core::paths::app_db(), commands::emitter(app.handle().clone()));
             let show = MenuItem::with_id(app, "show", "Show ntests", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit and stop runs", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit_item])?;
@@ -111,6 +113,10 @@ pub fn run() {
             commands::export_projects,
             commands::import_projects,
             commands::list_agents,
+            commands::list_plans,
+            commands::save_plan,
+            commands::delete_plan,
+            commands::run_plan,
             commands::set_agent_enabled,
             commands::agents_folder,
             commands::quit_app,

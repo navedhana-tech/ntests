@@ -12,6 +12,7 @@ pub mod housekeeping;
 pub mod knowledge;
 pub mod models;
 pub mod paths;
+pub mod plans;
 pub mod report;
 pub mod runner;
 pub mod secrets;

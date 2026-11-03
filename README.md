@@ -58,6 +58,8 @@ ntests project add --name Shop --url https://staging.example.com/ --env staging 
 ntests project login Shop password        # value read from stdin, kept in the OS keychain
 ntests run Shop --visits 2 --headless     # streams what the agents do; exit 2 if flows did not work, 3 if one broke
 ntests run Shop --agent example-checker --set level=AAA   # another agent; exit 2 on a high finding
+ntests plan add Shop --name Nightly --step learning --step example-checker --schedule "daily 02:00"
+ntests plan run Shop Nightly              # every step in order, same exit codes; for CI or cron
 ntests run Shop --json                    # one JSON object per line, for CI tools
 ntests show Shop                          # what the agents understood
 ntests findings Shop [--json]

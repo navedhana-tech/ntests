@@ -2,6 +2,7 @@
 //! in each site's own database and is only read (see knowledge.rs).
 
 use crate::models::*;
+use crate::plans::Plan;
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::path::Path;
@@ -14,7 +15,11 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, status TEXT NOT NULL, visits INTEGER, actions INTEGER, headless INTEGER,
     allow_forms INTEGER, vision INTEGER, started_at TEXT, ended_at TEXT, exit_code INTEGER, pid INTEGER, log_path TEXT, summary TEXT DEFAULT '',
-    agent_id TEXT NOT NULL DEFAULT 'learning', group_id TEXT NOT NULL DEFAULT ''
+    agent_id TEXT NOT NULL DEFAULT 'learning', group_id TEXT NOT NULL DEFAULT '', plan_id TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS plans (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, steps TEXT NOT NULL, schedule TEXT NOT NULL DEFAULT '',
+    stop_on_failure INTEGER NOT NULL DEFAULT 1, last_started_at TEXT, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS triage (
     project_id TEXT, finding TEXT, status TEXT, note TEXT DEFAULT '', updated_at TEXT, PRIMARY KEY (project_id, finding)
@@ -77,6 +82,7 @@ fn run_from(row: &Row) -> rusqlite::Result<Run> {
         project_id: row.get("project_id")?,
         agent_id: row.get("agent_id")?,
         group_id: row.get("group_id")?,
+        plan_id: row.get("plan_id")?,
         status: row.get("status")?,
         visits: row.get("visits")?,
         actions: row.get("actions")?,
@@ -89,6 +95,20 @@ fn run_from(row: &Row) -> rusqlite::Result<Run> {
         pid: row.get("pid")?,
         log_path: row.get("log_path")?,
         summary: row.get::<_, Option<String>>("summary")?.unwrap_or_default(),
+    })
+}
+
+fn plan_from(row: &Row) -> rusqlite::Result<Plan> {
+    Ok(Plan {
+        id: row.get("id")?,
+        project_id: row.get("project_id")?,
+        name: row.get("name")?,
+        steps: serde_json::from_str(&row.get::<_, String>("steps")?).unwrap_or_default(),
+        schedule: row.get("schedule")?,
+        stop_on_failure: row.get::<_, i64>("stop_on_failure")? != 0,
+        last_started_at: row.get("last_started_at")?,
+        created_at: row.get("created_at")?,
+        running: false,
     })
 }
 
@@ -115,7 +135,7 @@ impl Store {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch(SCHEMA)?;
         // Columns added after the first release; an app.db made before gets them here
-        for column in ["agent_id TEXT NOT NULL DEFAULT 'learning'", "group_id TEXT NOT NULL DEFAULT ''"] {
+        for column in ["agent_id TEXT NOT NULL DEFAULT 'learning'", "group_id TEXT NOT NULL DEFAULT ''", "plan_id TEXT NOT NULL DEFAULT ''"] {
             match db.execute(&format!("ALTER TABLE runs ADD COLUMN {column}"), []) {
                 Err(e) if !e.to_string().contains("duplicate column") => return Err(e.into()),
                 _ => {}
@@ -194,6 +214,7 @@ impl Store {
 
     pub fn delete_project(&self, id: &str) -> Result<()> {
         self.db.execute("DELETE FROM runs WHERE project_id = ?1", [id])?;
+        self.db.execute("DELETE FROM plans WHERE project_id = ?1", [id])?;
         self.db.execute("DELETE FROM triage WHERE project_id = ?1", [id])?;
         self.db.execute("DELETE FROM projects WHERE id = ?1", [id])?;
         Ok(())
@@ -204,10 +225,10 @@ impl Store {
     pub fn insert_run(&self, run: &Run) -> Result<()> {
         self.db.execute(
             "INSERT INTO runs (id, project_id, status, visits, actions, headless, allow_forms, vision, started_at, ended_at, exit_code, pid,
-                log_path, summary, agent_id, group_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                log_path, summary, agent_id, group_id, plan_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![run.id, run.project_id, run.status, run.visits, run.actions, run.headless as i64, run.allow_forms as i64,
                     run.vision as i64, run.started_at, run.ended_at, run.exit_code, run.pid, run.log_path, run.summary,
-                    run.agent_id, run.group_id],
+                    run.agent_id, run.group_id, run.plan_id],
         )?;
         Ok(())
     }
@@ -252,6 +273,41 @@ impl Store {
         let mut statement = self.db.prepare("SELECT * FROM runs WHERE status = 'running'")?;
         let rows = statement.query_map([], run_from)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // --- plans ----------------------------------------------------------------------------------------------------
+
+    pub fn plans(&self, project_id: Option<&str>) -> Result<Vec<Plan>> {
+        let mut statement = self.db.prepare("SELECT * FROM plans WHERE (?1 IS NULL OR project_id = ?1) ORDER BY created_at")?;
+        let rows = statement.query_map([project_id], plan_from)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn plan(&self, id: &str) -> Result<Plan> {
+        self.db
+            .query_row("SELECT * FROM plans WHERE id = ?1", [id], plan_from)
+            .optional()?
+            .ok_or_else(|| Error::not_found(format!("No plan {id}")))
+    }
+
+    /// Adds the plan, or replaces the one with its id. When it last started is kept by the app, not by an edit.
+    pub fn save_plan(&self, plan: &Plan) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO plans (id, project_id, name, steps, schedule, stop_on_failure, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT DO UPDATE SET name = excluded.name, steps = excluded.steps, schedule = excluded.schedule, stop_on_failure = excluded.stop_on_failure",
+            params![plan.id, plan.project_id, plan.name, serde_json::to_string(&plan.steps)?, plan.schedule, plan.stop_on_failure as i64, plan.created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_plan(&self, id: &str) -> Result<()> {
+        self.db.execute("DELETE FROM plans WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn set_plan_started(&self, id: &str, at: &str) -> Result<()> {
+        self.db.execute("UPDATE plans SET last_started_at = ?2 WHERE id = ?1", params![id, at])?;
+        Ok(())
     }
 
     // --- triage ---------------------------------------------------------------------------------------------------
@@ -372,7 +428,7 @@ mod tests {
         assert_eq!(store.find_project("shop").unwrap().id, shop.id);
 
         let run = Run {
-            id: new_id("r"), project_id: shop.id.clone(), agent_id: "learning".into(), group_id: "g".into(), status: "running".into(), visits: 2, actions: 40, headless: true,
+            id: new_id("r"), project_id: shop.id.clone(), agent_id: "learning".into(), group_id: "g".into(), plan_id: String::new(), status: "running".into(), visits: 2, actions: 40, headless: true,
             allow_forms: false, vision: false, started_at: now(), ended_at: None, exit_code: None, pid: None, log_path: "x.log".into(),
             summary: String::new(),
         };

@@ -132,8 +132,11 @@ export function RunView() {
   const listRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
 
+  // The group this run is in, so the lanes can follow the runs started with it, like a plan's next step
+  const groupId = useRef("");
   useEffect(() => {
     let alive = true;
+    const refreshGroup = () => api.getRun(runId).then((d) => alive && setDetail((old) => old && { ...old, group: d.group, plan: d.plan })).catch(() => {});
     // Lines that arrive while the log loads are kept, then joined to it without repeating those the log already has
     let pending: { line: string; event: RunEvent | null }[] | null = [];
     const stop = onRunUpdate((u) => {
@@ -144,10 +147,15 @@ export function RunView() {
       } else if (u.type === "Ended") {
         // This run, or one started with it whose lane shows its status
         setDetail((d) => d && { ...d, run: u.run.id === runId ? u.run : d.run, group: d.group.map((r) => (r.id === u.run.id ? u.run : r)) });
+        // A plan starts its next step as one ends
+        if (u.run.groupId === groupId.current && u.run.planId) setTimeout(refreshGroup, 1500);
+      } else if (u.type === "PlanEnded" && u.groupId === groupId.current) {
+        refreshGroup();
       }
     });
     api.getRun(runId).then((d) => {
       if (!alive) return;
+      groupId.current = d.run.groupId;
       const early = pending ?? [];
       pending = null;
       let overlap = Math.min(early.length, d.lines.length);
@@ -177,6 +185,11 @@ export function RunView() {
   const quietFor = Math.round((Date.now() - lastAt) / 1000);
   const learner = run.agentId === "learning";
   const findings = events.filter((e) => e.kind === "finding");
+  const plan = detail.plan;
+  // A plan's steps not started yet: waiting while one runs, else not run because the plan stopped early
+  const waiting = plan ? plan.steps.slice(detail.group.length) : [];
+  // Between two steps no run is going, but the plan still is
+  const groupRunning = detail.group.some((r) => r.status === "running") || !!plan?.running;
 
   const stop = async () => {
     setStopping(true);
@@ -196,18 +209,23 @@ export function RunView() {
       <PageHeader
         title={<><button className="icon-btn" onClick={() => navigate(`/p/${project.id}`)} aria-label="Back to project"><ArrowLeft size={16} /></button> {project.name} <RunStatusBadge status={run.status} /></>}
         subtitle={learner
-          ? <>{detail.group.length > 1 && "Site learner · "}{run.visits} visits, up to {run.actions} actions each · {run.headless ? "hidden browser" : "visible browser"}{run.allowForms ? " · forms on" : ""} · {duration(run.startedAt, run.endedAt)}</>
-          : <>{agentName(run.agentId)} · {duration(run.startedAt, run.endedAt)}</>}
+          ? <>{plan && `Plan ${plan.name} · `}{detail.group.length > 1 && "Site learner · "}{run.visits} visits, up to {run.actions} actions each · {run.headless ? "hidden browser" : "visible browser"}{run.allowForms ? " · forms on" : ""} · {duration(run.startedAt, run.endedAt)}</>
+          : <>{plan && `Plan ${plan.name} · `}{agentName(run.agentId)} · {duration(run.startedAt, run.endedAt)}</>}
         actions={running ? <Button kind="danger" onClick={stop} busy={stopping}><Square size={13} /> Stop</Button> :
           learner ? <Button onClick={() => navigate(`/p/${project.id}`)}>See what it learned</Button> :
           <Button onClick={() => navigate(`/p/${project.id}?tab=findings`)}>See findings</Button>}
       />
-      {detail.group.length > 1 && (
-        <div className="lanes" role="tablist" aria-label="Agents in this run">
-          {detail.group.map((r) => (
+      {(detail.group.length > 1 || waiting.length > 0) && (
+        <div className="lanes" role="tablist" aria-label={plan ? "Steps of the plan" : "Agents in this run"}>
+          {detail.group.map((r, n) => (
             <button key={r.id} role="tab" aria-selected={r.id === run.id} className={`lane${r.id === run.id ? " on" : ""}`} onClick={() => navigate(`/runs/${r.id}`)}>
-              <Bot size={14} /> {agentName(r.agentId)} <RunStatusBadge status={r.status} />
+              {plan ? <span className="plan-step-no">{n + 1}</span> : <Bot size={14} />} {agentName(r.agentId)} <RunStatusBadge status={r.status} />
             </button>
+          ))}
+          {waiting.map((step, n) => (
+            <span key={n} className="lane waiting">
+              <span className="plan-step-no">{detail.group.length + n + 1}</span> {agentName(step.agent || "learning")} <span className="badge badge-muted">{groupRunning ? "Waiting" : "Not run"}</span>
+            </span>
           ))}
         </div>
       )}

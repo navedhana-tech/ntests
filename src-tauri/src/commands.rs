@@ -67,14 +67,39 @@ pub fn remove_login(project_id: String, keyword: String) -> Result<Project> {
     api::remove_login(project_id, keyword)
 }
 
-#[tauri::command]
-pub fn start_run(app: AppHandle, project_id: String, options: RunOptions) -> Result<Run> {
-    api::start_run(project_id, options, Arc::new(move |update: Update| {
+/// Hands every run's lines and end to the window, with a desktop notification for an end.
+pub fn emitter(app: AppHandle) -> ntests_core::runner::Listener {
+    Arc::new(move |update: Update| {
         if let Update::Ended { run } = &update {
             notify_os(&app, run);
         }
         let _ = app.emit("run-update", &update);
-    }))
+    })
+}
+
+#[tauri::command]
+pub fn start_run(app: AppHandle, project_id: String, options: RunOptions) -> Result<Run> {
+    api::start_run(project_id, options, emitter(app))
+}
+
+#[tauri::command]
+pub fn list_plans(project_id: String) -> Result<Vec<ntests_core::plans::Plan>> {
+    api::list_plans(project_id)
+}
+
+#[tauri::command]
+pub fn save_plan(plan: ntests_core::plans::Plan) -> Result<ntests_core::plans::Plan> {
+    api::save_plan(plan)
+}
+
+#[tauri::command]
+pub fn delete_plan(id: String) -> Result<()> {
+    api::delete_plan(id)
+}
+
+#[tauri::command]
+pub fn run_plan(app: AppHandle, id: String) -> Result<Run> {
+    api::run_plan(id, emitter(app))
 }
 
 /// The run's notification on the desktop too, when the window isn't in front, as runs take minutes.

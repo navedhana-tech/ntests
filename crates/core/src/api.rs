@@ -4,6 +4,7 @@
 use crate::findings::{self, Finding};
 use crate::knowledge::{self, Site};
 use crate::models::*;
+use crate::plans::{self, Plan};
 use crate::runner::{self, Listener};
 use crate::store::{Notification, Store};
 use crate::{Error, Result, agents, events::Event, health, housekeeping, paths, report, secrets};
@@ -48,6 +49,8 @@ pub struct RunDetail {
     pub events: Vec<Event>,
     /// The runs started with it, itself included, one per agent
     pub group: Vec<Run>,
+    /// The plan that started it, whose later steps show as waiting
+    pub plan: Option<Plan>,
 }
 
 pub fn health() -> Result<Health> {
@@ -163,7 +166,8 @@ pub fn get_run(run_id: String) -> Result<RunDetail> {
     let lines = runner::log_lines(&run);
     let events = lines.iter().filter_map(|l| crate::events::parse(l)).collect();
     let group = store.group(&run.group_id)?;
-    Ok(RunDetail { run, project, lines, events, group })
+    let plan = if run.plan_id.is_empty() { None } else { store.plan(&run.plan_id).ok().map(|p| Plan { running: plans::is_running(&p.id), ..p }) };
+    Ok(RunDetail { run, project, lines, events, group, plan })
 }
 
 pub fn understanding(project_id: String) -> Result<Option<Understanding>> {
@@ -267,6 +271,32 @@ pub fn import_projects(text: String) -> Result<u32> {
 }
 
 /// Every agent and whether it can run. `quick` skips asking the model, which takes up to 3 seconds when it is down.
+pub fn list_plans(project_id: String) -> Result<Vec<Plan>> {
+    let mut plans = store()?.plans(Some(&project_id))?;
+    for plan in &mut plans {
+        plan.running = plans::is_running(&plan.id);
+    }
+    Ok(plans)
+}
+
+pub fn save_plan(plan: Plan) -> Result<Plan> {
+    plans::save(&store()?, plan)
+}
+
+pub fn delete_plan(id: String) -> Result<()> {
+    if plans::is_running(&id) {
+        return Err(Error::conflict("The plan is running. Stop its run first."));
+    }
+    store()?.delete_plan(&id)
+}
+
+/// Starts a plan and returns its first step's run.
+pub fn run_plan(id: String, listener: Listener) -> Result<Run> {
+    let store = store()?;
+    let plan = store.plan(&id)?;
+    plans::start(&store, &paths::app_db(), &plan, listener)
+}
+
 pub fn list_agents(quick: bool) -> Result<Vec<agents::Agent>> {
     agents::list(&store()?.settings()?, !quick)
 }
@@ -326,6 +356,7 @@ struct Args {
     input: Option<ProjectInput>,
     options: Option<RunOptions>,
     settings: Option<Settings>,
+    plan: Option<Plan>,
     project_id_filter: Option<String>,
 }
 
@@ -373,6 +404,10 @@ pub fn dispatch(name: &str, args: Value, listener: Listener) -> Result<Value> {
         "export_projects" => answer(export_projects()),
         "import_projects" => answer(import_projects(a.text)),
         "list_agents" => answer(list_agents(a.quick)),
+        "list_plans" => answer(list_plans(a.project_id)),
+        "save_plan" => answer(save_plan(need(a.plan, "plan")?)),
+        "delete_plan" => answer(delete_plan(a.id)),
+        "run_plan" => answer(run_plan(a.id, listener)),
         "set_agent_enabled" => answer(set_agent_enabled(a.id, a.enabled)),
         "agents_folder" => answer(agents_folder()),
         other => Err(Error::not_found(format!("No command {other}"))),

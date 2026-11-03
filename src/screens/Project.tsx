@@ -7,12 +7,13 @@ import { PageHeader, useApp } from "../components/Shell";
 import { Badge, Button, Empty, ErrorBox, Loading, RunStatusBadge, Stat, Tabs, VerdictBadge, duration, timeAgo, useLoad } from "../components/ui";
 import { RunModal } from "./RunModal";
 import { useAgentName } from "./Agents";
+import { PlansTab } from "./Plans";
 import { FlowsTab, JourneysTab, LearnedTab, PagesTab } from "./Knowledge";
 import { FindingsTab } from "./Findings";
 import { ProjectSettings } from "./ProjectSettings";
 import { openExternal } from "./util";
 
-type Tab = "overview" | "findings" | "flows" | "pages" | "journeys" | "learned" | "runs" | "settings";
+type Tab = "overview" | "findings" | "flows" | "pages" | "journeys" | "learned" | "runs" | "plans" | "settings";
 
 function Overview({ u, onTab }: { u: Understanding; onTab: (t: Tab) => void }) {
   const o = u.overview;
@@ -166,6 +167,7 @@ export function Project() {
     { id: "journeys", label: "Journeys", count: u?.journeys.length },
     { id: "learned", label: "What it learned" },
     { id: "runs", label: "Runs" },
+    { id: "plans", label: "Plans" },
     { id: "settings", label: "Settings" },
   ];
 
@@ -198,6 +200,7 @@ export function Project() {
       )}
       {tab === "settings" ? <ProjectSettings project={p} onSaved={project.reload} /> :
         tab === "runs" ? <RunsTab project={p} /> :
+        tab === "plans" ? <PlansTab project={p} /> :
         tab === "findings" ? <FindingsTab project={p} /> :
         understanding.error ? <ErrorBox message={understanding.error} onRetry={understanding.reload} /> :
         !u ? (understanding.loading ? <Loading /> : (

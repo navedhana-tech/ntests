@@ -53,6 +53,9 @@ pub struct RunOptions {
     /// Runs started together share it, so the run page can show them side by side. Empty starts a new group.
     #[serde(default)]
     pub group_id: String,
+    /// The plan that started it, if any
+    #[serde(default)]
+    pub plan_id: String,
 }
 
 fn learner_id() -> String {
@@ -69,6 +72,9 @@ pub struct Run {
     /// The id of the first run started with it, or its own
     #[serde(default)]
     pub group_id: String,
+    /// The plan that started it, or empty
+    #[serde(default)]
+    pub plan_id: String,
     /// running, completed, failed, stopped or interrupted
     pub status: String,
     pub visits: u32,

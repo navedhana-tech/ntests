@@ -78,8 +78,13 @@ Status: **Built** works end to end now. **Next** is planned for the following it
   each agent's latest completed run. Runs tables show the agent. CLI: `ntests run --agent <id> --set name=value`,
   exit 2 on a high finding. `dev/example-agent` is a stand-in added agent that reaches no site.
 - Next: name tasks ("Accessibility", "Regressions") over agents, so the dialog offers what to test, not who.
-- Later: test plans, a saved sequence of agents (learn, then regressions, then accessibility), from the app, the CLI
-  (`ntests run --plan`) and a schedule.
+- Built: test plans, a saved sequence of agents with each step's options, per project. A step starts when the one
+  before ends; a failed or stopped step stops the plan unless told to keep going. Plans tab with an editor (add,
+  reorder, remove steps), Run now, and a schedule: hourly, daily or weekdays at a time. Schedules run while the app
+  (also in the tray) or `ntests serve` is open; a time missed while closed runs once when it opens the same day. The
+  run page shows a plan's steps as lanes, later ones waiting. A notification says how the plan went. CLI:
+  `ntests plan list|add|run|remove`, `plan run` streams every step with the same exit codes as `run`, for CI and cron.
+- Next: a plan's history (each time it ran, how each step went) and comparing two runs of a plan.
 
 ### Runs
 - Built: start a run: visits, actions per visit, visible or headless browser, forms, screenshots for the model.
