@@ -702,3 +702,11 @@ def test_a_form_used_once_is_broken_next_and_the_same_check_on_another_page_runs
     memory.finish_run()
     assert decide_next_step(memory, 'http://x/', [], set(), set()).flow.goal == 'Open transfers', 'the copy on another page is the same check'
     memory.close()
+
+
+def test_a_memory_started_again_makes_an_email_the_site_has_not_seen(tmp_path, monkeypatch):
+    import time
+    first = LearningMemory(tmp_path / 'a', 'site').identities.fresh_suffix()
+    monkeypatch.setattr(time, 'time', lambda: 2_000_000_000)
+    again = LearningMemory(tmp_path / 'b', 'site').identities.fresh_suffix()
+    assert first != again, 'a real site keeps accounts from an earlier start, so the same email would already exist'

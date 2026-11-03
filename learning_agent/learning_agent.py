@@ -280,6 +280,7 @@ class LearningAgent:
             await self._open(flow.url)
             page = await self._read_and_record_page()
             if page_type_of(page.url) != flow.page:
+                print(f'    {flow.page} did not open, went to {page_type_of(page.url)}', flush=True)
                 self.memory.finish_flow(flow, flow.status, f'{flow.page} did not open, went to {page_type_of(page.url)}', failed=True)
                 return
 
@@ -305,6 +306,7 @@ class LearningAgent:
             action = step.get('action') or ''
             control = await self._locate(step, page, flow) if step.get('component') else None
             if step.get('component') and control is None:
+                print(f"    could not find {step['name']}", flush=True)
                 self.memory.finish_flow(flow, flow.status, f"could not find {step['name']}", failed=True)
                 return
             before = page

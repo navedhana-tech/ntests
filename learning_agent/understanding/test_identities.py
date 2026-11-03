@@ -7,6 +7,7 @@ The password is never kept here: it is the site's made-up one, or the profile's.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 SCHEMA = """
@@ -42,10 +43,11 @@ class TestIdentities:
         return row['email'] if row else None
 
     def fresh_suffix(self) -> str:
-        """Different on every call, so two accounts made in one visit don't collide either."""
+        """Different on every call, so two accounts made in one visit don't collide either, and with the time in it, so a memory
+        started again from nothing doesn't make the email a real site still has from an earlier start."""
         made = self.db.execute('SELECT COUNT(*) FROM test_identities WHERE website = ?', (self.website,)).fetchone()[0]
         self._calls = getattr(self, '_calls', 0) + 1
-        return f'r{self.memory.run}n{made}c{self._calls}'
+        return f'r{self.memory.run}n{made}c{self._calls}t{int(time.time())}'
 
     def summary(self) -> list[str]:
         rows = self.db.execute('SELECT email, created_run FROM test_identities WHERE website = ? ORDER BY created_run', (self.website,)).fetchall()
