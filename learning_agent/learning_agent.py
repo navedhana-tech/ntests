@@ -23,7 +23,7 @@ from browser_use.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGI
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.agent.views import ActionLoopDetector
-from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action
+from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, times_done, MAX_SAME_CHECKS_PER_VISIT
 from browser_use.learning_agent.understanding.data_checks import RELOAD, REORDER, RESULTS, check_reorder, check_results
 from browser_use.learning_agent.understanding.experiments import CONFIRM
 from browser_use.learning_agent.understanding.journeys import Journey
@@ -528,6 +528,8 @@ class LearningAgent:
         self.retries_left -= 1
         del self.failed_at[due]
         flow = next((f for f in self.memory.flows() if f.id == due), None)
+        if flow is not None and times_done(self.loops, flow) >= MAX_SAME_CHECKS_PER_VISIT:
+            return None  # failed the same way twice in this visit already: another try is a loop, not a new chance
         if flow is not None:
             print('  Trying a failed flow again, as the session has changed since', flush=True)
         return flow

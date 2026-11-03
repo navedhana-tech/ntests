@@ -51,7 +51,9 @@ class Journeys:
         # A server fact counts only if this flow sent its own requests to the same resource, like /users/login after /users/register.
         # Being visited after a message was sent doesn't make a flow use it
         families = {_family(path) for path in state.touches(flow.id)}
-        used = {f for f in state.worked_with(flow.id) if f.startswith('accepted:') and _family(f.split(' ', 1)[-1]) in families}
+        # A flow that makes the same thing itself, like a second booking after a first, works on its own and needs nothing earlier
+        made_here = set(state.of(flow.id).produces)
+        used = {f for f in state.worked_with(flow.id) if f.startswith('accepted:') and _family(f.split(' ', 1)[-1]) in families and f not in made_here}
         wanted = set(state.of(flow.id).requires) | used
         earlier = []
         for fact in sorted(wanted):

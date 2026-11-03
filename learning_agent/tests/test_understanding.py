@@ -367,6 +367,17 @@ def test_a_journey_links_signing_in_to_the_account_registering_made(tmp_path):
     memory.close()
 
 
+def test_a_second_booking_does_not_need_the_first(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    first, second = _worked(memory, 'Book Pediatrics'), _worked(memory, 'Book General', 5)
+    memory.state.learn(first.id, 'worked', set(), {'accepted:POST /book'})
+    memory.state.learn(second.id, 'worked', set(), {'accepted:POST /book'})  # it makes the same thing itself
+    memory.state.learn(second.id, 'worked', {'accepted:POST /book'}, {'accepted:POST /book', 'cookie:x'})  # and later ran after the first
+    memory.state.note_touched(second.id, {'/book'})
+    assert memory.journeys.build() == [], 'making the same thing again is not a step that needs the first'
+    memory.close()
+
+
 def test_a_journey_sets_up_each_need_first_and_keeps_only_whole_chains(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     add, review, pay = _worked(memory, 'Add'), _worked(memory, 'Review'), _worked(memory, 'Checkout', 5)
