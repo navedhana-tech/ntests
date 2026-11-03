@@ -14,6 +14,7 @@ from browser_use.agent.views import ActionLoopDetector, compute_action_hash
 from browser_use.knowledge.memory_graph import page_type_of
 from browser_use.learning_agent.learning_memory import DONE, TODO, LearnedFlow, LearningMemory
 
+MAIN_FEATURE = 5  # the LLM's importance for what a site mainly exists for
 MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN = 3  # a form's standard checks (form_checks.py) spread over a few visits
 MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN = 2
 MAX_SAME_CHECKS_PER_VISIT = 2  # checking the same controls again in one visit says nothing new
@@ -104,10 +105,12 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     # The same controls with the same values, like one sign-in form shown on every page, is one check however many pages list it
     done_checks = {_check_of(f) for f in all_flows if f.times_done}
     not_this_run = [f for f in not_this_run if _check_of(f) not in done_checks]
-    # A form already used the normal way is broken on purpose next, as a QA engineer would, before more new normal flows
+    # As a QA engineer works: what the site mainly exists for first, like signing in with the account just made, then a form already
+    # used the normal way is broken on purpose, then the rest
     sent = {f.steps[-1].get('component') for f in all_flows if f.times_done and f.intent == 'normal' and f.steps}
     breaks_known_form = lambda f: f.intent == 'negative' and bool(f.steps) and f.steps[-1].get('component') in sent
-    not_this_run.sort(key=lambda f: (not is_new(f), not breaks_known_form(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
+    tier = lambda f: 0 if f.intent == 'normal' and f.importance >= MAIN_FEATURE else 1 if breaks_known_form(f) else 2
+    not_this_run.sort(key=lambda f: (not is_new(f), tier(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
     if not_this_run:
         return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
 

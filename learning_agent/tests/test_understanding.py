@@ -697,8 +697,13 @@ def test_a_form_used_once_is_broken_next_and_the_same_check_on_another_page_runs
     memory.add_flow('http://x/', 'Sign in', 5, [step('user'), step('password'), step('login')], 'llm')
     memory.add_flow('http://x/', 'Wrong password', 3, [step('user'), step('password', 'bad'), step('login')], 'structure', intent='negative')
     memory.add_flow('http://x/about', 'Wrong password', 3, [step('user'), step('password', 'bad'), step('login')], 'structure', intent='negative')
-    memory.add_flow('http://x/', 'Open transfers', 5, [step('transfers')], 'llm')
+    memory.add_flow('http://x/', 'Open transfers', 4, [step('transfers')], 'llm')
+    memory.add_flow('http://x/', 'Sign in with the account made', 5, [step('email'), step('password'), step('login')], 'llm')
     memory.finish_flow(next(f for f in memory.flows() if f.goal == 'Sign in'), 'done', 'ok', verdict='worked')
+    memory.finish_run()
+    main = decide_next_step(memory, 'http://x/', [], set(), set())
+    assert main.flow.goal == 'Sign in with the account made', 'what the site mainly exists for comes before breaking a form'
+    memory.finish_flow(main.flow, 'done', 'ok', verdict='worked')
     memory.finish_run()
     first = decide_next_step(memory, 'http://x/', [], set(), set())
     assert first.kind == RUN_FLOW and first.flow.goal == 'Wrong password', 'a form that worked is broken next'
@@ -728,4 +733,20 @@ def test_signing_in_uses_the_password_the_account_was_made_with(tmp_path):
     assert agent._value_for({'name': 'Password', 'value': ''}, login_secret) == 'old-made-up', 'signing in uses the account it was made with'
     assert agent.typed_this_flow[str(component_id(login_secret))] == 'old-made-up', 'a password typed is remembered like any value'
     assert agent._value_for({'name': 'Password', 'value': ''}, secret) == 'new-made-up', 'a new account gets the current password'
+    memory.close()
+
+
+def test_a_check_meant_to_be_refused_that_the_site_accepts_is_a_likely_bug(tmp_path):
+    from browser_use.learning_agent.llm_advisor import LlmAdvisor
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/', 'Leave Last name empty and use Register', 3, [{'component': 'component:button:register', 'name': 'Register', 'value': ''}], 'structure', 'shows_message', 'negative', 'error')
+    flow = memory.flows()[0]
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
+    start = SimpleNamespace(api_calls=[])
+    end = SimpleNamespace(api_calls=[{'method': 'POST', 'url': 'http://x/api/users', 'status': 201}])
+    verdict, text = agent._check_refused(flow, start, end, ['goes_to_page', 'changes_content'], '', 'worked', 'goes to /')
+    assert verdict == 'did_not_work' and 'likely bug' in text, 'moving on with the write taken is the site accepting it'
+    assert memory.data_checks.findings()[0]['kind'] == 'refuses'
+    assert agent._check_refused(flow, start, SimpleNamespace(api_calls=[]), ['shows_message'], 'error', 'worked', 'x')[0] == 'worked', 'refused, as it should'
+    assert memory.data_checks.findings() == [], 'a later refusal replaces the finding'
     memory.close()

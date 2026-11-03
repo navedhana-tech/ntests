@@ -25,7 +25,7 @@ from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.agent.views import ActionLoopDetector
 from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, times_done, MAX_SAME_CHECKS_PER_VISIT
-from browser_use.learning_agent.understanding.data_checks import RELOAD, REORDER, RESULTS, check_reorder, check_results
+from browser_use.learning_agent.understanding.data_checks import REFUSES, RELOAD, REORDER, RESULTS, check_reorder, check_results
 from browser_use.learning_agent.understanding.experiments import CONFIRM
 from browser_use.learning_agent.understanding.journeys import Journey
 from browser_use.learning_agent.understanding.field_rules import build_value, satisfies
@@ -390,6 +390,7 @@ class LearningAgent:
         if verdict == WORKED and not self.tone_from_browser and GOES_TO_PAGE not in effects and await self._changes_by_itself(end):
             verdict = UNCLEAR  # a live feed or a timer could explain the change, so this flow can't take credit for it
         verdict, result_text = self._check_data(flow, start, end, verdict, result_text)
+        verdict, result_text = self._check_refused(flow, start, end, effects, tone, verdict, result_text)
         print(f"    {result_text[:120]}{f' [{verdict}]' if flow.expect else ''}", flush=True)
         await self.browser.show_status(f"Result: {verdict.replace('_', ' ') if flow.expect else 'recorded'}")
         self.memory.finish_flow(flow, DONE, result_text, verdict=verdict)
@@ -471,6 +472,18 @@ class LearningAgent:
             if verdict == UNCLEAR or not flow.expect:
                 verdict = WORKED if passed else DID_NOT_WORK
         return verdict, result_text
+
+    def _check_refused(self, flow: LearnedFlow, start: PageView, end: PageView, effects: list[str], tone: str, verdict: str, result_text: str) -> tuple[str, str]:
+        """A check meant to be refused, like a required field left empty, that the site accepted: it said success, its server took
+        the write, or it moved on with no error. That isn't the check working, it is a likely bug, kept as a finding."""
+        if flow.intent != 'negative' or flow.outcome != ERROR:
+            return verdict, result_text
+        took_write = any(c not in start.api_calls and str(c.get('method')).upper() in WRITE_METHODS and 200 <= (c.get('status') or 0) < 300 for c in end.api_calls)
+        accepted = tone == SUCCESS or (tone != ERROR and (took_write or GOES_TO_PAGE in effects))
+        self.memory.data_checks.record(flow.id, REFUSES, not accepted, 'refused, as it should' if not accepted else f'accepted what it should refuse: {flow.goal[:80]}')
+        if not accepted:
+            return verdict, result_text
+        return DID_NOT_WORK, f'{result_text} | check: the site accepted what it should refuse, a likely bug'[:300]
 
     async def _check_reload_keeps_session(self, flow: LearnedFlow) -> None:
         """Signing in must survive a reload. Checked once per visit, right after it first happens."""

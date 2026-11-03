@@ -4,6 +4,7 @@ Checks on what a page shows, not only on what it says: properties that hold on a
 - reorder: the same items back in a new order was a sort, so the list must be in order, by its numbers or its words
 - results: a list that appears after typing a word should mention that word somewhere
 - reload: being signed in must survive reloading the page
+- refuses: what a check sends to be refused, like a required field left empty, must not be accepted
 
 A failed check decides a flow that was unclear. On a flow that worked it is kept as a finding, as a site may sort by
 relevance or match words it doesn't show.
@@ -15,7 +16,7 @@ import re
 from typing import Any
 
 MIN_ITEMS = 3
-REORDER, RESULTS, RELOAD = 'reorder', 'results', 'reload'
+REORDER, RESULTS, RELOAD, REFUSES = 'reorder', 'results', 'reload', 'refuses'
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS data_checks (website TEXT, flow TEXT, kind TEXT, passed INTEGER, detail TEXT, run INTEGER, PRIMARY KEY (website, flow, kind));
