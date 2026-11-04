@@ -7,7 +7,7 @@ worked. B uses what A made. Only values that pick out one thing count, as a name
 an email, a password, or a value made unique for the site. The edge maps each of B's fields to A's, so B can type the values
 of A's latest live record (test_data.py).
 
-Shown back: flow B worked and its page now shows a value A sent and the site accepted, which wasn't on the page before B
+Shown back: flow B didn't fail and its page now shows a value A sent and the site accepted, which wasn't on the page before B
 ran. B reads what A made, like a profile page showing the name registering sent. A value already on the page, like the
 account's email in a header, says nothing about B.
 
@@ -111,7 +111,7 @@ class Dependencies:
 
     def learn_shown(self, observation: dict[str, Any], before: str, after: str) -> list[str]:
         """Links the flow just observed to the flows whose accepted values its page now shows. Returns the flows it was linked to."""
-        if observation['intent'] != 'normal' or observation['verdict'] != 'worked':
+        if observation['intent'] != 'normal' or observation['verdict'] == 'did_not_work' or observation['tone'] == 'error':
             return []
         before, after = before.lower(), after.lower()
         own = set(observation['typed'].values())

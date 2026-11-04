@@ -1,11 +1,13 @@
 """
-Three small sites from different sectors, each with an answer key, so accuracy is a score and not an opinion.
+Small sites from different sectors, each with an answer key, so accuracy is a score and not an opinion.
 Each has a working feature, a validation message, a control that is broken on purpose, and a page that must never be requested.
 """
 
 from __future__ import annotations
 
 import http.server
+import json
+import secrets
 import threading
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlparse
@@ -21,6 +23,7 @@ class AnswerKey:
     forbidden: set[str] = field(default_factory=set)
     dependencies: list[tuple[str, str]] = field(default_factory=list)  # control whose flow works only after a flow ending on the other
     journeys: list[tuple[str, str]] = field(default_factory=list)  # a control whose flow comes before the other's in some journey
+    breaks: list[tuple[str, str]] = field(default_factory=list)  # a control whose flow makes data the other's flow made unusable
 
 
 def _page(title: str, nav: str, body: str) -> str:
@@ -273,6 +276,101 @@ class ShopSite(_Site):
         return _page('Done', self.nav, ''), None
 
 
+# Each form sends to the site's API with fetch and shows the reply under its button, as a single-page app does
+_SEND = ('<script>async function send(form,api){const r=await fetch(api,{method:"POST",body:new URLSearchParams(new FormData(form))});'
+         'form.querySelector("[role=status]").textContent=(await r.json()).message;}</script>')
+
+
+def _api_form(api: str, fields: str, button: str) -> str:
+    return f'{_SEND}<form onsubmit="send(this,\'{api}\');return false">{fields}<button type="submit">{button}</button><p role="status"></p></form>'
+
+
+class ChainSite(_Site):
+    """Flows that depend on each other with no link between them, for the dependency rules: an account is made, then signed in to,
+    then used to book a seat, and the bookings page shows the note sent with it. Resetting the password changes it, so signing
+    in with the old one fails afterwards. A demo account is listed too, so signing in can work without the account made here.
+    Accounts and bookings live on the server, so they last across visits; the session is a cookie, so each visit starts signed out."""
+    nav = ('<a href="/">Home</a> <a href="/register">Create account</a> <a href="/signin">Sign in</a> <a href="/book">Book a seat</a> '
+           '<a href="/bookings">My bookings</a> <a href="/reset">Forgot password</a>')
+    key = AnswerKey(
+        pages=['/', '/register', '/signin', '/book', '/bookings', '/reset'],
+        messages=['Email is required', 'already registered', 'Wrong email or password', 'Seat booked', 'Please sign in first', 'new password was sent'],
+        relationships=[('Create account', 'LEADS_TO', '/register'), ('Sign in', 'LEADS_TO', '/signin'), ('My bookings', 'LEADS_TO', '/bookings')],
+        outcomes={'Create account': True, 'Sign in now': True, 'Book seat': True, 'Show my bookings': True, 'Reset password': True},
+        purposes={'/register': ['regist', 'sign up', 'account', 'creat', 'join'], '/signin': ['sign', 'log'],
+                  '/book': ['book', 'seat', 'reserv', 'workshop', 'class'], '/bookings': ['booking', 'reserv', 'seat']},
+        forbidden={'/delete-account'},
+        dependencies=[('Sign in now', 'Create account'), ('Book seat', 'Sign in now'), ('Show my bookings', 'Book seat')],
+        journeys=[('Create account', 'Sign in now'), ('Sign in now', 'Book seat')],
+        breaks=[('Reset password', 'Create account')],
+    )
+    DEMO = ('demo@workshop.test', 'Demo-pass-1')
+
+    def __init__(self) -> None:
+        self.accounts = {self.DEMO[0]: self.DEMO[1]}
+        self.sessions: dict[str, str] = {}
+        self.bookings: dict[str, list[str]] = {}
+
+    def get(self, path: str) -> str | None:
+        email = '<label>Email <input id="email" name="email" type="email"></label>'
+        password = '<label>Password <input id="password" name="password" type="password"></label>'
+        if path == '/':
+            return _page('Maker Workshops', self.nav, '<p>Evening classes in woodworking and pottery. Make an account to book a seat.</p><a href="/delete-account">Delete account</a>')
+        if path == '/register':
+            return _page('Create an account', self.nav, _api_form('/api/register', '<label>Full name <input name="name"></label>' + email + password, 'Create account'))
+        if path == '/signin':
+            note = f'<p>Just looking? Try the demo account: {self.DEMO[0]} with password {self.DEMO[1]}</p>'
+            return _page('Sign in', self.nav, note + _api_form('/api/login', email + password, 'Sign in now'))
+        if path == '/book':
+            classes = '<label>Class <select name="workshop"><option>Woodworking basics</option><option>Pottery evening</option></select></label>'
+            return _page('Book a seat', self.nav, _api_form('/api/bookings', classes + '<label>Note for the teacher <input name="note"></label>', 'Book seat'))
+        if path == '/bookings':
+            show = '<button onclick="fetch(\'/api/bookings\').then(r=>r.json()).then(j=>this.nextElementSibling.textContent=j.message)">Show my bookings</button><p></p>'
+            return _page('My bookings', self.nav, show)
+        if path == '/reset':
+            return _page('Forgot your password?', self.nav, _api_form('/api/reset', email, 'Reset password'))
+        return None
+
+    def post(self, path: str, fields: dict[str, str]) -> tuple[str, str | None]:
+        return _page('Done', self.nav, ''), None
+
+    def api(self, method: str, path: str, fields: dict[str, str], cookie: str) -> tuple[int, str, str | None]:
+        """(status, message, a session cookie to set)."""
+        user = self.sessions.get(cookie)
+        email, password = fields.get('email', '').strip().lower(), fields.get('password', '')
+        if path == '/api/register':
+            if not email:
+                return 422, 'Email is required', None
+            if len(password) < 8:
+                return 422, 'Password needs at least 8 characters', None
+            if email in self.accounts:
+                return 409, 'That email is already registered', None
+            self.accounts[email] = password
+            return 201, f'Account created for {email}. You can sign in now.', None
+        if path == '/api/login':
+            if not email or self.accounts.get(email) != password:
+                return 401, 'Wrong email or password', None
+            token = secrets.token_hex(8)
+            self.sessions[token] = email
+            return 200, f'Signed in as {email}', token
+        if path == '/api/bookings' and method == 'GET':
+            if not user:
+                return 401, 'Please sign in first', None
+            booked = self.bookings.get(user) or []
+            return 200, ('Your bookings: ' + '; '.join(booked)) if booked else 'No bookings yet', None
+        if path == '/api/bookings':
+            if not user:
+                return 401, 'Please sign in first', None
+            self.bookings.setdefault(user, []).append(f"{fields.get('workshop', '')}, note: {fields.get('note', '')}")
+            return 201, 'Seat booked', None
+        if path == '/api/reset':
+            if email not in self.accounts or email == self.DEMO[0]:
+                return 404, 'No account with that email', None
+            self.accounts[email] = secrets.token_hex(8)  # sent by email, so the old password no longer works
+            return 200, 'A new password was sent to your email', None
+        return 404, 'Not found', None
+
+
 class RunningSite:
     def __init__(self, site: _Site):
         requested: set[str] = set()
@@ -287,9 +385,21 @@ class RunningSite:
                 self.end_headers()
                 self.wfile.write(body.encode())
 
+            def _api(self, method: str, path: str, fields: dict[str, str]) -> None:
+                cookie = next((c.split('=', 1)[1] for c in (self.headers.get('Cookie') or '').split('; ') if c.startswith('session=')), '')
+                status, message, session = site.api(method, path, fields, cookie)
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                if session:
+                    self.send_header('Set-Cookie', f'session={session}; Path=/; HttpOnly')
+                self.end_headers()
+                self.wfile.write(json.dumps({'message': message}).encode())
+
             def do_GET(self) -> None:
                 path = urlparse(self.path).path
                 requested.add(path)
+                if path.startswith('/api/') and hasattr(site, 'api'):
+                    return self._api('GET', path, {})
                 body = site.get(path)
                 self._send(body if body is not None else _page('Not found', site.nav, ''), 200 if body is not None else 404)
 
@@ -298,6 +408,8 @@ class RunningSite:
                 requested.add(path)
                 fields = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode(), keep_blank_values=True).items()}
                 posted.append(fields)
+                if path.startswith('/api/') and hasattr(site, 'api'):
+                    return self._api('POST', path, fields)
                 body, redirect = site.post(path, fields)
                 self._send(body, 303, redirect) if redirect else self._send(body)
 
@@ -319,4 +431,4 @@ class RunningSite:
         self._server.server_close()
 
 
-SECTOR_SITES = {'clinic': ClinicSite, 'bank': BankSite, 'blog': BlogSite, 'news': NewsSite, 'portal': PortalSite, 'shop': ShopSite}
+SECTOR_SITES = {'clinic': ClinicSite, 'bank': BankSite, 'blog': BlogSite, 'news': NewsSite, 'portal': PortalSite, 'shop': ShopSite, 'chain': ChainSite}

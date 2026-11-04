@@ -407,7 +407,7 @@ def test_a_page_showing_what_another_flow_sent_reads_its_data(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     register, profile, contact = _worked(memory, 'Register'), _worked(memory, 'Open profile'), _worked(memory, 'Contact')
     _ran(memory, register, {'first': 'Annabel', 'email': 'me@example.com'}, ['POST /users/register 201'])
-    observation = memory.observations.get(memory.observations.record(profile, {}, set(), set(), '/', [], '', [], 'worked', None))
+    observation = memory.observations.get(memory.observations.record(profile, {}, set(), set(), '/', [], '', [], 'unclear', None))
     assert memory.dependencies.learn_shown(observation, 'Welcome me@example.com', 'Welcome me@example.com. Name: Annabel') == [register.id]
     assert memory.dependencies.uses_data_from(profile.id) == [register.id]
     observation = memory.observations.get(memory.observations.record(contact, {'name': 'Annabel'}, set(), set(), '/', [], '', [], 'worked', None))
@@ -916,11 +916,21 @@ def test_a_check_meant_to_be_refused_that_the_site_accepts_is_a_likely_bug(tmp_p
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
     start = SimpleNamespace(api_calls=[])
     end = SimpleNamespace(api_calls=[{'method': 'POST', 'url': 'http://x/api/users', 'status': 201}])
+    assert agent._check_refused(flow, start, end, ['goes_to_page'], '', 'worked', 'x') == ('worked', 'x'), 'it sent no form, like one ending on a link'
+    agent.submitted = ('component:button:register', True)
+    agent.typed_this_flow = {'pw': 'Wrong-Password-1'}
+    memory.test_data.mark_creating('component:button:register')
+    assert agent._check_refused(flow, start, end, ['goes_to_page'], '', 'worked', 'x')[0] == 'unclear', 'a wrong password means nothing where accounts are made'
+    agent.typed_this_flow = {}
     verdict, text = agent._check_refused(flow, start, end, ['goes_to_page', 'changes_content'], '', 'worked', 'goes to /')
     assert verdict == 'did_not_work' and 'likely bug' in text, 'moving on with the write taken is the site accepting it'
     assert memory.data_checks.findings()[0]['kind'] == 'refuses'
     assert agent._check_refused(flow, start, SimpleNamespace(api_calls=[]), ['shows_message'], 'error', 'worked', 'x')[0] == 'worked', 'refused, as it should'
     assert memory.data_checks.findings() == [], 'a later refusal replaces the finding'
+    memory.add_flow('http://x/', 'Book with an empty note', 3, [{'component': 'component:button:book', 'name': 'Book', 'value': ''}], 'llm', 'shows_message', 'negative', 'error')
+    guessed = next(f for f in memory.flows() if f.goal == 'Book with an empty note')
+    assert agent._check_refused(guessed, start, end, ['shows_message'], 'success', 'did_not_work', 'x')[0] == 'unclear', 'the LLM only guessed it would be refused'
+    assert memory.data_checks.findings() == []
     memory.close()
 
 
@@ -933,3 +943,37 @@ def test_an_account_the_site_dropped_is_forgotten(tmp_path):
     memory.test_data.forget('old@example.com')
     assert memory.test_data.latest_account() is None, 'with none left, the next sign-up makes a new one'
     memory.close()
+
+
+def test_the_chain_site_links_its_flows_only_by_data():
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    from browser_use.learning_agent.tests.sector_sites import ChainSite, RunningSite
+    site = RunningSite(ChainSite())
+    url = site.start().rstrip('/')
+
+    def call(path, fields=None, cookie=''):
+        request = urllib.request.Request(url + path, urllib.parse.urlencode(fields).encode() if fields is not None else None, {'Cookie': cookie})
+        try:
+            with urllib.request.urlopen(request) as response:
+                return response.status, json.loads(response.read())['message'], response.headers.get('Set-Cookie') or ''
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())['message'], ''
+
+    try:
+        me = {'email': 'me@example.com', 'password': 'Long-enough-1'}
+        assert call('/api/register', {**me, 'name': 'Ann'})[0] == 201
+        assert call('/api/register', me)[:2] == (409, 'That email is already registered')
+        assert call('/api/bookings', {'workshop': 'Pottery evening', 'note': 'Bringing my own apron'})[:2] == (401, 'Please sign in first')
+        status, _, cookie = call('/api/login', me)
+        assert status == 200 and cookie.startswith('session=')
+        session = cookie.split(';')[0]
+        assert call('/api/bookings', {'workshop': 'Pottery evening', 'note': 'Bringing my own apron'}, session)[:2] == (201, 'Seat booked')
+        assert 'Bringing my own apron' in call('/api/bookings', None, session)[1], 'the bookings page shows the note sent'
+        assert call('/api/reset', {'email': 'me@example.com'})[0] == 200
+        assert call('/api/login', me)[:2] == (401, 'Wrong email or password'), 'the reset made the old password useless'
+        assert call('/api/login', {'email': 'demo@workshop.test', 'password': 'Demo-pass-1'})[0] == 200
+        assert 'Book seat' in urllib.request.urlopen(url + '/book').read().decode()
+    finally:
+        site.stop()

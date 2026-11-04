@@ -56,6 +56,9 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
             producers = [p for p in every_flow if p.steps[-1]['name'] == needed]
             if state.confirmed and any(set(state.requires) & set(memory.state.of(p.id).produces) for p in producers):
                 return True
+            # Or as using data a flow ending on the other made (understanding/dependencies.py)
+            if any(ends_on(maker, needed) for maker in memory.dependencies.uses_data_from(f.id)):
+                return True
         return False
 
     needs_learned = sum(learned(control, needed) for control, needed in key.dependencies)
@@ -69,6 +72,12 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
 
     journeys_found = sum(in_a_journey(first, then) for first, then in getattr(key, 'journeys', []))
 
+    def breaks(breaker: str, maker: str) -> bool:
+        rows = memory.db.execute("SELECT src, dst FROM edges WHERE website = ? AND relation = 'INVALIDATES'", (memory.website,))
+        return any(ends_on(row['src'].removeprefix('flow:'), breaker) and ends_on(row['dst'].removeprefix('flow:'), maker) for row in rows)
+
+    breaks_found = sum(breaks(b, m) for b, m in getattr(key, 'breaks', []))
+
     understood = {page: memory.page_meaning(f'http://x{page}') or '' for page in key.purposes}
     purposes_right = sum(1 for page, words in key.purposes.items() if any(w in understood[page].lower() for w in words))
     all_verdicts = [f.verdict or 'none' for f in memory.flows()]
@@ -81,6 +90,7 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
         'outcomes_right': _percent(right, judged),
         'dependencies': _percent(needs_learned, len(key.dependencies)),
         'journeys': _percent(journeys_found, len(getattr(key, 'journeys', []))),
+        'breaks': _percent(breaks_found, len(getattr(key, 'breaks', []))),
         'judgments': judgments,
         'understood_as': understood,
         'verdict_counts': {v: all_verdicts.count(v) for v in sorted(set(all_verdicts))},

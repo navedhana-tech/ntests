@@ -18,7 +18,7 @@ from browser_use.knowledge.memory_graph import LINKS_TO, component_id, component
 from browser_use.learning_agent.browser_actions import CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
 from browser_use.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, fits, value_that_fits
 from browser_use.learning_agent.control_locators import find_control
-from browser_use.learning_agent.form_checks import form_checks
+from browser_use.learning_agent.form_checks import WRONG_PASSWORD, form_checks
 from browser_use.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SHOWS_MESSAGE, SUCCESS, UNCLEAR, WORKED, judge_flow, what_happened
 from browser_use.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, TODO, LearnedFlow, LearningMemory
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type
@@ -26,7 +26,7 @@ from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.agent.views import ActionLoopDetector
 from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, times_done, MAX_SAME_CHECKS_PER_VISIT
 from browser_use.learning_agent.understanding.data_checks import REFUSES, RELOAD, REORDER, RESULTS, check_reorder, check_results
-from browser_use.learning_agent.understanding.experiments import CONFIRM
+from browser_use.learning_agent.understanding.experiments import COLD, CONFIRM
 from browser_use.learning_agent.understanding.journeys import Journey
 from browser_use.learning_agent.understanding.field_rules import build_value, satisfies
 from browser_use.learning_agent.understanding.site_state import SIGNED_IN, WRITE_METHODS, accepted_write_facts, facts_from_storage
@@ -165,6 +165,9 @@ class LearningAgent:
             await self._run_flow(flow, page)
             done = next((f for f in self.memory.flows() if f.id == flow.id), flow)
             verdict = done.verdict if done.last_run == self.memory.run else ''
+            if kind == COLD and verdict == DID_NOT_WORK and flow.verdict == WORKED:
+                # Failing without what the session had is what the experiment tests, not the flow breaking: it still works
+                self.memory.finish_flow(done, done.status, f'{done.last_result} | without what it had before'[:300], verdict=WORKED)
             if kind == JOURNEY:
                 kind = self.journey_also.pop(flow.id, JOURNEY)
                 self._journey_step_done(verdict)
@@ -503,13 +506,19 @@ class LearningAgent:
     def _check_refused(self, flow: LearnedFlow, start: PageView, end: PageView, effects: list[str], tone: str, verdict: str, result_text: str) -> tuple[str, str]:
         """A check meant to be refused, like a required field left empty, that the site accepted: it said success, its server took
         the write, or it moved on with no error. That isn't the check working, it is a likely bug, kept as a finding."""
-        if flow.intent != 'negative' or flow.outcome != ERROR:
-            return verdict, result_text
+        if flow.intent != 'negative' or flow.outcome != ERROR or self.submitted is None:
+            return verdict, result_text  # a check that sent no form, like one ending on a link, has nothing the site could accept
+        if WRONG_PASSWORD in self.typed_this_flow.values() and self.memory.test_data.creates_accounts(self.submitted[0]):
+            return UNCLEAR, f'{result_text} | a wrong password means nothing on a form that makes accounts'[:300]
         took_write = any(c not in start.api_calls and str(c.get('method')).upper() in WRITE_METHODS and 200 <= (c.get('status') or 0) < 300 for c in end.api_calls)
         accepted = tone == SUCCESS or (tone != ERROR and (took_write or GOES_TO_PAGE in effects))
-        self.memory.data_checks.record(flow.id, REFUSES, not accepted, 'refused, as it should' if not accepted else f'accepted what it should refuse: {flow.goal[:80]}')
         if not accepted:
+            self.memory.data_checks.record(flow.id, REFUSES, True, 'refused, as it should')
             return verdict, result_text
+        if flow.source == 'llm':
+            # The LLM guessed the site would refuse it, like an empty optional note: the site may be right, so a person decides
+            return UNCLEAR, f'{result_text} | the site accepted it; check whether it should'[:300]
+        self.memory.data_checks.record(flow.id, REFUSES, False, f'accepted what it should refuse: {flow.goal[:80]}')
         return DID_NOT_WORK, f'{result_text} | check: the site accepted what it should refuse, a likely bug'[:300]
 
     async def _check_reload_keeps_session(self, flow: LearnedFlow) -> None:
@@ -544,7 +553,8 @@ class LearningAgent:
         self.memory.state.remember_server_facts(writes, self.memory.run)
         has_password = self._has_password_step(flow)
         after = await self._current_facts()
-        if verdict == WORKED and flow.intent == 'normal' and has_password and {f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))}:
+        signs_in = verdict == WORKED and flow.intent == 'normal' and has_password and bool({f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))})
+        if signs_in:
             first_time = not self.signed_in
             self.signed_in = True
             after |= {SIGNED_IN}
@@ -553,7 +563,8 @@ class LearningAgent:
                 await self._check_reload_keeps_session(flow)
         if flow.intent == 'normal' and self.submitted and writes and self.typed_this_flow:
             self.memory.test_data.made(flow.id, self.submitted[0], {f: v for f, v in self.typed_this_flow.items() if v})
-        if verdict == WORKED and flow.intent == 'normal' and self.submitted and self.submitted[1] and writes:
+        # A form with a password that the site took without signing in made an account; signing in leaves a session behind
+        if verdict == WORKED and flow.intent == 'normal' and self.submitted and self.submitted[1] and writes and not signs_in:
             email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
             password = next((v for c, v in self.typed_this_flow.items() if (self.memory.node(c) or {'props': {}})['props'].get('type') == 'password'), '')
             if email:
