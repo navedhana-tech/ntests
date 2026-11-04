@@ -221,7 +221,7 @@ def test_an_account_making_form_gets_a_fresh_email_and_signing_in_uses_the_accou
     login_email, login_secret, sign_in = placed(field('Email', 'email', index=4), 2), placed(field('Password', 'password', index=5), 2), placed(button('Sign in', 'signin', index=6), 2)
     agent = LearningAgent(FakeBrowser([email, secret, register, login_email, login_secret, sign_in]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
     assert '+' in agent._value_for({'name': 'Email', 'value': 'user@example.com'}, email), 'with no account yet, any form gets a fresh email'
-    memory.identities.created('learning.agent+r1n0c1@example.com', component_id(register))
+    memory.test_data.created('learning.agent+r1n0c1@example.com', component_id(register))
     fresh = agent._value_for({'name': 'Email', 'value': 'user@example.com'}, email)
     assert fresh != 'learning.agent+r1n0c1@example.com' and '+' in fresh, 'a form that makes accounts never reuses an email'
     assert agent._value_for({'name': 'Email', 'value': 'user@example.com'}, login_email) == 'learning.agent+r1n0c1@example.com'
@@ -389,6 +389,46 @@ def test_a_shared_value_links_flows_only_when_it_picks_out_one_thing(tmp_path):
     memory.close()
 
 
+def test_a_flow_that_uses_anothers_data_types_its_latest_live_values(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
+    _ran(memory, register, {'reg_email': 'me@example.com'}, ['POST /users/register 201'])
+    memory.test_data.made(register.id, 'component:button:Register', {'reg_email': 'me@example.com'})
+    _ran(memory, sign_in, {'login_email': 'me@example.com'}, ['POST /users/login 200'])
+    memory.test_data.made(register.id, 'component:button:Register', {'reg_email': 'me+2@example.com'})
+    assert memory.dependencies.value_for(sign_in.id, 'login_email') == 'me+2@example.com', 'the newest record the maker made'
+    memory.test_data.forget('me+2@example.com')
+    assert memory.dependencies.value_for(sign_in.id, 'login_email') == 'me@example.com', 'a stale record is passed over'
+    assert memory.dependencies.value_for(sign_in.id, 'other') is None
+    memory.close()
+
+
+def test_a_page_showing_what_another_flow_sent_reads_its_data(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    register, profile, contact = _worked(memory, 'Register'), _worked(memory, 'Open profile'), _worked(memory, 'Contact')
+    _ran(memory, register, {'first': 'Annabel', 'email': 'me@example.com'}, ['POST /users/register 201'])
+    observation = memory.observations.get(memory.observations.record(profile, {}, set(), set(), '/', [], '', [], 'worked', None))
+    assert memory.dependencies.learn_shown(observation, 'Welcome me@example.com', 'Welcome me@example.com. Name: Annabel') == [register.id]
+    assert memory.dependencies.uses_data_from(profile.id) == [register.id]
+    observation = memory.observations.get(memory.observations.record(contact, {'name': 'Annabel'}, set(), set(), '/', [], '', [], 'worked', None))
+    assert memory.dependencies.learn_shown(observation, 'Welcome me@example.com', 'Welcome me@example.com. Thanks Annabel') == [], 'it typed that itself'
+    memory.close()
+
+
+def test_accounts_kept_before_records_become_records(tmp_path):
+    import sqlite3
+    db = sqlite3.connect(tmp_path / 'site_memory.db')
+    db.execute('CREATE TABLE test_identities (website TEXT, email TEXT, form TEXT, created_run INTEGER, password TEXT)')
+    db.execute("INSERT INTO test_identities VALUES ('site', 'old@example.com', 'component:button:register', 1, 'pw')")
+    db.execute('CREATE TABLE creating_forms (website TEXT, form TEXT, PRIMARY KEY (website, form))')
+    db.execute("INSERT INTO creating_forms VALUES ('site', 'component:button:register')")
+    db.commit()
+    db.close()
+    memory = LearningMemory(tmp_path, 'site')
+    assert memory.test_data.latest_account() == ('old@example.com', 'pw')
+    memory.close()
+
+
 def test_two_flows_on_one_api_path_make_no_journey_without_shared_data(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
@@ -552,15 +592,15 @@ def test_a_409_makes_the_form_a_creating_one_and_it_is_retried_with_a_fresh_emai
             return await super().ainvoke(messages, output_format)
 
     earlier = LearningMemory(tmp_path, 'site')
-    earlier.identities.created('old@example.com', 'component:button:elsewhere', 'pw')  # an account exists, so emails aren't fresh by default
+    earlier.test_data.created('old@example.com', 'component:button:elsewhere', 'pw')  # an account exists, so emails aren't fresh by default
     earlier.close()
     browser = TakenEmailBrowser([email, secret, register])
     run(tmp_path, browser, RegisterLlm(), actions=10)
     emails = [v for name, v in browser.typed if name == 'Email']
     assert emails[0] == 'old@example.com' and '+' in emails[1], 'tried with the account it has, then at once with a fresh email'
     memory = LearningMemory(tmp_path, 'site', read_only=True)
-    assert memory.identities.creates_accounts(component_id(register))
-    assert memory.identities.latest_email() == emails[1]
+    assert memory.test_data.creates_accounts(component_id(register))
+    assert memory.test_data.latest_email() == emails[1]
     memory.close()
 
 
@@ -767,9 +807,9 @@ def test_a_form_used_once_is_broken_next_and_the_same_check_on_another_page_runs
 
 def test_a_memory_started_again_makes_an_email_the_site_has_not_seen(tmp_path, monkeypatch):
     import time
-    first = LearningMemory(tmp_path / 'a', 'site').identities.fresh_suffix()
+    first = LearningMemory(tmp_path / 'a', 'site').test_data.fresh_suffix()
     monkeypatch.setattr(time, 'time', lambda: 2_000_000_000)
-    again = LearningMemory(tmp_path / 'b', 'site').identities.fresh_suffix()
+    again = LearningMemory(tmp_path / 'b', 'site').test_data.fresh_suffix()
     assert first != again, 'a real site keeps accounts from an earlier start, so the same email would already exist'
 
 
@@ -780,8 +820,8 @@ def test_signing_in_uses_the_password_the_account_was_made_with(tmp_path):
     secret, register = placed(field('Password', 'password', index=2), 1), placed(button('Register', 'register', index=3), 1)
     login_secret, sign_in = placed(field('Password', 'password', index=5), 2), placed(button('Sign in', 'signin', index=6), 2)
     agent = LearningAgent(FakeBrowser([secret, register, login_secret, sign_in]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='new-made-up')
-    memory.identities.created('learning.agent+r1@example.com', component_id(register), 'old-made-up')
-    assert memory.identities.latest_account() == ('learning.agent+r1@example.com', 'old-made-up'), 'the account is kept with its password'
+    memory.test_data.created('learning.agent+r1@example.com', component_id(register), 'old-made-up')
+    assert memory.test_data.latest_account() == ('learning.agent+r1@example.com', 'old-made-up'), 'the account is kept with its password'
     assert agent._value_for({'name': 'Password', 'value': ''}, login_secret) == 'old-made-up', 'signing in uses the account it was made with'
     assert agent.typed_this_flow[str(component_id(login_secret))] == 'old-made-up', 'a password typed is remembered like any value'
     assert agent._value_for({'name': 'Password', 'value': ''}, secret) == 'new-made-up', 'a new account gets the current password'
@@ -791,22 +831,22 @@ def test_signing_in_uses_the_password_the_account_was_made_with(tmp_path):
 def test_a_form_taking_only_the_accounts_email_retires_the_account(tmp_path):
     from browser_use.learning_agent.llm_advisor import LlmAdvisor
     memory = LearningMemory(tmp_path, 'site')
-    memory.identities.created('me+r1@example.com', 'component:button:register', 'pw')
+    memory.test_data.created('me+r1@example.com', 'component:button:register', 'pw')
     memory.add_flow('http://x/', 'Reset the password', 3, [{'component': 'component:button:reset', 'name': 'Reset', 'value': ''}], 'structure', 'shows_message', 'normal', 'success')
     flow = memory.flows()[0]
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
     agent.typed_this_flow = {'component:input:email': 'me+r1@example.com', 'component:input:name': 'Ann'}
     agent._forget_account_a_form_may_change(flow, False, {'accepted:POST /reset'})
-    assert memory.identities.latest_email() == 'me+r1@example.com', 'a form asking more than the email, like a contact form, keeps it'
+    assert memory.test_data.latest_email() == 'me+r1@example.com', 'a form asking more than the email, like a contact form, keeps it'
     agent.typed_this_flow = {'component:input:email': 'me+r1@example.com'}
     agent.submitted = ('component:button:register', False)
     agent._forget_account_a_form_may_change(flow, False, {'accepted:POST /users'})
-    assert memory.identities.latest_email() == 'me+r1@example.com', 'the form that made the account keeps it'
+    assert memory.test_data.latest_email() == 'me+r1@example.com', 'the form that made the account keeps it'
     agent.submitted = ('component:button:reset', False)
     agent._forget_account_a_form_may_change(flow, False, set())
-    assert memory.identities.latest_email() == 'me+r1@example.com', 'refused by the site, nothing changed'
+    assert memory.test_data.latest_email() == 'me+r1@example.com', 'refused by the site, nothing changed'
     agent._forget_account_a_form_may_change(flow, False, {'accepted:POST /reset'})
-    assert memory.identities.latest_account() is None, 'its password may have changed, so the next sign-up makes a new one'
+    assert memory.test_data.latest_account() is None, 'its password may have changed, so the next sign-up makes a new one'
     memory.close()
 
 
@@ -843,10 +883,10 @@ def test_a_check_meant_to_be_refused_that_the_site_accepts_is_a_likely_bug(tmp_p
 
 def test_an_account_the_site_dropped_is_forgotten(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
-    memory.identities.created('old@example.com', 'component:button:register', 'pw')
-    memory.identities.created('new@example.com', 'component:button:register', 'pw')
-    memory.identities.forget('new@example.com')
-    assert memory.identities.latest_account() == ('old@example.com', 'pw'), 'signing in falls back to an older account'
-    memory.identities.forget('old@example.com')
-    assert memory.identities.latest_account() is None, 'with none left, the next sign-up makes a new one'
+    memory.test_data.created('old@example.com', 'component:button:register', 'pw')
+    memory.test_data.created('new@example.com', 'component:button:register', 'pw')
+    memory.test_data.forget('new@example.com')
+    assert memory.test_data.latest_account() == ('old@example.com', 'pw'), 'signing in falls back to an older account'
+    memory.test_data.forget('old@example.com')
+    assert memory.test_data.latest_account() is None, 'with none left, the next sign-up makes a new one'
     memory.close()

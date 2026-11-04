@@ -419,7 +419,8 @@ class LearningAgent:
         observation_id = observations.record(flow, typed, self.facts_before, self.facts, page_type_of(end.url), said, tone, calls, verdict, self.last_observation)
         self.last_observation = observation_id
         observation = observations.get(observation_id)
-        for maker in self.memory.dependencies.learn(observation) if observation else []:
+        made_by = self.memory.dependencies.learn(observation) + self.memory.dependencies.learn_shown(observation, start.text, end.text) if observation else []
+        for maker in made_by:
             print(f'    Uses data made by: {next((f.goal for f in self.memory.flows() if f.id == maker), maker)[:80]}', flush=True)
         for flow_id, fact, _, _, times in observations.state_dependent():
             self.memory.state.need_from_answers(flow_id, fact, times)
@@ -463,9 +464,9 @@ class LearningAgent:
         a new account is safer than a password that may no longer work.
         ponytail: judged by the form's shape, not its effect; a newsletter form given that email also retires it, costing one sign-up."""
         typed = [v for v in self.typed_this_flow.values() if v]
-        made_here = self.submitted is not None and self.memory.identities.creates_accounts(self.submitted[0])
-        if flow.intent == 'normal' and not has_password and writes and not made_here and typed == [self.memory.identities.latest_email()]:
-            self.memory.identities.forget(typed[0])
+        made_here = self.submitted is not None and self.memory.test_data.creates_accounts(self.submitted[0])
+        if flow.intent == 'normal' and not has_password and writes and not made_here and typed == [self.memory.test_data.latest_email()]:
+            self.memory.test_data.forget(typed[0])
 
     def _journey_step_done(self, verdict: str) -> None:
         """A step that didn't work ends the journey there: the rest would only show what that step broke."""
@@ -528,7 +529,7 @@ class LearningAgent:
         conflict = self.submitted is not None and any(c.get('status') == 409 for c in new_calls)
         if conflict and self.submitted[0]:
             # 409 Conflict: what was sent already exists, so this form makes things and needs fresh values. Tried again at once
-            self.memory.identities.mark_creating(self.submitted[0])
+            self.memory.test_data.mark_creating(self.submitted[0])
             if flow.id not in self.retried_after_conflict:
                 self.retried_after_conflict.add(flow.id)
                 self.experiment_queue.insert(0, ('setup', flow))
@@ -545,16 +546,18 @@ class LearningAgent:
             if first_time:
                 self.facts = after
                 await self._check_reload_keeps_session(flow)
+        if flow.intent == 'normal' and self.submitted and writes and self.typed_this_flow:
+            self.memory.test_data.made(flow.id, self.submitted[0], {f: v for f, v in self.typed_this_flow.items() if v})
         if verdict == WORKED and flow.intent == 'normal' and self.submitted and self.submitted[1] and writes:
             email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
             password = next((v for c, v in self.typed_this_flow.items() if (self.memory.node(c) or {'props': {}})['props'].get('type') == 'password'), '')
             if email:
-                self.memory.identities.created(email, self.submitted[0], password)  # the server took it: an account now exists with these
-        refused_sign_in = flow.intent == 'normal' and has_password and self.submitted and not self.memory.identities.creates_accounts(self.submitted[0])
+                self.memory.test_data.created(email, self.submitted[0], password)  # the server took it: an account now exists with these
+        refused_sign_in = flow.intent == 'normal' and has_password and self.submitted and not self.memory.test_data.creates_accounts(self.submitted[0])
         if refused_sign_in and any(c.get('status') in (401, 403) for c in new_calls):
             email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
-            if email and email == self.memory.identities.latest_email():
-                self.memory.identities.forget(email)  # it worked before, so the site dropped it; the next sign-up makes another
+            if email and email == self.memory.test_data.latest_email():
+                self.memory.test_data.forget(email)  # it worked before, so the site dropped it; the next sign-up makes another
         self._forget_account_a_form_may_change(flow, has_password, writes)
         unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
         self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
@@ -745,12 +748,17 @@ class LearningAgent:
             options = [o['text'] for o in control.get('options') or [] if o.get('text')]
             chosen = step.get('value') if step.get('value') in options else (options[-1] if options else '')
             return chosen  # chosen, not typed: a search word is checked against results, an option isn't
+        made = self.memory.dependencies.value_for(self.flow_running.id, str(component_id(control))) if self.flow_running and self.flow_intent == 'normal' else None
+        if made and not self.memory.test_data.creates_accounts(self._form_of(control)[0]):  # a sign-up always gets fresh values
+            if kind == 'password':
+                self.typed_this_flow[str(component_id(control))] = made
+            return made  # this flow uses what another made, like signing in with the account registering made
         if kind == 'password':
             form, _ = self._form_of(control)
-            account = self.memory.identities.latest_account()
+            account = self.memory.test_data.latest_account()
             if self.flow_intent == 'negative' and step.get('value'):
                 value = step['value']  # a wrong password, planned by the agent to see how the site refuses it; never the real one
-            elif account and account[1] and not self.memory.identities.creates_accounts(form):
+            elif account and account[1] and not self.memory.test_data.creates_accounts(form):
                 value = account[1]  # signing in: the password the account was made with, even if the made-up one has changed since
             else:
                 value = self.test_password
@@ -776,7 +784,7 @@ class LearningAgent:
             candidates = [self.memory.recall_answer(FIELD_VALUE + field), step.get('value'), value_that_fits(attrs), *PATTERN_CANDIDATES]
             value = next((v for v in candidates if v and v not in refused and fits(attrs, v) and satisfies(v, rules)), None)
             if value is None or any(rule == 'unique' for rule, _ in rules):
-                value = build_value(value or next(v for v in candidates if v), rules, self.memory.identities.fresh_suffix())
+                value = build_value(value or next(v for v in candidates if v), rules, self.memory.test_data.fresh_suffix())
             value = self._account_email(value, attrs, rules, form, has_password)
         self.typed_this_flow[field] = value
         return value
@@ -788,11 +796,11 @@ class LearningAgent:
             return value
         # A form known to make accounts, or any form before an account exists: with nothing to sign in to, a fresh email costs
         # nothing, and a sign-up form isn't refused for an email that an earlier start already used
-        if self.memory.identities.creates_accounts(form) or self.memory.identities.latest_account() is None:
+        if self.memory.test_data.creates_accounts(form) or self.memory.test_data.latest_account() is None:
             if any(rule == 'unique' for rule, _ in rules):
                 return value  # already made fresh
-            return build_value(value if '@' in value else 'learning.agent@example.com', [('unique', '')], self.memory.identities.fresh_suffix())
-        return self.memory.identities.latest_email() or value
+            return build_value(value if '@' in value else 'learning.agent@example.com', [('unique', '')], self.memory.test_data.fresh_suffix())
+        return self.memory.test_data.latest_email() or value
 
     def _form_of(self, control: dict[str, Any]) -> tuple[str, bool]:
         """The form a control belongs to, from the page's structure: the submit button that sends it (or the control itself, if it

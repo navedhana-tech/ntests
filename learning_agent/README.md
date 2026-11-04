@@ -32,7 +32,7 @@ run_learning_agent.py        Command line: sets up the LLM, browser and safety r
         dependencies.py      Flows that use data other flows made, like signing in with the account registering made
         journeys.py          Chains of flows across pages that reach a goal, run end to end
         field_rules.py       What each field must hold, learned from refusals
-        test_identities.py   Accounts the agent made, and which forms make them
+        test_data.py         What the agent made on the site, by flow and field; accounts among it
         data_checks.py       Sorts, search results and sessions checked against what was done
         page_templates.py    Pages built from one template
         entities.py          What the site deals in, from schema.org and tables
@@ -50,7 +50,7 @@ run_site_bench.py            Scores on real sites with hand-checked keys in site
 | Dependencies no link shows | A flow that types an identifying value (an email, a password, a value made unique) that another form sent and the site accepted uses that flow's data: a `USES_DATA` edge in the graph, with the fields | `dependencies.py` |
 | The main journeys, end to end | Chains built back from a goal: the flows whose data it used, then producers of the state it needs, never looping. One runs end to end each visit, stopping at the first step that fails | `journeys.py` |
 | The rules each field follows | A refusal tied to a field becomes rules (numeric, lengths, format, unique) once, via the LLM; values are built to them | `field_rules.py` |
-| Which test accounts exist | A normal flow with a password whose write the server accepted made one; forms that make accounts get fresh emails, sign-in uses the account made, with the password it was made with | `test_identities.py` |
+| What the agent made, and which test accounts exist | Every form the site accepted from a normal flow is a record of the values sent, by field; a flow that uses another's data types that flow's latest live values. Records of forms that make accounts are the accounts: those forms get fresh emails, sign-in uses the account made, with the password it was made with | `test_data.py` |
 | Whether the data is right, not only the reply | A sort must leave the list in order, results should mention the word searched, signing in must survive a reload | `data_checks.py` |
 | One template is one thing to test | Pages fingerprinted by structure (SimHash of tag paths); copies under a known parent path are opened last, and the least-tried template goes first | `page_templates.py` |
 | What the site deals in, and its business rules | schema.org types and table columns per page; the site overview names the rules the evidence shows | `entities.py`, site overview |

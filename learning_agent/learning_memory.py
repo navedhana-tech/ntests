@@ -21,7 +21,7 @@ from browser_use.learning_agent.understanding.journeys import Journeys
 from browser_use.learning_agent.understanding.observations import Observations
 from browser_use.learning_agent.understanding.page_templates import PageTemplates
 from browser_use.learning_agent.understanding.field_rules import FieldRules
-from browser_use.learning_agent.understanding.test_identities import TestIdentities
+from browser_use.learning_agent.understanding.test_data import TestData
 from browser_use.learning_agent.understanding.site_state import SiteState
 
 TODO, DONE, BLOCKED, DROPPED, NEEDS_LOGIN = 'todo', 'done', 'blocked', 'dropped', 'needs_login'
@@ -80,7 +80,7 @@ class LearningMemory(SiteMemory):
         self.state = SiteState(self)  # what each flow needs and changes
         self.experiments = Experiments(self)  # flows run on purpose to test a guess
         self.field_rules = FieldRules(self)  # what each field must hold
-        self.identities = TestIdentities(self)  # accounts the agent made
+        self.test_data = TestData(self)  # what the agent made on the site, accounts among it
         self.data_checks = DataChecks(self)  # what pages showed, checked against what was done
         self.templates = PageTemplates(self)  # pages built from one template
         self.entities = Entities(self)  # what the site deals in
@@ -294,7 +294,7 @@ class LearningMemory(SiteMemory):
             lines += [f'Open question: {q[:150]}' for q in overview['questions'][:4]]
         lines += self.experiments.summary({f.id: f.goal for f in self.flows()})
         lines += self.field_rules.summary({n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))})
-        lines += self.identities.summary()
+        lines += self.test_data.summary()
         lines += self.data_checks.summary({f.id: f.goal for f in self.flows()})
         lines += self.journeys.summary({f.id: f.goal for f in self.flows()})
         lines += self.observations.summary({n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))})

@@ -1,0 +1,113 @@
+"""
+What the agent made on a site: one record per form the site accepted from a normal flow, with every value it sent, by field.
+A flow that uses another's data (dependencies.py) types the values of that flow's latest live record. A record goes stale
+when the site stops taking it, as demo sites reset their data, or a password reset may have changed it.
+
+Accounts are the records of forms that create accounts, like a sign-up: a 409 Conflict or a sign-up that worked marks such a
+form. Creating forms get a fresh email each time, so "already exists" doesn't block them, and other forms with a password, like
+signing in, use the account made last with the password it was made with.
+ponytail: kept in plain text in the local memory; protecting it is planned for the 2nd release.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS test_data (
+    website TEXT, id INTEGER PRIMARY KEY AUTOINCREMENT, flow TEXT, form TEXT, run INTEGER, vals TEXT, live INTEGER DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS creating_forms (website TEXT, form TEXT, PRIMARY KEY (website, form));
+"""
+
+
+class TestData:
+    __test__ = False  # not a pytest test class, despite the name
+
+    def __init__(self, memory: Any):
+        self.memory = memory
+        self.db = memory.db
+        self.website = memory.website
+        self.db.executescript(SCHEMA)
+        old = self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'test_identities'").fetchone()
+        if old is not None:
+            # Memories from before records kept accounts only: each becomes a record of the form that made it
+            columns = {row[1] for row in self.db.execute('PRAGMA table_info(test_identities)')}
+            password = 'password' if 'password' in columns else "''"
+            self.db.execute(f"INSERT INTO test_data (website, flow, form, run, vals) SELECT website, '', form, created_run, "
+                            f"json_object('email', email, 'password', {password}) FROM test_identities ORDER BY created_run, rowid")
+            self.db.execute('DROP TABLE test_identities')
+            self.db.commit()
+
+    def made(self, flow: str, form: str, values: dict[str, str]) -> None:
+        """The site accepted these values from this flow's form: a record of what now exists there."""
+        self.db.execute('INSERT INTO test_data (website, flow, form, run, vals) VALUES (?, ?, ?, ?, ?)',
+                        (self.website, flow, form, self.memory.run, json.dumps(values)))
+        self.db.commit()
+
+    def _records(self, where: str = '', args: tuple = ()) -> list[dict[str, Any]]:
+        rows = self.db.execute(f'SELECT * FROM test_data WHERE website = ? AND live = 1 {where} ORDER BY run DESC, id DESC', (self.website, *args))
+        return [{**dict(row), 'vals': json.loads(row['vals'])} for row in rows]
+
+    def latest_of(self, flow: str) -> dict[str, str] | None:
+        """The values of the newest live record this flow made, by field."""
+        records = self._records('AND flow = ?', (flow,))
+        return records[0]['vals'] if records else None
+
+    def _is_password(self, field: str) -> bool:
+        return field == 'password' or ((self.memory.node(field) or {}).get('props') or {}).get('type') == 'password'
+
+    def _accounts(self) -> list[tuple[str, str]]:
+        """(email, password) of each live record a creating form made, newest first."""
+        accounts = []
+        for record in self._records('AND form IN (SELECT form FROM creating_forms WHERE website = ?)', (self.website,)):
+            email = next((v for v in record['vals'].values() if '@' in str(v)), None)
+            if email:
+                accounts.append((email, next((v for f, v in record['vals'].items() if self._is_password(f)), '') or ''))
+        return accounts
+
+    def created(self, email: str, form: str, password: str = '') -> None:
+        """A sign-up that worked: its form creates accounts. Its record is usually made already; one is added if not."""
+        self.mark_creating(form)
+        if all(email != made for made, _ in self._accounts()):
+            self.made('', form, {'email': email, 'password': password})
+
+    def mark_creating(self, form: str) -> None:
+        """A form the server answered 409 Conflict: what it sends must not exist already, so it creates things and needs fresh values."""
+        self.db.execute('INSERT OR IGNORE INTO creating_forms VALUES (?, ?)', (self.website, form))
+        self.db.commit()
+
+    def creates_accounts(self, form: str) -> bool:
+        return self.db.execute('SELECT 1 FROM creating_forms WHERE website = ? AND form = ?', (self.website, form)).fetchone() is not None
+
+    def forget(self, value: str) -> None:
+        """Every record holding this value goes stale: the site no longer takes it, so signing in falls back to an older
+        account, or with none left, the next sign-up makes a new one."""
+        for record in self._records():
+            if value in record['vals'].values():
+                self.db.execute('UPDATE test_data SET live = 0 WHERE id = ?', (record['id'],))
+        self.db.commit()
+
+    def latest_account(self) -> tuple[str, str] | None:
+        """The email and password of the account made last, to sign in with."""
+        accounts = self._accounts()
+        return accounts[0] if accounts else None
+
+    def latest_email(self) -> str | None:
+        account = self.latest_account()
+        return account[0] if account else None
+
+    def fresh_suffix(self) -> str:
+        """Different on every call, so two accounts made in one visit don't collide either, and with the time in it, so a memory
+        started again from nothing doesn't make the email a real site still has from an earlier start."""
+        made = self.db.execute('SELECT COUNT(*) FROM test_data WHERE website = ?', (self.website,)).fetchone()[0]
+        self._calls = getattr(self, '_calls', 0) + 1
+        return f'r{self.memory.run}n{made}c{self._calls}t{int(time.time())}'
+
+    def summary(self) -> list[str]:
+        rows = self.db.execute('SELECT vals, run FROM test_data WHERE website = ? AND live = 1 AND form IN (SELECT form FROM creating_forms WHERE website = ?) ORDER BY run',
+                               (self.website, self.website)).fetchall()
+        emails = [(next((v for v in json.loads(r['vals']).values() if '@' in str(v)), None), r['run']) for r in rows]
+        return [f'Test account: {email} (made on visit {run})' for email, run in emails if email]
