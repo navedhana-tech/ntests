@@ -25,6 +25,7 @@ from browser_use.filesystem.file_system import FileSystem
 from browser_use.knowledge.memory_graph import component_name
 from browser_use.learning_agent.browser_actions_kinds import action_kind
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type, scope_fields
+from browser_use.learning_agent.understanding.widgets import SURVEY_JS as WIDGETS_JS
 from browser_use.tools.service import Tools
 
 CALL_TYPES = ('XHR', 'Fetch')  # requests a page script sends; a page load counts only when it sends a form
@@ -156,7 +157,8 @@ _SURVEY_JS = """() => {
     for (const e of document.querySelectorAll('[itemtype]')) types.add(String(e.getAttribute('itemtype')).split('/').pop());
     const tables = [...document.querySelectorAll('table')].filter(t => t.getClientRects().length).slice(0, 3)
         .map(t => [...t.querySelectorAll('th')].map(th => (th.innerText || '').trim()).filter(Boolean).slice(0, 8));
-    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items, structure, entities: {types: [...types].slice(0, 10), tables}});
+""" + WIDGETS_JS + """
+    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items, structure, entities: {types: [...types].slice(0, 10), tables}, widgets});
 }"""
 
 
@@ -175,6 +177,7 @@ class PageView:
     items: list[str] = field(default_factory=list)  # the page's repeated items, like product cards or result rows, in order
     structure: list[str] = field(default_factory=list)  # tag paths outside navigation, to tell templates apart
     entities: dict[str, Any] = field(default_factory=dict)  # schema.org types and table columns the page declares
+    widgets: list[dict[str, Any]] = field(default_factory=list)  # tabs, tables, pagination, filters, dialogs, search: understanding/widgets.py
 
 
 @dataclass
@@ -524,6 +527,7 @@ class BrowserActions:
             state.url, evidence.get('title') or state.title or '', text, controls, list(self.calls) if self.network_capture else evidence.get('calls') or [],
             survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
             survey.get('hidden_links') or [], evidence.get('errors') or [], survey.get('items') or [], survey.get('structure') or [], survey.get('entities') or {},
+            survey.get('widgets') or [],
         )
 
     async def open_url(self, url: str) -> ActionResult:

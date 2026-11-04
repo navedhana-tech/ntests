@@ -69,6 +69,9 @@ class DataChecks:
         self.db.execute('INSERT OR REPLACE INTO data_checks VALUES (?, ?, ?, ?, ?, ?)', (self.website, flow_id, kind, int(passed), detail, self.memory.run))
         self.db.commit()
 
+    def done(self, flow_id: str, kind: str) -> bool:
+        return self.db.execute('SELECT 1 FROM data_checks WHERE website = ? AND flow = ? AND kind = ?', (self.website, flow_id, kind)).fetchone() is not None
+
     def findings(self) -> list[dict[str, Any]]:
         return [dict(row) for row in self.db.execute('SELECT flow, kind, detail FROM data_checks WHERE website = ? AND passed = 0', (self.website,))]
 

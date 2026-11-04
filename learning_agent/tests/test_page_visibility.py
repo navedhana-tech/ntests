@@ -501,3 +501,33 @@ def test_what_a_page_declares_is_read_from_schema_org_and_its_tables():
 
     found = asyncio.run(look())
     assert set(found['types']) == {'Product', 'Offer', 'Review'} and found['tables'] == [['Account', 'Balance']]
+
+
+def test_components_bigger_than_one_control_are_found_and_get_their_experiments():
+    """Real browser: tabs, a table, pagination and filters from structure and ARIA alone, and a flow planned for each."""
+    from browser_use.learning_agent.llm_advisor import ProposedFlow
+    from browser_use.learning_agent.tests.sector_sites import ChainSite
+    from browser_use.learning_agent.understanding.widgets import widget_flows
+
+    async def look():
+        site = RunningSite(ChainSite())
+        url = site.start()
+        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+        await session.start()
+        try:
+            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            await actions.open_url(url + 'workshops')
+            return await actions.read_page()
+        finally:
+            await session.kill()
+            site.stop()
+
+    page = asyncio.run(look())
+    by_kind = {w['kind']: w for w in page.widgets}
+    assert {'tabs', 'table', 'pagination', 'filters'} <= set(by_kind), page.widgets
+    assert by_kind['tabs']['members'] == ['Woodworking', 'Pottery'] and by_kind['tabs']['current'] == 'Woodworking'
+    assert by_kind['table']['members'] == ['When', 'Class', 'Level', 'Seats left'] and by_kind['table']['rows'] == 3
+    assert by_kind['pagination']['current'] == '1' and by_kind['filters']['members'] == ['Evenings', 'Beginners']
+    goals = [f.goal for f in widget_flows(page.widgets, page.controls, lambda g, i, s, e: ProposedFlow(g, i, s, e))]
+    assert 'Open the Pottery tab of Crafts' in goals and 'Go to page 2 of the list' in goals and 'Filter by Evenings' in goals
+    assert 'Choose Seats left in Sort by' in goals, goals

@@ -28,6 +28,7 @@ from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE
 from browser_use.learning_agent.understanding.api_catalog import body_of
 from browser_use.learning_agent.understanding.data_checks import REFUSES, RELOAD, REORDER, RESULTS, check_reorder, check_results
 from browser_use.learning_agent.understanding.experiments import COLD, CONFIRM
+from browser_use.learning_agent.understanding.widgets import widget_flows
 from browser_use.learning_agent.understanding.journeys import Journey
 from browser_use.learning_agent.understanding.field_rules import build_value, satisfies
 from browser_use.learning_agent.understanding.site_state import SIGNED_IN, WRITE_METHODS, accepted_write_facts, facts_from_storage
@@ -214,6 +215,11 @@ class LearningAgent:
         self.memory.save_locators(page.controls)
         self.shown_from = [source for _, source in self.memory.observations.follow_values(page_type_of(page.url), page.text)]
         await self._catalog_calls(page)
+        self.memory.widgets.see(page.url, page.widgets, page.items)
+        # Planned on every read, as a list's paging or filters may render after the page was first understood; a flow already known is kept
+        explore = lambda goal, importance, steps, expect: ProposedFlow(goal, importance, steps, expect)
+        for flow in widget_flows(page.widgets, [c for c in page.controls if not self.memory.is_avoided(str(component_id(c)))], explore):
+            self._add_flow(page, flow, 'structure')
         return page
 
     async def _catalog_calls(self, page: PageView) -> None:
@@ -540,14 +546,13 @@ class LearningAgent:
         self.memory.data_checks.record(flow.id, REFUSES, False, f'accepted what it should refuse: {flow.goal[:80]}')
         return DID_NOT_WORK, f'{result_text} | check: the site accepted what it should refuse, a likely bug'[:300]
 
-    async def _check_reload_keeps_session(self, flow: LearnedFlow) -> None:
-        """Signing in must survive a reload. Checked once per visit, right after it first happens."""
-        before = {f for f in self.facts if f.startswith(('cookie:', 'local:', 'session:'))}
+    async def _check_reload_keeps(self, flow: LearnedFlow, kept: set[str]) -> None:
+        """What a flow left in the browser, a session or a basket, against a reload, once per flow, right after it happens."""
         await self.browser.open_url(await self.browser.current_url())
         self.actions_left -= 1
-        after = facts_from_storage(await self.browser.storage_state() or {})
-        lost = before - after
-        self.memory.data_checks.record(flow.id, RELOAD, not lost, 'signed in survives a reload' if not lost else f"a reload lost {', '.join(sorted(lost))}")
+        lost = kept - facts_from_storage(await self.browser.storage_state() or {})
+        what = ', '.join(sorted(kept))
+        self.memory.data_checks.record(flow.id, RELOAD, not lost, f'{what} survives a reload' if not lost else f"a reload lost {', '.join(sorted(lost))}")
 
     async def _current_facts(self) -> set[str]:
         """What the site holds for this session now: browser storage, what its server accepted, and whether the agent is signed in."""
@@ -581,7 +586,10 @@ class LearningAgent:
             after |= {SIGNED_IN}
             if first_time:
                 self.facts = after
-                await self._check_reload_keeps_session(flow)
+        # Whatever a flow left in the browser, like a session or a basket, is checked once against a reload
+        kept = {f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))}
+        if verdict == WORKED and flow.intent == 'normal' and kept and not self.memory.data_checks.done(flow.id, RELOAD):
+            await self._check_reload_keeps(flow, kept)
         if flow.intent == 'normal' and self.submitted and writes and self.typed_this_flow:
             self.memory.test_data.made(flow.id, self.submitted[0], {f: v for f, v in self.typed_this_flow.items() if v})
         # A form with a password that the site took without signing in made an account; signing in leaves a session behind

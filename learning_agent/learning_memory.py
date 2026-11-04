@@ -23,6 +23,7 @@ from browser_use.learning_agent.understanding.observations import Observations
 from browser_use.learning_agent.understanding.page_templates import PageTemplates
 from browser_use.learning_agent.understanding.field_rules import FieldRules
 from browser_use.learning_agent.understanding.test_data import TestData
+from browser_use.learning_agent.understanding.widgets import Widgets
 from browser_use.learning_agent.understanding.site_state import SiteState
 
 TODO, DONE, BLOCKED, DROPPED, NEEDS_LOGIN = 'todo', 'done', 'blocked', 'dropped', 'needs_login'
@@ -89,6 +90,7 @@ class LearningMemory(SiteMemory):
         self.journeys = Journeys(self)  # chains of flows that reach a goal
         self.observations = Observations(self)  # every flow run as seen, and what is read from all of them
         self.api = ApiCatalog(self)  # the site's own API: endpoints, their shapes, and the entities in their answers
+        self.widgets = Widgets(self)  # tabs, tables, pagination, filters, dialogs and search boxes on each page
         columns = {row['name'] for row in self.db.execute('PRAGMA table_info(llm_usage)')}
         for column in ('prompt_tokens', 'answer_tokens'):  # databases from before these were measured
             if column not in columns:
@@ -301,6 +303,7 @@ class LearningMemory(SiteMemory):
         lines += self.journeys.summary({f.id: f.goal for f in self.flows()})
         lines += self.dependencies.summary({f.id: f.goal for f in self.flows()})
         lines += self.api.summary()
+        lines += self.widgets.summary()
         lines += self.observations.summary({n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))})
         return lines
 

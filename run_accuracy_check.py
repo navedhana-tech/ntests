@@ -25,7 +25,7 @@ from browser_use.learning_agent.accuracy_score import score_learning
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.tests.sector_sites import SECTOR_SITES, RunningSite
 
-COLUMNS = ('pages', 'messages', 'relationships', 'understanding', 'outcomes_judged', 'outcomes_right', 'dependencies', 'journeys', 'breaks', 'endpoints', 'entities')
+COLUMNS = ('pages', 'messages', 'relationships', 'understanding', 'outcomes_judged', 'outcomes_right', 'dependencies', 'journeys', 'breaks', 'endpoints', 'entities', 'widgets')
 
 
 def score_visit(site_dir: Path, host: str, key: object, requested: set[str]) -> dict:

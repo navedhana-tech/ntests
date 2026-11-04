@@ -1065,3 +1065,23 @@ def test_the_api_catalog_keeps_shapes_not_values_and_finds_entities(tmp_path):
     assert resource_of('/api/categories/{id}') == 'category'
     assert [resource_of(r) for r in ('/categories/tree', '/users/me', '/products/{id}/related', '/api/register')] == ['category', 'user', 'product', 'register']
     memory.close()
+
+
+def test_a_flow_the_site_accepted_is_repeated_once_and_what_the_second_run_said_is_kept(tmp_path):
+    from browser_use.learning_agent.knowledge import claims
+    from browser_use.learning_agent.understanding.experiments import REPEAT
+    memory = LearningMemory(tmp_path, 'site')
+    book, register = _worked(memory, 'Book seat'), _worked(memory, 'Register')
+    memory.test_data.mark_creating('component:button:Register')
+    _ran(memory, register, {'email': 'me@example.com'}, ['POST /api/register 201'])
+    _ran(memory, book, {'note': 'Hello'}, ['POST /api/bookings 201'])
+    plan = memory.experiments.plan(set())
+    assert [(kind, flow.goal) for kind, flow in plan] == [(REPEAT, 'Book seat'), (REPEAT, 'Book seat')], 'a sign-up gets new values, so it is no repeat'
+    for reply in ('Seat booked', 'You already have that seat'):
+        memory.observations.record(book, {'note': 'Hello'}, set(), set(), '/', [reply], '', ['POST /api/bookings 201'], 'worked', None)
+    memory.experiments.record(REPEAT, book, 'worked')
+    assert [] == [kind for kind, _ in memory.experiments.plan(set()) if kind == REPEAT], 'once per flow'
+    said = [c['claim'] for c in claims(memory) if c['type'] == 'behaviour']
+    assert said == ['Doing Book seat twice in a row: first "Seat booked", then "You already have that seat"']
+    assert 'Experiment: Book seat, run twice in a row: worked' in memory.site_summary()
+    memory.close()

@@ -119,6 +119,19 @@ def claims(memory: Any) -> list[dict[str, Any]]:
         found.append(_claim(memory, 'entity', f"entity:{entity['name']}", f"{entity['name']} has {', '.join(entity['fields'])}{refs}",
                             OBSERVED if entity['seen'] > 1 else UNVERIFIED, [f'api:{e}' for e in entity['endpoints']], entity['first_run'], entity['last_run'], entity['seen']))
 
+    for widget in memory.widgets.all():
+        members = f": {', '.join(widget['members'][:8])}" if widget['members'] else ''
+        found.append(_claim(memory, 'component_type', f"page:{widget['page']}", f"{widget['page']} has {widget['kind']} {widget['name']!r}{members}",
+                            OBSERVED if widget['seen'] > 1 else UNVERIFIED, [f"page:{widget['page']}"], widget['first_run'], widget['last_run'], widget['seen']))
+    for row in _rows(memory, "SELECT * FROM data_checks WHERE website = ? AND kind = 'reload'"):
+        found.append(_claim(memory, 'behaviour', f"flow:{row['flow']}", f"After {goal(row['flow'])}: {row['detail']}", OBSERVED, [f"flow:{row['flow']}"], row['run'], row['run']))
+    for row in _rows(memory, "SELECT flow, run FROM experiments WHERE website = ? AND kind = 'repeat'"):
+        replies = [o for o in memory.observations._rows('AND flow = ? AND run = ?', (row['flow'], row['run']))][-2:]
+        said = lambda o: (o['reply'][0] if o['reply'] else o['verdict'] or 'nothing')[:80]
+        if len(replies) == 2:
+            found.append(_claim(memory, 'behaviour', f"flow:{row['flow']}", f'Doing {goal(row["flow"])} twice in a row: first "{said(replies[0])}", then "{said(replies[1])}"',
+                                OBSERVED, [f"observation:{o['id']}" for o in replies], row['run'], row['run']))
+
     for row in _rows(memory, 'SELECT * FROM data_checks WHERE website = ? AND passed = 0'):
         found.append(_claim(memory, 'unexpected_outcome', f"flow:{row['flow']}", row['detail'], OBSERVED, [f"flow:{row['flow']}"], row['run'], row['run']))
     return found
@@ -154,6 +167,7 @@ def export(memory: Any, out: Path) -> Path:
                                  for page, m in meanings.items()],
         'structure/navigation_graph.json': [e for e in edges if e['relation'] in (LINKS_TO, LEADS_TO) and e['dst'].startswith(f'{PAGE}:')],
         'structure/page_templates.json': memory.templates.groups(),
+        'components/widgets.json': memory.widgets.all(),
         'components/component_inventory.json': [
             {'id': n['id'], 'name': n['name'], 'tag': n['id'].split(':')[1] if n['id'].count(':') > 1 else '', 'type': props[n['id']].get('type'),
              'form': n['id'].split('@', 1)[1] if '@' in n['id'] else None, 'pages': pages_of.get(n['id'], []),
@@ -167,6 +181,7 @@ def export(memory: Any, out: Path) -> Path:
         'behaviour/workflows.json': [{'id': j.id, 'goal': j.goal, 'steps': j.steps, 'verdict': j.verdict, 'failed_at': j.failed_at, 'last_visit': j.last_run}
                                      for j in memory.journeys.all()],
         'behaviour/state_transitions.json': [c for c in every if c['type'] == 'state_need'],
+        'behaviour/experiments.json': [c for c in every if c['type'] == 'behaviour'],
         'application_data/dependencies.json': [c for c in every if c['type'] == 'data_dependency'],
         'application_data/api_catalog.json': memory.api.endpoints(),
         'application_data/entities.json': {'from_api': memory.api.entities(), 'from_pages': memory.entities.summary()},

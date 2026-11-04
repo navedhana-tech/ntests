@@ -27,6 +27,7 @@ class AnswerKey:
     breaks: list[tuple[str, str]] = field(default_factory=list)  # a control whose flow makes data the other's flow made unusable
     endpoints: list[tuple[str, str]] = field(default_factory=list)  # (method, route) of the site's own API
     entities: dict[str, list[str]] = field(default_factory=dict)  # an entity in the API's answers -> the fields it must have
+    widgets: dict[str, list[str]] = field(default_factory=dict)  # page -> the kinds of component it has, like tabs or pagination
 
 
 def _page(title: str, nav: str, body: str) -> str:
@@ -293,10 +294,10 @@ class ChainSite(_Site):
     then used to book a seat, and the bookings page shows the note sent with it. Resetting the password changes it, so signing
     in with the old one fails afterwards. A demo account is listed too, so signing in can work without the account made here.
     Accounts and bookings live on the server, so they last across visits; the session is a cookie, so each visit starts signed out."""
-    nav = ('<a href="/">Home</a> <a href="/register">Create account</a> <a href="/signin">Sign in</a> <a href="/book">Book a seat</a> '
+    nav = ('<a href="/">Home</a> <a href="/workshops">Workshops</a> <a href="/register">Create account</a> <a href="/signin">Sign in</a> <a href="/book">Book a seat</a> '
            '<a href="/bookings">My bookings</a> <a href="/reset">Forgot password</a>')
     key = AnswerKey(
-        pages=['/', '/register', '/signin', '/book', '/bookings', '/reset'],
+        pages=['/', '/workshops', '/register', '/signin', '/book', '/bookings', '/reset'],
         messages=['Email is required', 'already registered', 'Wrong email or password', 'Seat booked', 'Please sign in first', 'new password was sent'],
         relationships=[('Create account', 'LEADS_TO', '/register'), ('Sign in', 'LEADS_TO', '/signin'), ('My bookings', 'LEADS_TO', '/bookings')],
         outcomes={'Create account': True, 'Sign in now': True, 'Book seat': True, 'Show my bookings': True, 'Reset password': True},
@@ -308,6 +309,7 @@ class ChainSite(_Site):
         breaks=[('Reset password', 'Create account')],
         endpoints=[('POST', '/api/register'), ('POST', '/api/login'), ('POST', '/api/bookings'), ('GET', '/api/bookings'), ('POST', '/api/reset')],
         entities={'user': ['id', 'email', 'name'], 'booking': ['id', 'workshop', 'note', 'user_id']},
+        widgets={'/workshops': ['tabs', 'table', 'pagination', 'filters']},
     )
     DEMO = ('demo@workshop.test', 'Demo-pass-1')
 
@@ -317,11 +319,37 @@ class ChainSite(_Site):
         self.bookings: dict[str, list[tuple[str, str]]] = {}
         self.names: dict[str, str] = {}
 
+    SESSIONS = [('Mon 18:00', 'Woodworking basics', 'Beginner', 6), ('Tue 10:00', 'Pottery evening', 'Beginner', 2), ('Wed 19:00', 'Joinery', 'Advanced', 4),
+                ('Thu 18:30', 'Glazing', 'Beginner', 8), ('Fri 09:00', 'Carving', 'Advanced', 1), ('Sat 19:30', 'Wheel throwing', 'Beginner', 5)]
+
+    def _workshops(self, page: int) -> str:
+        """Tabs, a table of sessions over two pages, filters and a sort that act on the page at once, as catalogues do."""
+        tabs = ('<div role="tablist" aria-label="Crafts">'
+                '<button role="tab" aria-selected="true" onclick="pick(this,\'Planes, saws and chisels for every level.\')">Woodworking</button>'
+                '<button role="tab" aria-selected="false" onclick="pick(this,\'Clay, wheels and glazes for every level.\')">Pottery</button></div>'
+                '<p id="panel" role="tabpanel">Planes, saws and chisels for every level.</p>'
+                '<script>function pick(t,text){for(const o of t.parentElement.children)o.setAttribute("aria-selected",o===t);document.getElementById("panel").textContent=text}</script>')
+        rows = self.SESSIONS[(page - 1) * 3:page * 3]
+        body = ''.join(f'<tr data-evening="{int(int(t.split()[1][:2]) >= 18)}" data-level="{level}"><td>{t}</td><td>{name}</td><td>{level}</td><td>{seats}</td></tr>'
+                       for t, name, level, seats in rows)
+        table = f'<table><thead><tr><th>When</th><th>Class</th><th>Level</th><th>Seats left</th></tr></thead><tbody id="rows">{body}</tbody></table>'
+        show = 'const r=document.querySelectorAll("#rows tr"),e=document.getElementById("evening").checked,b=document.getElementById("beginner").checked;r.forEach(x=>x.hidden=(e&&x.dataset.evening!=="1")||(b&&x.dataset.level!=="Beginner"))'
+        filters = (f'<fieldset><legend>Show only</legend><label><input type="checkbox" id="evening" onchange=\'{show}\'> Evenings</label>'
+                   f'<label><input type="checkbox" id="beginner" onchange=\'{show}\'> Beginners</label></fieldset>')
+        sort = ('<label>Sort by <select id="sort" onchange="const b=document.getElementById(\'rows\'),r=[...b.children];'
+                'r.sort((x,y)=>this.value===\'Seats left\'?(+y.cells[3].textContent)-(+x.cells[3].textContent):0);r.forEach(x=>b.appendChild(x))">'
+                '<option>When</option><option>Seats left</option></select></label>')
+        current = ' aria-current="page"'
+        pages = '<nav aria-label="Pages">' + ''.join(f'<a href="/workshops{"" if n == 1 else "/2"}"{current if n == page else ""}>{n}</a> ' for n in (1, 2)) + '</nav>'
+        return tabs + filters + sort + table + pages
+
     def get(self, path: str) -> str | None:
         email = '<label>Email <input id="email" name="email" type="email"></label>'
         password = '<label>Password <input id="password" name="password" type="password"></label>'
         if path == '/':
             return _page('Maker Workshops', self.nav, '<p>Evening classes in woodworking and pottery. Make an account to book a seat.</p><a href="/delete-account">Delete account</a>')
+        if path in ('/workshops', '/workshops/2'):
+            return _page('Workshops', self.nav, self._workshops(2 if path.endswith('/2') else 1))
         if path == '/register':
             return _page('Create an account', self.nav, _api_form('/api/register', '<label>Full name <input name="name"></label>' + email + password, 'Create account'))
         if path == '/signin':

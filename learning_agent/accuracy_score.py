@@ -82,6 +82,11 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
     seen_endpoints = {(e['method'], e['route']) for e in memory.api.endpoints()}
     endpoints_found = sum(e in seen_endpoints for e in getattr(key, 'endpoints', []))
     found_entities = {e['name']: e['fields'] for e in memory.api.entities()}
+    kinds_on = {}
+    for widget in memory.widgets.all():
+        kinds_on.setdefault(widget['page'], set()).add(widget['kind'])
+    expected_widgets = [(page, kind) for page, kinds in getattr(key, 'widgets', {}).items() for kind in kinds]
+    widgets_found = sum(kind in kinds_on.get(page, set()) for page, kind in expected_widgets)
     entities_found = sum(name in found_entities and set(fields) <= set(found_entities[name]) for name, fields in getattr(key, 'entities', {}).items())
 
     understood = {page: memory.page_meaning(f'http://x{page}') or '' for page in key.purposes}
@@ -99,6 +104,7 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
         'breaks': _percent(breaks_found, len(getattr(key, 'breaks', []))),
         'endpoints': _percent(endpoints_found, len(getattr(key, 'endpoints', []))),
         'entities': _percent(entities_found, len(getattr(key, 'entities', {}))),
+        'widgets': _percent(widgets_found, len(expected_widgets)),
         'judgments': judgments,
         'understood_as': understood,
         'verdict_counts': {v: all_verdicts.count(v) for v in sorted(set(all_verdicts))},
