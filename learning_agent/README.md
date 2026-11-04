@@ -29,6 +29,7 @@ run_learning_agent.py        Command line: sets up the LLM, browser and safety r
       understanding/         What the agent understands beyond pages, one file per kind, each with its own tables:
         site_state.py        States as facts, and what each flow needs and changes
         experiments.py       Flows run on purpose to test a guess
+        dependencies.py      Flows that use data other flows made, like signing in with the account registering made
         journeys.py          Chains of flows across pages that reach a goal, run end to end
         field_rules.py       What each field must hold, learned from refusals
         test_identities.py   Accounts the agent made, and which forms make them
@@ -46,7 +47,8 @@ run_site_bench.py            Scores on real sites with hand-checked keys in site
 | :--- | :--- | :--- |
 | What state the site is in, and what each step needs | Facts: cookies and storage keys that hold something, writes the server accepted, being signed in. A flow requires what was present when it worked but missing when it failed; a 401 or 403 means it needs signing in. Confirmed by a second observation, dropped when it fails anyway | `site_state.py` |
 | Testing a guess instead of waiting for luck | A flow that worked while the session held something runs first in a fresh visit, and a need seen once runs again with its producer first. Up to 2 per visit | `experiments.py` |
-| The main journeys, end to end | Chains built back from a goal: producers of what it needs, and creators of what it used on the server. One runs end to end each visit, stopping at the first step that fails | `journeys.py` |
+| Dependencies no link shows | A flow that types an identifying value (an email, a password, a value made unique) that another form sent and the site accepted uses that flow's data: a `USES_DATA` edge in the graph, with the fields | `dependencies.py` |
+| The main journeys, end to end | Chains built back from a goal: the flows whose data it used, then producers of the state it needs, never looping. One runs end to end each visit, stopping at the first step that fails | `journeys.py` |
 | The rules each field follows | A refusal tied to a field becomes rules (numeric, lengths, format, unique) once, via the LLM; values are built to them | `field_rules.py` |
 | Which test accounts exist | A normal flow with a password whose write the server accepted made one; forms that make accounts get fresh emails, sign-in uses the account made, with the password it was made with | `test_identities.py` |
 | Whether the data is right, not only the reply | A sort must leave the list in order, results should mention the word searched, signing in must survive a reload | `data_checks.py` |

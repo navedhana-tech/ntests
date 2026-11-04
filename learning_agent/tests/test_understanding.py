@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 from browser_use.knowledge.memory_graph import component_id
@@ -360,14 +361,43 @@ def _worked(memory, goal, importance=4):
     return next(f for f in memory.flows() if f.goal == goal)
 
 
+def _ran(memory, flow, typed, calls, verdict='worked'):
+    observation_id = memory.observations.record(flow, typed, set(), set(), '/', [], '', calls, verdict, None)
+    return memory.dependencies.learn(memory.observations.get(observation_id))
+
+
 def test_a_journey_links_signing_in_to_the_account_registering_made(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
-    memory.state.learn(register.id, 'worked', set(), {'accepted:POST /users/register'})
-    memory.state.learn(sign_in.id, 'worked', {'accepted:POST /users/register'}, {'accepted:POST /users/register', 'local:token'})
-    memory.state.note_touched(sign_in.id, {'/users/login'})  # signing in works on the same resource registering wrote to
+    _ran(memory, register, {'email': 'me+r1n0c1t5@example.com', 'name': 'John'}, ['POST /users/register 201'])
+    assert _ran(memory, sign_in, {'email': 'me+r1n0c1t5@example.com'}, ['POST /users/login 200']) == [register.id], 'it typed the account register made'
     journeys = memory.journeys.build()
     assert [j.steps for j in journeys] == [[register.id, sign_in.id]]
+    memory.close()
+
+
+def test_a_shared_value_links_flows_only_when_it_picks_out_one_thing(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    register, contact, refused = (_worked(memory, g) for g in ('Register', 'Contact', 'Bad sign-up'))
+    _ran(memory, refused, {'email': 'x@example.com'}, ['POST /users/register 422'])
+    _ran(memory, register, {'email': 'me@example.com', 'name': 'John'}, ['POST /users/register 201'])
+    assert _ran(memory, contact, {'name': 'John'}, ['POST /contact 200']) == [], 'a name typed in two forms says nothing'
+    assert _ran(memory, contact, {'email': 'x@example.com'}, ['POST /contact 200']) == [], 'the site refused it, so nothing was made'
+    memory.add_flow('http://x/', 'Sign up once more', 4, [{'component': 'email', 'name': 'Email', 'value': ''}, {'component': 'component:button:Register', 'name': 'Register', 'value': ''}], 'llm')
+    same_form = next(f for f in memory.flows() if f.goal == 'Sign up once more')
+    assert _ran(memory, same_form, {'email': 'me@example.com'}, ['POST /users/register 201']) == [], 'the same form sent again'
+    memory.close()
+
+
+def test_two_flows_on_one_api_path_make_no_journey_without_shared_data(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
+    _ran(memory, sign_in, {'email': 'demo@example.com'}, ['POST /users/login 200'])
+    _ran(memory, register, {'email': 'me+r1n0c1t5@example.com'}, ['POST /users/register 201'])
+    memory.state.note_touched(sign_in.id, {'/users/login'})
+    memory.state.note_touched(register.id, {'/users/register'})
+    memory.db.execute("INSERT INTO journeys (website, id, goal, steps) VALUES ('site', 'old', 'Register', ?)", (json.dumps([sign_in.id, register.id]),))
+    assert memory.journeys.build() == [], 'both write to /users, but neither used what the other made, so no loop, and an old guessed one goes'
     memory.close()
 
 
@@ -431,8 +461,8 @@ def test_a_confirm_run_that_is_the_journey_runs_once_and_counts_for_both(tmp_pat
 def test_a_journey_stops_at_the_first_step_that_fails(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     add, review = _worked(memory, 'Add'), _worked(memory, 'Review')
+    memory.state.learn(review.id, 'did_not_work', set(), set())  # failed with nothing added, then worked after
     memory.state.learn(review.id, 'worked', {'accepted:POST /cart'}, set())
-    memory.state.note_touched(review.id, {'/checkout'})
     memory.state.learn(add.id, 'worked', set(), {'accepted:POST /cart'})
     journey = memory.journeys.build()[0]
     assert memory.journeys.finish(journey, ['did_not_work']) == 'did_not_work'
@@ -457,9 +487,8 @@ def test_a_journey_in_the_key_is_found_in_the_order_given(tmp_path):
     from browser_use.learning_agent.tests.sector_sites import AnswerKey
     memory = LearningMemory(tmp_path, 'site')
     register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Login', 5)
-    memory.state.learn(register.id, 'worked', set(), {'accepted:POST /users/register'})
-    memory.state.learn(sign_in.id, 'worked', {'accepted:POST /users/register'}, set())
-    memory.state.note_touched(sign_in.id, {'/users/login'})
+    _ran(memory, register, {'email': 'me@example.com'}, ['POST /users/register 201'])
+    _ran(memory, sign_in, {'email': 'me@example.com'}, ['POST /users/login 200'])
     memory.journeys.build()
     key = AnswerKey([], [], [], {}, {}, journeys=[('Register', 'Login'), ('Login', 'Register')])
     assert score_learning(memory, key, set())['journeys'] == 50.0

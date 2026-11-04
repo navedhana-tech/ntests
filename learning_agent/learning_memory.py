@@ -14,6 +14,7 @@ from typing import Any
 from browser_use.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, SiteMemory, component_id, confidence, page_type_of
 from browser_use.learning_agent.control_locators import locators_of
 from browser_use.learning_agent.understanding.data_checks import DataChecks
+from browser_use.learning_agent.understanding.dependencies import Dependencies
 from browser_use.learning_agent.understanding.entities import Entities
 from browser_use.learning_agent.understanding.experiments import Experiments
 from browser_use.learning_agent.understanding.journeys import Journeys
@@ -83,6 +84,7 @@ class LearningMemory(SiteMemory):
         self.data_checks = DataChecks(self)  # what pages showed, checked against what was done
         self.templates = PageTemplates(self)  # pages built from one template
         self.entities = Entities(self)  # what the site deals in
+        self.dependencies = Dependencies(self)  # flows that use data other flows made, with no link between them
         self.journeys = Journeys(self)  # chains of flows that reach a goal
         self.observations = Observations(self)  # every flow run as seen, and what is read from all of them
         columns = {row['name'] for row in self.db.execute('PRAGMA table_info(llm_usage)')}

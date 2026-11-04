@@ -418,6 +418,9 @@ class LearningAgent:
         observations = self.memory.observations
         observation_id = observations.record(flow, typed, self.facts_before, self.facts, page_type_of(end.url), said, tone, calls, verdict, self.last_observation)
         self.last_observation = observation_id
+        observation = observations.get(observation_id)
+        for maker in self.memory.dependencies.learn(observation) if observation else []:
+            print(f'    Uses data made by: {next((f.goal for f in self.memory.flows() if f.id == maker), maker)[:80]}', flush=True)
         for flow_id, fact, _, _, times in observations.state_dependent():
             self.memory.state.need_from_answers(flow_id, fact, times)
         observation = observations.get(observation_id)

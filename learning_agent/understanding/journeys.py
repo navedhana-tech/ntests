@@ -1,7 +1,6 @@
 """
 Journeys: chains of flows across pages that reach a goal, like register, then sign in, then see orders. Built from evidence by
-working back from a goal flow: what it needs (site_state) and what it used that another flow created on the server, like an
-account. One journey runs end to end per visit, the least recently run first, and works only if every step works.
+working back from a goal flow: what it needs (site_state) and the flows whose data it used (dependencies), like an account. One journey runs end to end per visit, the least recently run first, and works only if every step works.
 """
 
 from __future__ import annotations
@@ -21,10 +20,6 @@ CREATE TABLE IF NOT EXISTS journeys (
 );
 """
 
-
-def _family(path: str) -> str:
-    """The resource a request works on: its path without the last part, /users for /users/login and /users/register."""
-    return path.rstrip('/').rsplit('/', 1)[0] or '/'
 
 
 @dataclass
@@ -46,21 +41,16 @@ class Journeys:
         self.db.executescript(SCHEMA)
 
     def _before(self, flow: Any, flows: list[Any]) -> list[Any]:
-        """Flows that must come before this one: producers of what it needs, and creators of server facts it worked with."""
+        """Flows that must come before this one: those whose data it used, then producers of the state it needs. A flow that
+        itself needs this one is never put before it, so a journey can't loop."""
         state = self.memory.state
-        # A server fact counts only if this flow sent its own requests to the same resource, like /users/login after /users/register.
-        # Being visited after a message was sent doesn't make a flow use it
-        families = {_family(path) for path in state.touches(flow.id)}
-        # A flow that makes the same thing itself, like a second booking after a first, works on its own and needs nothing earlier
-        made_here = set(state.of(flow.id).produces)
-        used = {f for f in state.worked_with(flow.id) if f.startswith('accepted:') and _family(f.split(' ', 1)[-1]) in families and f not in made_here}
-        wanted = set(state.of(flow.id).requires) | used
-        earlier = []
-        for fact in sorted(wanted):
+        by_id = {f.id: f for f in flows}
+        earlier = [by_id[f] for f in self.memory.dependencies.uses_data_from(flow.id) if f in by_id]
+        for fact in sorted(state.of(flow.id).requires):
             producer = state.producer_for(fact, [f for f in flows if f.id != flow.id and f.verdict == 'worked'])
             if producer is not None and producer not in earlier:
                 earlier.append(producer)
-        return earlier
+        return [f for f in earlier if flow.id not in self.memory.dependencies.uses_data_from(f.id)]
 
     def _chain(self, goal: Any, flows: list[Any], seen: set[str]) -> list[Any]:
         steps: list[Any] = []
@@ -80,9 +70,12 @@ class Journeys:
                 if len(chain) >= 2:
                     chains.append((goal, chain))
         kept = [(g, c) for g, c in chains if not any(other != c and other[:len(c)] == c for _, other in chains)]
+        ids = []
         for goal, chain in kept:
-            journey_id = hashlib.sha256(json.dumps(chain).encode()).hexdigest()[:16]
-            self.db.execute('INSERT OR IGNORE INTO journeys (website, id, goal, steps) VALUES (?, ?, ?, ?)', (self.website, journey_id, goal.goal[:200], json.dumps(chain)))
+            ids.append(hashlib.sha256(json.dumps(chain).encode()).hexdigest()[:16])
+            self.db.execute('INSERT OR IGNORE INTO journeys (website, id, goal, steps) VALUES (?, ?, ?, ?)', (self.website, ids[-1], goal.goal[:200], json.dumps(chain)))
+        # A journey the evidence no longer gives, like one built from a guess since dropped, goes
+        self.db.execute(f"DELETE FROM journeys WHERE website = ? AND id NOT IN ({','.join('?' * len(ids))})", (self.website, *ids))
         self.db.commit()
         return self.all()
 
