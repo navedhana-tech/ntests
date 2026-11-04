@@ -56,6 +56,11 @@ class TestData:
         records = self._records('AND flow = ?', (flow,))
         return records[0]['vals'] if records else None
 
+    def values_ever(self, flow: str) -> set[str]:
+        """Every value this flow's records held, live or stale."""
+        rows = self.db.execute('SELECT vals FROM test_data WHERE website = ? AND flow = ?', (self.website, flow))
+        return {str(v) for row in rows for v in json.loads(row['vals']).values() if v}
+
     def _is_password(self, field: str) -> bool:
         return field == 'password' or ((self.memory.node(field) or {}).get('props') or {}).get('type') == 'password'
 

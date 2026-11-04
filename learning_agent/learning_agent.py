@@ -420,8 +420,13 @@ class LearningAgent:
         self.last_observation = observation_id
         observation = observations.get(observation_id)
         made_by = self.memory.dependencies.learn(observation) + self.memory.dependencies.learn_shown(observation, start.text, end.text) if observation else []
+        goal_of = lambda flow_id: next((f.goal for f in self.memory.flows() if f.id == flow_id), flow_id)[:70]
         for maker in made_by:
-            print(f'    Uses data made by: {next((f.goal for f in self.memory.flows() if f.id == maker), maker)[:80]}', flush=True)
+            print(f'    Uses data made by: {goal_of(maker)}', flush=True)
+        for breaker, maker in self.memory.dependencies.learn_breaks(observation) if observation else []:
+            print(f'    Learned that {goal_of(breaker)} makes data from {goal_of(maker)} unusable', flush=True)
+        for maker in self.memory.dependencies.apply_breaks(observation) if observation else []:
+            print(f'    Data made by {goal_of(maker)} is no longer usable, so it is made again when needed', flush=True)
         for flow_id, fact, _, _, times in observations.state_dependent():
             self.memory.state.need_from_answers(flow_id, fact, times)
         observation = observations.get(observation_id)

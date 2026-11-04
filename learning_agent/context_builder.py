@@ -167,9 +167,11 @@ class ContextBuilder:
             lines.append('Pages these controls lead to:')
             lines += nearby
 
-        order = [line for line in self.memory.site_summary() if line.startswith(('The site as a whole', 'Main journey', 'Open question', 'Order learned', 'Needs state', 'Needs a login', 'Business rule'))]
+        order = [line for line in self.memory.site_summary() if line.startswith(('The site as a whole', 'Main journey', 'Open question', 'Order learned', 'Needs state', 'Needs a login', 'Business rule', 'Depends on data', 'Breaks data', 'Journey'))]
         if order:
             lines.append('Learned about the site as a whole:')
+            # What results showed comes before what the LLM wrote of the site, as the room runs out
+            order.sort(key=lambda line: not line.startswith(('Depends on data', 'Breaks data', 'Journey')))
             lines += [f'- {line}' for line in order[:MAX_RESULTS_SHOWN]]
 
         unexplored = [g['url'] for g in self.memory.gaps()['unopened_pages'][:MAX_UNEXPLORED_SHOWN]]

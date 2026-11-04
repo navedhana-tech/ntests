@@ -297,6 +297,7 @@ class LearningMemory(SiteMemory):
         lines += self.test_data.summary()
         lines += self.data_checks.summary({f.id: f.goal for f in self.flows()})
         lines += self.journeys.summary({f.id: f.goal for f in self.flows()})
+        lines += self.dependencies.summary({f.id: f.goal for f in self.flows()})
         lines += self.observations.summary({n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))})
         return lines
 

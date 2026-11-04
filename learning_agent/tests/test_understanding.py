@@ -415,6 +415,49 @@ def test_a_page_showing_what_another_flow_sent_reads_its_data(tmp_path):
     memory.close()
 
 
+def test_signing_in_with_another_account_weakens_the_link(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
+    _ran(memory, register, {'reg_email': 'me@example.com'}, ['POST /users/register 201'])
+    memory.test_data.made(register.id, 'form', {'reg_email': 'me@example.com'})
+    _ran(memory, sign_in, {'login_email': 'me@example.com'}, ['POST /users/login 200'])
+    assert memory.dependencies.uses_data_from(sign_in.id) == [register.id]
+    _ran(memory, sign_in, {'login_email': 'demo@example.com'}, ['POST /users/login 200'])
+    assert memory.dependencies.uses_data_from(sign_in.id) == [], 'one for, one against: it counts no more'
+    memory.close()
+
+
+def test_a_flow_that_breaks_anothers_data_is_learned_and_then_applied_before_anything_fails(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    register, sign_in, reset = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5), _worked(memory, 'Reset password')
+    _ran(memory, register, {'reg_email': 'me@example.com'}, ['POST /users/register 201'])
+    memory.test_data.mark_creating('form')
+    memory.test_data.made(register.id, 'form', {'reg_email': 'me@example.com'})
+    _ran(memory, sign_in, {'login_email': 'me@example.com'}, ['POST /users/login 200'])
+    _ran(memory, reset, {'reset_email': 'me@example.com'}, ['POST /users/forgot-password 200'])
+    observation_id = memory.observations.record(sign_in, {'login_email': 'me@example.com'}, set(), set(), '/', [], '', ['POST /users/login 401'], 'did_not_work', None)
+    assert memory.dependencies.learn_breaks(memory.observations.get(observation_id)) == [(reset.id, register.id)]
+    assert memory.test_data.latest_of(register.id) is None, 'its record went stale'
+    assert any(line.startswith('Breaks data: Reset password makes what Register made unusable') for line in memory.site_summary())
+    memory.test_data.made(register.id, 'form', {'reg_email': 'me+2@example.com'})
+    observation_id = memory.observations.record(reset, {'reset_email': 'me+2@example.com'}, set(), set(), '/', [], '', ['POST /users/forgot-password 200'], 'worked', None)
+    assert memory.dependencies.apply_breaks(memory.observations.get(observation_id)) == [register.id]
+    assert memory.test_data.latest_account() is None, 'stale at once, before signing in fails on it'
+    memory.close()
+
+
+def test_dependencies_reach_the_page_prompt_before_what_the_llm_wrote(tmp_path):
+    from browser_use.learning_agent.context_builder import ContextBuilder
+    memory = LearningMemory(tmp_path, 'site')
+    register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
+    _ran(memory, register, {'email': 'me@example.com'}, ['POST /users/register 201'])
+    _ran(memory, sign_in, {'email': 'me@example.com'}, ['POST /users/login 200'])
+    memory.remember_overview('A shop', ['Browse'] * 4, ['Q?'] * 4, ['Rule'] * 6)
+    known = ContextBuilder(memory).known_about_site('http://x/', [])
+    assert 'Depends on data: Sign in uses what Register made' in known
+    memory.close()
+
+
 def test_accounts_kept_before_records_become_records(tmp_path):
     import sqlite3
     db = sqlite3.connect(tmp_path / 'site_memory.db')
