@@ -455,6 +455,15 @@ class LearningAgent:
             queue += [(JOURNEY, f) for f in steps]
         return queue
 
+    def _forget_account_a_form_may_change(self, flow: LearnedFlow, has_password: bool, writes: set[str]) -> None:
+        """A form that took nothing but the account's email, like a password reset, can change what signs in to that account:
+        a new account is safer than a password that may no longer work.
+        ponytail: judged by the form's shape, not its effect; a newsletter form given that email also retires it, costing one sign-up."""
+        typed = [v for v in self.typed_this_flow.values() if v]
+        made_here = self.submitted is not None and self.memory.identities.creates_accounts(self.submitted[0])
+        if flow.intent == 'normal' and not has_password and writes and not made_here and typed == [self.memory.identities.latest_email()]:
+            self.memory.identities.forget(typed[0])
+
     def _journey_step_done(self, verdict: str) -> None:
         """A step that didn't work ends the journey there: the rest would only show what that step broke."""
         if self.journey is None:
@@ -543,6 +552,7 @@ class LearningAgent:
             email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
             if email and email == self.memory.identities.latest_email():
                 self.memory.identities.forget(email)  # it worked before, so the site dropped it; the next sign-up makes another
+        self._forget_account_a_form_may_change(flow, has_password, writes)
         unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
         self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
         if self.submitted is not None:

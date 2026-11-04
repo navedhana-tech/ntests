@@ -759,6 +759,28 @@ def test_signing_in_uses_the_password_the_account_was_made_with(tmp_path):
     memory.close()
 
 
+def test_a_form_taking_only_the_accounts_email_retires_the_account(tmp_path):
+    from browser_use.learning_agent.llm_advisor import LlmAdvisor
+    memory = LearningMemory(tmp_path, 'site')
+    memory.identities.created('me+r1@example.com', 'component:button:register', 'pw')
+    memory.add_flow('http://x/', 'Reset the password', 3, [{'component': 'component:button:reset', 'name': 'Reset', 'value': ''}], 'structure', 'shows_message', 'normal', 'success')
+    flow = memory.flows()[0]
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
+    agent.typed_this_flow = {'component:input:email': 'me+r1@example.com', 'component:input:name': 'Ann'}
+    agent._forget_account_a_form_may_change(flow, False, {'accepted:POST /reset'})
+    assert memory.identities.latest_email() == 'me+r1@example.com', 'a form asking more than the email, like a contact form, keeps it'
+    agent.typed_this_flow = {'component:input:email': 'me+r1@example.com'}
+    agent.submitted = ('component:button:register', False)
+    agent._forget_account_a_form_may_change(flow, False, {'accepted:POST /users'})
+    assert memory.identities.latest_email() == 'me+r1@example.com', 'the form that made the account keeps it'
+    agent.submitted = ('component:button:reset', False)
+    agent._forget_account_a_form_may_change(flow, False, set())
+    assert memory.identities.latest_email() == 'me+r1@example.com', 'refused by the site, nothing changed'
+    agent._forget_account_a_form_may_change(flow, False, {'accepted:POST /reset'})
+    assert memory.identities.latest_account() is None, 'its password may have changed, so the next sign-up makes a new one'
+    memory.close()
+
+
 def test_a_check_meant_to_be_refused_that_the_site_accepts_is_a_likely_bug(tmp_path):
     from browser_use.learning_agent.llm_advisor import LlmAdvisor
     memory = LearningMemory(tmp_path, 'site')
