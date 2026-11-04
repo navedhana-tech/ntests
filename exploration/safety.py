@@ -578,7 +578,8 @@ class ExplorationSafetyGate:
                     self.log_decision(decision)
                     return decision
 
-            for pattern in CONSEQUENTIAL_SECURITY_PATTERNS:
+            # A password reset or change is allowed only on a local development host, where the app under test is the user's own
+            for pattern in [] if is_local_dev_host(current_url) else CONSEQUENTIAL_SECURITY_PATTERNS:
                 if re.search(pattern, lower_label):
                     decision = SafetyDecision(
                         decision=SafetyDecisionStatus.BLOCKED,

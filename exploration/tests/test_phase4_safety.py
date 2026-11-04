@@ -351,6 +351,11 @@ def test_consequential_action_types_and_labels():
         assert dec.decision == SafetyDecisionStatus.BLOCKED
         assert dec.reason_code == "CONSEQUENTIAL_PAYMENT_OR_ORDER"
 
+    # Resetting a password: blocked on a real site, allowed on the user's own app on a local host
+    reset = {"role": "button", "label": "Reset password"}
+    assert gate.evaluate_action("click", {}, reset, "https://practicesoftwaretesting.com/auth/forgot-password").reason_code == "CONSEQUENTIAL_SECURITY_SETTING"
+    assert gate.evaluate_action("click", {}, reset, "http://127.0.0.1:8000/reset").reason_code != "CONSEQUENTIAL_SECURITY_SETTING"
+
     # Moving money: blocked on a real site, even a demo bank, and allowed on the user's own app on a local host
     for label in ["Transfer", "Send Payment", "Apply Now", "Withdraw Funds"]:
         dec = gate.evaluate_action("click", {}, {"role": "button", "label": label}, "https://parabank.parasoft.com/parabank/transfer.htm")
