@@ -30,6 +30,14 @@ def is_submit_type(control: dict[str, Any]) -> bool:
     return kind != 'reset'
 
 
+def scope_fields(controls: list[dict[str, Any]]) -> None:
+    """Each field gets the name of the button that sends it as its scope, so the Email of a sign-up form and the Email of a
+    sign-in form are two components, with their own rules and values, even when the site gives both the same id."""
+    for button in (c for c in controls if is_submit_type(c)):
+        for field in fields_for(button, controls):
+            field.setdefault('scope', ' '.join(str(button.get('ax_name') or button.get('text_content') or '').split()).lower()[:40])
+
+
 def fields_for(button: dict[str, Any], controls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The fields this button acts on, or none if nothing clearly belongs to it."""
     fields = [c for c in controls if action_kind(c) != 'click']

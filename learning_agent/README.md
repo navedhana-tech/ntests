@@ -23,6 +23,7 @@ run_learning_agent.py        Command line: sets up the LLM, browser and safety r
     next_step_decider.py     Decides from memory: ask the LLM, run a flow, open a page, or finish
     llm_advisor.py           Asks the LLM, counts each call, and checks each answer
       context_builder.py     Builds what the LLM is told for each kind of question
+      knowledge.py           The website knowledge package other agents read: claims with status and evidence, exported after every visit
     browser_actions.py       Reads the page and acts on it, always through the safety gate
     control_locators.py      Finds a saved control again after the page changes
     learning_memory.py       Stores page meanings, flows, locators and LLM usage
@@ -50,6 +51,8 @@ run_site_bench.py            Scores on real sites with hand-checked keys in site
 | Dependencies no link shows | A flow that types an identifying value (an email, a password, a value made unique) that another form sent and the site accepted uses that flow's data: a `USES_DATA` edge in the graph, mapping its fields to the maker's. Also a page that newly shows what another flow sent. Working with values the maker never made weakens the link. A flow that failed on another's data, after a third flow sent that data and was accepted, learns `INVALIDATES`: from then on that data goes stale as soon as the third flow is accepted with it. All of it goes into the page prompt, ahead of what the LLM wrote | `dependencies.py` |
 | The main journeys, end to end | Chains built back from a goal: the flows whose data it used, then producers of the state it needs, never looping. One runs end to end each visit, stopping at the first step that fails | `journeys.py` |
 | The rules each field follows | A refusal tied to a field becomes rules (numeric, lengths, format, unique) once, via the LLM; values are built to them | `field_rules.py` |
+| What other agents can read | Every piece of knowledge as a claim: observed, inferred, unverified, contradicted or stale, with its evidence and a confidence from how often it held. Exported to `website_knowledge/` after every visit (or with `export_knowledge.py`), passwords masked; `KnowledgePackage` answers questions from it without a browser | `knowledge.py` |
+| Which form a field belongs to | Each field gets the name of the button that sends it, so the Email of sign-up and of sign-in are two components even when the site gives both one id | `task_groups.py` |
 | What the agent made, and which test accounts exist | Every form the site accepted from a normal flow is a record of the values sent, by field; a flow that uses another's data types that flow's latest live values. Records of forms that make accounts are the accounts: those forms get fresh emails, sign-in uses the account made, with the password it was made with | `test_data.py` |
 | Whether the data is right, not only the reply | A sort must leave the list in order, results should mention the word searched, signing in must survive a reload | `data_checks.py` |
 | One template is one thing to test | Pages fingerprinted by structure (SimHash of tag paths); copies under a known parent path are opened last, and the least-tried template goes first | `page_templates.py` |

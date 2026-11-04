@@ -554,6 +554,8 @@ class LearningAgent:
         has_password = self._has_password_step(flow)
         after = await self._current_facts()
         signs_in = verdict == WORKED and flow.intent == 'normal' and has_password and bool({f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))})
+        if signs_in and self.submitted:
+            self.memory.test_data.mark_signing_in(self.submitted[0])
         if signs_in:
             first_time = not self.signed_in
             self.signed_in = True

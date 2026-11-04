@@ -977,3 +977,67 @@ def test_the_chain_site_links_its_flows_only_by_data():
         assert 'Book seat' in urllib.request.urlopen(url + '/book').read().decode()
     finally:
         site.stop()
+
+
+def test_two_forms_with_the_same_field_id_have_two_components():
+    from browser_use.learning_agent.task_groups import scope_fields
+    sign_up = [{'tag_name': 'input', 'ax_name': 'Email', 'attributes': {'id': 'email', 'type': 'email'}, 'form_id': 1},
+               {'tag_name': 'button', 'ax_name': 'Create account', 'attributes': {'type': 'submit'}, 'form_id': 1}]
+    sign_in = [{'tag_name': 'input', 'ax_name': 'Email', 'attributes': {'id': 'email', 'type': 'email'}, 'form_id': 2},
+               {'tag_name': 'button', 'ax_name': 'Sign in', 'attributes': {'type': 'submit'}, 'form_id': 2}]
+    menu = {'tag_name': 'a', 'ax_name': 'Home', 'attributes': {'href': '/'}}
+    scope_fields([*sign_up, menu])
+    scope_fields([*sign_in, dict(menu)])
+    assert component_id(sign_up[0]) == 'component:input:#email@create account'
+    assert component_id(sign_in[0]) == 'component:input:#email@sign in'
+    assert component_id(menu) == component_id(dict(menu)), 'a link is the same component on every page'
+    assert 'scope' not in sign_up[1], 'a button is its own form'
+
+
+def test_the_knowledge_package_answers_without_the_browser_or_the_database(tmp_path):
+    from browser_use.learning_agent.knowledge import KnowledgePackage, export
+    memory = LearningMemory(tmp_path, 'site')
+    register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
+    memory.see_page('http://x/signin', 'Sign in', [{'tag_name': 'input', 'ax_name': 'Password', 'attributes': {'id': 'pw', 'type': 'password'}}])
+    _ran(memory, register, {'email': 'me@example.com', 'component:input:#pw': 'Secret-1'}, ['POST /users/register 201'])
+    _ran(memory, sign_in, {'email': 'me@example.com', 'component:input:#pw': 'Secret-1'}, ['POST /users/login 200'])
+    _ran(memory, sign_in, {'email': 'me@example.com', 'component:input:#pw': 'Secret-1'}, ['POST /users/login 200'])
+    memory.journeys.build()
+    package = KnowledgePackage(export(memory, tmp_path / 'knowledge'))
+    memory.close()
+    assert package.manifest['schema_version'] == 1 and package.manifest['website'] == 'site'
+    dependency = package.claims('data_dependency')[0]
+    assert dependency['claim'] == 'Sign in uses data made by Register' and dependency['status'] == 'observed', 'seen twice'
+    assert [o['goal'] for o in package.evidence(dependency['id'])] == ['Sign in', 'Sign in']
+    assert [s['goal'] for s in package.workflow('sign in')['steps']] == ['Register', 'Sign in']
+    assert 'Secret-1' not in (tmp_path / 'knowledge' / 'evidence' / 'observations.json').read_text(), 'passwords stay in the memory'
+
+
+def test_a_form_that_signed_in_never_counts_as_making_accounts(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.test_data.mark_signing_in('component:button:sign in')
+    memory.test_data.created('me@example.com', 'component:button:sign in', 'pw')
+    memory.test_data.mark_creating('component:button:sign in')
+    assert not memory.test_data.creates_accounts('component:button:sign in'), 'a 2nd sign-in leaves no new cookie, so it can look like a sign-up'
+    memory.test_data.mark_creating('component:button:register')
+    memory.test_data.mark_signing_in('component:button:register')
+    assert not memory.test_data.creates_accounts('component:button:register'), 'what signed in wins over an earlier guess'
+    memory.close()
+
+
+def test_a_second_flow_on_the_same_form_neither_forgets_fields_nor_breaks_the_data(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    register, sign_in, again = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5), _worked(memory, 'Sign in again')
+    for flow in (sign_in, again):  # both send the sign-in form
+        memory.db.execute("UPDATE learned_flows SET steps = ? WHERE id = ?", (json.dumps([{'component': 'email', 'name': 'Email'}, {'component': 'component:button:Sign in', 'name': 'Sign in'}]), flow.id))
+    memory.db.commit()
+    register, sign_in, again = (next(f for f in memory.flows() if f.id == x.id) for x in (register, sign_in, again))
+    _ran(memory, register, {'reg_email': 'me@example.com', 'reg_pw': 'Secret-1'}, ['POST /users/register 201'])
+    memory.test_data.made(register.id, 'form', {'reg_email': 'me@example.com', 'reg_pw': 'Secret-1'})
+    _ran(memory, sign_in, {'email': 'me@example.com', 'pw': 'Secret-1'}, ['POST /users/login 200'])
+    _ran(memory, sign_in, {'pw': 'Secret-1'}, ['POST /users/login 200'])  # the email box was already filled
+    assert memory.dependencies.value_for(sign_in.id, 'email') == 'me@example.com', 'the email mapping is kept'
+    _ran(memory, again, {'email': 'me@example.com', 'pw': 'Secret-1'}, ['POST /users/login 200'])
+    observation_id = memory.observations.record(sign_in, {'email': 'me@example.com', 'pw': 'Secret-1'}, set(), set(), '/', [], '', ['POST /users/login 401'], 'did_not_work', None)
+    assert memory.dependencies.learn_breaks(memory.observations.get(observation_id)) == [], 'another sign-in flow broke nothing'
+    memory.close()

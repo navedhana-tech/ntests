@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS test_data (
     website TEXT, id INTEGER PRIMARY KEY AUTOINCREMENT, flow TEXT, form TEXT, run INTEGER, vals TEXT, live INTEGER DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS creating_forms (website TEXT, form TEXT, PRIMARY KEY (website, form));
+CREATE TABLE IF NOT EXISTS signing_in_forms (website TEXT, form TEXT, PRIMARY KEY (website, form));
 """
 
 
@@ -75,14 +76,26 @@ class TestData:
 
     def created(self, email: str, form: str, password: str = '') -> None:
         """A sign-up that worked: its form creates accounts. Its record is usually made already; one is added if not."""
+        if self.signs_in(form):
+            return  # a second sign-in in one session leaves no new cookie, so it can look like this
         self.mark_creating(form)
         if all(email != made for made, _ in self._accounts()):
             self.made('', form, {'email': email, 'password': password})
 
     def mark_creating(self, form: str) -> None:
         """A form the server answered 409 Conflict: what it sends must not exist already, so it creates things and needs fresh values."""
-        self.db.execute('INSERT OR IGNORE INTO creating_forms VALUES (?, ?)', (self.website, form))
+        if not self.signs_in(form):
+            self.db.execute('INSERT OR IGNORE INTO creating_forms VALUES (?, ?)', (self.website, form))
+            self.db.commit()
+
+    def mark_signing_in(self, form: str) -> None:
+        """A form whose success left a new session in the browser signs in: it never makes accounts, whatever it was taken for."""
+        self.db.execute('INSERT OR IGNORE INTO signing_in_forms VALUES (?, ?)', (self.website, form))
+        self.db.execute('DELETE FROM creating_forms WHERE website = ? AND form = ?', (self.website, form))
         self.db.commit()
+
+    def signs_in(self, form: str) -> bool:
+        return self.db.execute('SELECT 1 FROM signing_in_forms WHERE website = ? AND form = ?', (self.website, form)).fetchone() is not None
 
     def creates_accounts(self, form: str) -> bool:
         return self.db.execute('SELECT 1 FROM creating_forms WHERE website = ? AND form = ?', (self.website, form)).fetchone() is not None

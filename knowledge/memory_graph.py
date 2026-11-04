@@ -91,11 +91,13 @@ def component_id(meta: dict[str, Any]) -> str | None:
     attrs = meta.get('attributes') or {}
     # Names can arrive late or change with the content, so what the page's authors made stable comes first
     stable = attrs.get('id') or attrs.get('data-test') or attrs.get('data-testid')
+    # A field belongs to the form that sends it, when the reader knows it: one #email in sign-up and sign-in is two fields
+    scope = f"@{meta['scope']}" if meta.get('scope') else ''
     if stable and not _ID_SEGMENT.match(str(stable)):
-        return f'{COMPONENT}:{tag}:#{stable}'
+        return f'{COMPONENT}:{tag}:#{stable}{scope}'
     href = attrs.get('href')
     target = page_type_of(str(href)) if isinstance(href, str) and href and not href.startswith(('#', 'javascript:', 'mailto:', 'tel:')) else ''
-    return f'{COMPONENT}:{tag}:{name.lower()}:{target}'
+    return f'{COMPONENT}:{tag}:{name.lower()}:{target}{scope}'
 
 
 def confidence(support: int, contradict: int) -> float:

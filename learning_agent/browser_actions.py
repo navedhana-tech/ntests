@@ -23,7 +23,7 @@ from browser_use.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
 from browser_use.knowledge.memory_graph import component_name
 from browser_use.learning_agent.browser_actions_kinds import action_kind
-from browser_use.learning_agent.task_groups import fields_for, is_submit_type
+from browser_use.learning_agent.task_groups import fields_for, is_submit_type, scope_fields
 from browser_use.tools.service import Tools
 
 CALL_TYPES = ('XHR', 'Fetch')  # requests a page script sends; a page load counts only when it sends a form
@@ -507,6 +507,7 @@ class BrowserActions:
                 control['text_content'] = text.strip()[:200]
             control.update(_place_on_page(node))
         name_the_nameless(controls)
+        scope_fields(controls)
         self.controls = controls
         self._nodes = selector_map
         evidence: dict[str, Any] = {}

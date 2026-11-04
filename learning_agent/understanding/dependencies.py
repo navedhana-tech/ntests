@@ -61,8 +61,10 @@ class Dependencies:
             # The same form sent again, like a second sign-up, is the form itself and not something it depends on
             if maker is not None and maker['flow'] != observation['flow'] and maker['controls'] and maker['controls'][-1] != form:
                 made_by.setdefault(maker['flow'], {})[field] = their_field
+        known = dict(self._mapped(observation['flow']))
         for flow, fields in made_by.items():
-            self.memory._edge(f"flow:{observation['flow']}", USES_DATA, f'flow:{flow}', fields=fields)
+            # A run that typed fewer fields, as one box was already filled, keeps what earlier runs showed about the others
+            self.memory._edge(f"flow:{observation['flow']}", USES_DATA, f'flow:{flow}', fields={**known.get(flow, {}), **fields})
         for maker, mapping in self._mapped(observation['flow']):
             typed = {observation['typed'].get(field) for field in mapping} - {None, ''}
             if maker not in made_by and typed and not typed & self.memory.test_data.values_ever(maker):
@@ -81,6 +83,9 @@ class Dependencies:
             return []
         rows = self.memory.observations._rows('AND id < ? AND intent = ?', (observation['id'], 'normal'))
         last_worked = max((o['id'] for o in rows if o['flow'] == observation['flow'] and o['verdict'] == 'worked'), default=0)
+        # Sending the same form, like a second sign-in flow, is using the data, never what broke it
+        form = observation['controls'][-1] if observation['controls'] else ''
+        rows = [o for o in rows if not o['controls'] or o['controls'][-1] != form]
         found = []
         for maker, mapping in self._mapped(observation['flow']):
             record = self.memory.test_data.latest_of(maker) or {}

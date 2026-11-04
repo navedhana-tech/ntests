@@ -26,6 +26,7 @@ from browser_use.agents.inference import local_llm
 from browser_use.agents.llm_readiness import LlmNotReady, ensure_llm_ready
 from browser_use.browser import BrowserProfile, BrowserSession
 from browser_use.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
+from browser_use.learning_agent.knowledge import export as export_knowledge
 from browser_use.exploration.views import SiteProfile
 from browser_use.learning_agent.browser_actions import BrowserActions
 from browser_use.learning_agent.learning_agent import LearningAgent
@@ -116,8 +117,9 @@ async def main() -> int:
         print_progress(memory)
         (site_dir / 'site_knowledge.md').write_text(memory.learning_report(), encoding='utf-8')
         (site_dir / 'llm_prompts.md').write_text(memory.prompts_report(), encoding='utf-8')
+        export_knowledge(memory, site_dir / 'website_knowledge')  # what other agents read, without a browser
         memory.close()
-    print(f'\nEverything learned: {site_dir / "site_memory.db"} and {site_dir / "site_knowledge.md"}')
+    print(f'\nEverything learned: {site_dir / "site_memory.db"}; for other agents: {site_dir / "website_knowledge"}')
     return 0
 
 
