@@ -69,6 +69,17 @@ CONSEQUENTIAL_PAYMENT_PATTERNS = [
     r'\bpayment\s+method\b',
 ]
 
+# Moving money, even a demo bank's: transfers, payments, withdrawals, deposits and loans. Allowed only on a local
+# development host, where the app under test is the user's own
+MONEY_MOVEMENT_PATTERNS = [
+    r'\btransfer\b', r'\bsend\s+payment\b', r'\bbill\s*pay\b', r'\bwithdraw', r'\bdeposit\b', r'\bloan\b', r'\bapply\s+now\b',
+]
+
+
+def is_local_dev_host(url: str | None) -> bool:
+    host = (urllib.parse.urlsplit(str(url or '')).hostname or '').lower()
+    return host in ('localhost', '127.0.0.1', '::1') or host.endswith(('.localhost', '.test'))
+
 CONSEQUENTIAL_DESTRUCTION_PATTERNS = [
     r'\bdelete\s+account\b', r'\bdelete\s+my\s+account\b', r'\bremove\s+account\b',
     r'\bterminate\s+account\b', r'\bcancel\s+subscription\b', r'\berase\s+data\b',
@@ -536,7 +547,8 @@ class ExplorationSafetyGate:
                 self.log_decision(decision)
                 return decision
 
-            for pattern in CONSEQUENTIAL_PAYMENT_PATTERNS:
+            money = [] if is_local_dev_host(current_url) else MONEY_MOVEMENT_PATTERNS
+            for pattern in [*CONSEQUENTIAL_PAYMENT_PATTERNS, *money]:
                 if re.search(pattern, lower_label):
                     decision = SafetyDecision(
                         decision=SafetyDecisionStatus.BLOCKED,
