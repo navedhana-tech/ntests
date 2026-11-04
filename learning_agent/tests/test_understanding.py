@@ -781,6 +781,21 @@ def test_a_form_taking_only_the_accounts_email_retires_the_account(tmp_path):
     memory.close()
 
 
+def test_a_proposed_value_never_replaces_one_the_site_accepted(tmp_path):
+    from browser_use.learning_agent.learning_agent import FIELD_VALUE
+    from browser_use.learning_agent.llm_advisor import LlmAdvisor
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
+    memory.remember_answer(FIELD_VALUE + 'phone', '5550100')
+    agent._keep_proposed_values([{'component': 'phone', 'value': '+1234567890'}, {'component': 'zip', 'value': '12345'}])
+    assert memory.recall_answer(FIELD_VALUE + 'phone') == '5550100', 'accepted by the site, so kept'
+    assert memory.recall_answer(FIELD_VALUE + 'zip') == '12345', 'nothing known yet, so the proposal is the best guess'
+    memory.remember_answer(FIELD_VALUE + 'phone', '')  # the site refused it
+    agent._keep_proposed_values([{'component': 'phone', 'value': '5550199'}])
+    assert memory.recall_answer(FIELD_VALUE + 'phone') == '5550199'
+    memory.close()
+
+
 def test_a_check_meant_to_be_refused_that_the_site_accepts_is_a_likely_bug(tmp_path):
     from browser_use.learning_agent.llm_advisor import LlmAdvisor
     memory = LearningMemory(tmp_path, 'site')

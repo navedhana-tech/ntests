@@ -847,10 +847,15 @@ class LearningAgent:
         for proposed in await self.advisor.flows_after_message(page.url, flow.goal, await self._tied_to_fields(flow, new, page), page.controls):
             self._add_flow(page, proposed, 'llm')
             if proposed.intent == 'normal':
-                # A value proposed because the site refused the last one is the best guess for that field from now on, in every flow
-                for step in proposed.steps:
-                    if step.get('component') and step.get('value') and not step.get('action') and step['value'] not in self._refused_in(step['component']):
-                        self.memory.remember_answer(FIELD_VALUE + step['component'], step['value'])
+                self._keep_proposed_values(proposed.steps)
+
+    def _keep_proposed_values(self, steps: list[dict[str, Any]]) -> None:
+        """A value proposed because the site refused the last one is the best guess for that field from now on, in every flow.
+        A field that still holds a value the site accepted keeps it: the proposal may be about another field's message."""
+        for step in steps:
+            field = step.get('component')
+            if field and step.get('value') and not step.get('action') and step['value'] not in self._refused_in(field) and not self.memory.recall_answer(FIELD_VALUE + field):
+                self.memory.remember_answer(FIELD_VALUE + field, step['value'])
 
     async def _tied_to_fields(self, flow: LearnedFlow, messages: list[str], page: PageView, all_errors: bool = False) -> list[str]:
         """A reply sitting in one field's box is about that field: "Phone: Only numbers are allowed", so the LLM fixes the right one.
