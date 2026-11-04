@@ -10,6 +10,7 @@ import json
 import secrets
 import threading
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 
@@ -24,6 +25,8 @@ class AnswerKey:
     dependencies: list[tuple[str, str]] = field(default_factory=list)  # control whose flow works only after a flow ending on the other
     journeys: list[tuple[str, str]] = field(default_factory=list)  # a control whose flow comes before the other's in some journey
     breaks: list[tuple[str, str]] = field(default_factory=list)  # a control whose flow makes data the other's flow made unusable
+    endpoints: list[tuple[str, str]] = field(default_factory=list)  # (method, route) of the site's own API
+    entities: dict[str, list[str]] = field(default_factory=dict)  # an entity in the API's answers -> the fields it must have
 
 
 def _page(title: str, nav: str, body: str) -> str:
@@ -303,13 +306,16 @@ class ChainSite(_Site):
         dependencies=[('Sign in now', 'Create account'), ('Book seat', 'Sign in now'), ('Show my bookings', 'Book seat')],
         journeys=[('Create account', 'Sign in now'), ('Sign in now', 'Book seat')],
         breaks=[('Reset password', 'Create account')],
+        endpoints=[('POST', '/api/register'), ('POST', '/api/login'), ('POST', '/api/bookings'), ('GET', '/api/bookings'), ('POST', '/api/reset')],
+        entities={'user': ['id', 'email', 'name'], 'booking': ['id', 'workshop', 'note', 'user_id']},
     )
     DEMO = ('demo@workshop.test', 'Demo-pass-1')
 
     def __init__(self) -> None:
         self.accounts = {self.DEMO[0]: self.DEMO[1]}
         self.sessions: dict[str, str] = {}
-        self.bookings: dict[str, list[str]] = {}
+        self.bookings: dict[str, list[tuple[str, str]]] = {}
+        self.names: dict[str, str] = {}
 
     def get(self, path: str) -> str | None:
         email = '<label>Email <input id="email" name="email" type="email"></label>'
@@ -334,8 +340,20 @@ class ChainSite(_Site):
     def post(self, path: str, fields: dict[str, str]) -> tuple[str, str | None]:
         return _page('Done', self.nav, ''), None
 
-    def api(self, method: str, path: str, fields: dict[str, str], cookie: str) -> tuple[int, str, str | None]:
-        """(status, message, a session cookie to set)."""
+    def api(self, method: str, path: str, fields: dict[str, str], cookie: str) -> tuple[int, dict[str, Any], str | None]:
+        """(status, the JSON answer, a session cookie to set). Answers carry the objects made, with ids, as real APIs do."""
+        status, message, session = self._api(method, path, fields, cookie)
+        email = fields.get('email', '').strip().lower() or self.sessions.get(cookie, '')
+        answer: dict[str, Any] = {'message': message}
+        if status in (200, 201) and path in ('/api/register', '/api/login'):
+            answer['user'] = {'id': list(self.accounts).index(email) + 1, 'email': email, 'name': self.names.get(email, '')}
+        if status in (200, 201) and path == '/api/bookings':
+            mine = self.bookings.get(self.sessions.get(cookie, ''), [])
+            answer['bookings'] = [{'id': n + 1, 'workshop': w, 'note': note, 'user_id': list(self.accounts).index(self.sessions[cookie]) + 1}
+                                  for n, (w, note) in enumerate(mine)]
+        return status, answer, session
+
+    def _api(self, method: str, path: str, fields: dict[str, str], cookie: str) -> tuple[int, str, str | None]:
         user = self.sessions.get(cookie)
         email, password = fields.get('email', '').strip().lower(), fields.get('password', '')
         if path == '/api/register':
@@ -346,6 +364,7 @@ class ChainSite(_Site):
             if email in self.accounts:
                 return 409, 'That email is already registered', None
             self.accounts[email] = password
+            self.names[email] = fields.get('name', '')
             return 201, f'Account created for {email}. You can sign in now.', None
         if path == '/api/login':
             if not email or self.accounts.get(email) != password:
@@ -357,11 +376,11 @@ class ChainSite(_Site):
             if not user:
                 return 401, 'Please sign in first', None
             booked = self.bookings.get(user) or []
-            return 200, ('Your bookings: ' + '; '.join(booked)) if booked else 'No bookings yet', None
+            return 200, ('Your bookings: ' + '; '.join(f'{w}, note: {n}' for w, n in booked)) if booked else 'No bookings yet', None
         if path == '/api/bookings':
             if not user:
                 return 401, 'Please sign in first', None
-            self.bookings.setdefault(user, []).append(f"{fields.get('workshop', '')}, note: {fields.get('note', '')}")
+            self.bookings.setdefault(user, []).append((fields.get('workshop', ''), fields.get('note', '')))
             return 201, 'Seat booked', None
         if path == '/api/reset':
             if email not in self.accounts or email == self.DEMO[0]:
@@ -387,13 +406,13 @@ class RunningSite:
 
             def _api(self, method: str, path: str, fields: dict[str, str]) -> None:
                 cookie = next((c.split('=', 1)[1] for c in (self.headers.get('Cookie') or '').split('; ') if c.startswith('session=')), '')
-                status, message, session = site.api(method, path, fields, cookie)
+                status, answer, session = site.api(method, path, fields, cookie)
                 self.send_response(status)
                 self.send_header('Content-Type', 'application/json')
                 if session:
                     self.send_header('Set-Cookie', f'session={session}; Path=/; HttpOnly')
                 self.end_headers()
-                self.wfile.write(json.dumps({'message': message}).encode())
+                self.wfile.write(json.dumps(answer).encode())
 
             def do_GET(self) -> None:
                 path = urlparse(self.path).path

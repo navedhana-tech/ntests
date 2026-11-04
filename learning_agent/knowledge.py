@@ -110,6 +110,15 @@ def claims(memory: Any) -> list[dict[str, Any]]:
     for rule in overview.get('rules') or []:
         found.append(_claim(memory, 'business_rule', 'site', rule, INFERRED, ['site_overview'], overview.get('run', 0), overview.get('run', 0)))
 
+    for endpoint in memory.api.endpoints():
+        what = f"{endpoint['method']} {endpoint['route']} answers {', '.join(sorted(endpoint['statuses']))}"
+        found.append(_claim(memory, 'api_endpoint', f"api:{endpoint['method']} {endpoint['route']}", what, OBSERVED if endpoint['seen'] > 1 else UNVERIFIED,
+                            [f'called_by:{c}' for c in endpoint['called_by']], endpoint['first_run'], endpoint['last_run'], endpoint['seen']))
+    for entity in memory.api.entities():
+        refs = f"; points at {', '.join(sorted(set(entity['refs'].values())))}" if entity['refs'] else ''
+        found.append(_claim(memory, 'entity', f"entity:{entity['name']}", f"{entity['name']} has {', '.join(entity['fields'])}{refs}",
+                            OBSERVED if entity['seen'] > 1 else UNVERIFIED, [f'api:{e}' for e in entity['endpoints']], entity['first_run'], entity['last_run'], entity['seen']))
+
     for row in _rows(memory, 'SELECT * FROM data_checks WHERE website = ? AND passed = 0'):
         found.append(_claim(memory, 'unexpected_outcome', f"flow:{row['flow']}", row['detail'], OBSERVED, [f"flow:{row['flow']}"], row['run'], row['run']))
     return found
@@ -159,6 +168,8 @@ def export(memory: Any, out: Path) -> Path:
                                      for j in memory.journeys.all()],
         'behaviour/state_transitions.json': [c for c in every if c['type'] == 'state_need'],
         'application_data/dependencies.json': [c for c in every if c['type'] == 'data_dependency'],
+        'application_data/api_catalog.json': memory.api.endpoints(),
+        'application_data/entities.json': {'from_api': memory.api.entities(), 'from_pages': memory.entities.summary()},
         'application_data/validation_rules.json': [c for c in every if c['type'] == 'validation_rule'],
         'application_data/test_data.json': [{**r, 'vals': _hide_passwords(memory, json.loads(r['vals']))}
                                             for r in _rows(memory, 'SELECT id, flow, form, run, live, vals FROM test_data WHERE website = ?')],

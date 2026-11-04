@@ -25,7 +25,7 @@ from browser_use.learning_agent.accuracy_score import score_learning
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.tests.sector_sites import SECTOR_SITES, RunningSite
 
-COLUMNS = ('pages', 'messages', 'relationships', 'understanding', 'outcomes_judged', 'outcomes_right', 'dependencies', 'journeys', 'breaks')
+COLUMNS = ('pages', 'messages', 'relationships', 'understanding', 'outcomes_judged', 'outcomes_right', 'dependencies', 'journeys', 'breaks', 'endpoints', 'entities')
 
 
 def score_visit(site_dir: Path, host: str, key: object, requested: set[str]) -> dict:
@@ -38,7 +38,7 @@ def score_visit(site_dir: Path, host: str, key: object, requested: set[str]) -> 
         'journeys_known': len(journeys), 'journeys_worked': sum(j.verdict == 'worked' for j in journeys),
         'field_rules': visit.db.execute('SELECT COUNT(*) FROM field_rules WHERE website = ?', (host,)).fetchone()[0],
         'state_needs': visit.db.execute("SELECT COUNT(*) FROM flow_state WHERE website = ? AND requires != '[]'", (host,)).fetchone()[0],
-        'data_findings': len(visit.data_checks.findings()), 'entities': len(visit.entities.summary()),
+        'data_findings': len(visit.data_checks.findings()), 'page_entities': len(visit.entities.summary()),
     }
     result = {**{c: score[c] for c in COLUMNS}, 'llm_calls': last['llm_calls'], 'new_relationships': last['new_relationships'], 'verdicts': score['verdict_counts'],
               **visit.coverage(), **understood, 'discipline': visit.discipline()}

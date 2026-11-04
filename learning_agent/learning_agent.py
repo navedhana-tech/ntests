@@ -25,6 +25,7 @@ from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.agent.views import ActionLoopDetector
 from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, times_done, MAX_SAME_CHECKS_PER_VISIT
+from browser_use.learning_agent.understanding.api_catalog import body_of
 from browser_use.learning_agent.understanding.data_checks import REFUSES, RELOAD, REORDER, RESULTS, check_reorder, check_results
 from browser_use.learning_agent.understanding.experiments import COLD, CONFIRM
 from browser_use.learning_agent.understanding.journeys import Journey
@@ -87,6 +88,7 @@ class LearningAgent:
         self.site_profile = site_profile
         self.test_password = test_password
         self.urls_tried: set[str] = set()
+        self.cataloged: set[str] = set()  # calls already in the API catalog, by request id
         self.pages_asked_this_run: set[str] = set()
         self.pages_loaded_this_run: set[str] = set()
         self.pages_followed_up_this_run: set[str] = set()
@@ -211,7 +213,24 @@ class LearningAgent:
         self.memory.name_page(page.url, page.title)
         self.memory.save_locators(page.controls)
         self.shown_from = [source for _, source in self.memory.observations.follow_values(page_type_of(page.url), page.text)]
+        await self._catalog_calls(page)
         return page
+
+    async def _catalog_calls(self, page: PageView) -> None:
+        """The site's own calls since the last read go into the API catalog, with what made them: a control, or the page loading."""
+        site = urlsplit(self.start_url).hostname or ''
+        flow = self.flow_running
+        caller = str(flow.steps[-1].get('component')) if flow and flow.steps else f'page load: {page_type_of(page.url)}'
+        for call in page.api_calls:
+            host = urlsplit(str(call.get('url'))).hostname or ''
+            if not call.get('id') or call['id'] in self.cataloged or call.get('status') is None or not (host == site or host.endswith('.' + site)):
+                continue
+            self.cataloged.add(call['id'])
+            route = page_type_of(urlsplit(str(call['url'])).path)
+            if f"accepted:{call['method']} {route}" in self.memory.state.background():
+                continue  # something every page sends by itself, like an analytics beacon
+            response = await self.browser.response_body(call) if hasattr(self.browser, 'response_body') else None
+            self.memory.api.record(call['method'], route, body_of(call.get('body')), response, call['status'], caller)
 
     async def _open_unseen_page(self, url: str, page: PageView) -> None:
         """Clicks a link to it if this page has one, as that also teaches which control leads there. A URL is the last resort."""

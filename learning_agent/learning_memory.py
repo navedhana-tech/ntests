@@ -13,6 +13,7 @@ from typing import Any
 
 from browser_use.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, SiteMemory, component_id, confidence, page_type_of
 from browser_use.learning_agent.control_locators import locators_of
+from browser_use.learning_agent.understanding.api_catalog import ApiCatalog
 from browser_use.learning_agent.understanding.data_checks import DataChecks
 from browser_use.learning_agent.understanding.dependencies import Dependencies
 from browser_use.learning_agent.understanding.entities import Entities
@@ -87,6 +88,7 @@ class LearningMemory(SiteMemory):
         self.dependencies = Dependencies(self)  # flows that use data other flows made, with no link between them
         self.journeys = Journeys(self)  # chains of flows that reach a goal
         self.observations = Observations(self)  # every flow run as seen, and what is read from all of them
+        self.api = ApiCatalog(self)  # the site's own API: endpoints, their shapes, and the entities in their answers
         columns = {row['name'] for row in self.db.execute('PRAGMA table_info(llm_usage)')}
         for column in ('prompt_tokens', 'answer_tokens'):  # databases from before these were measured
             if column not in columns:
@@ -298,6 +300,7 @@ class LearningMemory(SiteMemory):
         lines += self.data_checks.summary({f.id: f.goal for f in self.flows()})
         lines += self.journeys.summary({f.id: f.goal for f in self.flows()})
         lines += self.dependencies.summary({f.id: f.goal for f in self.flows()})
+        lines += self.api.summary()
         lines += self.observations.summary({n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))})
         return lines
 

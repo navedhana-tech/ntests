@@ -7,6 +7,7 @@ can get around it. An action added to the registry later stays refused until it 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from dataclasses import dataclass, field
@@ -605,8 +606,9 @@ class BrowserActions:
         method = str(request.get('method') or 'GET').upper()
         if params.get('type') not in CALL_TYPES and not (params.get('type') == 'Document' and method != 'GET'):
             return
+        # The body stays in this session only: the API catalog keeps its shape, never its values
         call = {'method': method, 'url': request.get('url'), 'fields': _field_names(request.get('postData')), 'status': None,
-                'id': request_id, 'at': time.time()}
+                'id': request_id, 'at': time.time(), 'body': request.get('postData'), 'session': session_id}
         self.calls = [*self.calls[-99:], call]
         self._call_by_request[request_id] = call
 
@@ -614,6 +616,19 @@ class BrowserActions:
         call = self._call_by_request.get(params.get('requestId'))
         if call is not None:
             call['status'] = params.get('statusCode')
+            call['type'] = next((str(v) for k, v in (params.get('headers') or {}).items() if k.lower() == 'content-type'), '')
+
+    async def response_body(self, call: dict[str, Any]) -> Any:
+        """What the server answered a call, if it answered JSON, read from the browser's own record of it."""
+        if 'json' not in str(call.get('type')) or not call.get('id'):
+            return None
+        try:
+            cdp_session = await self.session.get_or_create_cdp_session()
+            answer = await cdp_session.cdp_client.send.Network.getResponseBody(params={'requestId': call['id']}, session_id=call.get('session') or cdp_session.session_id)
+            body = answer.get('body') or ''
+            return json.loads(base64.b64decode(body) if answer.get('base64Encoded') else body)
+        except Exception:
+            return None  # gone from the browser's buffer, or not JSON after all
 
     async def guard_page_loads(self) -> None:
         """Stops a page load that isn't allowed before it happens, whatever started it: a script, a redirect, or a new tab."""

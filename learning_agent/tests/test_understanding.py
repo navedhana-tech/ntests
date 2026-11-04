@@ -971,6 +971,9 @@ def test_the_chain_site_links_its_flows_only_by_data():
         session = cookie.split(';')[0]
         assert call('/api/bookings', {'workshop': 'Pottery evening', 'note': 'Bringing my own apron'}, session)[:2] == (201, 'Seat booked')
         assert 'Bringing my own apron' in call('/api/bookings', None, session)[1], 'the bookings page shows the note sent'
+        request = urllib.request.Request(url + '/api/bookings', headers={'Cookie': session})
+        booking = json.loads(urllib.request.urlopen(request).read())['bookings'][0]
+        assert booking == {'id': 1, 'workshop': 'Pottery evening', 'note': 'Bringing my own apron', 'user_id': 2}, 'the demo account is user 1'
         assert call('/api/reset', {'email': 'me@example.com'})[0] == 200
         assert call('/api/login', me)[:2] == (401, 'Wrong email or password'), 'the reset made the old password useless'
         assert call('/api/login', {'email': 'demo@workshop.test', 'password': 'Demo-pass-1'})[0] == 200
@@ -1040,4 +1043,25 @@ def test_a_second_flow_on_the_same_form_neither_forgets_fields_nor_breaks_the_da
     _ran(memory, again, {'email': 'me@example.com', 'pw': 'Secret-1'}, ['POST /users/login 200'])
     observation_id = memory.observations.record(sign_in, {'email': 'me@example.com', 'pw': 'Secret-1'}, set(), set(), '/', [], '', ['POST /users/login 401'], 'did_not_work', None)
     assert memory.dependencies.learn_breaks(memory.observations.get(observation_id)) == [], 'another sign-in flow broke nothing'
+    memory.close()
+
+
+def test_the_api_catalog_keeps_shapes_not_values_and_finds_entities(tmp_path):
+    from browser_use.learning_agent.understanding.api_catalog import body_of, resource_of
+    memory = LearningMemory(tmp_path, 'site')
+    products = {'data': [{'id': 1, 'name': 'Hammer', 'price': 12.5, 'category_id': 3, 'category': {'id': 3, 'name': 'Tools'}}]}
+    assert memory.api.record('GET', '/api/products', None, products, 200, 'page load: /') == ['category', 'product']
+    memory.api.record('GET', '/api/products', None, {'data': [{'id': 2, 'name': 'Saw', 'price': None, 'in_stock': True}]}, 200, 'page load: /')
+    memory.api.record('POST', '/api/login', body_of('email=me%40example.com&password=Secret-1'), {'message': 'Wrong email or password'}, 401, 'component:button:sign in')
+    endpoint = next(e for e in memory.api.endpoints() if e['route'] == '/api/products')
+    assert endpoint['response'] == {'data': [{'id': 'number', 'name': 'string', 'price': 'null|number', 'category_id': 'number',
+                                              'category': {'id': 'number', 'name': 'string'}, 'in_stock': 'boolean'}]}
+    login = next(e for e in memory.api.endpoints() if e['route'] == '/api/login')
+    assert login['request'] == {'email': 'string', 'password': 'string'} and login['response'] is None, 'an error answer is about the error'
+    assert login['statuses'] == {'401': 1} and login['called_by'] == ['component:button:sign in']
+    product = next(e for e in memory.api.entities() if e['name'] == 'product')
+    assert product['refs'] == {'category_id': 'category'} and 'in_stock' in product['fields']
+    assert 'Secret-1' not in json.dumps([memory.api.endpoints(), memory.api.entities()]), 'shapes, never values'
+    assert resource_of('/api/categories/{id}') == 'category'
+    assert [resource_of(r) for r in ('/categories/tree', '/users/me', '/products/{id}/related', '/api/register')] == ['category', 'user', 'product', 'register']
     memory.close()
