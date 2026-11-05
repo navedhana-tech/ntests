@@ -19,8 +19,8 @@ from browser_use.learning_agent.knowledge import CONTRADICTED, OBSERVED, Knowled
 from browser_use.learning_agent.understanding.experiments import SESSION_FACTS
 from browser_use.learning_agent.understanding.site_state import SIGNED_IN
 
-WORKFLOW, FEATURE, VALIDATION, ACCESS, DATA, API, COMPONENT, BEHAVIOUR = (
-    'workflow', 'feature', 'validation', 'access', 'data', 'api', 'component', 'behaviour')
+WORKFLOW, FEATURE, VALIDATION, ACCESS, DATA, API, COMPONENT, BEHAVIOUR, PAGE = (
+    'workflow', 'feature', 'validation', 'access', 'data', 'api', 'component', 'behaviour', 'page')
 CONFIRMABLE, REVIEW = 'confirmable', 'review'
 
 
@@ -37,6 +37,7 @@ class TestCase(BaseModel):
     weight: Literal['confirmable', 'review'] = CONFIRMABLE
     pages: list[str] = Field(default_factory=list)
     fresh_session: bool = False  # run in a browser with nothing signed in or stored, like a first visit
+    url: str = ''  # for a page case, which runs no flow: the page to open
 
 
 # The oracles the runner knows. Every one is a property of what the site did, so it holds on any site:
@@ -50,6 +51,7 @@ ORACLES = {
     'list_ordered': 'the list came back in order (a sort)',
     'reload_keeps': 'what the flow left in the browser survives a reload',
     'repeat_answers': 'doing it twice gives the same second answer as before',
+    'page_ok': 'the page loads without an error status, a server error or a JavaScript error',
 }
 
 
@@ -235,11 +237,19 @@ def _behaviour(k: _Knowledge) -> list[TestCase]:
     return cases
 
 
+def _pages(k: _Knowledge) -> list[TestCase]:
+    """Every page the learning agent opened must still load cleanly: a property of any site, needing no knowledge of what the
+    page does, so it finds what was broken from the first visit too, like a link to a page that is gone."""
+    return [TestCase(kind=PAGE, title=f"Page loads: {route['route']}", flows=[], oracle={'page_ok': True}, expected=ORACLES['page_ok'],
+                     evidence=[f"page:{route['route']}"], pages=[route['route']], url=route['url'])
+            for route in k.package.read('structure/routes.json') if route['opened'] and not route['blocked'] and route['url']]
+
+
 def _mentions(case: TestCase, k: _Knowledge, words: list[str]) -> bool:
     """A case is about the feature when its title, its last flow's goal or page, or its endpoint names it. What a page is for
     is left out: a sign-in page described as "to book a seat" doesn't make signing in a booking case."""
     last = case.flows[-1] if case.flows else ''
-    text = ' '.join([case.title, k.goal(last), k.page(last), str(case.oracle.get('endpoint', ''))]).lower()
+    text = ' '.join([case.title, k.goal(last), k.page(last), *case.pages, str(case.oracle.get('endpoint', ''))]).lower()
     return all(re.search(rf'\b{re.escape(_stem(w))}', text) for w in words)
 
 
@@ -254,17 +264,17 @@ def _stem(word: str) -> str:
 def build_cases(package: KnowledgePackage, feature: str | None = None) -> list[TestCase]:
     """Every case the knowledge gives, or only those about a feature ("booking", "sign in"), each with what it depends on."""
     k = _Knowledge(package)
-    cases = [*_workflows(k), *_features(k), *_validation(k), *_access(k), *_data(k), *_api(k), *_components(k), *_behaviour(k)]
+    cases = [*_workflows(k), *_features(k), *_validation(k), *_access(k), *_data(k), *_api(k), *_components(k), *_behaviour(k), *_pages(k)]
     words = [w for w in re.findall(r'\w+', (feature or '').lower()) if len(w) > 2]
     if words:
         cases = [c for c in cases if _mentions(c, k, words)]
     seen, unique = set(), []
     for case in cases:
-        case.id = _id(case.kind, *case.flows, str(sorted(case.oracle.items())))
+        case.id = _id(case.kind, *case.flows, case.url, str(sorted(case.oracle.items())))
         if case.id not in seen:
             seen.add(case.id)
             unique.append(case)
-    order = [WORKFLOW, FEATURE, ACCESS, VALIDATION, DATA, API, COMPONENT, BEHAVIOUR]
+    order = [PAGE, WORKFLOW, FEATURE, ACCESS, VALIDATION, DATA, API, COMPONENT, BEHAVIOUR]
     return sorted(unique, key=lambda c: (c.weight != CONFIRMABLE, order.index(c.kind)))
 
 

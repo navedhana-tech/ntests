@@ -1,0 +1,119 @@
+#!/usr/bin/env python
+"""
+Scores the functional tester on bugs it should find. The learning agent learns the local chain site while it works; then
+bugs are planted and the tester runs every case it built from what was learned. Each planted bug is found when a case
+failed for it; a failure no planted bug explains is a false alarm. Both numbers matter: a tester that cries wolf is no use.
+
+    python run_functional_bench.py --runs 2
+    python run_functional_bench.py --runs 2 --bugs reset_server_error help_missing --label after-change
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from run_learning_agent import WORKSPACE, run_once
+
+from browser_use.agents.functional.cases import build_cases
+from browser_use.agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
+from browser_use.agents.llm_readiness import LlmNotReady, ensure_llm_ready
+from browser_use.learning_agent.knowledge import KnowledgePackage, export
+from browser_use.learning_agent.learning_memory import LearningMemory
+from browser_use.learning_agent.tests.sector_sites import ChainSite, RunningSite
+
+HOST = '127.0.0.1'
+# Which failed result shows each planted bug: by the kind of case and what it names, so a failure for another reason doesn't count
+CAUGHT_BY = {
+    'booking_without_sign_in': lambda r: r.kind == 'access' and 'book' in r.title.lower(),
+    'register_takes_no_email': lambda r: r.kind == 'validation' and 'email' in r.title.lower() and ('creat' in r.title.lower() or 'regist' in r.title.lower()),
+    'login_drops_user': lambda r: r.kind == 'api' and '/api/login' in r.title,
+    'page_two_repeats': lambda r: r.kind == 'component' and 'page 2' in r.title.lower(),
+    'reset_server_error': lambda r: 'reset' in (r.title + r.actual).lower() and ('500' in r.actual or r.kind in ('feature', 'workflow')),
+    'workshops_script_error': lambda r: 'showOpeningHours' in r.actual or 'Uncaught' in r.actual,
+    'help_missing': lambda r: r.kind == 'page' and '/help' in r.title,
+}
+# Whether any case could show each bug at all: when none could, the learning agent never learned what it breaks
+TESTED_BY = {
+    'booking_without_sign_in': lambda c: c.kind == 'access' and 'book' in c.title.lower(),
+    'register_takes_no_email': lambda c: CAUGHT_BY['register_takes_no_email'](c),
+    'login_drops_user': lambda c: c.kind == 'api' and '/api/login' in c.title,
+    'page_two_repeats': lambda c: c.kind == 'component' and 'page 2' in c.title.lower(),
+    'reset_server_error': lambda c: any('/reset' in p for p in c.pages),
+    'workshops_script_error': lambda c: any('/workshops' in p for p in c.pages),
+    'help_missing': lambda c: c.kind == 'page' and '/help' in c.title,
+}
+
+
+async def main() -> int:
+    parser = argparse.ArgumentParser(description='Score the functional tester on bugs planted after the site was learned.')
+    parser.add_argument('--runs', type=int, default=2, help='Learning visits before testing')
+    parser.add_argument('--actions', type=int, default=40)
+    parser.add_argument('--bugs', nargs='*', default=list(ChainSite.BUGS), choices=list(ChainSite.BUGS))
+    parser.add_argument('--headless', action='store_true')
+    parser.add_argument('--label', default='')
+    args = parser.parse_args()
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    try:
+        ensure_llm_ready()
+    except LlmNotReady as e:
+        print(f'Stopped before the site: {e}', flush=True)
+        return 1
+
+    chain = ChainSite()
+    site = RunningSite(chain)
+    url = site.start()
+    site_dir = Path(tempfile.mkdtemp(prefix='functional_bench_'))
+    options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=True, allow_scripts=False, upload_file=[],
+                                 vision=False, no_prompt_library=False, allow_test_passwords=True)
+    try:
+        for _ in range(args.runs):
+            (await asyncio.wait_for(run_once(options, site_dir, HOST, None), timeout=900)).close()
+        memory = LearningMemory(site_dir, HOST, read_only=True)
+        package = KnowledgePackage(export(memory, site_dir / 'website_knowledge'))
+        memory.close()
+        cases = build_cases(package)
+        chain.bugs = set(args.bugs)
+        print(f'\n=== {len(cases)} cases; planted: {", ".join(sorted(chain.bugs))} ===', flush=True)
+        run_dir = site_dir / 'test_run'
+        test_memory = LearningMemory(copy_memory(site_dir, run_dir), HOST)
+        factory = browser_factory(url, test_memory, site_dir, run_dir, headless=args.headless)
+        results = []
+        for number, case in enumerate(cases, 1):
+            print(f'\n--- {case.kind}: {case.title[:90]}', flush=True)
+            result = await run_case(case, test_memory, url, factory, out_dir=run_dir, session=number)
+            print(f'    {result.status.upper()}: {result.actual[:160]}', flush=True)
+            results.append(result)
+        test_memory.close()
+    finally:
+        site.stop()
+
+    failures = [r for r in results if r.status == FAILED]
+    print('\n Planted bug                 | could be tested | found by')
+    found = 0
+    for bug in args.bugs:
+        catches = [r for r in failures if CAUGHT_BY[bug](r)]
+        testable = any(TESTED_BY[bug](c) for c in cases)
+        found += bool(catches)
+        print(f" {bug:27} | {'yes' if testable else 'no case':15} | {catches[0].title[:60] if catches else '-'}")
+    false_alarms = [r for r in failures if not any(CAUGHT_BY[bug](r) for bug in args.bugs)]
+    counts = {s: sum(r.status == s for r in results) for s in ('passed', 'failed', 'blocked', 'not run', 'inconclusive')}
+    print(f'\nFound {found} of {len(args.bugs)} planted bugs; {len(false_alarms)} false alarms; results {counts}')
+    for alarm in false_alarms:
+        print(f'  false alarm: {alarm.title[:70]}: {alarm.actual[:90]}')
+    history = WORKSPACE.parent / 'functional_bench_results.jsonl'
+    with open(history, 'a', encoding='utf-8') as output:
+        output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'runs': args.runs, 'bugs': args.bugs, 'found': found,
+                                 'false_alarms': len(false_alarms), 'counts': counts, 'results': [r.model_dump() for r in results]}) + '\n')
+    print(f'Saved to {history}; screenshots in {run_dir / "screenshots"}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(asyncio.run(main()))

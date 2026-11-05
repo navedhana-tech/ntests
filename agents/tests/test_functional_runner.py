@@ -111,3 +111,37 @@ def test_a_check_the_runner_could_not_judge_and_a_click_on_what_was_shown_are_in
     api = _case({'endpoint': 'POST /api/register', 'statuses': ['201', '422'], 'keys': ['message', 'user']})
     assert judge(api, [_run()], PAGE, PAGE, {'endpoint_calls': [(422, ['message'])]})[0] == PASSED, 'an error answer is about the error'
     assert judge(api, [_run()], PAGE, PAGE, {'endpoint_calls': [(None, None)]})[0] == INCONCLUSIVE, 'called, but no answer yet: not a bug'
+
+
+def test_what_breaks_on_the_site_itself_is_found_and_other_hosts_are_left_out():
+    from browser_use.agents.functional.runner import site_errors
+    page = SimpleNamespace(errors=['HTTP 500 http://127.0.0.1:5000/api/bookings', 'HTTP 404 http://cdn.example.net/ad.js', 'Uncaught error: x is undefined',
+                                   'HTTP 401 http://127.0.0.1:5000/api/login', 'console.error: noisy', 'HTTP 404 http://127.0.0.1:5000/help'])
+    assert site_errors([page], '127.0.0.1') == ['HTTP 500 http://127.0.0.1:5000/api/bookings', 'Uncaught error: x is undefined']
+    assert 'HTTP 404 http://127.0.0.1:5000/help' in site_errors([page], '127.0.0.1', everything=True), 'a page check counts a missing page'
+    assert 'HTTP 404 http://cdn.example.net/ad.js' not in site_errors([page], '127.0.0.1', everything=True), 'another host\'s file'
+
+
+def test_a_page_case_opens_the_page_and_a_browser_that_failed_once_is_started_again():
+    from browser_use.agents.functional.cases import TestCase as Case
+    case = Case(kind='page', title='Page loads: /help', flows=[], oracle={'page_ok': True}, expected='e', url='http://127.0.0.1:5000/help')
+    starts = []
+
+    class Browser:
+        async def open_url(self, url):
+            self.url = url
+
+        async def read_page(self):
+            return SimpleNamespace(errors=['HTTP 404 http://127.0.0.1:5000/help'], items=[], text='Not found')
+
+    async def flaky():
+        starts.append(True)
+        if len(starts) == 1:
+            raise RuntimeError('Failed to establish CDP connection to browser')
+
+        async def close():
+            pass
+        return None, Browser(), close
+
+    result = asyncio.run(run_case(case, None, 'http://127.0.0.1:5000/', flaky))
+    assert len(starts) == 2 and result.status == FAILED and '404' in result.actual, 'started on the 2nd try, then found the missing page'

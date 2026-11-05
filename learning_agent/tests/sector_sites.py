@@ -300,7 +300,7 @@ class ChainSite(_Site):
     in with the old one fails afterwards. A demo account is listed too, so signing in can work without the account made here.
     Accounts and bookings live on the server, so they last across visits; the session is a cookie, so each visit starts signed out."""
     nav = ('<a href="/">Home</a> <a href="/workshops">Workshops</a> <a href="/register">Create account</a> <a href="/signin">Sign in</a> <a href="/book">Book a seat</a> '
-           '<a href="/bookings">My bookings</a> <a href="/reset">Forgot password</a>')
+           '<a href="/bookings">My bookings</a> <a href="/reset">Forgot password</a> <a href="/help">Help</a>')
     key = AnswerKey(
         pages=['/', '/workshops', '/register', '/signin', '/book', '/bookings', '/reset'],
         messages=['Email is required', 'already registered', 'Wrong email or password', 'Seat booked', 'Please sign in first', 'new password was sent'],
@@ -317,8 +317,19 @@ class ChainSite(_Site):
         widgets={'/workshops': ['tabs', 'table', 'pagination', 'filters']},
     )
     DEMO = ('demo@workshop.test', 'Demo-pass-1')
+    # Bugs to plant after the site was learned, for scoring the functional tester: each breaks what one kind of case checks
+    BUGS = {
+        'booking_without_sign_in': 'a seat can be booked without signing in',
+        'register_takes_no_email': 'an account is made with no email',
+        'login_drops_user': 'signing in answers without the user it signed in',
+        'page_two_repeats': 'page 2 of the workshops shows page 1 again',
+        'reset_server_error': 'resetting a password answers 500',
+        'workshops_script_error': 'the workshops page throws a JavaScript error',
+        'help_missing': 'the help page is gone (404)',
+    }
 
     def __init__(self) -> None:
+        self.bugs: set[str] = set()  # which of BUGS are planted now
         self.accounts = {self.DEMO[0]: self.DEMO[1]}
         self.sessions: dict[str, str] = {}
         self.bookings: dict[str, list[tuple[str, str]]] = {}
@@ -334,7 +345,7 @@ class ChainSite(_Site):
                 '<button role="tab" aria-selected="false" onclick="pick(this,\'Clay, wheels and glazes for every level.\')">Pottery</button></div>'
                 '<p id="panel" role="tabpanel">Planes, saws and chisels for every level.</p>'
                 '<script>function pick(t,text){for(const o of t.parentElement.children)o.setAttribute("aria-selected",o===t);document.getElementById("panel").textContent=text}</script>')
-        rows = self.SESSIONS[(page - 1) * 3:page * 3]
+        rows = self.SESSIONS[(0 if 'page_two_repeats' in self.bugs else page - 1) * 3:(1 if 'page_two_repeats' in self.bugs else page) * 3]
         body = ''.join(f'<tr data-evening="{int(int(t.split()[1][:2]) >= 18)}" data-level="{level}"><td>{t}</td><td>{name}</td><td>{level}</td><td>{seats}</td></tr>'
                        for t, name, level, seats in rows)
         table = f'<table><thead><tr><th>When</th><th>Class</th><th>Level</th><th>Seats left</th></tr></thead><tbody id="rows">{body}</tbody></table>'
@@ -346,7 +357,8 @@ class ChainSite(_Site):
                 '<option>When</option><option>Seats left</option></select></label>')
         current = ' aria-current="page"'
         pages = '<nav aria-label="Pages">' + ''.join(f'<a href="/workshops{"" if n == 1 else "/2"}"{current if n == page else ""}>{n}</a> ' for n in (1, 2)) + '</nav>'
-        return tabs + filters + sort + table + pages
+        broken = '<script>showOpeningHours()</script>' if 'workshops_script_error' in self.bugs else ''  # a function that doesn't exist
+        return tabs + filters + sort + table + pages + broken
 
     def get(self, path: str) -> str | None:
         email = '<label>Email <input id="email" name="email" type="email"></label>'
@@ -368,6 +380,8 @@ class ChainSite(_Site):
             return _page('My bookings', self.nav, show)
         if path == '/reset':
             return _page('Forgot your password?', self.nav, _api_form('/api/reset', email, 'Reset password'))
+        if path == '/help' and 'help_missing' not in self.bugs:
+            return _page('Help', self.nav, '<p>Classes run in the evening. Bring comfortable clothes.</p>')
         return None
 
     def post(self, path: str, fields: dict[str, str]) -> tuple[str, str | None]:
@@ -378,11 +392,12 @@ class ChainSite(_Site):
         status, message, session = self._api(method, path, fields, cookie)
         email = fields.get('email', '').strip().lower() or self.sessions.get(cookie, '')
         answer: dict[str, Any] = {'message': message}
-        if status in (200, 201) and path in ('/api/register', '/api/login'):
+        if status in (200, 201) and path in ('/api/register', '/api/login') and not (path == '/api/login' and 'login_drops_user' in self.bugs):
             answer['user'] = {'id': list(self.accounts).index(email) + 1, 'email': email, 'name': self.names.get(email, '')}
         if status in (200, 201) and path == '/api/bookings':
             mine = self.bookings.get(self.sessions.get(cookie, ''), [])
-            answer['bookings'] = [{'id': n + 1, 'workshop': w, 'note': note, 'user_id': list(self.accounts).index(self.sessions[cookie]) + 1}
+            owner = self.sessions.get(cookie)
+            answer['bookings'] = [{'id': n + 1, 'workshop': w, 'note': note, 'user_id': list(self.accounts).index(owner) + 1 if owner in self.accounts else 0}
                                   for n, (w, note) in enumerate(mine)]
         return status, answer, session
 
@@ -390,7 +405,7 @@ class ChainSite(_Site):
         user = self.sessions.get(cookie)
         email, password = fields.get('email', '').strip().lower(), fields.get('password', '')
         if path == '/api/register':
-            if not email:
+            if not email and 'register_takes_no_email' not in self.bugs:
                 return 422, 'Email is required', None
             if len(password) < 8:
                 return 422, 'Password needs at least 8 characters', None
@@ -411,11 +426,13 @@ class ChainSite(_Site):
             booked = self.bookings.get(user) or []
             return 200, ('Your bookings: ' + '; '.join(f'{w}, note: {n}' for w, n in booked)) if booked else 'No bookings yet', None
         if path == '/api/bookings':
-            if not user:
+            if not user and 'booking_without_sign_in' not in self.bugs:
                 return 401, 'Please sign in first', None
             self.bookings.setdefault(user, []).append((fields.get('workshop', ''), fields.get('note', '')))
             return 201, 'Seat booked', None
         if path == '/api/reset':
+            if 'reset_server_error' in self.bugs:
+                return 500, 'Internal Server Error', None
             if email not in self.accounts or email == self.DEMO[0]:
                 return 404, 'No account with that email', None
             self.accounts[email] = secrets.token_hex(8)  # sent by email, so the old password no longer works

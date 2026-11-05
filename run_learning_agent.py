@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 WORKSPACE = Path(__file__).resolve().parent
+BROWSER_START_SECONDS = 90
 sys.path.insert(0, str(WORKSPACE.parent))
 os.environ.setdefault('ANONYMIZED_TELEMETRY', 'false')
 os.environ.setdefault('BROWSER_USE_LOGGING_LEVEL', 'result')
@@ -53,10 +54,18 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
     print(f'\n=== Run {memory.run}: {args.url} (up to {args.actions} actions) ===', flush=True)
     if args.allow_forms:
         memory.reopen_blocked_flows()
-    session = BrowserSession(browser_profile=BrowserProfile(
-        headless=args.headless, keep_alive=False, allowed_domains=[host], minimum_wait_page_load_time=0.3, wait_for_network_idle_page_load_time=0.7,
-    ))
-    await session.start()
+    for tries_left in (1, 0):  # Chrome sometimes fails to connect at start; a second browser usually does
+        session = BrowserSession(browser_profile=BrowserProfile(
+            headless=args.headless, keep_alive=False, allowed_domains=[host], minimum_wait_page_load_time=0.3, wait_for_network_idle_page_load_time=0.7,
+        ))
+        try:
+            await asyncio.wait_for(session.start(), timeout=BROWSER_START_SECONDS)
+            break
+        except Exception as e:
+            await session.kill()
+            if not tries_left:
+                raise
+            print(f'  The browser did not start ({type(e).__name__}), trying once more', flush=True)
     try:
         llm = local_llm(max_tokens=2048)
         has_profile_login = bool(profile and profile.credentials)

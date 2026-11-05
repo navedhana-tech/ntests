@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
+from browser_use.agents.bug_finder.agent import _classify_browser_error
 from browser_use.agents.functional.cases import REVIEW, TestCase
 from browser_use.knowledge.memory_graph import page_type_of
 from browser_use.learning_agent.understanding.data_checks import in_order
@@ -51,6 +52,22 @@ class CaseResult(BaseModel):
     seconds: float = 0
     session: int = 0  # which browser of the run
     attempt: int = 1  # 2 when run again to confirm
+
+
+def site_errors(pages: list[Any], site: str, everything: bool = False) -> list[str]:
+    """What broke on the site itself while a case ran, from the pages' own error records: a server error (5xx), an uncaught
+    JavaScript error or a crash, classified as the bug finder does. A failed load of another host's file, like an ad, is that
+    host's, and 401 or 403 is an answer, not a fault. With everything, client errors (4xx) count too, as a page check needs."""
+    found = []
+    for page in pages:
+        for error in getattr(page, 'errors', None) or []:
+            kind = _classify_browser_error(error)
+            if kind is None or (kind[1] != 'high' and not everything) or error.startswith('console.error'):
+                continue
+            host = urlsplit(error.split(' ', 2)[-1]).hostname if error.startswith('HTTP ') else site
+            if host and (host == site or host.endswith('.' + site)) and error not in found:
+                found.append(error)
+    return found
 
 
 def _took_write(observation: dict[str, Any]) -> bool:
@@ -155,17 +172,39 @@ async def run_case(case: TestCase, memory: Any, url: str, browser_factory: Any, 
     began = time.monotonic()
     result = lambda status, actual: CaseResult(case_id=case.id, title=case.title, kind=case.kind, weight=case.weight, status=status, expected=case.expected,
                                                expected_from=case.evidence, actual=actual, seconds=round(time.monotonic() - began, 1), session=session, attempt=attempt)
+    for tries_left in (1, 0):  # a browser that fails to connect at start often starts on a second try
+        try:
+            agent, browser, close = await asyncio.wait_for(browser_factory(), timeout=BROWSER_START_SECONDS)
+            break
+        except Exception as e:  # the environment, not the site
+            if not tries_left:
+                return result(BLOCKED, f'the browser did not start, twice: {type(e).__name__}: {str(e)[:150]}')
+    site = urlsplit(url).hostname or ''
     try:
-        agent, browser, close = await asyncio.wait_for(browser_factory(), timeout=BROWSER_START_SECONDS)
-    except Exception as e:  # the environment, not the site
-        return result(BLOCKED, f'the browser did not start: {type(e).__name__}: {str(e)[:150]}')
-    try:
-        return await asyncio.wait_for(_run(case, memory, agent, browser, close, out_dir, result), timeout=seconds)
+        if not case.flows:
+            return await asyncio.wait_for(_check_page(case, browser, close, site, out_dir, result), timeout=seconds)
+        return await asyncio.wait_for(_run(case, memory, agent, browser, close, out_dir, result, site), timeout=seconds)
     except asyncio.TimeoutError:  # the case's own finally has closed its browser
         return result(NOT_RUN, f'stopped after {int(seconds)} seconds')
 
 
-async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any, out_dir: Path | None, result: Any) -> CaseResult:
+async def _check_page(case: TestCase, browser: Any, close: Any, site: str, out_dir: Path | None, result: Any) -> CaseResult:
+    """A page case: open the page and read what went wrong loading it."""
+    shot = ''
+    try:
+        await browser.open_url(case.url)
+        page = await browser.read_page()
+        broken = site_errors([page], site, everything=True)
+        if broken and out_dir is not None:
+            shot = await _screenshot(browser, out_dir / 'screenshots' / f'{case.id}.png')
+    finally:
+        await close()
+    done = result(FAILED if broken else PASSED, f"it did not load cleanly: {'; '.join(broken[:3])}" if broken else 'it loads cleanly')
+    done.steps, done.console, done.screenshot = [f'Open {case.url}'], page.errors[:10], shot
+    return done
+
+
+async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any, out_dir: Path | None, result: Any, site: str = '') -> CaseResult:
     start = memory.db.execute('SELECT COALESCE(MAX(id), 0) FROM observations WHERE website = ?', (memory.website,)).fetchone()[0]
     extra: dict[str, Any] = {}
     shot = ''
@@ -201,6 +240,10 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
             extra['reload_lost'] = kept - facts_from_storage(await browser.storage_state() or {})
         runs = memory.observations._rows('AND id > ?', (start,))
         status, actual = judge(case, runs, before, after, extra)
+        # Whatever the case expected, a server error or a JavaScript error on the site while it ran is a fault of the site
+        broken = site_errors([before, after], site) if status not in (BLOCKED, NOT_RUN) else []
+        if broken:
+            status, actual = FAILED, f"the site broke: {'; '.join(broken[:2])} | {actual}"
         if status != PASSED and out_dir is not None:
             shot = await _screenshot(browser, out_dir / 'screenshots' / f'{case.id}.png')
     finally:
@@ -231,3 +274,36 @@ def copy_memory(site_dir: Path, run_dir: Path) -> Path:
         if (site_dir / name).exists():
             shutil.copy2(site_dir / name, target / name)
     return target
+
+
+def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headless: bool = False, allow_forms: bool = True) -> Any:
+    """What run_case() calls for each case: a browser of its own, with the learning agent's safety gate and runner on the test
+    run's memory. Forms only where the caller allows them, as for the learning agent."""
+    from browser_use.agents.inference import local_llm
+    from browser_use.browser import BrowserProfile, BrowserSession
+    from browser_use.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
+    from browser_use.learning_agent.browser_actions import BrowserActions
+    from browser_use.learning_agent.learning_agent import LearningAgent
+    from browser_use.learning_agent.llm_advisor import LlmAdvisor
+    from browser_use.learning_agent.made_up_password import made_up_password_for
+
+    parts = urlsplit(url)
+    llm = local_llm(max_tokens=2048)
+
+    async def start() -> tuple[Any, Any, Any]:
+        session = BrowserSession(browser_profile=BrowserProfile(headless=headless, keep_alive=False, allowed_domains=[parts.hostname],
+                                                                minimum_wait_page_load_time=0.3, wait_for_network_idle_page_load_time=0.7))
+        try:
+            await session.start()
+            gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None,
+                                                            defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
+            browser = BrowserActions(session, gate, allow_forms=allow_forms, files_dir=run_dir / 'agent_files', show_status=not headless)
+            await browser.guard_page_loads()
+            await browser.capture_calls_and_errors()
+        except BaseException:
+            await session.kill()
+            raise
+        agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities(), has_login=True), url,
+                              test_password=made_up_password_for(site_dir))
+        return agent, browser, session.kill
+    return start
