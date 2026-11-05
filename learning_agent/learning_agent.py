@@ -126,6 +126,18 @@ class LearningAgent:
         self.last_observation: int | None = None  # the observation before the next one in this visit, so each has its trail
         self.shown_from: list[str] = []  # pages whose typed values the page now open shows
 
+    async def run_flows(self, flow_ids: list[str], open_start: bool = True, max_actions: int = 80) -> None:
+        """Runs known flows in this order and nothing else: no exploring, no experiments, no retries. What another agent, like
+        the functional tester, uses to repeat what was learned, with this agent's values, safety gate and evidence."""
+        if open_start:
+            self.actions_left = max_actions
+            await self.browser.open_url(self.start_url)
+            self.facts = await self._current_facts()
+        by_id = {f.id: f for f in self.memory.flows()}
+        for flow_id in flow_ids:
+            if flow_id in by_id and self.actions_left > 0:
+                await self._run_flow(by_id[flow_id], await self._read_and_record_page())
+
     async def run(self, max_actions: int) -> None:
         self.actions_left = max_actions
         self.checking_budget = int(max_actions * self.CHECKING_SHARE)

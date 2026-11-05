@@ -1,0 +1,100 @@
+"""judge() decides each case from what its flows left behind; no browser needed to check it."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from browser_use.agents.functional.cases import TestCase
+import asyncio
+
+from browser_use.agents.functional.runner import BLOCKED, FAILED, INCONCLUSIVE, NOT_RUN, PASSED, judge, run_case
+
+
+def _case(oracle, flows=('a',)):
+    return TestCase(kind='feature', title='t', flows=list(flows), oracle=oracle, expected='e')
+
+
+def _run(flow='a', verdict='worked', reply=('Done',), tone='', calls=(), page='/p', went_to='/p', typed=None, goal='Do it'):
+    return {'flow': flow, 'verdict': verdict, 'reply': list(reply), 'tone': tone, 'calls': list(calls), 'page': page, 'went_to': went_to,
+            'typed': typed or {}, 'goal': goal}
+
+
+PAGE = SimpleNamespace(items=['B 2', 'A 1', 'C 3'], text='Hello')
+
+
+def test_a_flow_that_works_passes_and_a_failed_setup_blocks_instead_of_failing():
+    assert judge(_case({'last_worked': True}), [_run()], PAGE, PAGE, {})[0] == PASSED
+    assert judge(_case({'last_worked': True}), [_run(verdict='did_not_work', reply=['Error'])], PAGE, PAGE, {}) == (FAILED, 'did not work: Error')
+    blocked = judge(_case({'last_worked': True}, ('s', 'a')), [_run('s', 'did_not_work', goal='Sign in'), _run()], PAGE, PAGE, {})
+    assert blocked[0] == BLOCKED and 'Sign in' in blocked[1], 'the feature is not to blame for its setup'
+    assert judge(_case({'last_worked': True}, ('s', 'a')), [_run('s')], PAGE, PAGE, {})[0] == NOT_RUN
+
+
+def test_refused_means_an_error_reply_or_nothing_taken_and_no_move():
+    case = _case({'refused': True})
+    assert judge(case, [_run(tone='error', reply=['Email is required'])], PAGE, PAGE, {}) == (PASSED, 'refused: Email is required')
+    assert judge(case, [_run(tone='', calls=['POST /api/register 201'])], PAGE, PAGE, {})[0] == FAILED, 'the server took it'
+    assert judge(case, [_run(tone='', went_to='/account')], PAGE, PAGE, {})[0] == FAILED, 'it moved on as if accepted'
+    assert judge(case, [_run(tone='', reply=[])], PAGE, PAGE, {})[0] == INCONCLUSIVE, 'the site showed nothing either way: no evidence'
+    assert judge(case, [_run(tone='', reply=['Please check the form'])], PAGE, PAGE, {})[0] == PASSED, 'it said something and took nothing'
+
+
+def test_what_a_page_must_show_and_what_an_endpoint_must_answer():
+    shows = _case({'shows_values_of': 'm'}, ('m', 'a'))
+    made = _run('m', typed={'note': 'Bringing my apron', 'pw': '***'})
+    assert judge(shows, [made, _run()], PAGE, SimpleNamespace(items=[], text='Your bookings: Bringing my apron'), {})[0] == PASSED
+    assert judge(shows, [made, _run()], PAGE, SimpleNamespace(items=[], text='No bookings yet'), {})[0] == FAILED
+    api = _case({'endpoint': 'POST /api/login', 'statuses': ['200', '401'], 'keys': ['message', 'user']})
+    assert judge(api, [_run()], PAGE, PAGE, {'endpoint_calls': [(200, ['message', 'user'])]})[0] == PASSED
+    assert judge(api, [_run()], PAGE, PAGE, {'endpoint_calls': [(500, ['error'])]}) == (FAILED, 'answered 500, where it answered 200, 401 before')
+    assert judge(api, [_run()], PAGE, PAGE, {'endpoint_calls': [(200, ['message'])]}) == (FAILED, 'answered 200 without user')
+    assert judge(api, [_run()], PAGE, PAGE, {'endpoint_calls': []})[0] == FAILED
+
+
+def test_lists_sorts_tabs_reloads_and_repeats():
+    changed = SimpleNamespace(items=['D 4'], text='Other')
+    assert judge(_case({'list_changes': True}), [_run()], PAGE, changed, {})[0] == PASSED
+    assert judge(_case({'list_changes': True}), [_run()], PAGE, PAGE, {}) == (FAILED, 'the list did not change')
+    assert judge(_case({'content_changes': True}), [_run()], PAGE, changed, {})[0] == PASSED
+    ordered = SimpleNamespace(items=['A 1', 'B 2', 'C 3'], text='')
+    assert judge(_case({'list_ordered': True}), [_run()], PAGE, ordered, {})[0] == PASSED
+    assert judge(_case({'list_ordered': True}), [_run()], PAGE, PAGE, {})[0] == FAILED, 'not reordered, and not in order'
+    assert judge(_case({'list_ordered': True}), [_run()], PAGE, SimpleNamespace(items=['C 3', 'A 1', 'B 2'], text=''), {})[0] == FAILED
+    assert judge(_case({'reload_keeps': True}), [_run()], PAGE, PAGE, {'reload_lost': set()})[0] == PASSED
+    assert judge(_case({'reload_keeps': True}), [_run()], PAGE, PAGE, {'reload_lost': {'local:basket'}}) == (FAILED, 'a reload lost local:basket')
+    twice = _case({'repeat_answers': 'You already have that seat'}, ('a', 'a'))
+    assert judge(twice, [_run(), _run(reply=['You already have that seat'])], PAGE, PAGE, {})[0] == PASSED
+    assert judge(twice, [_run(), _run(reply=['Seat booked'])], PAGE, PAGE, {})[0] == FAILED
+
+
+def test_too_little_evidence_is_inconclusive_never_a_bug():
+    review = TestCase(kind='feature', title='t', flows=['a'], oracle={'last_worked': True}, expected='e', weight='review')
+    assert judge(review, [_run(verdict='did_not_work')], PAGE, PAGE, {})[0] == INCONCLUSIVE, 'expected only from the LLM or one sighting'
+    tiny = SimpleNamespace(items=['One'], text='x')
+    assert judge(_case({'list_changes': True}), [_run()], tiny, tiny, {})[0] == INCONCLUSIVE, 'no list to judge'
+    shows = _case({'shows_values_of': 'm'}, ('m', 'a'))
+    assert judge(shows, [_run('m', typed={'n': 'Hi'}), _run()], PAGE, PAGE, {})[0] == INCONCLUSIVE, 'nothing distinctive was typed'
+
+
+def test_the_environment_blocks_a_case_and_a_slow_one_is_not_run():
+    case = _case({'last_worked': True})
+
+    async def no_browser():
+        raise RuntimeError('Failed to establish CDP connection to browser')
+
+    blocked = asyncio.run(run_case(case, None, 'http://x/', no_browser))
+    assert blocked.status == BLOCKED and 'CDP' in blocked.actual, 'a browser that will not start is not the fault of the site'
+    closed = []
+
+    class Stuck:
+        async def run_flows(self, *args, **kwargs):
+            await asyncio.sleep(10)
+
+    async def slow_browser():
+        async def close():
+            closed.append(True)
+        return Stuck(), None, close
+
+    memory = SimpleNamespace(db=SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: (0,))), website='site')
+    slow = asyncio.run(run_case(case, memory, 'http://x/', slow_browser, seconds=0.2))
+    assert slow.status == NOT_RUN and closed == [True], 'stopped in time, and its browser closed'

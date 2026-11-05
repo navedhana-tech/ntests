@@ -1,0 +1,205 @@
+"""
+Runs the functional tester's cases in a browser, through the learning agent's own runner: the same safety gate, the same
+values (the test account and its password from the site's memory), the same way of finding controls and judging replies.
+It runs on a copy of the site's memory, so testing never changes what the learning agent knows. Each case gets a browser of
+its own, so one case's session can't make another pass. judge() then checks the case's oracle against what happened.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import shutil
+import time
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, Field
+
+from browser_use.agents.functional.cases import REVIEW, TestCase
+from browser_use.knowledge.memory_graph import page_type_of
+from browser_use.learning_agent.understanding.data_checks import check_reorder, first_number, in_order
+from browser_use.learning_agent.understanding.site_state import facts_from_storage
+
+# passed: the expected behaviour was seen. failed: what happened contradicts an expectation that can be relied on.
+# blocked: setup, sign-in or the environment (a browser that won't start) failed, so the feature wasn't reached.
+# not run: skipped, by a time limit or a flow that couldn't be run. inconclusive: not enough evidence either way: never a bug
+PASSED, FAILED, BLOCKED, NOT_RUN, INCONCLUSIVE = 'passed', 'failed', 'blocked', 'not run', 'inconclusive'
+MIN_SHOWN = 6  # shorter typed values turn up on pages by chance
+MIN_LIST = 3  # fewer items than this is no list to judge
+HIDDEN = '***'
+BROWSER_START_SECONDS = 60
+CASE_SECONDS = 300
+
+
+class CaseResult(BaseModel):
+    case_id: str
+    title: str
+    kind: str
+    weight: str
+    status: str  # PASSED, FAILED, BLOCKED, NOT_RUN or INCONCLUSIVE
+    expected: str
+    expected_from: list[str] = Field(default_factory=list)  # the claims, flows or endpoints the expectation rests on
+    actual: str
+    steps: list[str] = Field(default_factory=list)  # what was done, in order, to reproduce it
+    observations: list[int] = Field(default_factory=list)  # in the test run's memory
+    network: list[str] = Field(default_factory=list)  # writes and their statuses
+    console: list[str] = Field(default_factory=list)  # JavaScript errors and failed requests on the last page
+    screenshot: str = ''  # of the last page, for any result but a pass
+    seconds: float = 0
+    session: int = 0  # which browser of the run
+    attempt: int = 1  # 2 when run again to confirm
+
+
+def _took_write(observation: dict[str, Any]) -> bool:
+    return any(call.rsplit(' ', 1)[-1].startswith('2') for call in observation['calls'])
+
+
+def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, extra: dict[str, Any]) -> tuple[str, str]:
+    """(status, what actually happened) for one case, from the observations its flows left, in order, the page just before and
+    just after its last flow, and what the runner checked itself (endpoint answers, a reload)."""
+    if len(runs) < len(case.flows):
+        return NOT_RUN, f'{len(runs)} of {len(case.flows)} steps could be run'
+    setup, last = runs[:-1], runs[-1]
+    failed_setup = next((o for o in setup if o['verdict'] != 'worked'), None)
+    if failed_setup is not None and 'repeat_answers' not in case.oracle:
+        return BLOCKED, f"setup step did not work: {failed_setup['goal'][:80]} ({'; '.join(failed_setup['reply'][:1]) or failed_setup['verdict']})"
+    status, actual = _against_oracle(case, runs, last, before, after, extra)
+    if status == FAILED and case.weight == REVIEW:
+        return INCONCLUSIVE, f'{actual} (expected only from what the LLM inferred or saw once: review, not a bug)'
+    return status, actual
+
+
+def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, Any], before: Any, after: Any, extra: dict[str, Any]) -> tuple[str, str]:
+    said = '; '.join(last['reply'][:2]) or 'nothing'
+    oracle = case.oracle
+    if oracle.get('last_worked'):
+        return (PASSED, f'it worked: {said}') if last['verdict'] == 'worked' else (FAILED, f"{last['verdict'].replace('_', ' ')}: {said}")
+    if oracle.get('refused'):
+        accepted = last['tone'] == 'success' or (last['tone'] != 'error' and (_took_write(last) or (last['went_to'] and last['went_to'] != last['page'])))
+        if accepted:
+            return FAILED, f'the site accepted it: {said}'
+        # Nothing said, nothing sent, nowhere gone: the site may refuse silently or the click did nothing, which is no evidence
+        return (PASSED, f'refused: {said}') if last['tone'] == 'error' or last['reply'] else (INCONCLUSIVE, 'the site showed nothing either way')
+    if 'shows_values_of' in oracle:
+        maker = next((o for o in runs if o['flow'] == oracle['shows_values_of']), None)
+        values = [str(v) for v in (maker or {}).get('typed', {}).values() if len(str(v)) >= MIN_SHOWN and v != HIDDEN]
+        if not values:
+            return INCONCLUSIVE, 'nothing distinctive was typed to look for'
+        shown = [v for v in values if v.lower() in after.text.lower()]
+        return (PASSED, f'it shows {shown[0][:40]}') if shown else (FAILED, f"none of {', '.join(v[:30] for v in values) or 'its values'} is shown")
+    if 'endpoint' in oracle:
+        answers = extra.get('endpoint_calls') or []
+        if not answers:
+            return FAILED, f"{oracle['endpoint']} was not called"
+        status, keys = answers[-1]
+        missing = [k for k in oracle['keys'] if keys is not None and k not in keys]
+        if str(status) not in oracle['statuses']:
+            return FAILED, f'answered {status}, where it answered {", ".join(oracle["statuses"])} before'
+        return (FAILED, f"answered {status} without {', '.join(missing)}") if missing else (PASSED, f'answered {status} with the same fields')
+    if any(oracle.get(k) for k in ('list_changes', 'list_ordered')) and max(len(before.items), len(after.items)) < MIN_LIST:
+        return INCONCLUSIVE, 'no list on the page to judge'
+    if oracle.get('list_changes'):
+        return (PASSED, f'the list changed ({len(before.items)} -> {len(after.items)} items)') if before.items != after.items else (FAILED, 'the list did not change')
+    if oracle.get('content_changes'):
+        return (PASSED, 'what the page shows changed') if before.text != after.text else (FAILED, 'the page shows the same as before')
+    if oracle.get('list_ordered'):
+        sorted_check = check_reorder(before.items, after.items)
+        if sorted_check is not None:
+            return (PASSED if sorted_check[0] else FAILED), sorted_check[1]
+        numbers = [first_number(item) for item in after.items]
+        ordered = in_order([n for n in numbers if n is not None]) if all(n is not None for n in numbers) else in_order(after.items)
+        return (PASSED, 'the list was already in order') if ordered else (FAILED, 'the list was not reordered and is not in order')
+    if oracle.get('reload_keeps'):
+        lost = extra.get('reload_lost')
+        return (PASSED, 'it survives a reload') if not lost else (FAILED, f"a reload lost {', '.join(sorted(lost))}")
+    if 'repeat_answers' in oracle:
+        expected = str(oracle['repeat_answers']).lower()
+        return (PASSED, f'the second time: {said}') if expected in said.lower() else (FAILED, f'the second time: {said}')
+    return NOT_RUN, f'no check for {oracle}'
+
+
+def _steps(memory: Any, runs: list[dict[str, Any]]) -> list[str]:
+    """What was done, for a person to repeat: each flow with the values typed, passwords hidden."""
+    def shown(field: str, value: str) -> str:
+        node = memory.node(field) or {}
+        hidden = (node.get('props') or {}).get('type') == 'password'
+        return f"{node.get('name') or field.split(':')[-1]} = {'(the test account password)' if hidden else value}"
+    return [f"{o['goal']}" + (f" (typed {'; '.join(shown(f, v) for f, v in o['typed'].items())})" if o['typed'] else '') for o in runs]
+
+
+async def run_case(case: TestCase, memory: Any, url: str, browser_factory: Any, out_dir: Path | None = None, session: int = 0,
+                   attempt: int = 1, seconds: float = CASE_SECONDS) -> CaseResult:
+    """One case in a browser of its own, within a time limit. browser_factory() gives (agent, browser, close) on the test run's
+    memory. A browser that won't start is the environment, so the case is blocked; running out of time leaves it not run."""
+    began = time.monotonic()
+    result = lambda status, actual: CaseResult(case_id=case.id, title=case.title, kind=case.kind, weight=case.weight, status=status, expected=case.expected,
+                                               expected_from=case.evidence, actual=actual, seconds=round(time.monotonic() - began, 1), session=session, attempt=attempt)
+    try:
+        agent, browser, close = await asyncio.wait_for(browser_factory(), timeout=BROWSER_START_SECONDS)
+    except Exception as e:  # the environment, not the site
+        return result(BLOCKED, f'the browser did not start: {type(e).__name__}: {str(e)[:150]}')
+    try:
+        return await asyncio.wait_for(_run(case, memory, agent, browser, close, out_dir, result), timeout=seconds)
+    except asyncio.TimeoutError:  # the case's own finally has closed its browser
+        return result(NOT_RUN, f'stopped after {int(seconds)} seconds')
+
+
+async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any, out_dir: Path | None, result: Any) -> CaseResult:
+    start = memory.db.execute('SELECT COALESCE(MAX(id), 0) FROM observations WHERE website = ?', (memory.website,)).fetchone()[0]
+    extra: dict[str, Any] = {}
+    shot = ''
+    try:
+        await agent.run_flows(case.flows[:-1])  # opens the start page, then runs what the case depends on
+        # "Before" is the page the last flow runs on, so a list is compared with itself and not with the start page
+        last = next((f for f in memory.flows() if f.id == case.flows[-1]), None)
+        if last is not None and page_type_of(await browser.current_url()) != last.page:
+            await browser.open_url(last.url)
+        before = await browser.read_page()
+        calls_before = len(browser.calls)
+        await agent.run_flows(case.flows[-1:], open_start=False)
+        after = await browser.read_page()
+        if 'endpoint' in case.oracle:
+            method, route = case.oracle['endpoint'].split(' ', 1)
+            matching = [c for c in browser.calls[calls_before:] if c.get('method') == method and page_type_of(urlsplit(str(c.get('url'))).path) == route]
+            extra['endpoint_calls'] = []
+            for call in matching:
+                body = await browser.response_body(call)
+                extra['endpoint_calls'].append((call.get('status'), sorted(body) if isinstance(body, dict) else None))
+        if case.oracle.get('reload_keeps'):
+            kept = {f for f in facts_from_storage(await browser.storage_state() or {}) if f.startswith(('cookie:', 'local:', 'session:'))}
+            await browser.open_url(after.url)
+            extra['reload_lost'] = kept - facts_from_storage(await browser.storage_state() or {})
+        runs = memory.observations._rows('AND id > ?', (start,))
+        status, actual = judge(case, runs, before, after, extra)
+        if status != PASSED and out_dir is not None:
+            shot = await _screenshot(browser, out_dir / 'screenshots' / f'{case.id}.png')
+    finally:
+        await close()
+    done = result(status, actual)
+    done.steps, done.observations = _steps(memory, runs), [o['id'] for o in runs]
+    done.network, done.console, done.screenshot = [c for o in runs for c in o['calls']][:10], after.errors[:10], shot
+    return done
+
+
+async def _screenshot(browser: Any, path: Path) -> str:
+    try:
+        shot = await browser.screenshot()
+        if shot:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(base64.b64decode(shot) if isinstance(shot, str) else shot)
+            return str(path)
+    except Exception:
+        pass  # a missing picture never costs the result
+    return ''
+
+
+def copy_memory(site_dir: Path, run_dir: Path) -> Path:
+    """The test run's own copy of what the learning agent knows: testing adds to it, never to the original."""
+    target = run_dir / 'memory'
+    target.mkdir(parents=True, exist_ok=True)
+    for name in ('site_memory.db', 'made_up_password.txt'):
+        if (site_dir / name).exists():
+            shutil.copy2(site_dir / name, target / name)
+    return target
