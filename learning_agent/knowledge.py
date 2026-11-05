@@ -85,10 +85,12 @@ def claims(memory: Any) -> list[dict[str, Any]]:
         found.append(_claim(memory, 'validation_rule', row['field'], f"{names.get(row['field'], row['field'])} in {names.get(row['form'], row['form'])}: {rule}",
                             OBSERVED, [f"message:{row['source']}"] if row['source'] else [], 0, 0, row['support']))
 
-    for row in _rows(memory, "SELECT flow, requires, held, failed FROM flow_state WHERE website = ? AND requires != '[]'"):
+    for row in _rows(memory, "SELECT flow, requires, produces, held, failed FROM flow_state WHERE website = ? AND requires != '[]'"):
         status = OBSERVED if memory.state.of(row['flow']).confirmed else UNVERIFIED
+        # What the flow itself leaves behind goes with the claim: a sign-in "needing" the session it makes is no need at all
+        produces = [f'produces:{fact}' for fact in json.loads(row['produces'] or '[]')]
         found.append(_claim(memory, 'state_need', f"flow:{row['flow']}", f"{goal(row['flow'])} needs {', '.join(json.loads(row['requires']))}",
-                            status, [f"observation:{o['id']}" for o in seen.get(row['flow'], [])[-5:]], 0, flows[row['flow']].last_run if row['flow'] in flows else 0,
+                            status, [*(f"observation:{o['id']}" for o in seen.get(row['flow'], [])[-5:]), *produces], 0, flows[row['flow']].last_run if row['flow'] in flows else 0,
                             max(row['held'], 1), row['failed'] if row['held'] else 0))
 
     for row in _rows(memory, 'SELECT * FROM edges WHERE website = ? AND relation IN (?, ?)', USES_DATA, INVALIDATES):
@@ -216,6 +218,10 @@ class KnowledgePackage:
 
     def _load(self, name: str) -> Any:
         return json.loads((self.path / name).read_text(encoding='utf-8'))
+
+    def read(self, name: str) -> Any:
+        """One file of the package, by its name in the manifest, like 'behaviour/flows.json'."""
+        return self._load(name)
 
     def pages(self) -> list[dict[str, Any]]:
         return self._load('structure/pages.json')
