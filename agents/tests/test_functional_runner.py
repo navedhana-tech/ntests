@@ -156,3 +156,14 @@ def test_a_check_refused_before_and_accepted_now_is_a_regression_and_a_missing_i
     page = SimpleNamespace(errors=['HTTP 404 http://127.0.0.1:5000/favicon.ico', 'HTTP 404 http://127.0.0.1:5000/help'])
     assert site_errors([page], '127.0.0.1', everything=True, page_url='http://127.0.0.1:5000/') == []
     assert site_errors([page], '127.0.0.1', everything=True, page_url='http://127.0.0.1:5000/help') == ['HTTP 404 http://127.0.0.1:5000/help']
+
+
+def test_a_server_sorted_new_page_is_judged_by_its_order_and_a_list_that_only_loaded_is_not_a_change():
+    sort = _case({'list_ordered': True})
+    first = SimpleNamespace(items=['Hammer 12', 'Saw 30', 'Drill 55'], text='')
+    z_to_a = SimpleNamespace(items=['Wrench 8', 'Vise 21', 'Tape 4'], text='')
+    assert judge(sort, [_run()], first, z_to_a, {}) == (PASSED, 'a new set of items, in order by their text')
+    mixed = SimpleNamespace(items=['Vise 21', 'Tape 4', 'Wrench 8'], text='')
+    assert judge(sort, [_run()], first, mixed, {})[0] == INCONCLUSIVE, 'a new set in no readable order is no proof of a bug'
+    loading = SimpleNamespace(items=[], text='')
+    assert judge(_case({'list_changes': True}), [_run()], loading, first, {})[0] == INCONCLUSIVE, 'the page loading, not the next page'

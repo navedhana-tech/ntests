@@ -136,15 +136,20 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
     if any(oracle.get(k) for k in ('list_changes', 'list_ordered')) and max(len(before.items), len(after.items)) < MIN_LIST:
         return INCONCLUSIVE, 'no list on the page to judge'
     if oracle.get('list_changes'):
+        if len(before.items) < MIN_LIST:  # an empty list that fills is the page loading, not the next page or a filter
+            return INCONCLUSIVE, f'there was no list before the step ({len(before.items)} items), so no change to judge'
         return (PASSED, f'the list changed ({len(before.items)} -> {len(after.items)} items)') if before.items != after.items else (FAILED, 'the list did not change')
     if oracle.get('content_changes'):
         return (PASSED, 'what the page shows changed') if before.text != after.text else (FAILED, 'the page shows the same as before')
     if oracle.get('list_ordered'):
         if after.items == before.items:
             return INCONCLUSIVE, 'the list kept its order: it may already be sorted that way'
-        if sorted(after.items) != sorted(before.items):
-            return INCONCLUSIVE, 'the list changed its items, not only their order'
         column = _ordered_column(after.items)
+        if sorted(after.items) != sorted(before.items):
+            # A site that sorts on its server shows a new first page: the items differ, but they must still come in order
+            if len(after.items) < MIN_LIST:
+                return INCONCLUSIVE, 'too few items after sorting to judge their order'
+            return (PASSED, f'a new set of items, in order by {column}') if column else (INCONCLUSIVE, 'a new set of items, in no order this agent can read')
         return (PASSED, f'reordered, in order by {column}') if column else (FAILED, 'reordered, but no field of the items is in order')
     if oracle.get('reload_keeps'):
         lost = extra.get('reload_lost')
@@ -225,6 +230,7 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         last = next((f for f in memory.flows() if f.id == case.flows[-1]), None)
         if last is not None and page_type_of(await browser.current_url()) != last.page:
             await browser.open_url(last.url)
+        await browser.settle()  # a page that fills its list after loading would otherwise be read empty
         before = await browser.read_page()
         # Clicking the tab already open or the page already shown rightly changes nothing: which one it is is seen now, not learned
         clicked = str(last.steps[0].get('name') or '').strip().lower() if last is not None and len(last.steps) == 1 else ''

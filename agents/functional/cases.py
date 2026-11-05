@@ -22,6 +22,7 @@ from browser_use.learning_agent.understanding.site_state import SIGNED_IN
 WORKFLOW, FEATURE, VALIDATION, ACCESS, DATA, API, COMPONENT, BEHAVIOUR, PAGE = (
     'workflow', 'feature', 'validation', 'access', 'data', 'api', 'component', 'behaviour', 'page')
 CONFIRMABLE, REVIEW = 'confirmable', 'review'
+MAX_CALLERS_OF_A_FEATURE = 3  # controls or page loads calling one endpoint; more is the site's background, like analytics
 
 
 class TestCase(BaseModel):
@@ -189,7 +190,10 @@ def _api(k: _Knowledge) -> list[TestCase]:
     for endpoint in k.package.read('application_data/api_catalog.json'):
         name = f"{endpoint['method']} {endpoint['route']}"
         through = next(iter(called.get(name, [])), None)
-        if through is None or endpoint['seen'] < 2:
+        # Called from many controls and page loads with nothing in its answers, like an analytics beacon: the site's background,
+        # not a feature. A product list called from every catalogue page answers with data, so it stays
+        background = len(endpoint['called_by']) > MAX_CALLERS_OF_A_FEATURE and not endpoint['response']
+        if through is None or endpoint['seen'] < 2 or background:
             continue
         keys = sorted(endpoint['response']) if isinstance(endpoint['response'], dict) else []
         cases.append(TestCase(kind=API, title=f'API answers as before: {name}', flows=[*k.setup_for(through), through],
