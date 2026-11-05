@@ -1143,3 +1143,20 @@ def test_discovery_interaction_and_confidence_are_measured_apart(tmp_path):
     assert score['interaction'] == 0.0, 'nothing was clicked through the browser here'
     assert 0 < score['confidence'] < 100, 'what held twice is observed; what was seen once is not yet'
     memory.close()
+
+
+def test_experiments_over_their_share_of_a_visit_wait_but_a_started_journey_or_repeat_finishes(tmp_path):
+    from browser_use.learning_agent.learning_agent import JOURNEY
+    from browser_use.learning_agent.llm_advisor import LlmAdvisor
+    from browser_use.learning_agent.understanding.experiments import COLD, REPEAT
+    memory = LearningMemory(tmp_path, 'site')
+    book, sign_in, cart = _worked(memory, 'Book'), _worked(memory, 'Sign in'), _worked(memory, 'Cart')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
+    agent.experiment_queue = [(REPEAT, book), (COLD, cart), (JOURNEY, sign_in)]
+    agent.checking_budget, agent.checking_spent, agent.last_experiment = 10, 4, None
+    agent._leave_checks_over_budget()
+    assert len(agent.experiment_queue) == 3, 'within its share, nothing waits'
+    agent.checking_spent, agent.last_experiment = 10, (REPEAT, book.id)
+    agent._leave_checks_over_budget()
+    assert [k for k, _ in agent.experiment_queue] == [REPEAT, JOURNEY], 'the repeat begun and the journey go ahead; the cold run waits'
+    memory.close()

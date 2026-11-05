@@ -27,7 +27,7 @@ from browser_use.agent.views import ActionLoopDetector
 from browser_use.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, times_done, MAX_SAME_CHECKS_PER_VISIT
 from browser_use.learning_agent.understanding.api_catalog import body_of
 from browser_use.learning_agent.understanding.data_checks import REFUSES, RELOAD, REORDER, RESULTS, check_reorder, check_results
-from browser_use.learning_agent.understanding.experiments import COLD, CONFIRM
+from browser_use.learning_agent.understanding.experiments import COLD, CONFIRM, REPEAT
 from browser_use.learning_agent.understanding.widgets import widget_flows
 from browser_use.learning_agent.understanding.journeys import Journey
 from browser_use.learning_agent.understanding.field_rules import build_value, satisfies
@@ -79,6 +79,9 @@ class LearningAgent:
     SETTLE_LOOKS = 4
     MAX_MESSAGES_JUDGED = 5
     MAX_RETRIES_PER_RUN = 3
+    # Of a visit's actions, the most that experiments and retries may use: they check what is known, and new flows are where a
+    # visit learns. Once spent, the rest wait for the next visit; a journey already started still runs to its end
+    CHECKING_SHARE = 1 / 3
     MAX_FAILED_STEPS = 2  # in a row, then the site is probably down, so the run ends and keeps what it learned
 
     def __init__(self, browser: BrowserActions, memory: LearningMemory, advisor: LlmAdvisor, start_url: str, site_profile: SiteProfile | None = None, test_password: str = ''):
@@ -91,6 +94,7 @@ class LearningAgent:
         self.urls_tried: set[str] = set()
         self.cataloged: set[str] = set()  # calls already in the API catalog, by request id
         self.retried: set[str] = set()  # failed flows already tried again in this visit
+        self.last_experiment: tuple[str, str] | None = None  # (kind, flow) of the experiment run last
         self.pages_asked_this_run: set[str] = set()
         self.pages_loaded_this_run: set[str] = set()
         self.pages_followed_up_this_run: set[str] = set()
@@ -117,12 +121,15 @@ class LearningAgent:
         self.journey_verdicts: list[str] = []
         self.journey_also: dict[str, str] = {}  # journey steps that are also a planned experiment, by flow: the experiment's kind
         self.actions_left = 0
+        self.checking_budget = self.checking_spent = 0  # actions experiments and retries may use in this visit, and have used
         self.loops = ActionLoopDetector()  # browser-use's: flows repeated and pages left unchanged in this visit
         self.last_observation: int | None = None  # the observation before the next one in this visit, so each has its trail
         self.shown_from: list[str] = []  # pages whose typed values the page now open shows
 
     async def run(self, max_actions: int) -> None:
         self.actions_left = max_actions
+        self.checking_budget = int(max_actions * self.CHECKING_SHARE)
+        self.checking_spent = 0
         self.memory.forget_unanswered_pages()
         # What failed on an earlier visit may work once this session has what it lacked, so it's watched for a retry too
         earlier = sorted((f for f in self.memory.flows() if f.verdict == DID_NOT_WORK), key=lambda f: -f.importance)
@@ -160,13 +167,29 @@ class LearningAgent:
             print(f'  Site overview: {overview.purpose[:120]}', flush=True)
             self.memory.remember_overview(overview.purpose, overview.journeys, overview.open_questions, overview.business_rules)
 
+    def _leave_checks_over_budget(self) -> None:
+        """Once experiments have used their share of the visit, the rest wait for the next one. A journey already planned, and the
+        second run of a repeat whose first run happened, still go ahead: stopping them halfway would prove nothing."""
+        if self.checking_spent < self.checking_budget:
+            return
+        started = lambda kind, flow: kind == JOURNEY or (kind == REPEAT and self.last_experiment == (REPEAT, flow.id))
+        kept = [(kind, flow) for kind, flow in self.experiment_queue if started(kind, flow)]
+        if len(kept) < len(self.experiment_queue):
+            print(f'  Leaving {len(self.experiment_queue) - len(kept)} experiments for the next visit, so this one has room to learn something new', flush=True)
+            self.experiment_queue = kept
+
     async def _take_one_step(self) -> bool:
         """Returns whether there is more to do."""
         page = await self._read_and_record_page()
+        self._leave_checks_over_budget()
         if self.experiment_queue:
             kind, flow = self.experiment_queue.pop(0)
+            self.last_experiment = (kind, flow.id)
             print(f"  {'Journey step' if kind == JOURNEY else f'Experiment ({kind})'}: {flow.goal[:90]}", flush=True)
+            before = self.actions_left
             await self._run_flow(flow, page)
+            if kind != JOURNEY:
+                self.checking_spent += before - self.actions_left
             done = next((f for f in self.memory.flows() if f.id == flow.id), flow)
             verdict = done.verdict if done.last_run == self.memory.run else ''
             if kind == COLD and verdict == DID_NOT_WORK and flow.verdict == WORKED:
@@ -184,7 +207,7 @@ class LearningAgent:
             if retry is None:
                 print('  Nothing left to learn or check on what is reachable.', flush=True)
                 return False
-            await self._run_flow(retry, page)
+            await self._run_flow(retry, page)  # nothing new is left, so the checking share no longer matters
             return True
         if step.kind == ASK_LLM:
             self.pages_asked_this_run.add(page_type_of(page.url))
@@ -196,7 +219,11 @@ class LearningAgent:
             self.urls_tried.add(step.url)  # some never open, like a download, so one try per run
             await self._open_unseen_page(step.url, page)
         else:
-            await self._run_flow(self._retry_due() or step.flow, page)
+            retry = self._retry_due() if self.checking_spent < self.checking_budget else None
+            before = self.actions_left
+            await self._run_flow(retry or step.flow, page)
+            if retry is not None:
+                self.checking_spent += before - self.actions_left
         return True
 
     async def _read_and_record_page(self) -> PageView:
