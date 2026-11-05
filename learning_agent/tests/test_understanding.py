@@ -225,6 +225,9 @@ def test_an_account_making_form_gets_a_fresh_email_and_signing_in_uses_the_accou
     fresh = agent._value_for({'name': 'Email', 'value': 'user@example.com'}, email)
     assert fresh != 'learning.agent+r1n0c1@example.com' and '+' in fresh, 'a form that makes accounts never reuses an email'
     assert agent._value_for({'name': 'Email', 'value': 'user@example.com'}, login_email) == 'learning.agent+r1n0c1@example.com'
+    reset_email = placed(field('Email', 'email', index=7), 3)
+    agent.browser.controls.append(reset_email)
+    assert agent._account_email('test@example.com', {'type': 'email'}, [], 'component:button:reset', False) == 'learning.agent+r1n0c1@example.com',         'a form about an account, like forgot password, uses the account made'
     memory.close()
 
 
@@ -1085,3 +1088,38 @@ def test_a_flow_the_site_accepted_is_repeated_once_and_what_the_second_run_said_
     assert said == ['Doing Book seat twice in a row: first "Seat booked", then "You already have that seat"']
     assert 'Experiment: Book seat, run twice in a row: worked' in memory.site_summary()
     memory.close()
+
+
+def test_the_first_flow_on_a_new_kind_of_component_comes_before_a_more_important_ordinary_one(tmp_path):
+    from browser_use.learning_agent.next_step_decider import RUN_FLOW, decide_next_step
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_page_meaning('http://x/', 'Workshops')
+    memory.see_page('http://x/', 'Workshops', [{'tag_name': 'button', 'ax_name': 'Pottery', 'role': 'tab'}, {'tag_name': 'button', 'ax_name': 'Notes'},
+                                               {'tag_name': 'button', 'ax_name': 'Done'},
+                                               {'tag_name': 'a', 'ax_name': 'Sign in', 'attributes': {'href': '/signin'}}])
+    memory.widgets.see('http://x/', [{'kind': 'tabs', 'name': 'Crafts', 'members': ['Woodworking', 'Pottery']}], [])
+    memory.see_page('http://x/signin', 'Sign in', [])
+    step = lambda name, tag='button': {'component': f'component:{tag}:{name.lower()}:', 'name': name, 'value': ''}
+    memory.add_flow('http://x/', 'Open the Pottery tab of Crafts', 3, [step('Pottery')], 'structure', 'changes_content')
+    memory.add_flow('http://x/', 'Read the notes', 4, [step('Notes')], 'llm')
+    memory.add_flow('http://x/', 'Navigate to the sign-in page', 5, [{'component': 'component:a:sign in:/signin', 'name': 'Sign in', 'value': ''}], 'llm')
+    memory.add_flow('http://x/', 'Something done before', 2, [step('Done')], 'llm')
+    memory.finish_flow(next(f for f in memory.flows() if f.goal == 'Something done before'), 'done', 'ok', verdict='worked')
+    memory.finish_run()
+    order = []
+    for _ in range(3):
+        chosen = decide_next_step(memory, 'http://x/', [], set(), set())
+        assert chosen.kind == RUN_FLOW
+        order.append(chosen.flow.goal)
+        memory.finish_flow(chosen.flow, 'done', 'ok', verdict='worked')
+    assert order == ['Open the Pottery tab of Crafts', 'Read the notes', 'Navigate to the sign-in page'], order
+    assert memory.coverage()['component_kinds_tried'] >= 2
+    memory.close()
+
+
+def test_a_table_cell_is_not_a_control_to_try():
+    from browser_use.learning_agent.browser_actions_kinds import is_plain_text
+    assert is_plain_text({'tag_name': 'td', 'role': 'cell', 'ax_name': 'Mon 18:00', 'attributes': {}})
+    assert not is_plain_text({'tag_name': 'td', 'role': 'cell', 'attributes': {'onclick': 'open()'}}), 'a handler says it acts'
+    assert not is_plain_text({'tag_name': 'button', 'ax_name': 'Book'})
+    assert not is_plain_text({'tag_name': 'div', 'role': 'button', 'ax_name': 'Menu'})

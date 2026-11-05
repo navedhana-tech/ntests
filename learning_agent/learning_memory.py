@@ -191,9 +191,10 @@ class LearningMemory(SiteMemory):
         rows = self.db.execute(sql, (self.website, *([status] if status else []))).fetchall()
         return [LearnedFlow(**{**{k: row[k] for k in row.keys() if k != 'website'}, 'steps': json.loads(row['steps'])}) for row in rows]
 
-    def only_reopens_known_pages(self, flow: LearnedFlow) -> bool:
-        """A link nobody ranked, to a kind of page already opened, teaches nothing: the 2nd of 24 product links, say."""
-        if flow.source != 'structure' or len(flow.steps) != 1:
+    def only_reopens_known_pages(self, flow: LearnedFlow, any_source: bool = False) -> bool:
+        """A link nobody ranked, to a kind of page already opened, teaches nothing: the 2nd of 24 product links, say. With
+        any_source, an LLM's "navigate to the sign-in page" too: it still runs, after what teaches more."""
+        if (flow.source != 'structure' and not any_source) or len(flow.steps) != 1:
             return False
         links = self.edges_from(flow.steps[0]['component'], LINKS_TO)
         return bool(links) and all((self.node(link['dst']) or {'props': {}})['props'].get('opened') for link in links)
@@ -437,8 +438,16 @@ class LearningMemory(SiteMemory):
         return {
             'controls_seen': count('1'), 'controls_tried': count("json_extract(props, '$.tried') > 0"), 'controls_blocked': count("json_extract(props, '$.blocked') = 1"),
             'pages_known': pages('1'), 'pages_opened': pages("json_extract(props, '$.opened') = 1"),
+            **self._kinds_coverage(),
             **self.templates.coverage({f.page for f in self.flows() if f.times_done}),
         }
+
+    def _kinds_coverage(self) -> dict[str, int]:
+        """Kinds of component seen in flows against kinds used: a second measure of how much of what the site can do was explored."""
+        flows = self.flows()
+        kinds = self.widgets.kinds_of(flows)
+        tried = {kinds.get(s.get('component')) for f in flows if f.times_done for s in f.steps}
+        return {'component_kinds_seen': len(set(kinds.values())), 'component_kinds_tried': len(tried & set(kinds.values()))}
 
     def count_activity(self, activity: str) -> None:
         self.db.execute(

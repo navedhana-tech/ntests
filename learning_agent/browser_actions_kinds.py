@@ -83,6 +83,18 @@ def _by_words(attrs: dict[str, Any]) -> str | None:
     return COMMENT if detected[0] == 'comment' else BY_AUTOCOMPLETE.get(BY_DETECTED.get(detected[0], ''))
 
 
+TEXT_HOLDERS = ('td', 'th', 'tr', 'li', 'div', 'span', 'p', 'section', 'article', 'img')
+NOT_OPERABLE_ROLES = ('', 'cell', 'gridcell', 'row', 'rowheader', 'columnheader', 'listitem', 'generic', 'paragraph', 'img', 'presentation', 'none')
+
+
+def is_plain_text(control: dict[str, Any]) -> bool:
+    """A table cell, list item or block of text a page reader lists as clickable without anything saying it acts: no role that
+    operates, no link, no click handler, no tab stop. Trying each one, like every cell of a table, teaches nothing."""
+    attrs = control.get('attributes') or {}
+    return (str(control.get('tag_name') or '').lower() in TEXT_HOLDERS and str(control.get('role') or '').lower() in NOT_OPERABLE_ROLES
+            and not any(attrs.get(a) is not None for a in ('href', 'onclick', 'tabindex', 'aria-expanded', 'aria-controls')))
+
+
 def action_kind(control: dict[str, Any]) -> str:
     """What HTML says this control takes. Standard across the web, so true on any site."""
     tag = str(control.get('tag_name') or '').lower()

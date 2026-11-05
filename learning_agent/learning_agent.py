@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from browser_use.exploration.views import SiteProfile
 from browser_use.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
 from browser_use.learning_agent.browser_actions import CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
-from browser_use.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, fits, value_that_fits
+from browser_use.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, fits, is_plain_text, value_that_fits
 from browser_use.learning_agent.control_locators import find_control
 from browser_use.learning_agent.form_checks import WRONG_PASSWORD, form_checks
 from browser_use.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SHOWS_MESSAGE, SUCCESS, UNCLEAR, WORKED, judge_flow, what_happened
@@ -69,7 +69,7 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
     for control in controls:
         if control.get('unnamed') and not (control.get('attributes') or {}).get('href'):
             continue  # the safety rules won't click it, so it would only use up a turn
-        if action_kind(control) == 'click' and component_id(control) not in used | in_flows:
+        if action_kind(control) == 'click' and not is_plain_text(control) and component_id(control) not in used | in_flows:
             flows.append(ProposedFlow(f'See what {component_name(control)} does', DEFAULT_IMPORTANCE, [step_for(control)]))
     return flows
 
@@ -836,9 +836,12 @@ class LearningAgent:
 
     def _account_email(self, value: str, attrs: dict[str, Any], rules: list[tuple[str, str]], form: str, has_password: bool) -> str:
         """An email in a form with a password: a fresh one where accounts are made, so "already exists" can't block it, and
-        the account the agent made everywhere else, like signing in."""
-        if ('@' not in value and str(attrs.get('type')).lower() != 'email') or not has_password:
+        the account the agent made everywhere else, like signing in. A form without a password, like "forgot password", gets the
+        account's email once one exists: it is about that account, and an email the site doesn't know only shows the refusal."""
+        if '@' not in value and str(attrs.get('type')).lower() != 'email':
             return value
+        if not has_password:
+            return (None if self.memory.test_data.creates_accounts(form) else self.memory.test_data.latest_email()) or value
         # A form known to make accounts, or any form before an account exists: with nothing to sign in to, a fresh email costs
         # nothing, and a sign-up form isn't refused for an email that an earlier start already used
         if self.memory.test_data.creates_accounts(form) or self.memory.test_data.latest_account() is None:

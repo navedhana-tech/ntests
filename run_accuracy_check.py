@@ -100,10 +100,10 @@ async def main() -> int:
         print(f"         all flows: {result['verdict_counts']}")
         print(f"         understood as: {result['understood_as']}")
         print(f"         coverage: {result['coverage']}")
-        print('         visit | ' + ' | '.join(f'{c[:12]:>12}' for c in COLUMNS) + ' | LLM calls | new relationships | controls tried')
+        print('         visit | ' + ' | '.join(f'{c[:12]:>12}' for c in COLUMNS) + ' | LLM calls | new relationships | controls tried | kinds tried')
         for number, visit in enumerate(result['by_visit'], 1):
             cells = ' | '.join(f"{'n/a' if visit[c] is None else str(visit[c]) + '%':>12}" for c in COLUMNS)
-            print(f"         {number:>5} | {cells} | {visit['llm_calls']:>9} | {visit['new_relationships']:>17} | {visit['controls_tried']}/{visit['controls_seen']}")
+            print(f"         {number:>5} | {cells} | {visit['llm_calls']:>9} | {visit['new_relationships']:>17} | {visit['controls_tried']}/{visit['controls_seen']:<4} | {visit['component_kinds_tried']}/{visit['component_kinds_seen']}")
     history = WORKSPACE.parent / 'accuracy_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
         output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'runs': args.runs, 'actions': args.actions, 'results': results}) + '\n')

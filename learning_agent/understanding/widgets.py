@@ -11,6 +11,7 @@ import json
 from typing import Any
 
 from browser_use.knowledge.memory_graph import component_id, component_name, page_type_of
+from browser_use.learning_agent.browser_actions_kinds import is_plain_text
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS page_widgets (
@@ -91,13 +92,33 @@ class Widgets:
         rows = self.db.execute('SELECT * FROM page_widgets WHERE website = ? ORDER BY page, kind', (self.website,))
         return [{**{k: r[k] for k in r.keys() if k != 'website'}, 'members': json.loads(r['members']), 'details': json.loads(r['details'])} for r in rows]
 
+    def member_kinds(self) -> dict[tuple[str, str], str]:
+        """(page, control name) -> the kind of component the control belongs to, like a numbered link in pagination."""
+        return {(w['page'], str(m).strip().lower()): w['kind'] for w in self.all() for m in w['members']}
+
+    def kinds_of(self, flows: list[Any]) -> dict[str, str]:
+        """Each component the flows use -> its kind: the component it belongs to on that flow's page, else its ARIA role, else its
+        tag, with the type for inputs (input:checkbox). How many kinds were explored is coverage of what the site can do."""
+        members = self.member_kinds()
+        props = {r['id']: json.loads(r['props']) for r in self.db.execute("SELECT id, props FROM nodes WHERE website = ? AND type = 'component'", (self.website,))}
+        kinds = {}
+        for flow in flows:
+            for step in flow.steps:
+                component, p = step.get('component'), props.get(step.get('component'), {})
+                tag = str(p.get('tag') or '').lower()
+                kinds[component] = members.get((flow.page, str(step.get('name') or '').strip().lower())) or str(p.get('role') or '') or (
+                    f"{tag}:{str(p.get('type') or 'text').lower()}" if tag == 'input' else tag)
+        return kinds
+
     def summary(self) -> list[str]:
         return [f"Component: {w['kind']} {w['name']!r} on {w['page']}" + (f" ({', '.join(w['members'][:5])})" if w['members'] else '') for w in self.all()[:12]]
 
 
 def widget_flows(widgets: list[dict[str, Any]], controls: list[dict[str, Any]], proposed: Any) -> list[Any]:
     """The experiments each kind of component gets, as flows. proposed builds one: (goal, importance, steps, expect)."""
-    named = lambda name: next((c for c in controls if component_name(c).strip().lower() == str(name).strip().lower()), None)
+    # The control that acts, never a table cell or text with the same words, like a "2" in a "Seats left" column
+    operable = [c for c in controls if not is_plain_text(c)]
+    named = lambda name: next((c for c in operable if component_name(c).strip().lower() == str(name).strip().lower()), None)
     step = lambda control, value='': {'component': component_id(control), 'name': component_name(control), 'value': value}
     flows = []
     for widget in widgets:

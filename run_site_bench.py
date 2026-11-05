@@ -27,7 +27,7 @@ from browser_use.learning_agent.tests.sector_sites import AnswerKey
 
 KEYS = WORKSPACE / 'learning_agent' / 'site_keys'
 APPROVED_FOR_FORMS = {'practicesoftwaretesting.com', 'parabank.parasoft.com'}  # the user approved forms and test accounts on these only
-UNDERSTOOD = ('journeys_known', 'journeys_worked', 'state_needs', 'field_rules', 'data_findings', 'controls_tried', 'controls_seen', 'templates_seen', 'llm_calls')
+UNDERSTOOD = ('journeys_known', 'journeys_worked', 'state_needs', 'field_rules', 'data_findings', 'controls_tried', 'controls_seen', 'component_kinds_tried', 'component_kinds_seen', 'llm_calls')
 
 
 def load_key(path: Path) -> tuple[str, AnswerKey]:

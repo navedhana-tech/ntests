@@ -528,6 +528,9 @@ def test_components_bigger_than_one_control_are_found_and_get_their_experiments(
     assert by_kind['tabs']['members'] == ['Woodworking', 'Pottery'] and by_kind['tabs']['current'] == 'Woodworking'
     assert by_kind['table']['members'] == ['When', 'Class', 'Level', 'Seats left'] and by_kind['table']['rows'] == 3
     assert by_kind['pagination']['current'] == '1' and by_kind['filters']['members'] == ['Evenings', 'Beginners']
-    goals = [f.goal for f in widget_flows(page.widgets, page.controls, lambda g, i, s, e: ProposedFlow(g, i, s, e))]
+    flows = widget_flows(page.widgets, page.controls, lambda g, i, s, e: ProposedFlow(g, i, s, e))
+    goals = [f.goal for f in flows]
+    paging = next(f for f in flows if f.goal == 'Go to page 2 of the list')
+    assert paging.steps[0]['component'].startswith('component:a:'), 'the page link, not the "2" in the Seats left column'
     assert 'Open the Pottery tab of Crafts' in goals and 'Go to page 2 of the list' in goals and 'Filter by Evenings' in goals
     assert 'Choose Seats left in Sort by' in goals, goals
