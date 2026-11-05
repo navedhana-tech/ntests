@@ -52,6 +52,8 @@ class CaseResult(BaseModel):
     seconds: float = 0
     session: int = 0  # which browser of the run
     attempt: int = 1  # 2 when run again to confirm
+    check_status: str = ''  # what the case's own check gave, before the site's errors were counted: a case can show two bugs
+    site_errors: list[str] = Field(default_factory=list)  # server or JavaScript errors on the site while it ran
 
 
 def site_errors(pages: list[Any], site: str, everything: bool = False, page_url: str = '') -> list[str]:
@@ -209,6 +211,7 @@ async def _check_page(case: TestCase, browser: Any, close: Any, site: str, out_d
         await close()
     done = result(FAILED if broken else PASSED, f"it did not load cleanly: {'; '.join(broken[:3])}" if broken else 'it loads cleanly')
     done.steps, done.console, done.screenshot = [f'Open {case.url}'], page.errors[:10], shot
+    done.check_status, done.site_errors = done.status, broken
     return done
 
 
@@ -249,6 +252,7 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         runs = memory.observations._rows('AND id > ?', (start,))
         status, actual = judge(case, runs, before, after, extra)
         # Whatever the case expected, a server error or a JavaScript error on the site while it ran is a fault of the site
+        check_status = status
         broken = site_errors([before, after], site) if status not in (BLOCKED, NOT_RUN) else []
         if broken:
             status, actual = FAILED, f"the site broke: {'; '.join(broken[:2])} | {actual}"
@@ -257,6 +261,7 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
     finally:
         await close()
     done = result(status, actual)
+    done.check_status, done.site_errors = check_status, broken
     done.steps, done.observations = _steps(memory, runs), [o['id'] for o in runs]
     done.network, done.console, done.screenshot = [c for o in runs for c in o['calls']][:10], after.errors[:10], shot
     return done

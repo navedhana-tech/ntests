@@ -17,6 +17,7 @@ from typing import Any
 
 from jinja2 import Environment
 
+from browser_use.agents.functional.triage import triage
 from browser_use.agents.functional.cases import (ACCESS, API, BEHAVIOUR, COMPONENT, CONFIRMABLE, DATA, FEATURE, PAGE, VALIDATION, WORKFLOW,
                                                  TestCase)
 
@@ -96,6 +97,8 @@ th { background: var(--soft); font-weight: 600; white-space: nowrap; }
 .evidence { font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 img.shot { max-width: 100%; border: 1px solid var(--line); margin: 6px 0; }
 .toc td:first-child { font-family: Consolas, monospace; white-space: nowrap; }
+.sev { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #fff; text-transform: capitalize; background: var(--skip); }
+.sev.critical { background: #7a0916; } .sev.high { background: var(--fail); } .sev.medium { background: var(--block); } .sev.low { background: var(--skip); }
 @media print { .case { border-color: #999; } a { color: inherit; } }
 </style></head><body><div class="wrap">
 <h1>{{ 'Test report' if executed else 'Test case specification' }}: {{ site }}</h1>
@@ -112,13 +115,31 @@ img.shot { max-width: 100%; border: 1px solid var(--line); margin: 6px 0; }
 </tbody></table>
 {% if executed %}<p>Failures are bugs only where the expectation rests on observed evidence or on what every site must do; <b>inconclusive</b> means there was not enough evidence either way, and <b>blocked</b> that setup or the environment failed, so neither is a bug.</p>{% endif %}
 
-<h2>2. Test cases</h2>
-<table class="toc"><thead><tr><th>ID</th><th>Title</th><th>Type</th><th>Priority</th><th>Status</th><th>Severity</th></tr></thead><tbody>
+{% if executed %}<h2>2. Bugs found</h2>
+{% if bugs %}<p>{{ failed_cases }} failed test cases come down to <b>{{ bugs|length }}</b> bugs, one per cause: one fault can fail many cases.</p>
+<table class="toc"><thead><tr><th>ID</th><th>Severity</th><th>Bug</th><th>Where</th><th>Cases</th><th>Status</th></tr></thead><tbody>
+{% for b in bugs %}<tr><td><a href="#{{ b.id }}">{{ b.id }}</a></td><td><span class="sev {{ b.severity }}">{{ b.severity }}</span></td><td>{{ b.title }}</td>
+<td>{{ b.routes|join(', ') }}</td><td>{{ b.occurrences }}</td><td>{{ b.status }}</td></tr>{% endfor %}
+</tbody></table>
+{% for b in bugs %}<section class="case" id="{{ b.id }}">
+<header><span class="id">{{ b.id }}</span><span class="title">{{ b.title }}</span><span class="sev {{ b.severity }}">{{ b.severity }}</span></header>
+<div class="body"><table class="kv">
+<tr><th>Where</th><td>{{ b.routes|join(', ') }}</td></tr>
+<tr><th>Failed test cases</th><td>{% for c in b.cases %}<a href="#{{ c }}">{{ number_of[c] }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+<tr><th>Steps to reproduce</th><td>{% for s in b.steps %}{{ loop.index }}. {{ s }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
+<tr><th>Expected</th><td>{{ b.expected }}</td></tr>
+<tr><th>Actual</th><td>{{ b.actual }}</td></tr>
+<tr><th>Evidence</th><td class="evidence">{{ (b.evidence + b.network)|join('\n') }}</td></tr>
+</table>{% if shots[b.id] %}<img class="shot" src="{{ shots[b.id] }}" alt="{{ b.id }}">{% endif %}</div></section>{% endfor %}
+{% else %}<p>No bugs: no test case failed.</p>{% endif %}{% endif %}
+
+<h2>{{ 3 if executed else 2 }}. Test cases</h2>
+<table class="toc"><thead><tr><th>ID</th><th>Title</th><th>Type</th><th>Priority</th><th>Status</th><th>Severity</th>{% if executed %}<th>Bug</th>{% endif %}</tr></thead><tbody>
 {% for r in rows %}<tr><td><a href="#{{ r.case.id }}">TC-{{ r.number }}</a></td><td>{{ r.case.title }}</td><td>{{ r.spec.type }}</td><td>{{ r.spec.priority }}</td>
-<td><span class="status {{ r.status|replace(' ', '') }}">{{ r.status }}</span></td><td>{{ r.severity }}</td></tr>{% endfor %}
+<td><span class="status {{ r.status|replace(' ', '') }}">{{ r.status }}</span></td><td>{{ r.severity }}</td>{% if executed %}<td>{% for b in r.bugs %}<a href="#{{ b }}">{{ b }}</a> {% endfor %}</td>{% endif %}</tr>{% endfor %}
 </tbody></table>
 
-<h2>3. Test case details{% if executed %} and results{% endif %}</h2>
+<h2>{{ 4 if executed else 3 }}. Test case details{% if executed %} and results{% endif %}</h2>
 {% for r in rows %}<section class="case" id="{{ r.case.id }}">
 <header><span class="id">TC-{{ r.number }} &middot; {{ r.case.id }}</span><span class="title">{{ r.case.title }}</span>
 <span class="status {{ r.status|replace(' ', '') }}">{{ r.status }}</span>{% if r.severity %}<span>Severity: <b>{{ r.severity }}</b></span>{% endif %}</header>
@@ -165,10 +186,19 @@ def write_report(cases: list[TestCase], package: Any, path: Path, url: str, resu
         row = by_type.setdefault(r['spec']['type'], {'total': 0})
         row['total'] += 1
         row[r['status']] = row.get(r['status'], 0) + 1
+    bugs = triage(results, cases) if results else []
+    bugs_of: dict[str, list[str]] = {}
+    for bug in bugs:
+        for case_id in bug.cases:
+            bugs_of.setdefault(case_id, []).append(bug.id)
+    for r in rows:
+        r['bugs'] = bugs_of.get(r['case'].id, [])
+    shots = {b.id: os.path.relpath(b.screenshot, path.parent).replace(os.sep, '/') if b.screenshot else '' for b in bugs}
     judged = [r for r in rows if r['status'] in ('passed', 'failed')]
     html = Environment(autoescape=True).from_string(TEMPLATE).render(
         site=package.manifest['website'], url=url, knowledge_version=package.manifest['knowledge_version'], generated=datetime.now().strftime('%d %b %Y %H:%M'),
         feature=feature, executed=bool(results), rows=rows, counts=counts, by_type=sorted(by_type.items()), confirmable=CONFIRMABLE,
+        bugs=bugs, shots=shots, number_of={r['case'].id: f"TC-{r['number']}" for r in rows}, failed_cases=sum(r['status'] == 'failed' for r in rows),
         pass_rate=f"{round(100 * sum(r['status'] == 'passed' for r in judged) / len(judged))}%" if judged else 'n/a')
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(html, encoding='utf-8')

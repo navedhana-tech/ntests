@@ -1,0 +1,100 @@
+"""
+Groups failed test cases into bugs, one per cause, as a QA engineer files them: the same server or JavaScript error breaking
+ten cases is one bug that names the ten, and the same check failing on two pages is one bug on both. A case can show two
+bugs, like a page's script error and a list that didn't change, so its site errors and its own check are grouped apart.
+Severity follows fixed rules, never the LLM. Built on the bug finder's BugFinding, so its report writer still applies.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from urllib.parse import urlsplit
+
+from pydantic import Field
+
+from browser_use.agents.bug_finder.agent import BugFinding
+from browser_use.agents.functional.cases import ACCESS, BEHAVIOUR, COMPONENT, TestCase
+from browser_use.knowledge.memory_graph import page_type_of
+
+ORDER = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3}
+
+
+class Bug(BugFinding):
+    cases: list[str] = Field(default_factory=list)  # the ids of the cases it made fail
+
+
+def _error_cause(error: str) -> tuple[str, str, str]:
+    """(key, title, severity) of one site error, with what varies between runs taken out: the port, ids in the route."""
+    if error.startswith('HTTP '):
+        _, code, target = (error.split(' ', 2) + [''])[:3]
+        route = page_type_of(urlsplit(target).path or '/')
+        if code.startswith('5'):
+            return f'HTTP {code} {route}', f'Server error {code} from {route}', 'critical'
+        return f'HTTP {code} {route}', f'{route} answers {code}', 'high'
+    message = re.sub(r'^(Uncaught error|Unhandled rejection): (Uncaught )?', '', error)
+    return f'js {message}', f'JavaScript error: {message}', 'critical' if error.startswith('Page crashed') else 'high'
+
+
+def _check_severity(case: TestCase) -> str:
+    if case.kind == ACCESS:
+        return 'critical'
+    return 'medium' if case.kind in (COMPONENT, BEHAVIOUR) else 'high'
+
+
+def _check_failed(result: Any) -> bool:
+    """Whether the case's own check failed, apart from the site's errors. Results from before this was recorded say it in words."""
+    if result.check_status:
+        return result.check_status == 'failed'
+    own = result.actual.split(' | ', 1)[-1] if result.actual.startswith('the site broke:') else result.actual
+    return not result.actual.startswith('the site broke:') or bool(re.search(r'did not|not shown|accepted|without|not in order|lost|answered 5', own))
+
+
+def _errors(result: Any) -> list[str]:
+    if result.site_errors:
+        return result.site_errors
+    if result.actual.startswith('the site broke:'):
+        return result.actual.split(' | ', 1)[0].removeprefix('the site broke: ').split('; ')
+    if result.kind == 'page' and result.actual.startswith('it did not load cleanly:'):
+        return result.actual.removeprefix('it did not load cleanly: ').split('; ')
+    return []
+
+
+def triage(results: list[Any], cases: list[TestCase]) -> list[Bug]:
+    """One bug per cause among the failed results, most severe first, each naming every case it broke."""
+    by_id = {c.id: c for c in cases}
+    bugs: dict[str, Bug] = {}
+
+    def add(key: str, title: str, severity: str, kind: str, result: Any, case: TestCase, expected: str, actual: str) -> None:
+        bug = bugs.get(key)
+        if bug is None:
+            bug = bugs[key] = Bug(kind=kind, severity=severity, title=title, occurrences=0, status='found, not re-run yet', expected=expected, actual=actual)
+        bug.occurrences += 1
+        bug.cases.append(case.id)
+        bug.routes = list(dict.fromkeys([*bug.routes, *case.pages]))
+        # The shortest way to show it is the one to reproduce: a page that won't load beats a workflow that ends on it
+        if not bug.steps or len(result.steps) < len(bug.steps):
+            bug.steps, bug.screenshot, bug.network = result.steps, result.screenshot, result.network
+        if len(bug.evidence) < 6:
+            bug.evidence.append(f'{case.title}: {result.actual[:160]}')
+
+    for result in results:
+        case = by_id.get(result.case_id)
+        if case is None or result.status != 'failed':
+            continue
+        server_failed = False
+        for error in _errors(result):
+            key, title, severity = _error_cause(error)
+            server_failed |= severity == 'critical'
+            if case.kind == 'page' and not key.startswith('js') and not key.split(' ')[1].startswith('5'):
+                title = f'Page {case.pages[0] if case.pages else ""} does not load: answers {key.split(" ")[1]}'
+            add(key, title, severity, 'site_error', result, case, 'No server or JavaScript errors', error)
+        # A check that failed because the server did, like a reset answered 500, is that server error, not a second bug. A script
+        # error explains no check: a list that stays the same on page 2 is its own bug, whatever else broke on the page
+        if _check_failed(result) and case.kind != 'page' and not server_failed:
+            own = result.actual.split(' | ', 1)[-1] if result.actual.startswith('the site broke:') else result.actual
+            add(f'check {case.kind} {case.title.lower()}', f'{case.title}: {own[:120]}', _check_severity(case), case.kind, result, case, case.expected, own)
+    ordered = sorted(bugs.values(), key=lambda b: (ORDER[b.severity], -b.occurrences))
+    for number, bug in enumerate(ordered, 1):
+        bug.id = f'BUG-{number:03d}'
+    return ordered
