@@ -33,6 +33,7 @@ MIN_LIST = 3  # fewer items than this is no list to judge
 HIDDEN = '***'
 BROWSER_START_SECONDS = 60
 CASE_SECONDS = 300
+LIST_WAIT_READS, LIST_WAIT_SECONDS = 8, 0.75  # how long a list may take to change after the click: 6 seconds
 
 
 class CaseResult(BaseModel):
@@ -239,6 +240,14 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         seen_calls = {c.get('id') for c in browser.calls}  # by id: the browser keeps only its last 100 calls, so positions shift
         await agent.run_flows(case.flows[-1:], open_start=False)
         after = await browser.read_page()
+        # A site that fetches the next page or a sorted list after the click shows it a moment later: a list unchanged at first
+        # is read again for a few seconds before "it did not change" is believed
+        if any(case.oracle.get(k) for k in ('list_changes', 'list_ordered')):
+            for _ in range(LIST_WAIT_READS):
+                if after.items != before.items:
+                    break
+                await asyncio.sleep(LIST_WAIT_SECONDS)
+                after = await browser.read_page()
         if 'endpoint' in case.oracle:
             method, route = case.oracle['endpoint'].split(' ', 1)
             matching = [c for c in browser.calls if c.get('id') not in seen_calls and c.get('method') == method
