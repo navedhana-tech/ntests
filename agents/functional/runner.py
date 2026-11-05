@@ -78,6 +78,8 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
     if oracle.get('last_worked'):
         return (PASSED, f'it worked: {said}') if last['verdict'] == 'worked' else (FAILED, f"{last['verdict'].replace('_', ' ')}: {said}")
     if oracle.get('refused'):
+        if last['verdict'] == 'unclear':  # the runner itself couldn't judge it, like a wrong password where accounts are made
+            return INCONCLUSIVE, f'the check could not be judged: {said}'
         accepted = last['tone'] == 'success' or (last['tone'] != 'error' and (_took_write(last) or (last['went_to'] and last['went_to'] != last['page'])))
         if accepted:
             return FAILED, f'the site accepted it: {said}'
@@ -95,10 +97,13 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         if not answers:
             return FAILED, f"{oracle['endpoint']} was not called"
         status, keys = answers[-1]
-        missing = [k for k in oracle['keys'] if keys is not None and k not in keys]
+        # Fields are compared only on a success: an error's answer is about the error, as when the shape was learned
+        missing = [k for k in oracle['keys'] if keys is not None and k not in keys] if str(status).startswith('2') else []
         if str(status) not in oracle['statuses']:
             return FAILED, f'answered {status}, where it answered {", ".join(oracle["statuses"])} before'
         return (FAILED, f"answered {status} without {', '.join(missing)}") if missing else (PASSED, f'answered {status} with the same fields')
+    if extra.get('already_shown') and (oracle.get('list_changes') or oracle.get('content_changes')):
+        return INCONCLUSIVE, f"{extra['already_shown']} was already shown, so nothing should change"
     if any(oracle.get(k) for k in ('list_changes', 'list_ordered')) and max(len(before.items), len(after.items)) < MIN_LIST:
         return INCONCLUSIVE, 'no list on the page to judge'
     if oracle.get('list_changes'):
@@ -169,12 +174,17 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         if last is not None and page_type_of(await browser.current_url()) != last.page:
             await browser.open_url(last.url)
         before = await browser.read_page()
-        calls_before = len(browser.calls)
+        # Clicking the tab already open or the page already shown rightly changes nothing: which one it is is seen now, not learned
+        clicked = str(last.steps[0].get('name') or '').strip().lower() if last is not None and len(last.steps) == 1 else ''
+        if clicked and any(str(w.get('current') or '').strip().lower() == clicked for w in before.widgets if w.get('kind') in ('tabs', 'pagination')):
+            extra['already_shown'] = last.steps[0].get('name')
+        seen_calls = {c.get('id') for c in browser.calls}  # by id: the browser keeps only its last 100 calls, so positions shift
         await agent.run_flows(case.flows[-1:], open_start=False)
         after = await browser.read_page()
         if 'endpoint' in case.oracle:
             method, route = case.oracle['endpoint'].split(' ', 1)
-            matching = [c for c in browser.calls[calls_before:] if c.get('method') == method and page_type_of(urlsplit(str(c.get('url'))).path) == route]
+            matching = [c for c in browser.calls if c.get('id') not in seen_calls and c.get('method') == method
+                        and page_type_of(urlsplit(str(c.get('url'))).path) == route]
             extra['endpoint_calls'] = []
             for call in matching:
                 body = await browser.response_body(call)

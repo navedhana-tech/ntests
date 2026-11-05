@@ -69,7 +69,7 @@ def test_every_kind_of_knowledge_gives_its_cases(tmp_path):
                                                               'Refuses: Leave Email empty and use Create account'}, 'an accepted check is run again to confirm it'
     api = next(c for c in cases if c.kind == API)
     assert api.oracle == {'endpoint': 'POST /api/login', 'statuses': ['200'], 'keys': ['message', 'user']}
-    assert [c.title for c in cases if c.kind == COMPONENT] == ['Changes the list: Go to page 2 of the list'], 'page 1 is the page shown: no test'
+    assert sorted(c.title for c in cases if c.kind == COMPONENT) == ['Changes the list: Go to page 2 of the list', 'Changes the list: See what 1 does'],         'which page is shown is checked when the case runs'
     paging = next(c for c in cases if c.kind == COMPONENT)
     assert paging.oracle == {'list_changes': True} and paging.weight == CONFIRMABLE, 'holds on any site, so it can confirm a bug'
     twice = by_title['Twice in a row: Book a seat']

@@ -172,16 +172,20 @@ def _data(k: _Knowledge) -> list[TestCase]:
 
 
 def _api(k: _Knowledge) -> list[TestCase]:
-    """Each endpoint seen more than once, through a flow whose control called it: answers keep their statuses and fields."""
-    caller_flows: dict[str, list[str]] = {}
-    for flow_id in k.flows:
-        caller_flows.setdefault(k.last_control(flow_id), []).append(flow_id)
+    """Each endpoint seen more than once, through a normal flow whose own runs called it and were answered with success: a
+    refusal check may never reach it, and a flow merely ending on the same button may never send the request."""
+    called: dict[str, list[str]] = {}
+    for observation in k.package.read('evidence/observations.json'):
+        flow = k.flows.get(observation['flow']) or {}
+        if flow.get('intent') == 'normal' and flow.get('verdict') == 'worked':
+            for call in observation['calls']:
+                method_route, status = call.rsplit(' ', 1)
+                if status.startswith('2') and observation['flow'] not in called.get(method_route, []):
+                    called.setdefault(method_route, []).append(observation['flow'])
     cases = []
     for endpoint in k.package.read('application_data/api_catalog.json'):
         name = f"{endpoint['method']} {endpoint['route']}"
-        # A normal flow that worked: a refusal check may never reach the endpoint, or reach it only to be refused
-        through = next((f for c in endpoint['called_by'] for f in caller_flows.get(c, [])
-                        if k.flows[f]['verdict'] == 'worked' and k.flows[f]['intent'] == 'normal'), None)
+        through = next(iter(called.get(name, [])), None)
         if through is None or endpoint['seen'] < 2:
             continue
         keys = sorted(endpoint['response']) if isinstance(endpoint['response'], dict) else []
@@ -197,15 +201,13 @@ def _components(k: _Knowledge) -> list[TestCase]:
     the page shows. These hold on any site, so a flow the learning agent never ran can still confirm a bug."""
     widgets = k.package.read('components/widgets.json')
     kinds = {(w['page'], str(m).strip().lower()): w['kind'] for w in widgets for m in w['members']}
-    # The tab already open and the page already shown change nothing when clicked: that is right, so it is no test
-    current = {(w['page'], str(w['details'].get('current') or '').strip().lower()) for w in widgets}
     cases = []
     for flow in k.flows.values():
         steps = flow['steps']
         if flow['intent'] != 'normal' or len(steps) != 1:
             continue
         name = str(steps[0].get('name') or '').strip().lower()
-        kind = None if (flow['page'], name) in current else kinds.get((flow['page'], name))
+        kind = kinds.get((flow['page'], name))  # which tab or page is shown is checked when the case runs: it changes
         sorting = str(steps[0].get('component', '')).startswith('component:select:')
         if kind in ('pagination', 'tabs', 'filters') or sorting:
             oracle = {'list_ordered': True} if sorting else {'content_changes': True} if kind == 'tabs' else {'list_changes': True}

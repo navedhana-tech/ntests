@@ -101,3 +101,12 @@ def test_the_environment_blocks_a_case_and_a_slow_one_is_not_run():
     memory = SimpleNamespace(db=SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: (0,))), website='site')
     slow = asyncio.run(run_case(case, memory, 'http://x/', slow_browser, seconds=0.2))
     assert slow.status == NOT_RUN and closed == [True], 'stopped in time, and its browser closed'
+
+
+def test_a_check_the_runner_could_not_judge_and_a_click_on_what_was_shown_are_inconclusive():
+    refused = _case({'refused': True})
+    assert judge(refused, [_run(verdict='unclear', tone='success', calls=['POST /api/register 201'])], PAGE, PAGE, {})[0] == INCONCLUSIVE
+    tab = _case({'content_changes': True})
+    assert judge(tab, [_run()], PAGE, PAGE, {'already_shown': 'Woodworking'}) == (INCONCLUSIVE, 'Woodworking was already shown, so nothing should change')
+    api = _case({'endpoint': 'POST /api/register', 'statuses': ['201', '422'], 'keys': ['message', 'user']})
+    assert judge(api, [_run()], PAGE, PAGE, {'endpoint_calls': [(422, ['message'])]})[0] == PASSED, 'an error answer is about the error'
