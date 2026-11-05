@@ -84,3 +84,18 @@ def test_a_feature_gets_only_its_cases_with_their_setup(tmp_path):
     assert build_cases(package, 'checkout') == [], 'nothing known about it, so nothing to test'
     assert next(c for c in booking if c.kind == FEATURE).flows[0] in goals, 'cases name flows the package holds'
     assert all(c.weight in (CONFIRMABLE, REVIEW) for c in booking)
+
+
+def test_the_cases_are_drafted_as_a_specification_and_results_fill_it_in(tmp_path):
+    from browser_use.agents.functional.report import write_report
+    from browser_use.agents.functional.runner import CaseResult
+    package, goals = _site(tmp_path)
+    cases = build_cases(package)
+    draft = write_report(cases, package, tmp_path / 'test_cases.html', 'http://x/').read_text(encoding='utf-8')
+    assert 'Test case specification' in draft and draft.count('class="case"') == len(cases) and 'not run yet' in draft
+    book = next(c for c in cases if c.title == 'Works: Book a seat')
+    assert 'Done first: Create an account' in draft and 'Click &#34;Book seat&#34;' in draft, 'preconditions and steps a person can follow'
+    failed = CaseResult(case_id=book.id, title=book.title, kind=book.kind, weight=book.weight, status='failed', expected=book.expected,
+                        actual='the site broke: HTTP 500 http://x/api/bookings', steps=['Book a seat (typed Note = Hello)'])
+    report = write_report(cases, package, tmp_path / 'report.html', 'http://x/', [failed]).read_text(encoding='utf-8')
+    assert 'Test report' in report and 'Severity: <b>Critical</b>' in report and 'HTTP 500 http://x/api/bookings' in report

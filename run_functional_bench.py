@@ -21,6 +21,7 @@ from pathlib import Path
 from run_learning_agent import WORKSPACE, run_once
 
 from browser_use.agents.functional.cases import build_cases
+from browser_use.agents.functional.report import write_report
 from browser_use.agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
 from browser_use.agents.llm_readiness import LlmNotReady, ensure_llm_ready
 from browser_use.learning_agent.knowledge import KnowledgePackage, export
@@ -80,6 +81,7 @@ async def main() -> int:
         package = KnowledgePackage(export(memory, site_dir / 'website_knowledge'))
         memory.close()
         cases = build_cases(package)
+        print(f"Test cases drafted: {write_report(cases, package, site_dir / 'test_run' / 'test_cases.html', url)}", flush=True)
         chain.bugs = set(args.bugs)
         print(f'\n=== {len(cases)} cases; planted: {", ".join(sorted(chain.bugs))} ===', flush=True)
         run_dir = site_dir / 'test_run'
@@ -92,6 +94,7 @@ async def main() -> int:
             print(f'    {result.status.upper()}: {result.actual[:160]}', flush=True)
             results.append(result)
         test_memory.close()
+        report = write_report(cases, package, run_dir / 'report.html', url, results)
     finally:
         site.stop()
 
@@ -112,7 +115,7 @@ async def main() -> int:
     with open(history, 'a', encoding='utf-8') as output:
         output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'runs': args.runs, 'bugs': args.bugs, 'found': found,
                                  'false_alarms': len(false_alarms), 'counts': counts, 'results': [r.model_dump() for r in results]}) + '\n')
-    print(f'Saved to {history}; screenshots in {run_dir / "screenshots"}')
+    print(f'Saved to {history}; report: {report}')
     return 0
 
 
