@@ -65,6 +65,11 @@ def _errors(result: Any) -> list[str]:
     return []
 
 
+def _accepted_write(result: Any) -> str:
+    """The endpoint that took a write in this case, like POST /api/bookings: the network is kept as "POST /api/bookings 201"."""
+    return next((call.rsplit(' ', 1)[0] for call in result.network if call.rsplit(' ', 1)[-1].startswith('2')), '')
+
+
 def triage(results: list[Any], cases: list[TestCase]) -> list[Bug]:
     """One bug per cause among the failed results, most severe first, each naming every case it broke."""
     by_id = {c.id: c for c in cases}
@@ -98,7 +103,12 @@ def triage(results: list[Any], cases: list[TestCase]) -> list[Bug]:
         # error explains no check: a list that stays the same on page 2 is its own bug, whatever else broke on the page
         if _check_failed(result) and case.kind != 'page' and not server_failed:
             own = result.actual.split(' | ', 1)[-1] if result.actual.startswith('the site broke:') else result.actual
-            add(f'check {case.kind} {case.title.lower()}', f'{case.title}: {own[:120]}', _check_severity(case), case.kind, result, case, case.expected, own)
+            taken = _accepted_write(result) if 'accepted' in own else ''
+            if taken:
+                # Whatever each check sent, the fault is the endpoint taking what it should refuse: one bug for all of them
+                add(f'accepts {taken}', f'{taken} accepts what it should refuse', _check_severity(case), case.kind, result, case, case.expected, own)
+            else:
+                add(f'check {case.kind} {case.title.lower()}', f'{case.title}: {own[:120]}', _check_severity(case), case.kind, result, case, case.expected, own)
     ordered = sorted(bugs.values(), key=lambda b: (ORDER[b.severity], -b.occurrences))
     for number, bug in enumerate(ordered, 1):
         bug.id = f'BUG-{number:03d}'
@@ -116,8 +126,11 @@ async def confirm(bugs: list[Bug], cases: list[TestCase], run_again: Any) -> Non
             bug.status, bug.reproduced = NOT_RERUN, '1 of 1'
             continue
         again = await run_again(case)
-        if again.status == 'failed' and any(b.key == bug.key for b in triage([again], [case])):
-            bug.status, bug.reproduced = CONFIRMED, '2 of 2'
+        # Refused on the re-run as a duplicate (409) of what the first run sent: what the site took then is still there, which
+        # shows the bug as surely as taking it again would, like an account with no email that now blocks a second one
+        duplicate = bug.key.startswith('accepts ') and any(call.rsplit(' ', 1)[-1] == '409' for call in again.network)
+        if (again.status == 'failed' and any(b.key == bug.key for b in triage([again], [case]))) or duplicate:
+            bug.status, bug.reproduced = CONFIRMED, '2 of 2' + (' (refused as a duplicate of what the first run made)' if duplicate else '')
         elif again.status in ('passed', 'failed'):
             bug.status, bug.reproduced = INTERMITTENT, '1 of 2'
         else:

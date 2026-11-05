@@ -56,3 +56,26 @@ def test_a_bug_shown_again_on_a_rerun_is_confirmed_and_one_that_passes_is_interm
     asyncio.run(confirm(bugs, [paging, help_page, tabs], run_again))
     status = {b.cases[0]: (b.status, b.reproduced) for b in bugs}
     assert status['c1'] == (CONFIRMED, '2 of 2') and status['c2'] == (INTERMITTENT, '1 of 2') and status['c3'][0] == NOT_RERUN
+
+
+def test_checks_one_endpoint_wrongly_takes_are_one_bug_and_a_duplicate_on_the_rerun_confirms_it():
+    import asyncio
+    from browser_use.agents.functional.triage import CONFIRMED, confirm
+    note = _case('validation', 'Refuses: Book with an invalid note', '/book', 'c1')
+    empty = _case('validation', 'Refuses: Book with no class', '/book', 'c2')
+    register = _case('validation', 'Refuses: Register with no email', '/register', 'c3')
+    first = [_failed(note, 'the site accepted what it refused before: Seat booked').model_copy(update={'network': ['POST /api/bookings 201']}),
+             _failed(empty, 'the site accepted it: Seat booked').model_copy(update={'network': ['POST /api/bookings 201']}),
+             _failed(register, 'the site accepted what it refused before: Account created').model_copy(update={'network': ['POST /api/register 201']})]
+    bugs = triage(first, [note, empty, register])
+    assert sorted((b.title, tuple(b.cases)) for b in bugs) == [('POST /api/bookings accepts what it should refuse', ('c1', 'c2')),
+                                                              ('POST /api/register accepts what it should refuse', ('c3',))]
+    duplicate = _failed(register, 'refused: That email is already registered', check_status='passed').model_copy(
+        update={'status': 'passed', 'network': ['POST /api/register 409']})
+
+    async def run_again(case):
+        return duplicate if case.id == 'c3' else first[0]
+
+    asyncio.run(confirm(bugs, [note, empty, register], run_again))
+    register_bug = next(b for b in bugs if 'register' in b.title)
+    assert register_bug.status == CONFIRMED and 'duplicate' in register_bug.reproduced, 'what the first run made is still there'
