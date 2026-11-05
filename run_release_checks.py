@@ -11,17 +11,15 @@ import subprocess
 import sys
 import time
 
+KEPT_TESTS = ['learning_agent/tests', 'agents/tests', 'exploration/tests', 'knowledge/tests']
+
 CHECKS = [
-    ('Undefined names and syntax', ['ruff', 'check', '--select', 'F821,E9', 'exploration/', 'knowledge/', 'agents/']),
-    ('Unit and live browser tests', [sys.executable, '-m', 'pytest', '-q', 'knowledge/tests', 'exploration/tests', '--ignore=exploration/tests/test_agents_pipeline.py', '--ignore=exploration/tests/test_qa_command.py']),
-    ('All agents end to end', [sys.executable, '-m', 'pytest', '-q', 'exploration/tests/test_agents_pipeline.py', 'exploration/tests/test_qa_command.py']),
+    ('Undefined names and syntax', ['ruff', 'check', '--select', 'F821,E9', 'exploration/', 'knowledge/', 'agents/', 'learning_agent/']),
+    ('Unit and live browser tests', [sys.executable, '-m', 'pytest', '-q', *KEPT_TESTS]),
 ]
 
 
-QUICK_TARGETS = [
-    'knowledge/tests/test_memory_graph.py', 'exploration/tests/test_test_plan.py', 'exploration/tests/test_learning.py',
-    'knowledge/tests/test_action_graph.py', 'exploration/tests/test_phase4_safety.py', 'exploration/tests/test_phase3_planner.py',
-]
+QUICK_TARGETS = KEPT_TESTS
 
 
 def main() -> int:

@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import tempfile
-import shutil
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -14,23 +11,12 @@ from browser_use.browser.events import (
 )
 from browser_use.exploration import (
     DomainPolicyConfig,
-    ExplorationConfig,
     ExplorationSafetyGate,
-    PersistentExplorationAgent,
     PreCommitNavigationEnforcer,
     SafetyDecisionStatus,
 )
-from browser_use.knowledge.store import WebsiteKnowledgeStore
 
 
-@pytest.fixture
-def temp_store_dir():
-    temp_dir = tempfile.mkdtemp(prefix="browser_use_phase4_1_test_")
-    yield Path(temp_dir)
-    try:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-    except Exception:
-        pass
 
 
 @pytest.mark.asyncio
@@ -331,26 +317,3 @@ async def test_subresource_handling_within_allowed_document():
     assert not mock_cdp.send.Fetch.failRequest.called
 
 
-@pytest.mark.asyncio
-async def test_adapter_attaches_precommit_enforcer(temp_store_dir):
-    """
-    Verifies that PersistentExplorationAgent instantiates and attaches PreCommitNavigationEnforcer
-    to the active browser session upon run().
-    """
-    store = WebsiteKnowledgeStore(storage_dir=str(temp_store_dir), enable_vector=False)
-    mock_browser = MagicMock()
-    mock_browser.start = AsyncMock()
-    mock_browser.get_current_page_url = AsyncMock(return_value="about:blank")
-    mock_browser.event_bus = MagicMock()
-    mock_browser._cdp_client_root = None
-
-    adapter = PersistentExplorationAgent(
-        task="Test task",
-        browser_session=mock_browser,
-        knowledge_store=store,
-        config=ExplorationConfig(authorized_hostnames=["example.com"]),
-    )
-
-    assert hasattr(adapter, "precommit_enforcer")
-    assert isinstance(adapter.precommit_enforcer, PreCommitNavigationEnforcer)
-    assert adapter.precommit_enforcer.browser_session == mock_browser

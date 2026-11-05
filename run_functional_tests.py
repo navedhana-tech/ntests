@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 from run_learning_agent import WORKSPACE, run_once
 from run_site_bench import APPROVED_FOR_FORMS
 
-from browser_use.agents.bug_finder.confirm import write_bug_reports
+from browser_use.agents.functional.bugs import write_bug_reports
 from browser_use.agents.functional.cases import build_cases
 from browser_use.agents.functional.report import write_report
 from browser_use.agents.functional.runner import FAILED, browser_factory, copy_memory, run_case

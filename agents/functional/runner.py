@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
-from browser_use.agents.bug_finder.agent import _classify_browser_error
+from browser_use.agents.functional.bugs import _classify_browser_error
 from browser_use.agents.functional.cases import REVIEW, TestCase
 from browser_use.knowledge.memory_graph import page_type_of
 from browser_use.learning_agent.understanding.data_checks import in_order

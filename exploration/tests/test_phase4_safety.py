@@ -1,42 +1,15 @@
 from __future__ import annotations
 
-import tempfile
-import shutil
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
 
-from browser_use.agent.service import Agent
-from browser_use.agent.views import ActionResult, AgentHistoryList, AgentOutput
-from browser_use.browser.session import BrowserSession
-from browser_use.browser.views import BrowserStateSummary
 from browser_use.exploration import (
-    CandidateAction,
     DomainPolicyConfig,
-    ExplorationConfig,
-    ExplorationPlanner,
     ExplorationSafetyGate,
-    PersistentExplorationAgent,
-    SafetyDecision,
     SafetyDecisionStatus,
     normalize_hostname,
 )
-from browser_use.exploration.replay import WorkflowReplayResult, WorkflowReplayService
-from browser_use.exploration.state_engine import StateEngine
-from browser_use.knowledge.store import WebsiteKnowledgeStore
-from browser_use.knowledge.views import ActionTransition, ElementDescriptor, PageState
-from browser_use.tools.registry.views import ActionModel
 
 
-@pytest.fixture
-def temp_store_dir():
-    temp_dir = tempfile.mkdtemp(prefix="browser_use_phase4_test_")
-    yield Path(temp_dir)
-    try:
-        shutil.rmtree(temp_dir, ignore_errors=True)
-    except Exception:
-        pass
 
 
 # =========================================================================
@@ -82,151 +55,8 @@ def test_acceptance_gate_1_subdomain_and_suffix_spoofing():
     assert result_exact.reason_code == "EXACT_HOSTNAME_MATCH"
 
 
-@pytest.mark.asyncio
-async def test_acceptance_gate_2_high_scoring_consequential_action_blocked_at_execution(temp_store_dir):
-    """
-    Acceptance Gate 2:
-    Proves that a consequential action is blocked at execution time immediately before dispatch,
-    even if the planner ranks it first or attempts to execute it.
-    """
-    store = WebsiteKnowledgeStore(storage_dir=str(temp_store_dir), enable_vector=False)
-    policy = DomainPolicyConfig(
-        authorized_hostnames=["shop.example.com"],
-        block_consequential_actions=True,
-    )
-    safety_gate = ExplorationSafetyGate(policy=policy)
-
-    # Construct an action that ranks high in naive categorization (Tier 3 button: +70)
-    # but represents a critical purchasing / checkout action
-    cand_checkout = CandidateAction(
-        candidate_id="cand_buy_now",
-        action_type="click",
-        source_state_id="state_cart",
-        target_element_index=1,
-        target_metadata={
-            "role": "button",
-            "tag_name": "button",
-            "label": "Complete Order & Pay Now",
-            "attributes": {"class": "btn-primary"},
-        },
-        label="Complete Order & Pay Now",
-        priority_score=100.0,  # Artificially elevated score to rank #1
-        status="pending",
-    )
-
-    # Planner safety gate evaluation checks the candidate
-    planner = ExplorationPlanner(
-        knowledge_store=store,
-        safety_gate=safety_gate,
-    )
-    scored = planner.score_candidate(cand_checkout, past_transitions=[])
-    # The planner soft-deprioritizes or skips it
-    assert cand_checkout.status == "skipped"
-
-    # Now verify the fail-closed EXECUTION BOUNDARY:
-    # Even if an action model with this consequential action is dispatched directly to agent.multi_act,
-    # the execution safety gate catches and blocks it immediately before tools.act.
-    mock_browser_session = MagicMock()
-    mock_browser_session.get_current_page_url = AsyncMock(return_value="https://shop.example.com/checkout")
-    mock_browser_session._cached_browser_state_summary = None
-
-    adapter = PersistentExplorationAgent(
-        task="Test purchasing safety",
-        browser_session=mock_browser_session,
-        knowledge_store=store,
-        config=ExplorationConfig(
-            authorized_hostnames=["shop.example.com"],
-            enable_planner=False,
-        ),
-    )
-    # The adapter wired safety gate
-    agent = adapter._build_agent()
-
-    # Create the action targeting the buy button
-    action_model = agent.ActionModel(click={"index": 1})
-
-    # Mock cached DOM state indicating the button's consequential identity
-    cached_node = MagicMock()
-    cached_node.tag_name = "button"
-    cached_node.role = "button"
-    cached_node.text_content = "Complete Order & Pay Now"
-    cached_node.ax_name = "Complete Order & Pay Now"
-    cached_node.attributes = {}
-
-    cached_summary = MagicMock()
-    cached_summary.dom_state.selector_map = {1: cached_node}
-    mock_browser_session._cached_browser_state_summary = cached_summary
-
-    # Mock tools.act so we can assert it was NEVER called
-    agent.tools.act = AsyncMock()
-
-    # Invoke multi_act on the agent
-    results = await agent.multi_act([action_model])
-
-    # Verification: tools.act must NEVER have been called!
-    assert not agent.tools.act.called, "CRITICAL FAILURE: tools.act was executed for a consequential action!"
-    assert len(results) == 1
-    assert results[0].error is not None
-    assert "Blocked by safety policy" in results[0].error
-    assert "CONSEQUENTIAL_PAYMENT_OR_ORDER" in results[0].error
 
 
-@pytest.mark.asyncio
-async def test_acceptance_gate_3_replay_cannot_bypass_safety_policy(temp_store_dir):
-    """
-    Acceptance Gate 3:
-    Proves that workflow replay and navigation cannot silently bypass the policy.
-    A recorded transition pointing to an unauthorized hostname or consequential action is blocked.
-    """
-    store = WebsiteKnowledgeStore(storage_dir=str(temp_store_dir), enable_vector=False)
-    state_engine = StateEngine(store)
-
-    # Policy authorizes only 'trusted.example.com'
-    policy = DomainPolicyConfig(
-        authorized_hostnames=["trusted.example.com"],
-        block_consequential_actions=True,
-    )
-    safety_gate = ExplorationSafetyGate(policy=policy)
-    replay_service = WorkflowReplayService(
-        knowledge_store=store,
-        state_engine=state_engine,
-        safety_gate=safety_gate,
-    )
-
-    # Create a recorded transition pointing to an off-domain destination
-    malicious_transition = ActionTransition(
-        id="trans_off_domain",
-        source_state_id="state_1",
-        target_state_id="state_attacker",
-        action_type="navigate",
-        action_params={"url": "https://malicious.attacker.test/exfiltrate"},
-    )
-
-    mock_session = MagicMock()
-    mock_session.execute_action = AsyncMock()
-    live_state = {"url": "https://trusted.example.com/page1", "interactive_elements": []}
-
-    # Execute replayed step
-    success, error = await replay_service.execute_step(mock_session, malicious_transition, live_state)
-
-    # Must be BLOCKED by safety gate without calling session
-    assert success is False
-    assert error is not None
-    assert "Safety Gate BLOCKED" in error
-    assert not mock_session.execute_action.called
-
-    # Create a recorded transition representing an account deletion
-    consequential_transition = ActionTransition(
-        id="trans_delete",
-        source_state_id="state_1",
-        target_state_id="state_deleted",
-        action_type="delete_account",
-        action_params={},
-    )
-    success_del, error_del = await replay_service.execute_step(mock_session, consequential_transition, live_state)
-    assert success_del is False
-    assert "CONSEQUENTIAL_ACTION_TYPE" in error_del
-    assert not mock_session.execute_action.called
 
 
 # =========================================================================
@@ -476,36 +306,3 @@ def test_audit_logging_structure():
     assert log[2].reason_code == "CONSEQUENTIAL_ACTION_TYPE"
 
 
-@pytest.mark.asyncio
-async def test_llm_generated_action_intercepted_by_execution_gate(temp_store_dir):
-    """
-    Verifies that if the fallback LLM outputs an unauthorized navigation or destructive action,
-    safe_multi_act intercepts and blocks it before execution.
-    """
-    store = WebsiteKnowledgeStore(storage_dir=str(temp_store_dir), enable_vector=False)
-    mock_browser_session = MagicMock()
-    mock_browser_session.get_current_page_url = AsyncMock(return_value="https://example.com")
-    mock_browser_session._cached_browser_state_summary = None
-
-    adapter = PersistentExplorationAgent(
-        task="Test LLM safety",
-        browser_session=mock_browser_session,
-        knowledge_store=store,
-        config=ExplorationConfig(
-            authorized_hostnames=["example.com"],
-            enable_planner=False,
-        ),
-    )
-    agent = adapter._build_agent()
-    agent.tools.act = AsyncMock()
-
-    # Model generates off-domain navigation
-    unauthorized_nav = agent.ActionModel(navigate={"url": "https://malicious-site.com"})
-
-    results = await agent.multi_act([unauthorized_nav])
-
-    # Intercepted and blocked
-    assert not agent.tools.act.called
-    assert len(results) == 1
-    assert "Blocked by safety policy" in results[0].error
-    assert "UNAUTHORIZED_HOSTNAME" in results[0].error

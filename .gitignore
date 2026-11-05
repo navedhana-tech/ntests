@@ -13,3 +13,6 @@ dist/
 /data.zip
 /screenshots/
 /scratch/
+
+# Code from earlier experiments, kept locally only
+/archived/

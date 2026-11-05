@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field
 
-from browser_use.agents.bug_finder.agent import BugFinding
+from browser_use.agents.functional.bugs import BugFinding
 from browser_use.agents.functional.cases import ACCESS, BEHAVIOUR, COMPONENT, TestCase
 from browser_use.knowledge.memory_graph import page_type_of
 
