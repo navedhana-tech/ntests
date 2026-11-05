@@ -58,7 +58,10 @@ def test_lists_sorts_tabs_reloads_and_repeats():
     assert judge(_case({'content_changes': True}), [_run()], PAGE, changed, {})[0] == PASSED
     ordered = SimpleNamespace(items=['A 1', 'B 2', 'C 3'], text='')
     assert judge(_case({'list_ordered': True}), [_run()], PAGE, ordered, {})[0] == PASSED
-    assert judge(_case({'list_ordered': True}), [_run()], PAGE, PAGE, {})[0] == FAILED, 'not reordered, and not in order'
+    assert judge(_case({'list_ordered': True}), [_run()], PAGE, PAGE, {})[0] == INCONCLUSIVE, 'kept its order: may already be sorted that way'
+    rows = SimpleNamespace(items=['Mon 18:00 Woodworking 6', 'Tue 10:00 Pottery 2', 'Wed 19:00 Joinery 4'], text='')
+    by_seats = SimpleNamespace(items=['Mon 18:00 Woodworking 6', 'Wed 19:00 Joinery 4', 'Tue 10:00 Pottery 2'], text='')
+    assert judge(_case({'list_ordered': True}), [_run()], rows, by_seats, {}) == (PASSED, 'reordered, in order by number 3 of each item'),         'sorted by seats left, the last number, not the time'
     assert judge(_case({'list_ordered': True}), [_run()], PAGE, SimpleNamespace(items=['C 3', 'A 1', 'B 2'], text=''), {})[0] == FAILED
     assert judge(_case({'reload_keeps': True}), [_run()], PAGE, PAGE, {'reload_lost': set()})[0] == PASSED
     assert judge(_case({'reload_keeps': True}), [_run()], PAGE, PAGE, {'reload_lost': {'local:basket'}}) == (FAILED, 'a reload lost local:basket')

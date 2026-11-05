@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import re
 import shutil
 import time
 from pathlib import Path
@@ -19,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from browser_use.agents.functional.cases import REVIEW, TestCase
 from browser_use.knowledge.memory_graph import page_type_of
-from browser_use.learning_agent.understanding.data_checks import check_reorder, first_number, in_order
+from browser_use.learning_agent.understanding.data_checks import in_order
 from browser_use.learning_agent.understanding.site_state import facts_from_storage
 
 # passed: the expected behaviour was seen. failed: what happened contradicts an expectation that can be relied on.
@@ -105,12 +106,12 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
     if oracle.get('content_changes'):
         return (PASSED, 'what the page shows changed') if before.text != after.text else (FAILED, 'the page shows the same as before')
     if oracle.get('list_ordered'):
-        sorted_check = check_reorder(before.items, after.items)
-        if sorted_check is not None:
-            return (PASSED if sorted_check[0] else FAILED), sorted_check[1]
-        numbers = [first_number(item) for item in after.items]
-        ordered = in_order([n for n in numbers if n is not None]) if all(n is not None for n in numbers) else in_order(after.items)
-        return (PASSED, 'the list was already in order') if ordered else (FAILED, 'the list was not reordered and is not in order')
+        if after.items == before.items:
+            return INCONCLUSIVE, 'the list kept its order: it may already be sorted that way'
+        if sorted(after.items) != sorted(before.items):
+            return INCONCLUSIVE, 'the list changed its items, not only their order'
+        column = _ordered_column(after.items)
+        return (PASSED, f'reordered, in order by {column}') if column else (FAILED, 'reordered, but no field of the items is in order')
     if oracle.get('reload_keeps'):
         lost = extra.get('reload_lost')
         return (PASSED, 'it survives a reload') if not lost else (FAILED, f"a reload lost {', '.join(sorted(lost))}")
@@ -118,6 +119,17 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         expected = str(oracle['repeat_answers']).lower()
         return (PASSED, f'the second time: {said}') if expected in said.lower() else (FAILED, f'the second time: {said}')
     return NOT_RUN, f'no check for {oracle}'
+
+
+def _ordered_column(items: list[str]) -> str:
+    """Which field the items are in order by, if any: the n-th number in each, like seats left at the end of a row, or the
+    text. A sort can order by any column, so the first number, often a date or a time, isn't enough to judge it."""
+    numbers = [[float(n.replace(',', '.')) for n in re.findall(r'\d+(?:[.,]\d+)?', item)] for item in items]
+    for position in range(min((len(n) for n in numbers), default=0)):
+        column = [n[position] for n in numbers]
+        if len(set(column)) > 1 and in_order(column):
+            return f'number {position + 1} of each item'
+    return 'their text' if in_order([item.lower() for item in items]) else ''
 
 
 def _steps(memory: Any, runs: list[dict[str, Any]]) -> list[str]:

@@ -179,7 +179,9 @@ def _api(k: _Knowledge) -> list[TestCase]:
     cases = []
     for endpoint in k.package.read('application_data/api_catalog.json'):
         name = f"{endpoint['method']} {endpoint['route']}"
-        through = next((f for c in endpoint['called_by'] for f in caller_flows.get(c, []) if k.flows[f]['verdict'] == 'worked'), None)
+        # A normal flow that worked: a refusal check may never reach the endpoint, or reach it only to be refused
+        through = next((f for c in endpoint['called_by'] for f in caller_flows.get(c, [])
+                        if k.flows[f]['verdict'] == 'worked' and k.flows[f]['intent'] == 'normal'), None)
         if through is None or endpoint['seen'] < 2:
             continue
         keys = sorted(endpoint['response']) if isinstance(endpoint['response'], dict) else []
@@ -193,13 +195,17 @@ def _api(k: _Knowledge) -> list[TestCase]:
 def _components(k: _Knowledge) -> list[TestCase]:
     """Flows on a page's components: a sort must leave the list in order, the next page or a filter must change it, a tab what
     the page shows. These hold on any site, so a flow the learning agent never ran can still confirm a bug."""
-    kinds = {(w['page'], str(m).strip().lower()): w['kind'] for w in k.package.read('components/widgets.json') for m in w['members']}
+    widgets = k.package.read('components/widgets.json')
+    kinds = {(w['page'], str(m).strip().lower()): w['kind'] for w in widgets for m in w['members']}
+    # The tab already open and the page already shown change nothing when clicked: that is right, so it is no test
+    current = {(w['page'], str(w['details'].get('current') or '').strip().lower()) for w in widgets}
     cases = []
     for flow in k.flows.values():
         steps = flow['steps']
         if flow['intent'] != 'normal' or len(steps) != 1:
             continue
-        kind = kinds.get((flow['page'], str(steps[0].get('name') or '').strip().lower()))
+        name = str(steps[0].get('name') or '').strip().lower()
+        kind = None if (flow['page'], name) in current else kinds.get((flow['page'], name))
         sorting = str(steps[0].get('component', '')).startswith('component:select:')
         if kind in ('pagination', 'tabs', 'filters') or sorting:
             oracle = {'list_ordered': True} if sorting else {'content_changes': True} if kind == 'tabs' else {'list_changes': True}

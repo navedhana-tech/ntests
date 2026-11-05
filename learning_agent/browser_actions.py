@@ -128,7 +128,8 @@ _SURVEY_JS = """() => {
     let best = null, looked = 0;
     for (const el of document.body ? document.body.querySelectorAll('*') : []) {
         if (++looked > 4000) break;
-        if (el.children.length < 3 || el.closest('nav,header,footer,select,[role=navigation],[role=menu]')) continue;
+        // A table row's cells are one item's fields, and a header names the columns: neither is the list of items
+        if (el.children.length < 3 || el.tagName === 'TR' || el.closest('thead') || el.closest('nav,header,footer,select,[role=navigation],[role=menu]')) continue;
         const counts = {};
         for (const c of el.children) if (c.getClientRects().length) counts[kind(c)] = (counts[kind(c)] || 0) + 1;
         for (const [k, n] of Object.entries(counts)) if (n >= 3 && (!best || n > best.n)) best = {el, k, n};
