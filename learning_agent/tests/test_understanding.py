@@ -1127,3 +1127,19 @@ def test_a_table_cell_is_not_a_control_to_try():
     assert not is_plain_text({'tag_name': 'td', 'role': 'cell', 'attributes': {'onclick': 'open()'}}), 'a handler says it acts'
     assert not is_plain_text({'tag_name': 'button', 'ax_name': 'Book'})
     assert not is_plain_text({'tag_name': 'div', 'role': 'button', 'ax_name': 'Menu'})
+
+
+def test_discovery_interaction_and_confidence_are_measured_apart(tmp_path):
+    from browser_use.learning_agent.accuracy_score import score_learning
+    from browser_use.learning_agent.tests.sector_sites import AnswerKey
+    memory = LearningMemory(tmp_path, 'site')
+    memory.see_page('http://x/', 'Home', [{'tag_name': 'a', 'ax_name': 'Help', 'attributes': {'href': '/help'}}, {'tag_name': 'button', 'ax_name': 'Add'}])
+    register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in')
+    _ran(memory, register, {'email': 'me@example.com'}, ['POST /register 201'])
+    _ran(memory, sign_in, {'email': 'me@example.com'}, ['POST /login 200'])
+    _ran(memory, sign_in, {'email': 'me@example.com'}, ['POST /login 200'])
+    score = score_learning(memory, AnswerKey(['/'], [], [], {}, {}), set())
+    assert score['discovery'] == 50.0, '/ opened, /help only known'
+    assert score['interaction'] == 0.0, 'nothing was clicked through the browser here'
+    assert 0 < score['confidence'] < 100, 'what held twice is observed; what was seen once is not yet'
+    memory.close()

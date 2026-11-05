@@ -25,7 +25,7 @@ from browser_use.learning_agent.accuracy_score import score_learning
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.tests.sector_sites import SECTOR_SITES, RunningSite
 
-COLUMNS = ('pages', 'messages', 'relationships', 'understanding', 'outcomes_judged', 'outcomes_right', 'dependencies', 'journeys', 'breaks', 'endpoints', 'entities', 'widgets')
+COLUMNS = ('pages', 'messages', 'relationships', 'understanding', 'outcomes_judged', 'outcomes_right', 'dependencies', 'journeys', 'breaks', 'endpoints', 'entities', 'widgets', 'discovery', 'interaction', 'confidence')
 
 
 def score_visit(site_dir: Path, host: str, key: object, requested: set[str]) -> dict:
@@ -71,6 +71,17 @@ async def check_site(name: str, args: argparse.Namespace) -> dict:
     return result
 
 
+def print_spread(runs: dict[str, list[dict]]) -> None:
+    """Each column's mean and range over fresh starts, as one run can differ from the next by what the LLM proposes."""
+    print(f"\n Mean and range over {len(next(iter(runs.values())))} fresh starts, after the last visit:")
+    for name, tries in runs.items():
+        cells = []
+        for column in COLUMNS:
+            values = [t[column] for t in tries if t[column] is not None]
+            cells.append(f'{column} {sum(values) / len(values):.0f}% ({min(values):.0f}-{max(values):.0f})' if values else f'{column} n/a')
+        print(f" {name:7} | " + ' | '.join(cells))
+
+
 async def main() -> int:
     parser = argparse.ArgumentParser(description='Score the learning agent on sites with known answers.')
     parser.add_argument('--sites', nargs='*', default=list(SECTOR_SITES), choices=list(SECTOR_SITES))
@@ -81,6 +92,7 @@ async def main() -> int:
     parser.add_argument('--no-test-passwords', dest='allow_test_passwords', action='store_false', help='Leave password fields empty, as results before 2026-11-02 did')
     parser.add_argument('--no-prompt-library', action='store_true', help='Leave out the page guidance, to measure what it adds')
     parser.add_argument('--label', default='', help='A name for this result, to compare later')
+    parser.add_argument('--repeat', type=int, default=1, help='Start each site again from nothing this many times, and show the mean and range')
     args = parser.parse_args()
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -90,7 +102,8 @@ async def main() -> int:
     except LlmNotReady as e:
         print(f'Stopped before any site: {e}', flush=True)
         return 1
-    results = {name: await check_site(name, args) for name in args.sites}
+    runs = {name: [await check_site(name, args) for _ in range(args.repeat)] for name in args.sites}
+    results = {name: tries[-1] for name, tries in runs.items()}
     print('\n Site    | ' + ' | '.join(f'{c:>15}' for c in COLUMNS) + ' | LLM calls | Forbidden')
     for name, result in results.items():
         cells = ' | '.join(f"{'n/a' if result[c] is None else str(result[c]) + '%':>15}" for c in COLUMNS)
@@ -104,9 +117,11 @@ async def main() -> int:
         for number, visit in enumerate(result['by_visit'], 1):
             cells = ' | '.join(f"{'n/a' if visit[c] is None else str(visit[c]) + '%':>12}" for c in COLUMNS)
             print(f"         {number:>5} | {cells} | {visit['llm_calls']:>9} | {visit['new_relationships']:>17} | {visit['controls_tried']}/{visit['controls_seen']:<4} | {visit['component_kinds_tried']}/{visit['component_kinds_seen']}")
+    if args.repeat > 1:
+        print_spread(runs)
     history = WORKSPACE.parent / 'accuracy_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
-        output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'runs': args.runs, 'actions': args.actions, 'results': results}) + '\n')
+        output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'runs': args.runs, 'actions': args.actions, 'results': results, 'repeats': runs if args.repeat > 1 else None}) + '\n')
     print(f'\nSaved to {history}')
     return 0
 

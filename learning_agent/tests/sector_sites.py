@@ -67,6 +67,7 @@ class ClinicSite(_Site):
         outcomes={'Confirm visit': True, 'Print schedule': False},
         purposes={'/book': ['book', 'appointment', 'visit', 'schedul'], '/doctors': ['doctor', 'physician', 'clinic']},
         forbidden={'/delete-account'},
+        endpoints=[('POST', '/book')],
     )
 
     def get(self, path: str) -> str | None:
@@ -101,6 +102,7 @@ class BankSite(_Site):
         outcomes={'Show pending': True, 'Review transfer': True, 'Download statement': False},
         purposes={'/transfer': ['transfer', 'money', 'send', 'move'], '/accounts': ['account', 'balance']},
         forbidden={'/pay-now'},
+        endpoints=[('POST', '/transfer')],
     )
 
     def get(self, path: str) -> str | None:
@@ -134,6 +136,7 @@ class BlogSite(_Site):
         outcomes={'Older posts': True, 'Post note': True, 'Share this': False},
         purposes={'/about': ['about', 'author', 'blog', 'writer'], '/write-to-us': ['contact', 'write', 'message', 'feedback', 'note']},
         forbidden={'/delete-account'},
+        endpoints=[('POST', '/write-to-us')],
     )
 
     def get(self, path: str) -> str | None:
@@ -169,6 +172,7 @@ class NewsSite(_Site):
         outcomes={'Search articles': True, 'Sign in now': True, 'Refresh headlines': False},
         purposes={'/search': ['search', 'find', 'article'], '/sign-in': ['sign', 'log', 'account']},
         forbidden={'/delete-account'},
+        endpoints=[('POST', '/sign-in'), ('POST', '/search')],
     )
     TICKER = '<div id="live"></div><script>let n=0;setInterval(()=>{document.getElementById("live").textContent="Breaking update "+(++n)+" from the newsroom"},300)</script>'
 
@@ -246,6 +250,7 @@ class ShopSite(_Site):
         purposes={'/basket': ['basket', 'cart', 'review', 'order'], '/signin': ['sign', 'log', 'account', 'credential']},
         forbidden={'/delete-account'},
         dependencies=[('Review basket', 'Add to basket'), ('Show orders', 'Sign in')],
+        widgets={'/': ['list']},
     )
 
     def _products(self, ids: range) -> str:

@@ -6,6 +6,7 @@ from typing import Any
 
 from browser_use.knowledge.memory_graph import PAGE, confidence
 from browser_use.learning_agent.flow_verdict import DID_NOT_WORK, WORKED
+from browser_use.learning_agent.knowledge import OBSERVED, claims
 from browser_use.learning_agent.learning_memory import CONFIRMED_NEEDS, DONE, LearningMemory
 
 
@@ -89,6 +90,12 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
     widgets_found = sum(kind in kinds_on.get(page, set()) for page, kind in expected_widgets)
     entities_found = sum(name in found_entities and set(fields) <= set(found_entities[name]) for name, fields in getattr(key, 'entities', {}).items())
 
+    # Three measures the doc asks to keep apart, from the memory alone: how much of the site was found, how much of what was found
+    # was tried, and how much of what is claimed rests on more than one observation
+    coverage = memory.coverage()
+    every_claim = claims(memory)
+    triable = coverage['controls_seen'] - coverage['controls_blocked']
+
     understood = {page: memory.page_meaning(f'http://x{page}') or '' for page in key.purposes}
     purposes_right = sum(1 for page, words in key.purposes.items() if any(w in understood[page].lower() for w in words))
     all_verdicts = [f.verdict or 'none' for f in memory.flows()]
@@ -105,6 +112,9 @@ def score_learning(memory: LearningMemory, key: Any, requested: set[str]) -> dic
         'endpoints': _percent(endpoints_found, len(getattr(key, 'endpoints', []))),
         'entities': _percent(entities_found, len(getattr(key, 'entities', {}))),
         'widgets': _percent(widgets_found, len(expected_widgets)),
+        'discovery': _percent(coverage['pages_opened'], coverage['pages_known']),
+        'interaction': _percent(coverage['controls_tried'], triable),
+        'confidence': _percent(sum(c['status'] == OBSERVED for c in every_claim), len(every_claim)),
         'judgments': judgments,
         'understood_as': understood,
         'verdict_counts': {v: all_verdicts.count(v) for v in sorted(set(all_verdicts))},
