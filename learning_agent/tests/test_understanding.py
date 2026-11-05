@@ -415,6 +415,10 @@ def test_a_page_showing_what_another_flow_sent_reads_its_data(tmp_path):
     assert memory.dependencies.uses_data_from(profile.id) == [register.id]
     observation = memory.observations.get(memory.observations.record(contact, {'name': 'Annabel'}, set(), set(), '/', [], '', [], 'worked', None))
     assert memory.dependencies.learn_shown(observation, 'Welcome me@example.com', 'Welcome me@example.com. Thanks Annabel') == [], 'it typed that itself'
+    other_sign_in = _worked(memory, 'Sign in with the demo account')
+    _ran(memory, other_sign_in, {'email': 'demo@example.com'}, ['POST /login 200'])
+    same_form = memory.observations.get(memory.observations.record(other_sign_in, {}, set(), set(), '/', [], '', [], 'worked', None))
+    assert memory.dependencies.learn_shown(same_form, '', 'Signed in as demo@example.com') == [], 'the same form sent before made nothing'
     memory.close()
 
 

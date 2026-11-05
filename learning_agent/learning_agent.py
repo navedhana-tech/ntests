@@ -90,6 +90,7 @@ class LearningAgent:
         self.test_password = test_password
         self.urls_tried: set[str] = set()
         self.cataloged: set[str] = set()  # calls already in the API catalog, by request id
+        self.retried: set[str] = set()  # failed flows already tried again in this visit
         self.pages_asked_this_run: set[str] = set()
         self.pages_loaded_this_run: set[str] = set()
         self.pages_followed_up_this_run: set[str] = set()
@@ -619,10 +620,12 @@ class LearningAgent:
         that may be what it lacked. Without another try, what it needs could never be seen. A few per run, as each costs actions."""
         if self.retries_left <= 0:
             return None
-        due = next((flow_id for flow_id, changes in self.failed_at.items() if self.session_changes > max(changes, 0)), None)
+        # Once per visit: a flow that fails again after its retry isn't missing what the session just gained
+        due = next((flow_id for flow_id, changes in self.failed_at.items() if self.session_changes > max(changes, 0) and flow_id not in self.retried), None)
         if due is None:
             return None
         self.retries_left -= 1
+        self.retried.add(due)
         del self.failed_at[due]
         flow = next((f for f in self.memory.flows() if f.id == due), None)
         if flow is not None and times_done(self.loops, flow) >= MAX_SAME_CHECKS_PER_VISIT:

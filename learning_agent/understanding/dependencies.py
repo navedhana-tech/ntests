@@ -120,9 +120,11 @@ class Dependencies:
             return []
         before, after = before.lower(), after.lower()
         own = set(observation['typed'].values())
+        form = observation['controls'][-1] if observation['controls'] else ''
         makers: dict[str, list[str]] = {}
         for earlier in self.memory.observations._rows('AND id < ? AND intent = ?', (observation['id'], 'normal')):
-            if earlier['flow'] == observation['flow'] or not _accepted(earlier['calls']):
+            # Another flow sending the same form, like a second sign-in, used the data like this one; it didn't make it
+            if earlier['flow'] == observation['flow'] or not _accepted(earlier['calls']) or (earlier['controls'] and earlier['controls'][-1] == form):
                 continue
             for field, value in earlier['typed'].items():
                 text = str(value).lower()
