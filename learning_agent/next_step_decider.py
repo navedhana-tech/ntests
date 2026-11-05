@@ -89,6 +89,11 @@ def flow_action(flow: LearnedFlow) -> tuple[str, dict[str, Any]]:
 
 
 def _check_of(flow: LearnedFlow) -> tuple:
+    """What a flow checks. A normal flow that sends a form is the form and its fields: the agent picks the values itself, so the
+    LLM's three ways of signing in are one check once one got through. A negative one is also its values, as each wrong value
+    is its own check."""
+    if flow.intent == 'normal' and len(flow.steps) > 1:
+        return ('form', flow.steps[-1].get('component'), tuple(sorted(str(step.get('component')) for step in flow.steps)))
     return tuple((step.get('component'), step.get('value') or '') for step in flow.steps)
 
 
@@ -130,7 +135,8 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     template_of = {page: n for n, pages in enumerate(memory.templates.groups()) for page in pages}
     tried = Counter(template_of.get(f.page, f.page) for f in all_flows if f.times_done)
     # The same controls with the same values, like one sign-in form shown on every page, is one check however many pages list it
-    done_checks = {_check_of(f) for f in all_flows if f.times_done}
+    # A form that got through is checked; one the site refused isn't, as another flow with other values is how to get it through
+    done_checks = {_check_of(f) for f in all_flows if f.times_done and (_check_of(f)[0] != 'form' or f.verdict == 'worked')}
     not_this_run = [f for f in not_this_run if _check_of(f) not in done_checks]
     gain = knowledge_gain(memory, all_flows)
     not_this_run.sort(key=lambda f: (-gain(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))

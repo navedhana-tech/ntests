@@ -1160,3 +1160,19 @@ def test_experiments_over_their_share_of_a_visit_wait_but_a_started_journey_or_r
     agent._leave_checks_over_budget()
     assert [k for k, _ in agent.experiment_queue] == [REPEAT, JOURNEY], 'the repeat begun and the journey go ahead; the cold run waits'
     memory.close()
+
+
+def test_two_ways_the_llm_words_one_sign_in_are_one_check(tmp_path):
+    from browser_use.learning_agent.next_step_decider import RUN_FLOW, decide_next_step
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_page_meaning('http://x/signin', 'Sign in')
+    form = lambda email: [{'component': 'email', 'name': 'Email', 'value': email}, {'component': 'pw', 'name': 'Password', 'value': ''},
+                          {'component': 'component:button:sign in', 'name': 'Sign in', 'value': ''}]
+    memory.add_flow('http://x/signin', 'Log in with the demo account', 5, form('demo@x.test'), 'llm')
+    memory.add_flow('http://x/signin', 'Sign in with the new account', 5, form('me@x.test'), 'llm')
+    memory.add_flow('http://x/signin', 'Leave Email empty and use Sign in', 3, form(''), 'structure', 'shows_message', 'negative', 'error')
+    memory.finish_flow(next(f for f in memory.flows() if f.goal == 'Log in with the demo account'), 'done', 'ok', verdict='worked')
+    memory.finish_run()
+    chosen = decide_next_step(memory, 'http://x/signin', [], set(), set())
+    assert chosen.kind == RUN_FLOW and chosen.flow.goal == 'Leave Email empty and use Sign in', 'the 2nd wording of one sign-in waits'
+    memory.close()

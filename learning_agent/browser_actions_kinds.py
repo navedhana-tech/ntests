@@ -83,7 +83,7 @@ def _by_words(attrs: dict[str, Any]) -> str | None:
     return COMMENT if detected[0] == 'comment' else BY_AUTOCOMPLETE.get(BY_DETECTED.get(detected[0], ''))
 
 
-TEXT_HOLDERS = ('td', 'th', 'tr', 'li', 'div', 'span', 'p', 'section', 'article', 'img')
+TEXT_HOLDERS = ('td', 'th', 'tr', 'li', 'div', 'span', 'p', 'section', 'article', 'img', 'label')  # a label only names a field
 NOT_OPERABLE_ROLES = ('', 'cell', 'gridcell', 'row', 'rowheader', 'columnheader', 'listitem', 'generic', 'paragraph', 'img', 'presentation', 'none')
 
 
