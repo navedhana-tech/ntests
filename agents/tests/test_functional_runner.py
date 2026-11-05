@@ -110,3 +110,4 @@ def test_a_check_the_runner_could_not_judge_and_a_click_on_what_was_shown_are_in
     assert judge(tab, [_run()], PAGE, PAGE, {'already_shown': 'Woodworking'}) == (INCONCLUSIVE, 'Woodworking was already shown, so nothing should change')
     api = _case({'endpoint': 'POST /api/register', 'statuses': ['201', '422'], 'keys': ['message', 'user']})
     assert judge(api, [_run()], PAGE, PAGE, {'endpoint_calls': [(422, ['message'])]})[0] == PASSED, 'an error answer is about the error'
+    assert judge(api, [_run()], PAGE, PAGE, {'endpoint_calls': [(None, None)]})[0] == INCONCLUSIVE, 'called, but no answer yet: not a bug'

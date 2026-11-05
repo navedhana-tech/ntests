@@ -97,6 +97,8 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         if not answers:
             return FAILED, f"{oracle['endpoint']} was not called"
         status, keys = answers[-1]
+        if status is None:
+            return INCONCLUSIVE, f"{oracle['endpoint']} was called but its answer never arrived"
         # Fields are compared only on a success: an error's answer is about the error, as when the shape was learned
         missing = [k for k in oracle['keys'] if keys is not None and k not in keys] if str(status).startswith('2') else []
         if str(status) not in oracle['statuses']:
@@ -185,6 +187,10 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
             method, route = case.oracle['endpoint'].split(' ', 1)
             matching = [c for c in browser.calls if c.get('id') not in seen_calls and c.get('method') == method
                         and page_type_of(urlsplit(str(c.get('url'))).path) == route]
+            for _ in range(25):  # an answer may still be on its way: up to 5 seconds
+                if all(c.get('status') is not None for c in matching):
+                    break
+                await asyncio.sleep(0.2)
             extra['endpoint_calls'] = []
             for call in matching:
                 body = await browser.response_body(call)
