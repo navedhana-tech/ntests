@@ -54,7 +54,7 @@ class CaseResult(BaseModel):
     attempt: int = 1  # 2 when run again to confirm
 
 
-def site_errors(pages: list[Any], site: str, everything: bool = False) -> list[str]:
+def site_errors(pages: list[Any], site: str, everything: bool = False, page_url: str = '') -> list[str]:
     """What broke on the site itself while a case ran, from the pages' own error records: a server error (5xx), an uncaught
     JavaScript error or a crash, classified as the bug finder does. A failed load of another host's file, like an ad, is that
     host's, and 401 or 403 is an answer, not a fault. With everything, client errors (4xx) count too, as a page check needs."""
@@ -63,6 +63,10 @@ def site_errors(pages: list[Any], site: str, everything: bool = False) -> list[s
         for error in getattr(page, 'errors', None) or []:
             kind = _classify_browser_error(error)
             if kind is None or (kind[1] != 'high' and not everything) or error.startswith('console.error'):
+                continue
+            # A page check fails on the page's own error status; another file the page asked for, like a missing site icon,
+            # fails it only with a server error
+            if everything and kind[1] != 'high' and error.startswith('HTTP ') and urlsplit(error.split(' ', 2)[-1]).path != urlsplit(page_url).path:
                 continue
             host = urlsplit(error.split(' ', 2)[-1]).hostname if error.startswith('HTTP ') else site
             if host and (host == site or host.endswith('.' + site)) and error not in found:
@@ -95,9 +99,13 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
     if oracle.get('last_worked'):
         return (PASSED, f'it worked: {said}') if last['verdict'] == 'worked' else (FAILED, f"{last['verdict'].replace('_', ' ')}: {said}")
     if oracle.get('refused'):
-        if last['verdict'] == 'unclear':  # the runner itself couldn't judge it, like a wrong password where accounts are made
-            return INCONCLUSIVE, f'the check could not be judged: {said}'
         accepted = last['tone'] == 'success' or (last['tone'] != 'error' and (_took_write(last) or (last['went_to'] and last['went_to'] != last['page'])))
+        # The site refused this before and takes it now: a regression, whatever the runner made of the reply. Without that
+        # history, a check the runner couldn't judge, like a wrong password where accounts are made, is no evidence
+        if oracle.get('refused_before') and accepted:
+            return FAILED, f'the site accepted what it refused before: {said}'
+        if last['verdict'] == 'unclear':
+            return INCONCLUSIVE, f'the check could not be judged: {said}'
         if accepted:
             return FAILED, f'the site accepted it: {said}'
         # Nothing said, nothing sent, nowhere gone: the site may refuse silently or the click did nothing, which is no evidence
@@ -194,7 +202,7 @@ async def _check_page(case: TestCase, browser: Any, close: Any, site: str, out_d
     try:
         await browser.open_url(case.url)
         page = await browser.read_page()
-        broken = site_errors([page], site, everything=True)
+        broken = site_errors([page], site, everything=True, page_url=case.url)
         if broken and out_dir is not None:
             shot = await _screenshot(browser, out_dir / 'screenshots' / f'{case.id}.png')
     finally:

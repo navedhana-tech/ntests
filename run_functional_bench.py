@@ -30,7 +30,8 @@ from browser_use.learning_agent.tests.sector_sites import ChainSite, RunningSite
 HOST = '127.0.0.1'
 # Which failed result shows each planted bug: by the kind of case and what it names, so a failure for another reason doesn't count
 CAUGHT_BY = {
-    'booking_without_sign_in': lambda r: r.kind == 'access' and 'book' in r.title.lower(),
+    # A check the site refused while signed out, now accepted: booking with no sign-in, whatever note the check sent
+    'booking_without_sign_in': lambda r: r.kind in ('access', 'validation') and 'book' in r.title.lower() and 'accepted' in r.actual,
     'register_takes_no_email': lambda r: r.kind == 'validation' and 'email' in r.title.lower() and ('creat' in r.title.lower() or 'regist' in r.title.lower()),
     'login_drops_user': lambda r: r.kind == 'api' and '/api/login' in r.title,
     'page_two_repeats': lambda r: r.kind == 'component' and 'page 2' in r.title.lower(),
@@ -40,8 +41,8 @@ CAUGHT_BY = {
 }
 # Whether any case could show each bug at all: when none could, the learning agent never learned what it breaks
 TESTED_BY = {
-    'booking_without_sign_in': lambda c: c.kind == 'access' and 'book' in c.title.lower(),
-    'register_takes_no_email': lambda c: CAUGHT_BY['register_takes_no_email'](c),
+    'booking_without_sign_in': lambda c: c.kind in ('access', 'validation') and 'book' in c.title.lower(),
+    'register_takes_no_email': lambda c: c.kind == 'validation' and 'email' in c.title.lower() and ('creat' in c.title.lower() or 'regist' in c.title.lower()),
     'login_drops_user': lambda c: c.kind == 'api' and '/api/login' in c.title,
     'page_two_repeats': lambda c: c.kind == 'component' and 'page 2' in c.title.lower(),
     'reset_server_error': lambda c: any('/reset' in p for p in c.pages),

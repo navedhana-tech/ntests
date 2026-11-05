@@ -118,7 +118,7 @@ def test_what_breaks_on_the_site_itself_is_found_and_other_hosts_are_left_out():
     page = SimpleNamespace(errors=['HTTP 500 http://127.0.0.1:5000/api/bookings', 'HTTP 404 http://cdn.example.net/ad.js', 'Uncaught error: x is undefined',
                                    'HTTP 401 http://127.0.0.1:5000/api/login', 'console.error: noisy', 'HTTP 404 http://127.0.0.1:5000/help'])
     assert site_errors([page], '127.0.0.1') == ['HTTP 500 http://127.0.0.1:5000/api/bookings', 'Uncaught error: x is undefined']
-    assert 'HTTP 404 http://127.0.0.1:5000/help' in site_errors([page], '127.0.0.1', everything=True), 'a page check counts a missing page'
+    assert 'HTTP 404 http://127.0.0.1:5000/help' in site_errors([page], '127.0.0.1', everything=True, page_url='http://127.0.0.1:5000/help'), 'a page check counts a missing page'
     assert 'HTTP 404 http://cdn.example.net/ad.js' not in site_errors([page], '127.0.0.1', everything=True), 'another host\'s file'
 
 
@@ -145,3 +145,14 @@ def test_a_page_case_opens_the_page_and_a_browser_that_failed_once_is_started_ag
 
     result = asyncio.run(run_case(case, None, 'http://127.0.0.1:5000/', flaky))
     assert len(starts) == 2 and result.status == FAILED and '404' in result.actual, 'started on the 2nd try, then found the missing page'
+
+
+def test_a_check_refused_before_and_accepted_now_is_a_regression_and_a_missing_icon_breaks_no_page():
+    from browser_use.agents.functional.runner import site_errors
+    before = _case({'refused': True, 'refused_before': True})
+    accepted_now = _run(verdict='unclear', tone='success', calls=['POST /api/register 201'])
+    assert judge(before, [accepted_now], PAGE, PAGE, {})[0] == FAILED, 'refused when learned, taken now'
+    assert judge(_case({'refused': True, 'refused_before': False}), [accepted_now], PAGE, PAGE, {})[0] == INCONCLUSIVE, 'accepted then too'
+    page = SimpleNamespace(errors=['HTTP 404 http://127.0.0.1:5000/favicon.ico', 'HTTP 404 http://127.0.0.1:5000/help'])
+    assert site_errors([page], '127.0.0.1', everything=True, page_url='http://127.0.0.1:5000/') == []
+    assert site_errors([page], '127.0.0.1', everything=True, page_url='http://127.0.0.1:5000/help') == ['HTTP 404 http://127.0.0.1:5000/help']

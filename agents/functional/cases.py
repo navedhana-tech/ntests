@@ -126,7 +126,8 @@ def _validation(k: _Knowledge) -> list[TestCase]:
         if flow['intent'] != 'negative' or (flow['verdict'] != 'worked' and flow['id'] not in accepted):
             continue
         cases.append(TestCase(kind=VALIDATION, title=f"Refuses: {flow['goal']}", flows=[*k.setup_for(flow['id']), flow['id']],
-                              oracle={'refused': True}, expected=f"The site refuses it: {flow['goal']}", evidence=[f"flow:{flow['id']}"],
+                              oracle={'refused': True, 'refused_before': flow['id'] not in accepted},
+                              expected=f"The site refuses it: {flow['goal']}", evidence=[f"flow:{flow['id']}"],
                               weight=CONFIRMABLE, pages=[flow['page']]))
     return cases
 
