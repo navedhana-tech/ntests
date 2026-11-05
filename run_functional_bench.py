@@ -22,7 +22,7 @@ from run_learning_agent import WORKSPACE, run_once
 
 from browser_use.agents.functional.cases import build_cases
 from browser_use.agents.functional.report import write_report
-from browser_use.agents.functional.triage import triage
+from browser_use.agents.functional.triage import CONFIRMED, confirm, triage
 from browser_use.agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
 from browser_use.agents.llm_readiness import LlmNotReady, ensure_llm_ready
 from browser_use.learning_agent.knowledge import KnowledgePackage, export
@@ -94,8 +94,11 @@ async def main() -> int:
             result = await run_case(case, test_memory, url, factory, out_dir=run_dir, session=number)
             print(f'    {result.status.upper()}: {result.actual[:160]}', flush=True)
             results.append(result)
+        bugs = triage(results, cases)
+        print(f'\n=== Re-running the shortest case of each of {len(bugs)} bugs in a clean browser ===', flush=True)
+        await confirm(bugs, cases, lambda case: run_case(case, test_memory, url, factory, out_dir=run_dir, session=len(results) + 1, attempt=2))
         test_memory.close()
-        report = write_report(cases, package, run_dir / 'report.html', url, results)
+        report = write_report(cases, package, run_dir / 'report.html', url, results, bugs=bugs)
     finally:
         site.stop()
 
@@ -110,10 +113,9 @@ async def main() -> int:
     false_alarms = [r for r in failures if not any(CAUGHT_BY[bug](r) for bug in args.bugs)]
     counts = {s: sum(r.status == s for r in results) for s in ('passed', 'failed', 'blocked', 'not run', 'inconclusive')}
     print(f'\nFound {found} of {len(args.bugs)} planted bugs; {len(false_alarms)} false alarms; results {counts}')
-    bugs = triage(results, cases)
-    print(f'{len(failures)} failed cases, grouped into {len(bugs)} bugs:')
+    print(f'{len(failures)} failed cases, grouped into {len(bugs)} bugs, {sum(b.status == CONFIRMED for b in bugs)} confirmed on a re-run:')
     for bug in bugs:
-        print(f'  {bug.id} {bug.severity:8} x{bug.occurrences:<2} {bug.title[:100]}')
+        print(f'  {bug.id} {bug.severity:8} x{bug.occurrences:<2} {bug.status:22} {bug.title[:90]}')
     for alarm in false_alarms:
         print(f'  false alarm: {alarm.title[:70]}: {alarm.actual[:90]}')
     history = WORKSPACE.parent / 'functional_bench_results.jsonl'

@@ -20,8 +20,13 @@ from browser_use.knowledge.memory_graph import page_type_of
 ORDER = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3}
 
 
+FOUND, CONFIRMED, INTERMITTENT, NOT_RERUN = 'found, not re-run yet', 'confirmed', 'intermittent', 'could not be re-run'
+
+
 class Bug(BugFinding):
     cases: list[str] = Field(default_factory=list)  # the ids of the cases it made fail
+    key: str = ''  # the cause, as grouped: the same key on a re-run is the same bug
+    shortest: str = ''  # the case that shows it in the fewest steps, re-run to confirm it
 
 
 def _error_cause(error: str) -> tuple[str, str, str]:
@@ -68,13 +73,13 @@ def triage(results: list[Any], cases: list[TestCase]) -> list[Bug]:
     def add(key: str, title: str, severity: str, kind: str, result: Any, case: TestCase, expected: str, actual: str) -> None:
         bug = bugs.get(key)
         if bug is None:
-            bug = bugs[key] = Bug(kind=kind, severity=severity, title=title, occurrences=0, status='found, not re-run yet', expected=expected, actual=actual)
+            bug = bugs[key] = Bug(kind=kind, severity=severity, title=title, occurrences=0, status=FOUND, expected=expected, actual=actual, key=key)
         bug.occurrences += 1
         bug.cases.append(case.id)
         bug.routes = list(dict.fromkeys([*bug.routes, *case.pages]))
         # The shortest way to show it is the one to reproduce: a page that won't load beats a workflow that ends on it
         if not bug.steps or len(result.steps) < len(bug.steps):
-            bug.steps, bug.screenshot, bug.network = result.steps, result.screenshot, result.network
+            bug.steps, bug.screenshot, bug.network, bug.shortest = result.steps, result.screenshot, result.network, case.id
         if len(bug.evidence) < 6:
             bug.evidence.append(f'{case.title}: {result.actual[:160]}')
 
@@ -98,3 +103,23 @@ def triage(results: list[Any], cases: list[TestCase]) -> list[Bug]:
     for number, bug in enumerate(ordered, 1):
         bug.id = f'BUG-{number:03d}'
     return ordered
+
+
+async def confirm(bugs: list[Bug], cases: list[TestCase], run_again: Any) -> None:
+    """Each bug's shortest case runs again in a clean browser, as a QA engineer reproduces a bug before filing it. Shown again:
+    confirmed (2 of 2). Passed this time: intermittent (1 of 2), as flaky as it is real. Blocked or out of time: it could not
+    be re-run, which says nothing either way. run_again(case) gives the case's result on its 2nd attempt."""
+    by_id = {c.id: c for c in cases}
+    for bug in bugs:
+        case = by_id.get(bug.shortest)
+        if case is None:
+            bug.status, bug.reproduced = NOT_RERUN, '1 of 1'
+            continue
+        again = await run_again(case)
+        if again.status == 'failed' and any(b.key == bug.key for b in triage([again], [case])):
+            bug.status, bug.reproduced = CONFIRMED, '2 of 2'
+        elif again.status in ('passed', 'failed'):
+            bug.status, bug.reproduced = INTERMITTENT, '1 of 2'
+        else:
+            bug.status, bug.reproduced = NOT_RERUN, f'1 of 1 (the re-run was {again.status}: {again.actual[:80]})'
+        bug.evidence.append(f'Re-run ({again.seconds} s): {again.status}: {again.actual[:140]}')

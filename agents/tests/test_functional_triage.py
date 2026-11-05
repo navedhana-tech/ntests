@@ -36,3 +36,23 @@ def test_one_cause_is_one_bug_however_many_cases_it_broke():
         ('Changes the list: Go to page 2: the list did not change', 'medium', ['c2']),  # a script error explains no list
     ]
     assert bugs[0].steps == ['Reset'] and [b.id for b in bugs] == ['BUG-001', 'BUG-002', 'BUG-003'], 'the shortest way to show it'
+
+
+def test_a_bug_shown_again_on_a_rerun_is_confirmed_and_one_that_passes_is_intermittent():
+    import asyncio
+    from browser_use.agents.functional.triage import CONFIRMED, INTERMITTENT, NOT_RERUN, confirm
+    paging = _case('component', 'Changes the list: Go to page 2', '/workshops', 'c1')
+    help_page = _case('page', 'Page loads: /help', '/help', 'c2')
+    tabs = _case('component', 'Shows another tab: Pottery', '/workshops', 'c3')
+    first = [_failed(paging, 'the list did not change'), _failed(help_page, 'it did not load cleanly: HTTP 404 http://x/help', errors=['HTTP 404 http://x/help']),
+             _failed(tabs, 'the page shows the same as before')]
+    bugs = triage(first, [paging, help_page, tabs])
+    again = {'c1': _failed(paging, 'the list did not change'), 'c2': _failed(help_page, 'it loads cleanly', check_status='passed').model_copy(update={'status': 'passed'}),
+             'c3': _failed(tabs, 'stopped after 300 seconds').model_copy(update={'status': 'not run'})}
+
+    async def run_again(case):
+        return again[case.id]
+
+    asyncio.run(confirm(bugs, [paging, help_page, tabs], run_again))
+    status = {b.cases[0]: (b.status, b.reproduced) for b in bugs}
+    assert status['c1'] == (CONFIRMED, '2 of 2') and status['c2'] == (INTERMITTENT, '1 of 2') and status['c3'][0] == NOT_RERUN

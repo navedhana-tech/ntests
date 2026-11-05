@@ -119,11 +119,12 @@ img.shot { max-width: 100%; border: 1px solid var(--line); margin: 6px 0; }
 {% if bugs %}<p>{{ failed_cases }} failed test cases come down to <b>{{ bugs|length }}</b> bugs, one per cause: one fault can fail many cases.</p>
 <table class="toc"><thead><tr><th>ID</th><th>Severity</th><th>Bug</th><th>Where</th><th>Cases</th><th>Status</th></tr></thead><tbody>
 {% for b in bugs %}<tr><td><a href="#{{ b.id }}">{{ b.id }}</a></td><td><span class="sev {{ b.severity }}">{{ b.severity }}</span></td><td>{{ b.title }}</td>
-<td>{{ b.routes|join(', ') }}</td><td>{{ b.occurrences }}</td><td>{{ b.status }}</td></tr>{% endfor %}
+<td>{{ b.routes|join(', ') }}</td><td>{{ b.occurrences }}</td><td>{{ b.status }}{% if b.reproduced %} ({{ b.reproduced }}){% endif %}</td></tr>{% endfor %}
 </tbody></table>
 {% for b in bugs %}<section class="case" id="{{ b.id }}">
 <header><span class="id">{{ b.id }}</span><span class="title">{{ b.title }}</span><span class="sev {{ b.severity }}">{{ b.severity }}</span></header>
 <div class="body"><table class="kv">
+<tr><th>Status</th><td>{{ b.status }}{% if b.reproduced %}, reproduced {{ b.reproduced }}{% endif %}</td></tr>
 <tr><th>Where</th><td>{{ b.routes|join(', ') }}</td></tr>
 <tr><th>Failed test cases</th><td>{% for c in b.cases %}<a href="#{{ c }}">{{ number_of[c] }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
 <tr><th>Steps to reproduce</th><td>{% for s in b.steps %}{{ loop.index }}. {{ s }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
@@ -170,7 +171,8 @@ img.shot { max-width: 100%; border: 1px solid var(--line); margin: 6px 0; }
 ORDER = ['passed', 'failed', 'blocked', 'not run', 'inconclusive', NOT_RUN_YET]
 
 
-def write_report(cases: list[TestCase], package: Any, path: Path, url: str, results: list[Any] | None = None, feature: str = '') -> Path:
+def write_report(cases: list[TestCase], package: Any, path: Path, url: str, results: list[Any] | None = None, feature: str = '',
+                 bugs: list[Any] | None = None) -> Path:
     """Writes the specification, with results where cases have run, to path. Screenshots are linked relative to it."""
     flows = {f['id']: f for f in package.read('behaviour/flows.json')}
     by_id = {r.case_id: r for r in results or []}
@@ -186,7 +188,7 @@ def write_report(cases: list[TestCase], package: Any, path: Path, url: str, resu
         row = by_type.setdefault(r['spec']['type'], {'total': 0})
         row['total'] += 1
         row[r['status']] = row.get(r['status'], 0) + 1
-    bugs = triage(results, cases) if results else []
+    bugs = bugs if bugs is not None else triage(results, cases) if results else []  # confirmed bugs when the caller re-ran them
     bugs_of: dict[str, list[str]] = {}
     for bug in bugs:
         for case_id in bug.cases:
