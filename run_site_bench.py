@@ -26,7 +26,7 @@ from browser_use.agents.llm_readiness import LlmNotReady, ensure_llm_ready
 from browser_use.learning_agent.tests.sector_sites import AnswerKey
 
 KEYS = WORKSPACE / 'learning_agent' / 'site_keys'
-APPROVED_FOR_FORMS = {'practicesoftwaretesting.com', 'parabank.parasoft.com'}  # the user approved forms and test accounts on these only
+APPROVED_FOR_FORMS = {'practicesoftwaretesting.com', 'parabank.parasoft.com', 'opensource-demo.orangehrmlive.com'}  # the user approved forms and test accounts on these only
 UNDERSTOOD = ('journeys_known', 'journeys_worked', 'state_needs', 'field_rules', 'data_findings', 'controls_tried', 'controls_seen', 'component_kinds_tried', 'component_kinds_seen', 'llm_calls')
 
 

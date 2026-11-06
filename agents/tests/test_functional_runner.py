@@ -167,3 +167,13 @@ def test_a_server_sorted_new_page_is_judged_by_its_order_and_a_list_that_only_lo
     assert judge(sort, [_run()], first, mixed, {})[0] == INCONCLUSIVE, 'a new set in no readable order is no proof of a bug'
     loading = SimpleNamespace(items=[], text='')
     assert judge(_case({'list_changes': True}), [_run()], loading, first, {})[0] == INCONCLUSIVE, 'the page loading, not the next page'
+
+
+def test_a_price_after_a_name_with_a_number_is_still_read_as_the_order_and_a_switched_off_pager_is_no_bug():
+    sort = _case({'list_ordered': True})
+    first = SimpleNamespace(items=['Sander $40.5', 'Drill 20V $90.1', 'Saw $12'], text='')
+    high_to_low = SimpleNamespace(items=['Drill 20V $90.1', 'Sander $40.5', 'Saw $12'], text='')
+    assert judge(sort, [_run()], first, high_to_low, {}) == (PASSED, 'reordered, in order by the last number of each item')
+    pages = _case({'list_changes': True})
+    assert judge(pages, [_run()], first, first, {'switched_off': 'Previous'})[0] == INCONCLUSIVE
+    assert judge(pages, [_run()], first, first, {})[0] == FAILED

@@ -55,7 +55,8 @@ _LIVE_STATE_JS = """function() {
     return {
         value: this.isContentEditable ? this.innerText : (this.value ?? ''),
         visible: box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none',
-        enabled: !this.disabled,
+        // A pager's "Previous" on the first page is often switched off by its holder's class or aria, not the disabled property
+        enabled: !this.disabled && !this.closest('[aria-disabled=true],.disabled'),
         required: !!this.required || this.getAttribute('aria-required') === 'true',
         page_loaded: document.readyState === 'complete',
         problem: problem(this),
@@ -125,15 +126,27 @@ _SURVEY_JS = """() => {
     // The page's repeated items, like product cards or result rows: the container with the most look-alike children on show,
     // outside navigation. Found by structure, so it works on any site
     const kind = c => c.tagName + '.' + String(c.className || '').split(' ')[0];
-    let best = null, looked = 0;
+    // Children that each hold a checkbox or radio are a filter's options, not the items: such a list counts only when the page has
+    // no other, or a long brand filter would be taken for the products it filters
+    const option = c => !!c.querySelector('input[type=checkbox],input[type=radio]');
+    let best = null, options = null, looked = 0;
     for (const el of document.body ? document.body.querySelectorAll('*') : []) {
         if (++looked > 4000) break;
         // A table row's cells are one item's fields, and a header names the columns: neither is the list of items
         if (el.children.length < 3 || el.tagName === 'TR' || el.closest('thead') || el.closest('nav,header,footer,select,[role=navigation],[role=menu]')) continue;
-        const counts = {};
-        for (const c of el.children) if (c.getClientRects().length) counts[kind(c)] = (counts[kind(c)] || 0) + 1;
-        for (const [k, n] of Object.entries(counts)) if (n >= 3 && (!best || n > best.n)) best = {el, k, n};
+        const counts = {}, picked = {};
+        // Only children with text: a slider's handles and bars are many look-alike empty spans, not the page's items
+        for (const c of el.children) if (c.getClientRects().length && (c.textContent || '').trim()) {
+            counts[kind(c)] = (counts[kind(c)] || 0) + 1;
+            picked[kind(c)] = (picked[kind(c)] || 0) + (option(c) ? 1 : 0);
+        }
+        for (const [k, n] of Object.entries(counts)) {
+            if (n < 3) continue;
+            if (picked[k] === n) { if (!options || n > options.n) options = {el, k, n}; }
+            else if (!best || n > best.n) best = {el, k, n};
+        }
     }
+    best = best || options;
     const items = best ? [...best.el.children].filter(c => kind(c) === best.k && c.getClientRects().length)
         .map(c => (c.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 150)).filter(Boolean).slice(0, 30) : [];
     // The page's structure as tag paths outside navigation, for telling pages built from one template apart from others

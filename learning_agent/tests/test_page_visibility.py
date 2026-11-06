@@ -432,7 +432,11 @@ class _ListSite(_Site):
     def get(self, path):
         nav = '<a href="/a">One</a> <a href="/b">Two</a> <a href="/c">Three</a> <a href="/d">Four</a>'
         cards = ''.join(f'<div class="card"><h3>Tool {n}</h3><p>Price {n * 10}</p></div>' for n in (3, 1, 2))
-        return _page('Tools', nav, f'<div class="grid">{cards}</div>') if path == '/' else None
+        # A brand filter with more options than there are cards: its options are not the page's items
+        brands = ''.join(f'<div class="opt"><label><input type="checkbox"> Brand {n}</label></div>' for n in range(6))
+        # A price slider built from more empty look-alike spans than there are cards, with a few labelled
+        slider = ''.join(f'<span class="s">{label}</span>' for label in ['', '', '0', '', '', '200', '', '', '', ''])
+        return _page('Tools', nav, f'<div class="filters">{brands}<div class="slider">{slider}</div></div><div class="grid">{cards}</div>') if path == '/' else None
 
     def post(self, path, fields):
         return _page('Nothing', '', ''), None

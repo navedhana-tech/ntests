@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from browser_use.agents.functional.bugs import _classify_browser_error
 from browser_use.agents.functional.cases import REVIEW, TestCase
-from browser_use.knowledge.memory_graph import page_type_of
+from browser_use.knowledge.memory_graph import component_id, page_type_of
 from browser_use.learning_agent.understanding.data_checks import in_order
 from browser_use.learning_agent.understanding.site_state import facts_from_storage
 
@@ -134,6 +134,8 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         return (FAILED, f"answered {status} without {', '.join(missing)}") if missing else (PASSED, f'answered {status} with the same fields')
     if extra.get('already_shown') and (oracle.get('list_changes') or oracle.get('content_changes')):
         return INCONCLUSIVE, f"{extra['already_shown']} was already shown, so nothing should change"
+    if extra.get('switched_off') and (oracle.get('list_changes') or oracle.get('content_changes')):
+        return INCONCLUSIVE, f"{extra['switched_off']} was switched off, so nothing should change"
     if any(oracle.get(k) for k in ('list_changes', 'list_ordered')) and max(len(before.items), len(after.items)) < MIN_LIST:
         return INCONCLUSIVE, 'no list on the page to judge'
     if oracle.get('list_changes'):
@@ -169,6 +171,11 @@ def _ordered_column(items: list[str]) -> str:
         column = [n[position] for n in numbers]
         if len(set(column)) > 1 and in_order(column):
             return f'number {position + 1} of each item'
+    # Counted from the end too: a name with a number in it, like "Drill 20V", shifts the price along by one
+    for position in range(1, min((len(n) for n in numbers), default=0) + 1):
+        column = [n[-position] for n in numbers]
+        if len(set(column)) > 1 and in_order(column):
+            return 'the last number of each item' if position == 1 else f'number {position} from the end of each item'
     return 'their text' if in_order([item.lower() for item in items]) else ''
 
 
@@ -237,6 +244,11 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         clicked = str(last.steps[0].get('name') or '').strip().lower() if last is not None and len(last.steps) == 1 else ''
         if clicked and any(str(w.get('current') or '').strip().lower() == clicked for w in before.widgets if w.get('kind') in ('tabs', 'pagination')):
             extra['already_shown'] = last.steps[0].get('name')
+        # A control switched off now, like "Previous" on the first page, rightly changes nothing
+        target = next((c for c in browser.controls if clicked and component_id(c) == last.steps[0].get('component')), None)
+        state = await browser._live_state(target) if target is not None else None
+        if state and not state['enabled']:
+            extra['switched_off'] = last.steps[0].get('name')
         seen_calls = {c.get('id') for c in browser.calls}  # by id: the browser keeps only its last 100 calls, so positions shift
         await agent.run_flows(case.flows[-1:], open_start=False)
         after = await browser.read_page()
@@ -304,7 +316,7 @@ def copy_memory(site_dir: Path, run_dir: Path) -> Path:
     return target
 
 
-def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headless: bool = False, allow_forms: bool = True) -> Any:
+def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headless: bool = False, allow_forms: bool = True, profile: Any = None) -> Any:
     """What run_case() calls for each case: a browser of its own, with the learning agent's safety gate and runner on the test
     run's memory. Forms only where the caller allows them, as for the learning agent."""
     from browser_use.agents.inference import local_llm
@@ -331,7 +343,7 @@ def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headle
         except BaseException:
             await session.kill()
             raise
-        agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities(), has_login=True), url,
+        agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities(), has_login=True), url, profile,
                               test_password=made_up_password_for(site_dir))
         return agent, browser, session.kill
     return start

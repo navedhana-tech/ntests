@@ -84,6 +84,7 @@ CONSEQUENTIAL_DESTRUCTION_PATTERNS = [
     r'\bdelete\s+account\b', r'\bdelete\s+my\s+account\b', r'\bremove\s+account\b',
     r'\bterminate\s+account\b', r'\bcancel\s+subscription\b', r'\berase\s+data\b',
     r'\bwipe\s+data\b', r'\bdestroy\b', r'\bpurge\b',
+    r'\bdelete\b',  # any record: a shared demo's data is everyone's, and deleting is not allowed
 ]
 
 CONSEQUENTIAL_SECURITY_PATTERNS = [

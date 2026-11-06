@@ -1,0 +1,4 @@
+{
+  "environment": "test",
+  "credentials": {"username": "ORANGEHRM_USERNAME", "password": "ORANGEHRM_PASSWORD"}
+}

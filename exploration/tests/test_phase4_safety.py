@@ -306,3 +306,12 @@ def test_audit_logging_structure():
     assert log[2].reason_code == "CONSEQUENTIAL_ACTION_TYPE"
 
 
+
+
+def test_any_delete_button_is_blocked():
+    gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['opensource-demo.orangehrmlive.com']))
+    for label in ('Delete Selected', 'Yes, Delete', 'Delete'):
+        decision = gate.evaluate_action('click', {}, {'tag_name': 'button', 'text': label}, 'https://opensource-demo.orangehrmlive.com/web/index.php/pim/viewEmployeeList')
+        assert decision.decision == SafetyDecisionStatus.BLOCKED, label
+    allowed = gate.evaluate_action('click', {}, {'tag_name': 'button', 'text': 'Search'}, 'https://opensource-demo.orangehrmlive.com/web/index.php/pim/viewEmployeeList')
+    assert allowed.decision != SafetyDecisionStatus.BLOCKED
