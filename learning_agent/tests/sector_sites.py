@@ -355,7 +355,7 @@ class ChainSite(_Site):
         sort = ('<label>Sort by <select id="sort" onchange="const b=document.getElementById(\'rows\'),r=[...b.children];'
                 'r.sort((x,y)=>this.value===\'Seats left\'?(+y.cells[3].textContent)-(+x.cells[3].textContent):0);r.forEach(x=>b.appendChild(x))">'
                 '<option>When</option><option>Seats left</option></select></label>')
-        current = ' aria-current="page"'
+        current = ' class="pager-item--page-selected"'  # marked by a class, as many component libraries do
         pages = '<nav aria-label="Pages">' + ''.join(f'<a href="/workshops{"" if n == 1 else "/2"}"{current if n == page else ""}>{n}</a> ' for n in (1, 2)) + '</nav>'
         broken = '<script>showOpeningHours()</script>' if 'workshops_script_error' in self.bugs else ''  # a function that doesn't exist
         return tabs + filters + sort + table + pages + broken

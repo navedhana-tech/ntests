@@ -47,7 +47,11 @@ SURVEY_JS = r"""
         if (!h || [...holders].some(o => o !== h && h.contains(o))) continue;
         const pages = [...h.querySelectorAll('a,button')].filter(shown);
         if (pages.filter(number).length >= 2 && pages.length <= 15) {
-            const now = h.querySelector('[aria-current],.active,.current');
+            // The page shown is marked by aria, or by a class token that is or ends in active, current or selected, like
+            // item--page-selected, on it or its holder. "inactive" has no separator before it, so it isn't one
+            const marked = e => e && (e.matches('[aria-current]:not([aria-current=false]),[aria-selected=true]')
+                || String(e.className || '').split(/\s+/).some(t => /(^|[-_])(active|current|selected)$/.test(t)));
+            const now = pages.find(e => marked(e) || marked(e.parentElement)) || h.querySelector('[aria-current],.active,.current');
             widgets.push({kind: 'pagination', name: 'pages', members: pages.map(e => number(e) || label(e)).filter(Boolean),
                 current: now ? number(now) || number(now.querySelector('a,button') || now) : ''});
         }

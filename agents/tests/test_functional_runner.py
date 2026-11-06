@@ -98,7 +98,7 @@ def test_the_environment_blocks_a_case_and_a_slow_one_is_not_run():
             closed.append(True)
         return Stuck(), None, close
 
-    memory = SimpleNamespace(db=SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: (0,))), website='site')
+    memory = SimpleNamespace(db=SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: (0,))), website='site', flows=lambda: [])
     slow = asyncio.run(run_case(case, memory, 'http://x/', slow_browser, seconds=0.2))
     assert slow.status == NOT_RUN and closed == [True], 'stopped in time, and its browser closed'
 
@@ -133,6 +133,12 @@ def test_a_page_case_opens_the_page_and_a_browser_that_failed_once_is_started_ag
 
         async def read_page(self):
             return SimpleNamespace(errors=['HTTP 404 http://127.0.0.1:5000/help'], items=[], text='Not found')
+
+        async def current_url(self):
+            return self.url
+
+        async def settle(self):
+            pass
 
     async def flaky():
         starts.append(True)
@@ -177,3 +183,47 @@ def test_a_price_after_a_name_with_a_number_is_still_read_as_the_order_and_a_swi
     pages = _case({'list_changes': True})
     assert judge(pages, [_run()], first, first, {'switched_off': 'Previous'})[0] == INCONCLUSIVE
     assert judge(pages, [_run()], first, first, {})[0] == FAILED
+
+
+def test_a_page_behind_a_login_is_opened_after_signing_in_the_learned_way_and_one_that_still_sends_away_is_not_passed():
+    from browser_use.agents.functional.cases import TestCase as Case
+    sign_in = SimpleNamespace(id='in', page='/login', url='http://h/login', intent='normal', verdict='worked', steps=[{'component': 'pw'}])
+    memory = SimpleNamespace(flows=lambda: [sign_in], node=lambda c: {'props': {'type': 'password'}} if c == 'pw' else {})
+
+    class Browser:
+        signed_in = False
+
+        async def open_url(self, url):
+            self.url = url if self.signed_in or url.endswith('/login') else 'http://h/login'
+
+        async def current_url(self):
+            return self.url
+
+        async def settle(self):
+            pass
+
+        async def read_page(self):
+            return SimpleNamespace(errors=[], items=[], text='')
+
+    def factory(browser, agent):
+        async def start():
+            async def close():
+                pass
+            return agent, browser, close
+        return start
+
+    browser = Browser()
+
+    class Agent:
+        async def run_flows(self, ids, open_start=True):
+            browser.signed_in = ids == ['in']
+
+    case = Case(kind='page', title='Page loads: /staff', flows=[], oracle={'page_ok': True}, expected='e', url='http://h/staff')
+    assert asyncio.run(run_case(case, memory, 'http://h/login', factory(browser, Agent()))).status == PASSED
+
+    class NoSignIn:
+        async def run_flows(self, ids, open_start=True):
+            pass
+
+    stuck = asyncio.run(run_case(case, memory, 'http://h/login', factory(Browser(), NoSignIn())))
+    assert stuck.status == BLOCKED and '/login' in stuck.actual, 'never seen, so neither passed nor a bug'

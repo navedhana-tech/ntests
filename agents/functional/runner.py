@@ -205,24 +205,48 @@ async def run_case(case: TestCase, memory: Any, url: str, browser_factory: Any, 
     site = urlsplit(url).hostname or ''
     try:
         if not case.flows:
-            return await asyncio.wait_for(_check_page(case, browser, close, site, out_dir, result), timeout=seconds)
+            return await asyncio.wait_for(_check_page(case, agent, browser, close, memory, site, out_dir, result), timeout=seconds)
         return await asyncio.wait_for(_run(case, memory, agent, browser, close, out_dir, result, site), timeout=seconds)
     except asyncio.TimeoutError:  # the case's own finally has closed its browser
         return result(NOT_RUN, f'stopped after {int(seconds)} seconds')
 
 
-async def _check_page(case: TestCase, browser: Any, close: Any, site: str, out_dir: Path | None, result: Any) -> CaseResult:
-    """A page case: open the page and read what went wrong loading it."""
+def _sign_in_flow(memory: Any, page: str) -> Any:
+    """How the learning agent signed in on this page: a flow there that worked and types a password."""
+    def is_password(step: dict[str, Any]) -> bool:
+        return ((memory.node(str(step.get('component') or '')) or {}).get('props') or {}).get('type') == 'password'
+    return next((f for f in memory.flows() if f.page == page and f.intent == 'normal' and (f.verdict == 'worked' or (f.status == 'done' and not f.verdict))
+                 and any(map(is_password, f.steps))), None)
+
+
+async def _signed_in_for(url: str, agent: Any, browser: Any, memory: Any) -> str:
+    """A page behind a login sends a fresh browser to the sign-in page: there it signs in the way the learning agent did, and
+    the page is opened again. Gives the page the browser is on in the end."""
+    await browser.open_url(url)
+    landed = page_type_of(await browser.current_url())
+    if landed != page_type_of(url) and (flow := _sign_in_flow(memory, landed)) is not None:
+        await agent.run_flows([flow.id])
+        await browser.open_url(url)
+        landed = page_type_of(await browser.current_url())
+    return landed
+
+
+async def _check_page(case: TestCase, agent: Any, browser: Any, close: Any, memory: Any, site: str, out_dir: Path | None, result: Any) -> CaseResult:
+    """A page case: open the page, signing in first if it needs it, and read what went wrong loading it."""
     shot = ''
     try:
-        await browser.open_url(case.url)
+        landed = await _signed_in_for(case.url, agent, browser, memory)
+        await browser.settle()
         page = await browser.read_page()
         broken = site_errors([page], site, everything=True, page_url=case.url)
-        if broken and out_dir is not None:
+        if (broken or landed != page_type_of(case.url)) and out_dir is not None:
             shot = await _screenshot(browser, out_dir / 'screenshots' / f'{case.id}.png')
     finally:
         await close()
-    done = result(FAILED if broken else PASSED, f"it did not load cleanly: {'; '.join(broken[:3])}" if broken else 'it loads cleanly')
+    if landed != page_type_of(case.url) and not broken:  # sent elsewhere, as to a sign-in page: it was not seen, so not passed
+        done = result(BLOCKED, f'it sent the browser to {landed} instead, even after signing in where a way to was known')
+    else:
+        done = result(FAILED if broken else PASSED, f"it did not load cleanly: {'; '.join(broken[:3])}" if broken else 'it loads cleanly')
     done.steps, done.console, done.screenshot = [f'Open {case.url}'], page.errors[:10], shot
     done.check_status, done.site_errors = done.status, broken
     return done
@@ -233,6 +257,9 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
     extra: dict[str, Any] = {}
     shot = ''
     try:
+        first = next((f for f in memory.flows() if f.id == case.flows[0]), None)
+        if first is not None:
+            await _signed_in_for(first.url, agent, browser, memory)  # a case behind a login starts signed in
         await agent.run_flows(case.flows[:-1])  # opens the start page, then runs what the case depends on
         # "Before" is the page the last flow runs on, so a list is compared with itself and not with the start page
         last = next((f for f in memory.flows() if f.id == case.flows[-1]), None)

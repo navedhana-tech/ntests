@@ -431,7 +431,8 @@ class _ListSite(_Site):
 
     def get(self, path):
         nav = '<a href="/a">One</a> <a href="/b">Two</a> <a href="/c">Three</a> <a href="/d">Four</a>'
-        cards = ''.join(f'<div class="card"><h3>Tool {n}</h3><p>Price {n * 10}</p></div>' for n in (3, 1, 2))
+        # Each card can be selected with a checkbox and has its own button, as rows in an admin table do
+        cards = ''.join(f'<div class="card"><input type="checkbox"><h3>Tool {n}</h3><p>Price {n * 10}</p><button>Edit</button></div>' for n in (3, 1, 2))
         # A brand filter with more options than there are cards: its options are not the page's items
         brands = ''.join(f'<div class="opt"><label><input type="checkbox"> Brand {n}</label></div>' for n in range(6))
         # A price slider built from more empty look-alike spans than there are cards, with a few labelled
@@ -456,7 +457,7 @@ def test_the_repeated_items_of_a_page_are_read_in_order_and_navigation_is_not():
             await session.kill()
             site.stop()
 
-    assert asyncio.run(look()) == ['Tool 3 Price 30', 'Tool 1 Price 10', 'Tool 2 Price 20']
+    assert asyncio.run(look()) == ['Tool 3 Price 30 Edit', 'Tool 1 Price 10 Edit', 'Tool 2 Price 20 Edit']
 
 
 def test_a_page_structure_is_read_without_its_navigation():

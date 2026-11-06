@@ -128,7 +128,8 @@ _SURVEY_JS = """() => {
     const kind = c => c.tagName + '.' + String(c.className || '').split(' ')[0];
     // Children that each hold a checkbox or radio are a filter's options, not the items: such a list counts only when the page has
     // no other, or a long brand filter would be taken for the products it filters
-    const option = c => !!c.querySelector('input[type=checkbox],input[type=radio]');
+    // A table row with a checkbox to select it also holds its own buttons or links, like edit and delete: an option does not
+    const option = c => !!c.querySelector('input[type=checkbox],input[type=radio]') && !c.querySelector('button,a[href]');
     let best = null, options = null, looked = 0;
     for (const el of document.body ? document.body.querySelectorAll('*') : []) {
         if (++looked > 4000) break;
