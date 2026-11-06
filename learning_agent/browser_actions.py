@@ -396,7 +396,8 @@ class BrowserActions:
             return
         height = None
         for _ in range(MAX_SCROLL_ROUNDS):
-            new_height = await page.evaluate('() => { window.scrollTo(0, document.body.scrollHeight); return String(document.body.scrollHeight); }')
+            # A page still loading may have no body yet: its height reads as 0, and the next round reads it again
+            new_height = await page.evaluate('() => { const h = document.body ? document.body.scrollHeight : 0; window.scrollTo(0, h); return String(h); }')
             if new_height == height:
                 break
             height = new_height

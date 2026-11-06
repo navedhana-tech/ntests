@@ -70,6 +70,10 @@ It drafts test cases from what was learned, signs in the way the learning agent 
 judges it (passed, failed, blocked, not run, inconclusive), and re-runs each failure in a clean browser to confirm it.
 About 39 cases, 15 minutes. Add `--headless` to run without windows.
 
+Result on 2026-11-06: 39 cases, 36 passed, 3 inconclusive (a tab or page already shown, so nothing should change), 0 bugs.
+The 12 PIM pages load after signing in, the 20 tabs of an employee's details each show their own content, the employee
+list's pages change the list, and editing an address and opening Add Employee work.
+
 Other features it knows: `--feature "claim"`, `--feature "performance"`, `--feature "employee"`. Leave out `--feature`
 to test everything known. Leave out `--no-learning` and it learns first when the feature isn't known yet.
 

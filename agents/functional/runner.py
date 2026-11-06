@@ -209,6 +209,8 @@ async def run_case(case: TestCase, memory: Any, url: str, browser_factory: Any, 
         return await asyncio.wait_for(_run(case, memory, agent, browser, close, out_dir, result, site), timeout=seconds)
     except asyncio.TimeoutError:  # the case's own finally has closed its browser
         return result(NOT_RUN, f'stopped after {int(seconds)} seconds')
+    except Exception as e:  # the tool broke, not the site: this case is not run, and the others still are
+        return result(NOT_RUN, f'the test tool failed: {type(e).__name__}: {str(e)[:150]}')
 
 
 def _sign_in_flow(memory: Any, page: str) -> Any:

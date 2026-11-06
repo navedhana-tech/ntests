@@ -227,3 +227,20 @@ def test_a_page_behind_a_login_is_opened_after_signing_in_the_learned_way_and_on
 
     stuck = asyncio.run(run_case(case, memory, 'http://h/login', factory(Browser(), NoSignIn())))
     assert stuck.status == BLOCKED and '/login' in stuck.actual, 'never seen, so neither passed nor a bug'
+
+
+def test_a_case_the_tool_breaks_on_is_not_run_and_does_not_stop_the_run():
+    from browser_use.agents.functional.cases import TestCase as Case
+    case = Case(kind='page', title='Page loads: /x', flows=[], oracle={'page_ok': True}, expected='e', url='http://h/x')
+
+    class Browser:
+        async def open_url(self, url):
+            raise RuntimeError('JavaScript evaluation failed')
+
+    async def start():
+        async def close():
+            pass
+        return None, Browser(), close
+
+    done = asyncio.run(run_case(case, None, 'http://h/', start))
+    assert done.status == NOT_RUN and 'test tool failed' in done.actual
