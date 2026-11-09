@@ -22,7 +22,7 @@ from browser_use.exploration.precommit import PreCommitNavigationEnforcer
 from browser_use.exploration.safety import ExplorationSafetyGate, SafetyDecisionStatus
 from browser_use.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
-from browser_use.knowledge.memory_graph import component_name
+from browser_use.knowledge.memory_graph import component_id, component_name
 from browser_use.learning_agent.browser_actions_kinds import action_kind
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type, scope_fields
 from browser_use.learning_agent.understanding.widgets import SURVEY_JS as WIDGETS_JS
@@ -492,6 +492,18 @@ class BrowserActions:
         answer = await page.evaluate("() => { const e = document.activeElement; return String(!!e && 'value' in e && !String(e.value).trim()); }")
         return str(answer).lower() == 'true'
 
+    async def clear_fields(self, button: dict[str, Any], keep: set[str], url: str) -> int:
+        """Empties the text fields this button sends, except those in keep, with browser-use's own clearing. A form opened to edit
+        a record comes filled in, so a check that leaves fields out has to empty them, or it sends what was there. Gives how many."""
+        cleared = 0
+        for field in fields_for(button, self.controls):
+            if str(component_id(field)) in keep or action_kind(field) != 'input':
+                continue
+            state = await self._live_state(field)
+            if state and state['visible'] and str(state['value']).strip():
+                cleared += (await self.perform('input', field, json.dumps({'text': '', 'clear': True}), url)).succeeded
+        return cleared
+
     async def check_before_action(self, control: dict[str, Any]) -> dict[str, Any]:
         """The real state of the page before this control is used: ready or not, and what its fields hold."""
         state = await self._live_state(control)
@@ -592,16 +604,20 @@ class BrowserActions:
         page = await self.session.get_current_page()
         if page is None:
             return
-        last, waited = None, 0.0
+        # A fingerprint of the text, not its length: the next page of a list is often the same length. Two unchanged looks in a row,
+        # as a click's request can take a moment to start
+        fingerprint = '() => { const t = document.body ? document.body.innerText : ""; let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return t.length + ":" + h; }'
+        last, steady, waited = None, 0, 0.0
         while waited < longest:
             try:
-                size = await page.evaluate('() => document.body ? document.body.innerText.length : 0')
+                now = await page.evaluate(fingerprint)
             except Exception:
                 return  # the page is loading another; reading it will wait for that
             pending = any(c['status'] is None and time.time() - c['at'] < longest for c in self.calls)
-            if size == last and not pending:
+            steady = steady + 1 if now == last and not pending else 0
+            if steady >= 2:
                 return
-            last, waited = size, waited + 0.3
+            last, waited = now, waited + 0.3
             await asyncio.sleep(0.3)
 
     async def capture_calls_and_errors(self) -> None:

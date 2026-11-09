@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from browser_use.agents.functional.bugs import _classify_browser_error
 from browser_use.agents.functional.cases import REVIEW, TestCase
 from browser_use.knowledge.memory_graph import component_id, page_type_of
+from browser_use.learning_agent.learning_memory import sign_in_flow
 from browser_use.learning_agent.understanding.data_checks import in_order
 from browser_use.learning_agent.understanding.site_state import facts_from_storage
 
@@ -159,6 +160,9 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         return (PASSED, 'it survives a reload') if not lost else (FAILED, f"a reload lost {', '.join(sorted(lost))}")
     if 'repeat_answers' in oracle:
         expected = str(oracle['repeat_answers']).lower()
+        if not last['reply'] and expected in after.text.lower():
+            # The first answer is still on screen and nothing new came: a second one, the same, can't be told apart from it
+            return INCONCLUSIVE, f'the first answer was still shown, so the second could not be told apart: {oracle["repeat_answers"]}'
         return (PASSED, f'the second time: {said}') if expected in said.lower() else (FAILED, f'the second time: {said}')
     return NOT_RUN, f'no check for {oracle}'
 
@@ -213,12 +217,11 @@ async def run_case(case: TestCase, memory: Any, url: str, browser_factory: Any, 
         return result(NOT_RUN, f'the test tool failed: {type(e).__name__}: {str(e)[:150]}')
 
 
-def _sign_in_flow(memory: Any, page: str) -> Any:
-    """How the learning agent signed in on this page: a flow there that worked and types a password."""
-    def is_password(step: dict[str, Any]) -> bool:
-        return ((memory.node(str(step.get('component') or '')) or {}).get('props') or {}).get('type') == 'password'
-    return next((f for f in memory.flows() if f.page == page and f.intent == 'normal' and (f.verdict == 'worked' or (f.status == 'done' and not f.verdict))
-                 and any(map(is_password, f.steps))), None)
+def _shown_for(memory: Any, url: str) -> set[str]:
+    """The pages opening this address may show: its own, or the one the learning agent saw it lead to, like a module's address
+    showing the module's first screen."""
+    node = (memory.node(f'page:{page_type_of(url)}') if memory is not None else None) or {}
+    return {page_type_of(url), *filter(None, [(node.get('props') or {}).get('redirects_to')])}
 
 
 async def _signed_in_for(url: str, agent: Any, browser: Any, memory: Any) -> str:
@@ -226,7 +229,7 @@ async def _signed_in_for(url: str, agent: Any, browser: Any, memory: Any) -> str
     the page is opened again. Gives the page the browser is on in the end."""
     await browser.open_url(url)
     landed = page_type_of(await browser.current_url())
-    if landed != page_type_of(url) and (flow := _sign_in_flow(memory, landed)) is not None:
+    if landed not in _shown_for(memory, url) and (flow := sign_in_flow(memory, landed)) is not None:
         await agent.run_flows([flow.id])
         await browser.open_url(url)
         landed = page_type_of(await browser.current_url())
@@ -241,12 +244,16 @@ async def _check_page(case: TestCase, agent: Any, browser: Any, close: Any, memo
         await browser.settle()
         page = await browser.read_page()
         broken = site_errors([page], site, everything=True, page_url=case.url)
-        if (broken or landed != page_type_of(case.url)) and out_dir is not None:
+        arrived = landed in _shown_for(memory, case.url)
+        if (broken or not arrived) and out_dir is not None:
             shot = await _screenshot(browser, out_dir / 'screenshots' / f'{case.id}.png')
     finally:
         await close()
-    if landed != page_type_of(case.url) and not broken:  # sent elsewhere, as to a sign-in page: it was not seen, so not passed
+    if not arrived and not broken:  # sent elsewhere, as to a sign-in page: it was not seen, so not passed
         done = result(BLOCKED, f'it sent the browser to {landed} instead, even after signing in where a way to was known')
+    elif any(e.startswith('HTTP 405 ') and page_type_of(urlsplit(e.split()[2]).path) == page_type_of(urlsplit(case.url).path) for e in broken):
+        # 405 Method Not Allowed to opening the address itself: the server says it only takes a form's data, so it is no page
+        done = result(INCONCLUSIVE, 'the address only takes what a form sends (405 to opening it), so it is no page to load on its own')
     else:
         done = result(FAILED if broken else PASSED, f"it did not load cleanly: {'; '.join(broken[:3])}" if broken else 'it loads cleanly')
     done.steps, done.console, done.screenshot = [f'Open {case.url}'], page.errors[:10], shot

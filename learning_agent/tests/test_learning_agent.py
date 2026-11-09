@@ -1539,3 +1539,288 @@ def test_a_normal_submit_fills_every_empty_field_but_only_a_required_one_cancels
     assert result.succeeded and browser.filled == ['Nickname', 'Join'], 'the optional password nothing can fill is left empty, not a reason to give up'
     assert 'Password' in browser.left_empty and not agent.outcome_void
     memory.close()
+
+
+@pytest.mark.parametrize('end_url, given, signs_in', [
+    ('http://x/home', True, True),  # the given login, and the site moved on: signed in, though no new cookie name appeared
+    ('http://x/login', True, False),  # still on the form: refused
+    ('http://x/home', False, False),  # not the given login: could be a sign-up
+])
+def test_the_given_login_that_leaves_the_form_is_signing_in_even_when_the_flow_left_the_password_out(tmp_path, monkeypatch, end_url, given, signs_in):
+    monkeypatch.setenv('QA_TEST_PASSWORD_X', 'S3cret-given')
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/login', 'Fill in the username', 5, [{'component': 'user', 'value': 'someone'}, {'component': 'go'}], 'llm')
+    flow = memory.flows()[0]
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/login', site_profile=SiteProfile(credentials={'password': 'QA_TEST_PASSWORD_X'}))
+    password = {'index': 2, 'tag_name': 'input', 'ax_name': 'Password', 'attributes': {'type': 'password', 'name': 'password'}}
+    typed = agent._value_for({'name': 'Password', 'value': ''}, password) if given else 'made-up'
+    assert (typed == 'S3cret-given') is given and agent.typed_given_password is given
+    agent.submitted = ('go', True)
+    asyncio.run(agent._learn_state(flow, '', view('http://x/login'), view(end_url)))
+    assert memory.test_data.signs_in('go') is signs_in
+    memory.close()
+
+
+def test_an_address_that_shows_another_page_is_opened_once_not_on_every_visit(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.see_page('http://x/', 'Home', [{'index': 1, 'tag_name': 'a', 'ax_name': 'Admin', 'attributes': {'href': '/admin/module'}}])
+    memory.remember_page_meaning('http://x/', 'Home')
+    memory.remember_controls_understood([], set())
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/login')
+    agent.actions_left = 5
+    assert [g['url'] for g in memory.gaps()['unopened_pages']] == ['http://x/admin/module']
+    asyncio.run(agent._take_one_step())  # the fake site shows its home page whatever is opened, as a module address shows its first screen
+    assert memory.gaps()['unopened_pages'] == []
+    assert memory.node('page:/admin/module')['props']['redirects_to'] == '/'
+    memory.close()
+
+
+@pytest.mark.parametrize('files, expected', [([], None), (['C:/photo.png'], 'upload_file')])
+def test_a_file_picker_takes_an_allowed_file_or_is_left_empty_instead_of_stopping_the_flow(tmp_path, files, expected):
+    memory = LearningMemory(tmp_path, 'site')
+    browser = FakeBrowser([])
+    browser.upload_files = files
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
+    picker = {'index': 4, 'tag_name': 'input', 'ax_name': 'Choose File', 'attributes': {'type': 'file'}}
+    result = asyncio.run(agent._do_step('', picker, {'component': 'pick', 'name': 'Choose File'}, view()))
+    assert result.succeeded and not result.refused
+    assert (browser.used[-1] if browser.used else None) == expected
+    memory.close()
+
+
+class _DropdownBrowser(FakeBrowser):
+    """A dropdown drawn with divs: its options appear only once it is clicked."""
+    options = []
+
+    async def use_control(self, control, value, url):
+        self.used.append(control['ax_name'])
+        if control['ax_name'] == '-- Select --':
+            self.controls = [*self.controls, *self.options]
+        return ActionResult(True)
+
+
+@pytest.mark.parametrize('roles, value, picked', [
+    ('option', 'Medical', 'Medical Reimbursement'),  # the closest option to what was planned before they could be seen
+    ('option', 'Lunch', 'Accommodation'),  # none close: the first real choice, not the placeholder
+    ('', 'Lunch', None),  # what appeared isn't a list of options, so nothing is clicked by guess
+    ('option', '', 'Accommodation'),  # nothing planned: a normal flow still makes a choice, as an empty dropdown gets the form refused
+])
+def test_a_dropdown_drawn_by_script_is_opened_and_an_option_picked(tmp_path, roles, value, picked):
+    memory = LearningMemory(tmp_path, 'site')
+    picker = {'index': 1, 'tag_name': 'div', 'ax_name': '-- Select --', 'attributes': {}}
+    browser = _DropdownBrowser([picker])
+    browser.options = [{'index': i, 'tag_name': 'div', 'role': roles, 'ax_name': name, 'attributes': {}}
+                       for i, name in enumerate(['-- Select --', 'Accommodation', 'Medical Reimbursement'], start=10)]
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
+    asyncio.run(agent._do_step('', picker, {'component': component_id(picker), 'name': '-- Select --', 'value': value}, view(controls=[picker])))
+    assert browser.used == ['-- Select --', *([picked] if picked else [])]
+    memory.close()
+
+
+@pytest.mark.parametrize('outcome, tone', [('success', 'error'), ('error', '')])
+def test_a_flow_meant_to_succeed_that_the_site_refuses_still_reads_the_refusal_after_the_agent_filled_a_field(tmp_path, outcome, tone):
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/claim', 'Submit a claim', 5, [{'component': 'remarks', 'value': 'x'}, {'component': 'create'}], 'llm', 'changes_content', 'normal', outcome)
+    memory.remember_answer('tone:required', 'error')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/claim')
+    agent.outcome_void = True  # the agent filled a required field the flow left out
+    _, said_tone, _ = asyncio.run(agent._evidence(memory.flows()[0], view('http://x/claim'), view('http://x/claim', text='Required'), ['Required']))
+    assert said_tone == tone, 'a predicted refusal no longer applies, but a flow meant to succeed is judged by what the site said'
+    memory.close()
+
+
+def test_a_date_is_written_the_way_the_fields_own_hint_asks_keeping_the_day_planned():
+    from browser_use.learning_agent.browser_actions_kinds import as_date, date_format, fits
+    hint = {'placeholder': 'yyyy-dd-mm'}
+    assert date_format(hint) == 'yyyy-dd-mm' and date_format({'placeholder': 'Search'}) == ''
+    assert value_that_fits(hint) == '2030-15-01' and value_that_fits({'placeholder': 'dd/mm/yyyy'}) == '15/01/2030'
+    assert as_date('2023-10-01', 'yyyy-dd-mm', planned=True) == '2023-01-10', 'the LLM writes 1 October as 2023-10-01'
+    assert as_date('2023-01-10', 'yyyy-dd-mm') == '2023-01-10', 'what the field took already stays as it is'
+    assert not fits(hint, '2023-31-10x') and fits(hint, '2023-31-10')
+
+
+def test_a_planned_date_range_keeps_its_order_in_the_fields_format(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
+    date = lambda i: {'index': i, 'tag_name': 'input', 'ax_name': 'yyyy-dd-mm', 'attributes': {'type': 'text', 'placeholder': 'yyyy-dd-mm'}}
+    start, end = (agent._value_for({'name': 'yyyy-dd-mm', 'value': v}, date(i)) for i, v in ((1, '2023-10-01'), (2, '2023-10-31')))
+    assert (start, end) == ('2023-01-10', '2023-31-10')
+    memory.close()
+
+
+class _SuggestingBrowser(FakeBrowser):
+    """A name field that offers people as you type, and takes only one of them."""
+
+    async def use_control(self, control, value, url):
+        self.used.append(control['ax_name'] + (f'={value}' if value else ''))
+        if control['ax_name'] == 'Employee Name':
+            self.controls = [*self.controls, *[{'index': i, 'tag_name': 'div', 'role': 'option', 'ax_name': n, 'attributes': {}}
+                                               for i, n in ((20, 'Linda Anderson'), (21, 'Lisa Andrews'))]]
+        return ActionResult(True)
+
+
+@pytest.mark.parametrize('typed, picked, next_step', [('Lisa', 'Lisa Andrews', 'Save'), ('Zed', 'Linda Anderson', 'Save'), ('Lisa', None, 'Linda Anderson')])
+def test_a_field_that_suggests_as_you_type_gets_a_suggestion_picked_unless_the_flow_picks_one(tmp_path, monkeypatch, typed, picked, next_step):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    name = {'index': 1, 'tag_name': 'input', 'ax_name': 'Employee Name', 'attributes': {'type': 'text', 'placeholder': 'Type for hints...'}}
+    save = button('Save', 'save', index=2, attributes={'type': 'submit'})
+    browser = _SuggestingBrowser([name, save])
+    memory = LearningMemory(tmp_path, 'site')
+    later = {'index': 20, 'tag_name': 'div', 'role': 'option', 'ax_name': 'Linda Anderson', 'attributes': {}}
+    nxt = component_id(save) if next_step == 'Save' else component_id(later)
+    memory.add_flow('http://x/', 'Pick an employee', 5, [{'component': component_id(name), 'name': 'Employee Name', 'value': typed}, {'component': nxt, 'name': next_step}], 'llm')
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
+    agent.actions_left = 10
+    asyncio.run(agent._run_flow(memory.flows()[0], asyncio.run(browser.read_page())))
+    assert browser.used[0] == f'Employee Name={typed}'
+    if picked:
+        assert browser.used[1] == picked, browser.used
+    else:
+        assert browser.used[1] == 'Linda Anderson' and len(browser.used) == 2, 'the flow picks one itself, so no other'
+    memory.close()
+
+
+class _EditFormBrowser(FakeBrowser):
+    """A form opened to edit a record: it comes filled in, so leaving a field out sends what was there."""
+
+    async def clear_fields(self, button, keep, url):
+        self.cleared = sorted(keep)
+        return 2
+
+
+def test_a_check_that_leaves_fields_out_empties_them_first_and_one_that_changes_nothing_is_unclear(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    save = button('Save', 'save', attributes={'type': 'submit'})
+    browser = _EditFormBrowser([save])
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/', 'Use Save with nothing filled in', 2, [{'component': component_id(save), 'name': 'Save'}], 'structure', 'shows_message', 'negative', 'error')
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
+    agent.actions_left = 10
+    asyncio.run(agent._run_flow(memory.flows()[0], asyncio.run(browser.read_page())))
+    assert browser.cleared == [component_id(save)] and agent.actions_left == 10 - 1 - 2, 'every field the check leaves out, each an action'
+    flow = memory.flows()[0]
+    assert flow.verdict == 'unclear' and 'nothing happened' in flow.last_result, 'no reply at all is no failure of the site'
+    memory.close()
+
+
+def test_a_first_pass_reaches_an_area_where_nothing_was_tried_before_going_deeper_in_a_busy_one(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    for url in ('http://x/home', 'http://x/leave'):
+        memory.see_page(url, 'T', [])
+        memory.remember_page_meaning(url, 'A page')
+    memory.add_flow('http://x/home', 'shortcut 1', 5, [{'component': 'component:button:#a', 'name': 'A', 'value': ''}], 'llm')
+    memory.finish_flow(memory.flows()[0], 'done', 'opened it')
+    memory.add_flow('http://x/home', 'shortcut 2', 5, [{'component': 'component:button:#b', 'name': 'B', 'value': ''}], 'llm')
+    memory.add_flow('http://x/leave', 'apply for leave', 4, [{'component': 'component:button:#c', 'name': 'C', 'value': ''}], 'llm')
+    assert decide_next_step(memory, 'http://x/home', [], set(), set()).flow.goal == 'apply for leave', 'though less important and on another page'
+    memory.close()
+
+
+def test_a_wrong_password_check_types_the_wrong_password_even_with_a_given_login(tmp_path, monkeypatch):
+    monkeypatch.setenv('QA_TEST_PASSWORD_X', 'S3cret-given')
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/login', site_profile=SiteProfile(credentials={'password': 'QA_TEST_PASSWORD_X'}))
+    password = {'index': 2, 'tag_name': 'input', 'ax_name': 'Password', 'attributes': {'type': 'password', 'name': 'password'}}
+    agent.flow_intent = 'negative'
+    assert agent._value_for({'name': 'Password', 'value': 'Wrong-Password-1'}, password) == 'Wrong-Password-1'
+    assert agent._value_for({'name': 'Password', 'value': ''}, password) == 'S3cret-given', 'a field the check leaves to the agent gets the login'
+    agent.flow_intent = 'normal'
+    assert agent._value_for({'name': 'Password', 'value': 'guess'}, password) == 'S3cret-given', 'a normal flow always signs in with it'
+    memory.close()
+
+
+def test_a_reply_in_a_fields_own_box_after_sending_is_a_refusal_whatever_the_llm_called_it(tmp_path):
+    save = button('Save', 'save', attributes={'type': 'submit'})
+    browser = FakeBrowser([save])
+    browser.around = [({'ax_name': 'Name'}, 'Name Required')]
+    memory = LearningMemory(tmp_path, 'site')
+    memory.remember_answer('tone:required', 'success')  # a small model's wrong answer, kept from before
+    memory.add_flow('http://x/', 'Save it', 4, [{'component': component_id(save), 'name': 'Save'}], 'llm', 'changes_content', 'normal', 'success')
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
+    agent.submitted = (component_id(save), False)
+    _, tone, said = asyncio.run(agent._evidence(memory.flows()[0], view(controls=[save]), view(controls=[save], text='Required'), ['Required']))
+    assert tone == 'error' and said == ['Required']
+    memory.close()
+
+
+class _SignedOutBrowser(FakeBrowser):
+    """A site that sends a signed-out browser to its sign-in page, as a new visit starts."""
+    signed_in, url = False, 'http://x/login'
+
+    async def open_url(self, url):
+        self.url = url if self.signed_in or url.endswith('/login') else 'http://x/login'
+        return ActionResult(True)
+
+    async def current_url(self):
+        return self.url
+
+    async def read_page(self):
+        return PageView(self.url, 'T', '', [dict(c) for c in self.controls])
+
+    async def use_control(self, control, value, url):
+        self.used.append(control['ax_name'])
+        if control['ax_name'] == 'Login':
+            self.signed_in, self.url = True, 'http://x/home'
+        return ActionResult(True)
+
+
+def test_a_page_that_sends_the_browser_to_sign_in_gets_signed_in_and_opened_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    monkeypatch.setenv('QA_TEST_PASSWORD_X', 'S3cret-given')
+    login, leave = button('Login', 'login', attributes={'type': 'submit'}), button('Apply', 'apply')
+    browser = _SignedOutBrowser([login, leave])
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/login', 'Sign in', 5, [{'component': component_id(login), 'name': 'Login'}], 'llm', 'goes_to_page', 'normal', 'success')
+    memory.finish_flow(memory.flows()[0], 'done', 'went in', verdict='worked')
+    memory.test_data.mark_signing_in(component_id(login))
+    memory.add_flow('http://x/leave', 'Apply for leave', 4, [{'component': component_id(leave), 'name': 'Apply'}], 'llm')
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/login', site_profile=SiteProfile(credentials={'password': 'QA_TEST_PASSWORD_X'}))
+    agent.actions_left = 10
+    apply = next(f for f in memory.flows() if f.goal == 'Apply for leave')
+    asyncio.run(agent._run_flow(apply, asyncio.run(browser.read_page())))
+    assert browser.used == ['Login', 'Apply'], 'signed in, then the flow ran on its own page'
+    memory.close()
+
+
+def test_a_planned_form_flow_ends_on_its_submit_so_a_cancel_after_it_is_not_what_is_judged(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    shown = [field('Event', index=1), button('Submit', 'submit', index=2, attributes={'type': 'submit'}), button('Cancel', 'cancel', index=3)]
+    answer = FlowAnswer(goal='Submit a claim', importance=4, expect='shows_message', intent='normal', outcome='success',
+                        steps=[{'control': 1, 'value': 'Travel'}, {'control': 2}, {'control': 3}])
+    [flow] = _flows_from([answer], shown, {})
+    assert [s['name'] for s in flow.steps] == ['Event', 'Submit']
+    memory.close()
+
+
+def test_a_sites_sections_come_from_what_its_addresses_share():
+    from browser_use.learning_agent.next_step_decider import area_of
+    area = area_of({'/web/index.php/admin/viewSystemUsers', '/web/index.php/recruitment/viewCandidates', '/web/index.php/pim/viewEmployeeList'})
+    assert area('/web/index.php/recruitment/viewCandidates') == 'web/index.php/recruitment' != area('/web/index.php/admin/viewSystemUsers')
+    assert area_of({'/home', '/leave'})('/leave') == 'leave' and area_of({'/'})('/') == ''
+
+
+@pytest.mark.parametrize('after, sent', [
+    ('heading', ['Job Title', 'Search']),  # a column heading clicked instead of sending the filter: the form's own submit
+    ('add', ['Job Title', 'Add']),  # a button of the form's own that is no HTML submit: kept as planned
+])
+def test_a_filled_form_that_is_never_sent_gets_its_own_submit_after_its_last_field(after, sent):
+    box = ['form-box']
+    job = {'index': 1, 'tag_name': 'div', 'role': '', 'ax_name': 'Job Title', 'attributes': {}, 'ancestors': box}
+    search = button('Search', 'search', index=2, attributes={'type': 'submit'}, ancestors=box, form_id='f')  # an HTML form says which sends it
+    add = button('Add', 'add', index=3, attributes={'type': 'button'}, ancestors=box, form_id='f')
+    heading = {'index': 4, 'tag_name': 'div', 'role': 'columnheader', 'ax_name': 'Id Ascending', 'attributes': {}, 'ancestors': ['table']}
+    shown = [job, search, add, heading]
+    answer = FlowAnswer(goal='Filter by job title', importance=4, expect='changes_content', intent='normal', outcome='success',
+                        steps=[{'control': 1, 'value': 'Manager'}, {'control': 4 if after == 'heading' else 3}])
+    [flow] = _flows_from([answer], shown, {})
+    assert [s['name'] for s in flow.steps] == sent
+
+
+def test_a_button_given_a_value_by_a_plan_is_only_clicked_never_treated_as_a_dropdown(tmp_path):
+    cancel = button('Cancel', 'cancel', attributes={'type': 'button'})
+    browser = _DropdownBrowser([cancel])
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
+    asyncio.run(agent._do_step('', cancel, {'component': component_id(cancel), 'name': 'Cancel', 'value': 'admin123'}, view(controls=[cancel])))
+    assert browser.used == ['Cancel']
+    memory.close()

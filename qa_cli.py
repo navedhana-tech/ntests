@@ -48,7 +48,12 @@ from browser_use.learning_agent.learning_memory import LearningMemory
 
 HOME = Path(os.environ.get('QA_WORKSPACE') or WORKSPACE.parent / 'qa_workspace').resolve()
 DONE, BUGS, COULD_NOT = 0, 1, 2
-LEARN_VISIT_SECONDS = 900
+DEFAULT_ACTIONS = 150  # a business app has a dozen modules: opening their pages alone takes ~30 actions, and each feature needs several
+SECONDS_PER_ACTION = 20  # an LLM call on a new page takes ~15 s on the local model
+
+
+def visit_seconds(actions: int) -> int:
+    return max(900, actions * SECONDS_PER_ACTION)
 # The login's values reach the agents as these environment variables, set only inside this process. Password first: a field
 # named "user-password" must get the password, and the profile tries its keywords in order
 LOGIN_ENV = {'password': 'QA_LOGIN_PASSWORD', 'user': 'QA_LOGIN_USERNAME', 'email': 'QA_LOGIN_USERNAME', 'login': 'QA_LOGIN_USERNAME'}
@@ -213,7 +218,7 @@ def cmd_project_show(args: argparse.Namespace) -> int:
             ('Login', f"saved ({project.login().get('username')})" if project.login() else 'none'),
             ('Upload files', ', '.join(config.get('upload_files') or []) or 'none'),
             ('Fixed field values', ', '.join(f'{k}={v}' for k, v in (config.get('field_values') or {}).items()) or 'none'),
-            ('Each learning', f"{config.get('visits', 2)} visits of up to {config.get('actions', 40)} actions"),
+            ('Each learning', f"{config.get('visits', 2)} visits of up to {config.get('actions', DEFAULT_ACTIONS)} actions"),
             ('Known', f"{info['pages']} pages, {info['flows']} flows, {info['apis']} API endpoints (learned {info['learned']})"),
             ('Test runs', f"{info['runs']}; last: {info['last_test']}"), ('Folder', str(project.dir))]
     table = Table(show_header=False, box=None)
@@ -242,7 +247,7 @@ def cmd_project_import(args: argparse.Namespace) -> int:
         finally:
             memory.close()
     project.save({'name': project.name, 'url': url, 'host': host, 'allow_forms': args.allow_forms, 'upload_files': [], 'field_values': {},
-                  'visits': 2, 'actions': 40, 'created': datetime.now().isoformat(timespec='seconds'), 'imported_from': str(source)})
+                  'visits': 2, 'actions': DEFAULT_ACTIONS, 'created': datetime.now().isoformat(timespec='seconds'), 'imported_from': str(source)})
     console.print(f'Imported {source} as project [bold]{project.name}[/] ({url}).')
     return cmd_project_show(argparse.Namespace(name=project.name))
 
@@ -260,7 +265,7 @@ def cmd_project_remove(args: argparse.Namespace) -> int:
 
 def _learn_options(project: Project, args: argparse.Namespace) -> argparse.Namespace:
     config = project.load()
-    return argparse.Namespace(url=config['url'], actions=args.actions or config.get('actions', 40), headless=not args.watch,
+    return argparse.Namespace(url=config['url'], actions=args.actions or config.get('actions', DEFAULT_ACTIONS), headless=not args.watch,
                               allow_forms=bool(config.get('allow_forms')) or is_local_dev_host(config['url']), allow_scripts=False,
                               upload_file=config.get('upload_files') or [], vision=False, no_prompt_library=False, allow_test_passwords=True)
 
@@ -271,12 +276,12 @@ async def learn(project: Project, args: argparse.Namespace) -> int:
     for visit in range(1, visits + 1):
         console.print(f'\n[bold]Learning {project.name}: visit {visit} of {visits}[/] (up to {options.actions} actions{", headless" if options.headless else ""})')
         try:
-            memory = await asyncio.wait_for(run_once(options, project.dir, project.host, profile), timeout=LEARN_VISIT_SECONDS)
+            memory = await asyncio.wait_for(run_once(options, project.dir, project.host, profile), timeout=visit_seconds(options.actions))
         except LlmNotReady as e:
             console.print(f'[red]Stopped before opening the browser:[/] {e}')
             return COULD_NOT
         except asyncio.TimeoutError:
-            console.print(f'[yellow]Visit {visit} stopped after {LEARN_VISIT_SECONDS // 60} minutes; what it learned is kept.[/]')
+            console.print(f'[yellow]Visit {visit} stopped after {visit_seconds(options.actions) // 60} minutes; what it learned is kept.[/]')
             memory = LearningMemory(project.dir, project.host)
         try:
             (project.dir / 'site_knowledge.md').write_text(memory.learning_report(), encoding='utf-8')
@@ -604,7 +609,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--allow-forms', action='store_true', help='Let the agents send forms and make test accounts. Only for sites you may test')
     p.add_argument('--upload-file', action='append', default=[], help='A file the agents may upload, like a photo. Repeat for more')
     p.add_argument('--visits', type=int, default=2, help='Visits per qa learn (default 2)')
-    p.add_argument('--actions', type=int, default=40, help='Most actions per visit (default 40)')
+    p.add_argument('--actions', type=int, default=DEFAULT_ACTIONS, help=f'Most actions per visit (default {DEFAULT_ACTIONS})')
     p = command('edit', 'Change a project', cmd_project_edit, sub)
     p.add_argument('name')
     p.add_argument('--url')
@@ -633,7 +638,7 @@ def parser() -> argparse.ArgumentParser:
     p = command('learn', 'Let the learning agent learn the site', cmd_learn)
     p.add_argument('name')
     p.add_argument('--visits', type=int, help="Visits (default: the project's, 2)")
-    p.add_argument('--actions', type=int, help="Most actions per visit (default: the project's, 40)")
+    p.add_argument('--actions', type=int, help=f"Most actions per visit (default: the project's, {DEFAULT_ACTIONS})")
     watch(p)
 
     p = command('knowledge', 'Show what is known about the site', cmd_knowledge)

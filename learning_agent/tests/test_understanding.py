@@ -1176,3 +1176,25 @@ def test_two_ways_the_llm_words_one_sign_in_are_one_check(tmp_path):
     chosen = decide_next_step(memory, 'http://x/signin', [], set(), set())
     assert chosen.kind == RUN_FLOW and chosen.flow.goal == 'Leave Email empty and use Sign in', 'the 2nd wording of one sign-in waits'
     memory.close()
+
+
+def test_the_page_prompt_names_the_sites_pages_and_whether_an_account_exists(tmp_path):
+    from browser_use.learning_agent.context_builder import ContextBuilder
+    memory = LearningMemory(tmp_path, 'site')
+    for url in ('http://x/', 'http://x/signin', 'http://x/workshops'):
+        memory.see_page(url, 'Page', [])
+    builder = ContextBuilder(memory, has_login=True)
+    assert 'Pages this site has: /, /signin, /workshops' in builder.known_about_site('http://x/', [])
+    assert 'No test account exists yet' in builder.session_so_far()
+    memory.test_data.mark_creating('form')
+    memory.test_data.made('register', 'form', {'email': 'me@example.com', 'password': 'pw'})
+    assert 'A test account exists' in builder.session_so_far()
+    memory.close()
+
+
+def test_a_given_login_is_told_to_the_llm_instead_of_asking_for_a_sign_up_first(tmp_path):
+    from browser_use.learning_agent.context_builder import ContextBuilder
+    memory = LearningMemory(tmp_path, 'site')
+    told = ContextBuilder(memory, has_login=True, given_login=True).session_so_far()
+    assert 'A test login for this site was given' in told and 'No test account exists yet' not in told
+    memory.close()

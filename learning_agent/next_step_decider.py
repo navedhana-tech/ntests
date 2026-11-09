@@ -18,6 +18,9 @@ MAIN_FEATURE = 5  # the LLM's importance for what a site mainly exists for
 # What a flow would teach, in points: what the site exists for, then a kind of component never explored (the first tab, the
 # first page of a list), then breaking a form already sent, then any control never used. Re-opening a known page teaches nothing
 GAIN_MAIN, GAIN_NEW_KIND, GAIN_NEW_CONTROL, GAIN_KNOWN_FORM, GAIN_KNOWN_PAGE = 3, 2, 2, 1, -2
+# A section of the site where nothing was used yet, like a module the visit hasn't reached: a first pass touches every area once before
+# going deep in any, as a QA's would, so one busy page, like a dashboard full of shortcuts, doesn't take the whole visit
+GAIN_NEW_AREA = 4  # above GAIN_MAIN: reaching an area at all comes before more of the main feature where it was reached
 MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN = 3  # a form's standard checks (form_checks.py) spread over a few visits
 MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN = 2
 MAX_SAME_CHECKS_PER_VISIT = 2  # checking the same controls again in one visit says nothing new
@@ -54,6 +57,16 @@ def _needs_first(flow: LearnedFlow, flows: list[LearnedFlow], memory: LearningMe
     return flow
 
 
+def area_of(pages: set[str]) -> Any:
+    """The section of the site a page is in, from its address: the first part after what every page's address shares, like
+    /admin or /recruitment under /web/index.php. Two lists that look alike in different sections are still two areas."""
+    parts = [p.strip('/').split('/') for p in pages] or [[]]
+    shared = 0
+    while all(len(x) > shared + 1 and x[shared] == parts[0][shared] for x in parts):
+        shared += 1
+    return lambda page: '/'.join(page.strip('/').split('/')[:shared + 1])
+
+
 def knowledge_gain(memory: LearningMemory, all_flows: list[LearnedFlow]) -> Any:
     """How much running a flow would teach, from what is known now. Returns a function of a flow, as the known part is built once."""
     done = [f for f in all_flows if f.times_done]
@@ -62,6 +75,8 @@ def knowledge_gain(memory: LearningMemory, all_flows: list[LearnedFlow]) -> Any:
     explored = {kinds.get(step.get('component')) for f in done for step in f.steps}
     sent = {f.steps[-1].get('component') for f in done if f.intent == 'normal' and f.steps}
     opened = {f.steps[0].get('component') for f in done if len(f.steps) == 1}
+    area = area_of({f.page for f in all_flows})
+    tried_areas = {area(f.page) for f in done}
 
     def gain(flow: LearnedFlow) -> int:
         if len(flow.steps) == 1 and flow.steps[0].get('component') not in opened and memory.only_reopens_known_pages(flow, any_source=True):
@@ -76,6 +91,8 @@ def knowledge_gain(memory: LearningMemory, all_flows: list[LearnedFlow]) -> Any:
         # an important flow made of controls already used, like a 2nd way to open one product, still waits
         if points and flow.intent == 'normal' and flow.importance >= MAIN_FEATURE:
             points += GAIN_MAIN
+        if points and flow.intent == 'normal' and area(flow.page) not in tried_areas:
+            points += GAIN_NEW_AREA
         if points and flow.intent == 'negative' and flow.steps and flow.steps[-1].get('component') in sent:
             points += GAIN_KNOWN_FORM
         return points

@@ -16,11 +16,11 @@ from urllib.parse import urlsplit
 from browser_use.exploration.views import SiteProfile
 from browser_use.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
 from browser_use.learning_agent.browser_actions import CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
-from browser_use.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, fits, is_plain_text, value_that_fits
+from browser_use.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_plain_text, value_that_fits
 from browser_use.learning_agent.control_locators import find_control
 from browser_use.learning_agent.form_checks import WRONG_PASSWORD, form_checks
 from browser_use.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SHOWS_MESSAGE, SUCCESS, UNCLEAR, WORKED, judge_flow, what_happened
-from browser_use.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, TODO, LearnedFlow, LearningMemory
+from browser_use.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, TODO, LearnedFlow, LearningMemory, sign_in_flow
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.agent.views import ActionLoopDetector
@@ -39,6 +39,19 @@ FIELD_VALUE = 'field value:'  # in the memory's answers: the value to type into 
 FIELD_REFUSED = 'field refused:'  # and the values this site refused in it, never typed there again in a normal flow
 DEFAULT_IMPORTANCE = 1  # what only structure found and no LLM has ranked
 EMPTY_FORM_IMPORTANCE = 2  # above that, as what a form requires says a lot about the site
+OPTION_ROLES = ('option', 'menuitem', 'menuitemradio', 'treeitem')  # ARIA's roles for one choice in a list
+
+
+def _is_placeholder(control: dict[str, Any]) -> bool:
+    """"-- Select --" is the empty choice a dropdown starts on, not a choice."""
+    return bool(re.fullmatch(r'\W*(select|choose)?\W*', component_name(control), re.I))
+
+
+def _looks_like_a_dropdown(control: dict[str, Any]) -> bool:
+    """ARIA says so, or it shows the empty choice a dropdown starts on."""
+    attrs = control.get('attributes') or {}
+    return (str(control.get('role')).lower() in ('combobox', 'listbox') or str(attrs.get('aria-haspopup')).lower() == 'listbox'  # "true" is also an account menu
+            or (_is_placeholder(control) and bool(component_name(control).strip(' -'))))
 
 
 def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningMemory, has_login: bool = False) -> list[ProposedFlow]:
@@ -111,6 +124,7 @@ class LearningAgent:
         self.flow_running: LearnedFlow | None = None
         self.flow_intent = 'normal'
         self.typed_this_flow: dict[str, str] = {}  # field -> what was typed into it in the flow running now
+        self.typed_given_password = False  # the flow running now typed the password of the login the person gave
         self.facts: set[str] = set()  # the state this session is in now, as facts: see understanding/site_state.py
         self.facts_before: set[str] = set()
         self.signed_in = False
@@ -230,6 +244,11 @@ class LearningAgent:
             print(f'  Opening a page not seen yet: {step.url}', flush=True)
             self.urls_tried.add(step.url)  # some never open, like a download, so one try per run
             await self._open_unseen_page(step.url, page)
+            landed = await self.browser.current_url()
+            # Showing another page instead is where that address leads, so it isn't opened again on every visit. The start page is
+            # left out: being sent there usually means the session ended, and the page is still to be opened once signed in again
+            if page_type_of(landed) not in (page_type_of(step.url), page_type_of(self.start_url)):
+                self.memory.mark_redirect(step.url, landed)
         else:
             retry = self._retry_due() if self.checking_spent < self.checking_budget else None
             before = self.actions_left
@@ -350,6 +369,15 @@ class LearningAgent:
         if opened:
             await self._open(flow.url)
             page = await self._read_and_record_page()
+            sign_in = sign_in_flow(self.memory, page_type_of(page.url)) if page_type_of(page.url) != flow.page and self._has_login() else None
+            if sign_in is not None and sign_in.id != flow.id:
+                # Sent to a page where the agent knows how to sign in, as when a new visit starts signed out: it signs in, as a
+                # person would, and opens the page again
+                print(f'    {flow.page} needs signing in first', flush=True)
+                await self._run_flow(sign_in, page)
+                self.flow_running = flow
+                await self._open(flow.url)
+                page = await self._read_and_record_page()
             if page_type_of(page.url) != flow.page:
                 print(f'    {flow.page} did not open, went to {page_type_of(page.url)}', flush=True)
                 self.memory.finish_flow(flow, flow.status, f'{flow.page} did not open, went to {page_type_of(page.url)}', failed=True)
@@ -367,6 +395,7 @@ class LearningAgent:
         self.browser.flow_intent = self.flow_intent = flow.intent
         self.browser.left_empty = set()
         self.typed_this_flow = {}
+        self.typed_given_password = False
         self.browser.on_check = lambda check: self.memory.record_check(flow.page, flow, check, self._before_normal_flow(flow))
         messages: list[str] = []
         all_messages: list[str] = []
@@ -411,6 +440,8 @@ class LearningAgent:
                 return
             await self.browser.settle()
             page = await self._read_and_record_page()
+            if not action and control is not None and action_kind(control) == 'input' and self.flow_intent == 'normal':
+                page = await self._take_a_suggestion(control, step, before, page, flow.steps[number + 1:])
             # An action with no control, like scroll, gets a place in the graph too, so what it reveals is learned
             subject = control or {'tag_name': 'page', 'ax_name': action}
             learned = self.memory.record_action(subject, before.url, page.url, before.controls, page.controls, result.succeeded, action or action_kind(control))
@@ -461,6 +492,10 @@ class LearningAgent:
             verdict = UNCLEAR  # a live feed or a timer could explain the change, so this flow can't take credit for it
         verdict, result_text = self._check_data(flow, start, end, verdict, result_text)
         verdict, result_text = self._check_refused(flow, start, end, effects, tone, verdict, result_text)
+        if flow.intent == 'negative' and verdict == DID_NOT_WORK and not effects and not tone:
+            # Nothing at all happened: a form that needs nothing, like a search, or a button switched off until it does. Neither is
+            # the site failing, and only a person can say which was meant
+            verdict, result_text = UNCLEAR, f'{result_text} | nothing happened: it may need nothing, or its button stays off until it does'[:300]
         print(f"    {result_text[:120]}{f' [{verdict}]' if flow.expect else ''}", flush=True)
         await self.browser.show_status(f"Result: {verdict.replace('_', ' ') if flow.expect else 'recorded'}")
         self.memory.finish_flow(flow, DONE, result_text, verdict=verdict)
@@ -618,6 +653,9 @@ class LearningAgent:
         has_password = self._has_password_step(flow)
         after = await self._current_facts()
         signs_in = verdict == WORKED and flow.intent == 'normal' and has_password and bool({f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))})
+        # The given test login typed into a password field, and the site moved on from the form: that is signing in, even where the
+        # session cookie existed before (so no new fact) or the agent typed the password the flow left out (so no verdict)
+        signs_in = signs_in or (flow.intent == 'normal' and self.typed_given_password and verdict not in (DID_NOT_WORK, ERROR) and page_type_of(end.url) != page_type_of(start.url))
         if signs_in and self.submitted:
             self.memory.test_data.mark_signing_in(self.submitted[0])
         if signs_in:
@@ -650,6 +688,9 @@ class LearningAgent:
             self.memory.state.note_touched(flow.id, {page_type_of(urlsplit(str(c.get('url'))).path) for c in new_calls if str(c.get('method')).upper() in WRITE_METHODS})
         self.facts = after
         return after != self.facts_before  # whether it changed the state of the session
+
+    def _has_login(self) -> bool:
+        return bool(self.test_password) or bool(self.site_profile and self.site_profile.credentials)
 
     def _has_password_step(self, flow: LearnedFlow) -> bool:
         return any((self.memory.node(step.get('component') or '') or {'props': {}})['props'].get('type') == 'password' for step in flow.steps)
@@ -701,6 +742,11 @@ class LearningAgent:
         button, _ = find_control(last or '', self.memory.ranked_locators(last) if last else [], end.controls)
         if button is not None and is_submit_type(button) and page_type_of(start.url) == page_type_of(end.url):
             problems = await self.browser.field_problems(button)
+            if not problems and messages:
+                # A reply that appeared in a field's own box after sending, with the page still there, is that field refused, in any
+                # language, like a script's "Required" under it. Known from where it sits, not from what it says
+                around = await self.browser.text_around_fields(button)
+                problems = [m for m in messages if any(m in text for _, text in around)]
             if problems:
                 self.memory.see_messages(button, problems)
         # The server's own answer to what was sent: 4xx refused it and 5xx broke, in any language. A 200 can still carry a refusal,
@@ -713,8 +759,10 @@ class LearningAgent:
         self.tone_from_browser = bool(problems)
         if problems:
             return effects, ERROR, problems
-        if self.outcome_void:
-            return effects, '', messages  # the agent filled in what the flow left out, so what the LLM predicted no longer applies
+        if self.outcome_void and flow.outcome != SUCCESS:
+            # The agent filled in what the flow left out, so a predicted refusal no longer applies. A flow meant to succeed still
+            # is, and the site saying "Required" after it is a refusal, not content that changed
+            return effects, '', messages
         # 201 Created is the server saying a sent thing was made, in any language. A plain 200 may still carry a refusal, so it isn't used
         created = [f"The server answered 201 Created to {c.get('method')} {urlsplit(str(c.get('url'))).path}"
                    for c in end.api_calls if c not in start.api_calls and str(c.get('method')).upper() in WRITE_METHODS and c.get('status') == 201]
@@ -761,8 +809,26 @@ class LearningAgent:
     async def _do_step(self, action: str, control: dict[str, Any] | None, step: dict[str, Any], page: PageView) -> ActionResult:
         if control is not None and is_submit_type(control):
             self.submitted = self._form_of(control)  # read before sending, while the form is still on screen
+            if self.flow_intent == 'negative' and self.flow_running is not None and hasattr(self.browser, 'clear_fields'):
+                # What a check leaves out is meant to be empty, also on a form that opens filled in, like an edit form
+                self.actions_left -= await self.browser.clear_fields(control, {str(s.get('component')) for s in self.flow_running.steps}, page.url)
         if action == 'send_keys' and 'enter' in str(step.get('value')).lower() and self.submitted is None:
             self.submitted = ('', False)  # Enter in a field sends its form too
+        if not action and str(((control or {}).get('attributes') or {}).get('type')).lower() == 'file':
+            # A file picker is often hidden behind a styled button, so clicking it gets nowhere. It takes a file the person allowed,
+            # through browser-use's upload; with none, it is left empty as a person would leave an optional photo (a required one
+            # is then refused by the form, which is what the flow learns)
+            files = getattr(self.browser, 'upload_files', None)
+            if not files:
+                return ActionResult(True, content='left empty: no file to upload was given')
+            return await self.browser.perform('upload_file', control, files[0], page.url)
+        # A button or a link is never a dropdown, whatever value a plan gave it: only a box drawn by script, like a div, is
+        picker = (control is not None and action_kind(control) == 'click' and not is_submit_type(control) and str(control.get('tag_name')).lower() not in ('a', 'button')
+                  and str(control.get('role')).lower() not in ('button', 'link'))
+        # A planned value says it is a dropdown; with none, a normal flow still picks one where the control looks like a dropdown,
+        # as an empty one would only get the form refused. A negative flow may leave it empty on purpose
+        if not action and picker and (step.get('value') or (self.flow_intent == 'normal' and _looks_like_a_dropdown(control))):
+            return await self._choose(control, str(step.get('value') or ''), page)
         if not action:
             result = await self.browser.use_control(control, self._value_for(step, control), page.url)
             if result.missing:
@@ -773,6 +839,51 @@ class LearningAgent:
         if action == 'extract' and not result.refused:  # it asks the LLM itself, so it has to count
             self.memory.record_llm_call('extract', time.perf_counter() - started, result.succeeded)
         return result
+
+    async def _choose(self, picker: dict[str, Any], value: str, page: PageView) -> ActionResult:
+        """A value for something that is only clicked is a dropdown drawn by the site's script, not HTML's <select>: a person opens
+        it and picks the option named like the value. The value was planned before the options could be seen, so the closest one is
+        taken, and with none close, the first real one, as any valid choice lets the form go on."""
+        opened = await self.browser.use_control(picker, '', page.url)
+        if not opened.succeeded:
+            return opened
+        await self.browser.settle()
+        shown = await self.browser.read_page()
+        picked = await self._pick_option(picker, value, page, shown)
+        return picked or opened  # nothing to choose from opened, so it was a plain control after all
+
+    async def _take_a_suggestion(self, field: dict[str, Any], step: dict[str, Any], before: PageView, page: PageView, rest: list[dict[str, Any]]) -> PageView:
+        """A field that offers suggestions as you type, like a person's name, takes only one of them: typed text alone is refused.
+        So when options appear after typing, and the flow doesn't pick one itself next, the closest one is picked, as a person would."""
+        known = {component_id(c) for c in before.controls}
+        suggested = {component_id(c) for c in page.controls if component_id(c) not in known and str(c.get('role')).lower() in OPTION_ROLES}
+        if not suggested or suggested & {s.get('component') for s in rest}:
+            return page
+        picked = await self._pick_option(field, str(step.get('value') or ''), before, page)
+        if picked is None or not picked.succeeded:
+            return page
+        await self.browser.settle()
+        return await self._read_and_record_page()
+
+    async def _pick_option(self, field: dict[str, Any], value: str, before: PageView, shown: PageView) -> ActionResult | None:
+        """Clicks the option that appeared for a field, like a dropdown's list or a type-ahead's suggestions: the one named like
+        the value, else the first in a real list of options. Gives None when no option appeared."""
+        known = {component_id(c) for c in before.controls}
+        new = [c for c in shown.controls if component_id(c) not in known and not _is_placeholder(c)]
+        listed = [c for c in new if str(c.get('role')).lower() in OPTION_ROLES]
+        wanted = value.strip().lower()
+        # Matched by name among whatever appeared; the first one only from a real list, as what else appeared, like a tab's content,
+        # is no choice to guess
+        named = (next((c for c in new if component_name(c).strip().lower() == wanted), None)
+                 or next((c for c in listed or new if wanted in component_name(c).lower() or component_name(c).lower() in wanted), None)) if wanted else None
+        option = named or (listed[0] if listed else None)
+        if option is None:
+            return None
+        picked = await self.browser.use_control(option, '', shown.url)
+        self.actions_left -= 1
+        if picked.succeeded:
+            self.typed_this_flow[str(component_id(field))] = component_name(option)
+        return picked
 
     async def _fill_and_retry(self, refused: ActionResult, control: dict[str, Any], step: dict[str, Any], page: PageView) -> ActionResult:
         """A normal flow that left fields empty gets them filled. One whose required field can't be filled isn't attempted."""
@@ -827,7 +938,9 @@ class LearningAgent:
         kind = str(attrs.get('type') or '').lower()
         description = ' '.join(str(v) for v in (step['name'], attrs.get('name'), attrs.get('id'), attrs.get('placeholder')) if v)
         configured = self.site_profile.value_for(description) if self.site_profile else None
-        if configured is not None:
+        # A check's planned value, like a wrong password, is the point of the check: the given login must not replace it
+        if configured is not None and not (self.flow_intent == 'negative' and step.get('value')):
+            self.typed_given_password = self.typed_given_password or kind == 'password'  # known without keeping the value anywhere else
             return configured
         if action_kind(control) == 'click':
             return ''
@@ -869,6 +982,9 @@ class LearningAgent:
             form, has_password = self._form_of(control)
             rules = self.memory.field_rules.of(field, form)
             candidates = [self.memory.recall_answer(FIELD_VALUE + field), step.get('value'), value_that_fits(attrs), *PATTERN_CANDIDATES]
+            if fmt := date_format(attrs):  # the planned day, written the way the field's hint asks, so a date range keeps its order
+                candidates[1] = step.get('value') and (as_date(step['value'], fmt, planned=True) or step['value'])
+                candidates = [as_date(v, fmt) or v for v in candidates if v]
             value = next((v for v in candidates if v and v not in refused and fits(attrs, v) and satisfies(v, rules)), None)
             if value is None or any(rule == 'unique' for rule, _ in rules):
                 value = build_value(value or next(v for v in candidates if v), rules, self.memory.test_data.fresh_suffix())
@@ -937,6 +1053,10 @@ class LearningAgent:
         """A message nobody has asked about is something new, so this is one of the few times the LLM is used."""
         # A site answers what was submitted. New text after anything else, on a page with a live feed say, isn't a reply worth a call
         if not any(self._is_form_step(step, page) for step in flow.steps) or flow.page in self.pages_followed_up_this_run:
+            return
+        # A form that moved the browser on was accepted: the new lines are the next page's content, which is understood on its own,
+        # not a reply asking for a fix
+        if page_type_of(page.url) != flow.page:
             return
         keys = {m: 'message:' + re.sub(r'\d+', '#', m.lower()) for m in messages}
         new = [m for m, key in keys.items() if self.memory.recall_answer(key) is None]

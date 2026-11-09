@@ -10,14 +10,13 @@ from __future__ import annotations
 from typing import Any
 
 from browser_use.knowledge.memory_graph import component_id, component_name
-from browser_use.learning_agent.browser_actions_kinds import _kind_of, action_kind
+from browser_use.learning_agent.browser_actions_kinds import WRONG_PASSWORD, _kind_of, action_kind  # noqa: F401  # kept here for its users
 from browser_use.learning_agent.flow_verdict import ERROR, SHOWS_MESSAGE
 from browser_use.learning_agent.llm_advisor import ProposedFlow
 
 CHECK_IMPORTANCE = 3  # with the LLM's own ordinary flows: what a form refuses says as much about a site as what it accepts
 MAX_EMPTY_CHECKS = 3  # per form, the first required fields; one empty field shows how the site says "required"
 MAX_WRONG_KIND_CHECKS = 3
-WRONG_PASSWORD = 'Wrong-Password-1'  # not a secret: it is meant not to work
 # A value of the wrong kind for what a field holds, by HTML's own vocabulary or a rule the site taught
 WRONG_FOR_KIND = {'email': 'not-an-email', 'tel': 'abc', 'numeric': 'abc', 'decimal': 'abc', 'number': 'abc', 'url': 'not a url'}
 WRONG_FOR_RULE = {'numeric': 'abc', 'min_length': 'x', 'format': 'x', 'pattern': '~'}

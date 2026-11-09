@@ -21,6 +21,7 @@ MAX_OPTIONS_SHOWN = 6
 MAX_RESULTS_SHOWN = 6
 MAX_RECENT_ACTIONS = 5
 MAX_UNEXPLORED_SHOWN = 5
+MAX_PAGES_LISTED = 20  # the pages opened so far, so the LLM plans flows to pages that exist
 LLM_ACTIONS = ('scroll', 'send_keys', 'go_back', 'wait')  # all actions still work; these are the ones a small model uses well when exploring
 
 # Characters, at roughly 4 to a token. Together about 1,500 tokens, leaving room in 8,192 for a long answer.
@@ -42,7 +43,8 @@ FLOW_RULES = (
     "In outcome, say what the site's reply should mean: success if the site should accept it, error if it should refuse it. "
     'To use a form, give every required field a value and end the flow with its submit button. '
     'Set intent to normal to use a feature properly. Set it to negative only to break one thing on purpose, by leaving that one field out, and say so in the goal. '
-    'Importance is 1 to 5: 5 for what this site mainly exists for, 1 for legal pages, decoration and repeats.'
+    'Importance is 1 to 5: 5 for what this site mainly exists for, 1 for legal pages, decoration and repeats. '
+    'Use only the controls listed. A flow can only reach the pages this site has, through the controls that open them: never plan one for a page not among them.'
 )
 # A form found on sites of every sector, so the example doesn't lean the LLM towards any one kind of site
 FLOW_EXAMPLE = '{"goal": "Send the form with a valid email", "importance": 3, "expect": "shows_message", "outcome": "success", "steps": [{"control": 2, "value": "person@example.com"}, {"control": 3}]}'
@@ -125,10 +127,12 @@ def _without_tag(text: str) -> str:
 
 
 class ContextBuilder:
-    def __init__(self, memory: LearningMemory, actions: dict[str, dict[str, Any]] | None = None, has_login: bool = False, library: list[LibraryPrompt] | None = None):
+    def __init__(self, memory: LearningMemory, actions: dict[str, dict[str, Any]] | None = None, has_login: bool = False, library: list[LibraryPrompt] | None = None,
+                 given_login: bool = False):
         self.memory = memory
         self.actions = actions or {}
         self.has_login = has_login
+        self.given_login = given_login  # the person gave this site's test login, so signing in needs no sign-up first
         self.library = library or []
 
     # --- the parts --------------------------------------------------------------------------------
@@ -150,6 +154,11 @@ class ContextBuilder:
         if purposes.get(here):
             trust = self.memory.meaning_confidence(url)
             lines.append(f'This page was understood as: {purposes[here][:150]}' + (f' (confidence {trust}, from results of flows planned on it)' if trust is not None else ''))
+
+        opened = sorted(row[0][len('page:'):] for row in self.memory.db.execute(
+            "SELECT id FROM nodes WHERE website = ? AND type = 'page' AND json_extract(props, '$.opened') = 1", (self.memory.website,)))
+        if opened:
+            lines.append('Pages this site has: ' + ', '.join(opened[:MAX_PAGES_LISTED]))
 
         tried = self.memory.flow_results_on(url, MAX_RESULTS_SHOWN)
         if tried:
@@ -185,7 +194,17 @@ class ContextBuilder:
             "SELECT page, name, messages FROM actions WHERE website = ? AND run = ? AND messages != '[]' ORDER BY rowid DESC LIMIT ?",
             (self.memory.website, self.memory.run, MAX_RECENT_ACTIONS),
         ).fetchall()
-        lines = [f"A test login is {'available' if self.has_login else 'not available, so nothing behind a login can be reached'}."]
+        if not self.has_login:
+            lines = ['A test login is not available, so nothing behind a login can be reached.']
+        elif self.given_login:
+            lines = ["A test login for this site was given. Signing in uses it; the agent types its values itself, so plan signing in "
+                     "with the sign-in form, and no sign-up first."]
+        elif self.memory.test_data.latest_account():
+            lines = ["A test account exists, made with this site's sign-up form. Signing in uses it; the agent types its values itself."]
+        else:
+            # Without this, a first visit plans signing in, with credentials seen on a page, before any account it could sign in to
+            lines = ["No test account exists yet: one has to be made with this site's sign-up form before signing in can work. "
+                     "The agent types an account's values itself, so credentials shown on a page are not used."]
         lines += [f"- {row['page']}: {row['name'][:30]} => {row['messages'][:90]}" for row in rows]
         return fit(lines, SESSION_LIMIT)
 

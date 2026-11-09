@@ -68,6 +68,9 @@ def test_lists_sorts_tabs_reloads_and_repeats():
     twice = _case({'repeat_answers': 'You already have that seat'}, ('a', 'a'))
     assert judge(twice, [_run(), _run(reply=['You already have that seat'])], PAGE, PAGE, {})[0] == PASSED
     assert judge(twice, [_run(), _run(reply=['Seat booked'])], PAGE, PAGE, {})[0] == FAILED
+    still = SimpleNamespace(items=[], text='You already have that seat')
+    assert judge(twice, [_run(), _run(reply=[])], PAGE, still, {})[0] == INCONCLUSIVE, 'the first answer still shown hides the second'
+    assert judge(twice, [_run(), _run(reply=[])], PAGE, PAGE, {})[0] == FAILED, 'gone, and nothing said: the answer changed'
 
 
 def test_too_little_evidence_is_inconclusive_never_a_bug():
@@ -187,7 +190,7 @@ def test_a_price_after_a_name_with_a_number_is_still_read_as_the_order_and_a_swi
 
 def test_a_page_behind_a_login_is_opened_after_signing_in_the_learned_way_and_one_that_still_sends_away_is_not_passed():
     from browser_use.agents.functional.cases import TestCase as Case
-    sign_in = SimpleNamespace(id='in', page='/login', url='http://h/login', intent='normal', verdict='worked', steps=[{'component': 'pw'}])
+    sign_in = SimpleNamespace(id='in', page='/login', url='http://h/login', intent='normal', verdict='worked', status='done', times_done=1, steps=[{'component': 'pw'}])
     memory = SimpleNamespace(flows=lambda: [sign_in], node=lambda c: {'props': {'type': 'password'}} if c == 'pw' else {})
 
     class Browser:
@@ -244,3 +247,74 @@ def test_a_case_the_tool_breaks_on_is_not_run_and_does_not_stop_the_run():
 
     done = asyncio.run(run_case(case, None, 'http://h/', start))
     assert done.status == NOT_RUN and 'test tool failed' in done.actual
+
+
+def test_the_sign_in_is_a_flow_that_sends_the_form_the_learning_agent_saw_sign_in_even_with_no_password_step():
+    from browser_use.learning_agent.learning_memory import sign_in_flow as _sign_in_flow
+    flow = lambda id, steps, **extra: SimpleNamespace(**{'id': id, 'page': '/login', 'intent': 'normal', 'verdict': '', 'status': 'done', 'times_done': 1, 'steps': steps, **extra})
+    other = flow('other', [{'component': 'help'}])
+    user_only = flow('user', [{'component': 'user'}, {'component': 'go'}])
+    not_run = flow('todo', [{'component': 'user'}, {'component': 'go'}], status='todo', times_done=0)
+    memory = SimpleNamespace(flows=lambda: [other, not_run, user_only], node=lambda c: {'props': {'type': 'text'}},
+                             test_data=SimpleNamespace(signs_in=lambda form: form == 'go'))
+    assert _sign_in_flow(memory, '/login') is user_only
+    assert _sign_in_flow(memory, '/elsewhere') is None
+    # One replay that ended on a page asking for the password again doesn't stop it being the way to sign in
+    user_only.verdict = 'did_not_work'
+    assert _sign_in_flow(memory, '/login') is user_only
+    worked = flow('worked', [{'component': 'user'}, {'component': 'go'}], verdict='worked')
+    memory.flows = lambda: [user_only, worked]
+    assert _sign_in_flow(memory, '/login') is worked, 'one that worked comes first'
+
+
+def test_a_page_whose_address_was_learned_to_show_another_page_passes_when_it_shows_that_page():
+    from browser_use.agents.functional.cases import TestCase as Case
+
+    class Browser:
+        async def open_url(self, url):
+            self.url = 'http://h/admin/users' if url.endswith('/admin/module') else url
+
+        async def current_url(self):
+            return self.url
+
+        async def settle(self):
+            pass
+
+        async def read_page(self):
+            return SimpleNamespace(errors=[], items=[], text='')
+
+    async def start():
+        async def close():
+            pass
+        return None, Browser(), close
+
+    memory = SimpleNamespace(flows=lambda: [], node=lambda c: {'props': {'redirects_to': '/admin/users'}} if c == 'page:/admin/module' else None)
+    case = Case(kind='page', title='Page loads: /admin/module', flows=[], oracle={'page_ok': True}, expected='e', url='http://h/admin/module')
+    assert asyncio.run(run_case(case, memory, 'http://h/', start)).status == PASSED
+    memory.node = lambda c: None  # with nothing learned about it, being sent elsewhere is not passing
+    assert asyncio.run(run_case(case, memory, 'http://h/', start)).status == BLOCKED
+
+
+def test_an_address_that_answers_405_to_opening_it_takes_only_a_forms_data_and_is_no_broken_page():
+    from browser_use.agents.functional.cases import TestCase as Case
+
+    class Browser:
+        async def open_url(self, url):
+            self.url = url
+
+        async def current_url(self):
+            return self.url
+
+        async def settle(self):
+            pass
+
+        async def read_page(self):
+            return SimpleNamespace(errors=['HTTP 405 http://h/auth/verify'], items=[], text='Method Not Allowed')
+
+    async def start():
+        async def close():
+            pass
+        return None, Browser(), close
+
+    case = Case(kind='page', title='Page loads: /auth/verify', flows=[], oracle={'page_ok': True}, expected='e', url='http://h/auth/verify')
+    assert asyncio.run(run_case(case, None, 'http://h/', start)).status == INCONCLUSIVE

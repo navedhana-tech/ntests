@@ -15,7 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from browser_use.knowledge.memory_graph import component_id, component_name
-from browser_use.learning_agent.browser_actions_kinds import action_kind, fits
+from browser_use.learning_agent.browser_actions_kinds import WRONG_PASSWORD, action_kind, fits
 from browser_use.learning_agent.context_builder import LLM_ACTIONS, ContextBuilder, controls_for_llm
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.task_groups import fields_for, is_submit_type
@@ -113,6 +113,19 @@ def _usable_value(control: dict[str, Any], value: str) -> tuple[str, bool]:
     return ('', True) if value and pattern and not re.fullmatch(pattern, value) else (value, False)
 
 
+def _form_submit_of(control: dict[str, Any], shown: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The one submit button of the form a control is in: by HTML's form, else the nearest box around it that holds a submit
+    button, so a dropdown drawn by script counts too. With several there, guessing would send the wrong one."""
+    if control.get('form_id') is not None:
+        submits = [c for c in shown if is_submit_type(c) and c.get('form_id') == control['form_id']]
+        return submits[0] if len(submits) == 1 else None
+    for container in control.get('ancestors') or []:
+        submits = [c for c in shown if is_submit_type(c) and container in (c.get('ancestors') or [])]
+        if submits:
+            return submits[0] if len(submits) == 1 else None
+    return _only_submit_button(control, shown)
+
+
 def _only_submit_button(field: dict[str, Any], shown: list[dict[str, Any]]) -> dict[str, Any] | None:
     submits = [c for c in shown if is_submit_type(c) and any(f is field for f in fields_for(c, shown))]
     return submits[0] if len(submits) == 1 else None  # with several, guessing would use the wrong one
@@ -125,7 +138,8 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
         steps = []
         expect = answer.expect
         needs_login = False
-        last_control = None
+        filled: tuple[int, dict[str, Any]] | None = None  # the last step that gave a field a value, and its control
+        used: list[dict[str, Any]] = []  # each step's control, in order
         for s in answer.steps[:MAX_FLOW_STEPS]:
             name = s.action.split('(')[0].strip()  # models copy wait() as it would be written in code
             action = name if name in actions and name in LLM_ACTIONS else ''
@@ -152,17 +166,33 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
             if value and answer.intent == 'normal' and action_kind(control) == 'input' and not fits(control.get('attributes') or {}, value):
                 value, value_fixed = '', True  # a normal flow means to succeed, so a value the field's own rules refuse is replaced by one they accept
             if str((control.get('attributes') or {}).get('type') or '').lower() == 'password':
-                value = ''  # always supplied by the agent, so the LLM's guess is never kept or used
+                # Never the LLM's text, which may be a password copied from the page. A normal flow gets the login from the agent;
+                # a check gets a password known to be wrong, so it never signs in with the real one, and one left empty is left out
+                value = WRONG_PASSWORD if answer.intent == 'negative' and s.value else ''
             if not s.value and not action and action_kind(control) == 'input' and answer.intent == 'negative':
                 note('llm_step_left_empty')  # only a flow that says it's breaking something leaves a field empty on purpose
                 continue
             note('llm_step_corrected' if value_fixed else 'llm_step_used')
             steps.append({'component': component_id(control), 'name': component_name(control), 'value': value, 'action': action})
-            last_control = control
-        submit = _only_submit_button(last_control, shown) if last_control else None
-        if last_control and submit and action_kind(last_control) == 'input' and len(steps) < MAX_FLOW_STEPS + 1:
-            # Typing into a form and stopping tests nothing, and small models often forget the last click
-            steps.append({'component': component_id(submit), 'name': component_name(submit), 'value': '', 'action': ''})
+            used.append(control)
+            if not action and (action_kind(control) != 'click' or value):  # typed, chosen, or a value for a dropdown drawn by script
+                filled = (len(steps), control)
+            if is_submit_type(control):
+                if len(steps) < len(answer.steps):
+                    note('llm_step_dropped')  # a form flow ends on its submit, so the site's reply is what is judged, not where a Cancel after it goes
+                break
+        sends = any(is_submit_type(c) for c in shown if component_id(c) in {s['component'] for s in steps})
+        submit = _form_submit_of(filled[1], shown) if filled and not sends else None
+        box = next((a for a in (filled[1].get('ancestors') or []) if submit and a in (submit.get('ancestors') or [])), None) if filled else None
+        # A button of its own in the form, like an "Add" that is no HTML submit, is how the flow sends it: kept as planned
+        own_button = any(action_kind(c) == 'click' and (str(c.get('tag_name')).lower() == 'button' or str(c.get('role')).lower() == 'button')
+                         and box is not None and box in (c.get('ancestors') or []) for c in used[filled[0]:]) if filled else False
+        if submit is not None and not own_button:
+            # Filling a form and never sending it tests nothing: small models forget the button, or click a column heading
+            # instead. The form's own submit goes right after its last field, and what came after is left out, like any form flow
+            if len(steps) > filled[0]:
+                note('llm_step_dropped')
+            steps = [*steps[:filled[0]], {'component': component_id(submit), 'name': component_name(submit), 'value': '', 'action': ''}]
             note('llm_step_added')
         if steps and not all(step.get('action') == 'wait' for step in steps):  # only waiting tests nothing
             # A flow meant to provoke an error is breaking something on purpose, whatever the LLM called it: a normal flow means to succeed
@@ -172,13 +202,14 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
 
 
 class LlmAdvisor:
-    def __init__(self, llm: Any, memory: LearningMemory, actions: dict[str, dict[str, Any]] | None = None, can_see_images: bool = False, has_login: bool = False, library: list[Any] | None = None):
+    def __init__(self, llm: Any, memory: LearningMemory, actions: dict[str, dict[str, Any]] | None = None, can_see_images: bool = False, has_login: bool = False, library: list[Any] | None = None,
+                 given_login: bool = False):
         self.llm = llm
         self.memory = memory
         self.actions = actions or {}
         self.can_see_images = can_see_images
         self.has_login = has_login
-        self.context = ContextBuilder(memory, self.actions, has_login, library)
+        self.context = ContextBuilder(memory, self.actions, has_login, library, given_login)
         self.failed_in_a_row = 0
 
     def _steps_note(self, step: str) -> None:

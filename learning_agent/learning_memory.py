@@ -75,6 +75,19 @@ class LearnedFlow:
     outcome: str = ''  # what the site's reply should mean: success or error
 
 
+def sign_in_flow(memory: Any, page: str) -> Any:
+    """How the learning agent signed in on this page: a flow there that ran and either types a password or sends the form the
+    learning agent saw sign in (it types the password a flow leaves out itself)."""
+    def is_password(step: dict[str, Any]) -> bool:
+        return ((memory.node(str(step.get('component') or '')) or {}).get('props') or {}).get('type') == 'password'
+    def signs_in(flow: Any) -> bool:
+        return any(map(is_password, flow.steps)) or (bool(flow.steps) and memory.test_data.signs_in(str(flow.steps[-1].get('component') or '')))
+    # Its last verdict doesn't rule it out: one replay that ended on a page asking for the password again, say, is no reason to stop
+    # signing in. Where the browser lands afterwards is the check. One that worked comes first, then one that ran
+    ran = [f for f in memory.flows() if f.page == page and f.intent == 'normal' and f.status != BLOCKED and f.times_done and signs_in(f)]
+    return min(ran, key=lambda f: (f.verdict != 'worked', f.verdict == 'did_not_work'), default=None)
+
+
 class LearningMemory(SiteMemory):
     def __init__(self, storage_dir: Any, website: str, read_only: bool = False):
         super().__init__(storage_dir, website, read_only)

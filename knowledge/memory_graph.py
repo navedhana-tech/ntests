@@ -353,6 +353,11 @@ class SiteMemory:
         self._edge(component, CALLS, target, status=status)
         self.db.commit()
 
+    def mark_redirect(self, url: str, landed_url: str) -> None:
+        """Opening this URL showed another page, like a module's address showing its first screen: it was opened, so it is no gap."""
+        self._node(f'{PAGE}:{page_type_of(url)}', PAGE, page_type_of(url), opened=True, url=url, redirects_to=page_type_of(landed_url))
+        self.db.commit()
+
     def mark_blocked(self, node_id: str) -> None:
         """Something the rules won't touch isn't a gap to fill. Reasons stay with the safety rules."""
         self.db.execute(

@@ -34,7 +34,7 @@ anything, and changing or resetting a password, is always refused on a real site
 ## 2. Learning agent
 
 ```powershell
-.\qa learn orangehrm --watch                 # 2 visits of 40 actions, about 20 minutes
+.\qa learn orangehrm --watch                 # 2 visits of 150 actions, about an hour
 .\qa learn orangehrm --visits 1 --actions 15 --watch   # a short one for a live demo
 ```
 

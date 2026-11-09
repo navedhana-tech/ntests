@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
 from browser_use.agent.variable_detector import _detect_from_attributes
@@ -25,12 +26,34 @@ BY_DETECTED = {
     'address': 'street-address', 'billing_address': 'street-address', 'shipping_address': 'street-address', 'url': 'url', 'date': 'bday',
 }
 COMMENT = 'This is a test message written by the learning agent.'
+WRONG_PASSWORD = 'Wrong-Password-1'  # not a secret: it is meant not to work
 # Tried in turn when a field's pattern refuses the value its kind suggests
 PATTERN_CANDIDATES = ('12345', '5550100', 'Test', 'test123', 'ABC123', 'learning.agent@example.com', '2030-01-15')
 
 
+def date_format(attrs: dict[str, Any]) -> str:
+    """A date field's own hint, like yyyy-dd-mm or dd/mm/yyyy: what the site's script reads, whatever type the input has."""
+    hint = str(attrs.get('placeholder') or '').strip().lower()
+    parts = re.fullmatch(r'(yyyy|mm|dd)([-/. ])(yyyy|mm|dd)\2(yyyy|mm|dd)', hint)
+    return hint if parts and sorted(parts.group(1, 3, 4)) == ['dd', 'mm', 'yyyy'] else ''
+
+
+def as_date(value: str, fmt: str, planned: bool = False) -> str | None:
+    """The date in the field's format: written that way already, or a yyyy-mm-dd date written again, keeping the day it meant.
+    A planned value, like the LLM's, is read as yyyy-mm-dd first, as that is how it writes dates: 2023-10-01 is 1 October."""
+    strf = lambda f: f.replace('yyyy', '%Y').replace('mm', '%m').replace('dd', '%d')
+    for read in (('yyyy-mm-dd', fmt) if planned else (fmt, 'yyyy-mm-dd')):
+        try:
+            return datetime.strptime(value.strip(), strf(read)).strftime(strf(fmt))
+        except ValueError:
+            continue
+    return None
+
+
 def fits(attrs: dict[str, Any], value: str) -> bool:
     """Whether the field's own rules accept this value: its pattern, length limits, and the kind of text it asks for."""
+    if (fmt := date_format(attrs)) and as_date(value, fmt) != value:
+        return False
     pattern = attrs.get('pattern')
     try:
         if pattern and not re.fullmatch(str(pattern), value):
@@ -62,6 +85,8 @@ def value_that_fits(attrs: dict[str, Any]) -> str:
     # then reaches the LLM, which suggests a value that fits
     token = (str(attrs.get('autocomplete') or '').split() or [''])[-1]
     kind = str(attrs.get('type') or '').lower()
+    if fmt := date_format(attrs):
+        return as_date(BY_TYPE['date'], fmt) or BY_TYPE['date']
     value = BY_AUTOCOMPLETE.get(token) or BY_INPUTMODE.get(str(attrs.get('inputmode') or '').lower()) or BY_TYPE.get(kind) or _by_words(attrs) or 'Test'
     if kind in ('number', 'range') and attrs.get('min') not in (None, ''):
         value = str(attrs['min'])
