@@ -378,6 +378,14 @@ class LearningAgent:
                 self.flow_running = flow
                 await self._open(flow.url)
                 page = await self._read_and_record_page()
+            if page_type_of(page.url) != flow.page and sign_in_flow(self.memory, flow.page) is not None and hasattr(self.browser, 'sign_out'):
+                # A sign-in page sends a signed-in visitor on, so its own checks never ran. A tester signs out first; what needs
+                # the login later signs in again when its page bounces
+                print(f'    {flow.page} shows only when signed out, so signing out first', flush=True)
+                await self.browser.sign_out()
+                self.done_this_session = []  # what the session held is gone with it
+                await self._open(flow.url)
+                page = await self._read_and_record_page()
             if page_type_of(page.url) != flow.page:
                 print(f'    {flow.page} did not open, went to {page_type_of(page.url)}', flush=True)
                 self.memory.finish_flow(flow, flow.status, f'{flow.page} did not open, went to {page_type_of(page.url)}', failed=True)

@@ -1782,6 +1782,36 @@ def test_a_page_that_sends_the_browser_to_sign_in_gets_signed_in_and_opened_agai
     memory.close()
 
 
+class _SignedInBrowser(_SignedOutBrowser):
+    """Signed in, its sign-in page sends the browser on to the home page, until the session is forgotten."""
+    signed_in, url = True, 'http://x/home'
+
+    async def open_url(self, url):
+        self.url = 'http://x/home' if self.signed_in and url.endswith('/login') else url
+        return ActionResult(True)
+
+    async def sign_out(self):
+        self.signed_in = False
+
+
+def test_a_check_of_the_sign_in_form_signs_out_first_as_a_signed_in_session_never_shows_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    login = button('Login', 'login', attributes={'type': 'submit'})
+    browser = _SignedInBrowser([login])
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/login', 'Sign in', 5, [{'component': component_id(login), 'name': 'Login', 'value': 'x'}], 'llm', 'goes_to_page', 'normal', 'success')
+    memory.finish_flow(memory.flows()[0], 'done', 'went in', verdict='worked')
+    memory.test_data.mark_signing_in(component_id(login))
+    memory.add_flow('http://x/login', 'Use Login with nothing filled in', 2, [{'component': component_id(login), 'name': 'Login'}], 'structure', 'shows_message', 'negative', 'error')
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/login')
+    agent.actions_left, agent.done_this_session = 10, ['sign-in']
+    check = next(f for f in memory.flows() if f.intent == 'negative')
+    asyncio.run(agent._run_flow(check, asyncio.run(browser.read_page())))
+    assert browser.used == ['Login'], 'the check ran on the sign-in form'
+    assert agent.done_this_session == [] and 'did not open' not in next(f for f in memory.flows() if f.id == check.id).last_result
+    memory.close()
+
+
 def test_a_planned_form_flow_ends_on_its_submit_so_a_cancel_after_it_is_not_what_is_judged(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     shown = [field('Event', index=1), button('Submit', 'submit', index=2, attributes={'type': 'submit'}), button('Cancel', 'cancel', index=3)]
@@ -1790,6 +1820,15 @@ def test_a_planned_form_flow_ends_on_its_submit_so_a_cancel_after_it_is_not_what
     [flow] = _flows_from([answer], shown, {})
     assert [s['name'] for s in flow.steps] == ['Event', 'Submit']
     memory.close()
+
+
+def test_a_value_the_llm_pointed_at_a_button_drops_that_click_instead_of_leaving_the_form():
+    shown = [field('Password', index=1, attributes={'type': 'password'}), button('Cancel', 'cancel', index=2),
+             button('Confirm', 'confirm', index=3, attributes={'type': 'submit'})]
+    answer = FlowAnswer(goal='Confirm with an empty password', importance=3, expect='shows_message', intent='negative', outcome='error',
+                        steps=[{'control': 2, 'value': 'Admin'}, {'control': 3}])
+    [flow] = _flows_from([answer], shown, {})
+    assert [s['name'] for s in flow.steps] == ['Confirm']
 
 
 def test_a_sites_sections_come_from_what_its_addresses_share():

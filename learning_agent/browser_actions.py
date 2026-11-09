@@ -577,6 +577,17 @@ class BrowserActions:
                 return
             await asyncio.sleep(0.2)
 
+    async def sign_out(self) -> None:
+        """Forgets the session the way a new visitor has none: cookies, and this site's local and session storage, where single-page
+        apps keep their tokens. Used to test a sign-in form, which a signed-in session never shows."""
+        await self.session._cdp_clear_cookies()  # the public clear_cookies sends a command the browser connection lacks
+        page = await self.session.get_current_page()
+        if page is not None:
+            try:
+                await page.evaluate('() => { localStorage.clear(); sessionStorage.clear(); }')
+            except Exception:
+                pass  # a page without storage, like an error page, has nothing to forget
+
     async def session_state(self) -> str:
         """A fingerprint of what the browser keeps for this site: cookies, including those scripts can't read, and local and session
         storage, from browser-use's own reader. When it changes, an action changed the session, like filling a basket or signing in."""

@@ -162,6 +162,10 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
                     expect = ''  # without the password it can't get through, so that prediction no longer says anything
                 needs_login = answer.intent == 'normal'
                 continue
+            if s.value and not action and action_kind(control) == 'click' and (str(control.get('tag_name')).lower() in ('a', 'button') or str(control.get('role')).lower() in ('button', 'link')):
+                # Text meant for a field, pointed at a button: clicking it, a Cancel say, would judge somewhere the flow never meant to go
+                note('llm_step_dropped')
+                continue
             value, value_fixed = _usable_value(control, s.value)
             if value and answer.intent == 'normal' and action_kind(control) == 'input' and not fits(control.get('attributes') or {}, value):
                 value, value_fixed = '', True  # a normal flow means to succeed, so a value the field's own rules refuse is replaced by one they accept
