@@ -48,7 +48,7 @@ qa = "qa_agents.cli:main"
 # Two packages: qa_agents (ours) and browser_use (the vendored library, vendor/browser_use)
 [tool.setuptools.packages.find]
 where = [".", "vendor"]
-include = ["qa_agents*", "browser_use*"]
+include = ["qa_agents", "qa_agents.*", "browser_use", "browser_use.*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.json", "*.md", "*.txt", "*.yaml", "*.js"]

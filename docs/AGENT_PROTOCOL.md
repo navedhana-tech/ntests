@@ -1,5 +1,9 @@
 # How an agent talks to ntests
 
+The two built-in agents (the site learner and the functional tester) are the `qa` command line in `agents/`, started
+as in [ARCHITECTURE.md](ARCHITECTURE.md); with `--json` they print the lines below. Any other agent is a folder with an
+`agent.json` under `<data folder>/agents` and follows the same rules.
+
 An agent is any program. ntests starts it with the command from its `agent.json`, reads what it prints on stdout and
 stderr line by line, and keeps every line in the run's log. To be understood, an agent prints **one JSON object per
 line**. Anything else it prints is kept and shown as raw output, so plain logging is fine alongside.

@@ -82,8 +82,7 @@ repository's own `agents/` (found from `CARGO_MANIFEST_DIR`), so a checkout need
 
 ## Status
 
-Done and verified (commit `3713660` = restructure; the contract work is in the commit after it, or uncommitted if
-this session stopped first; check `git status`):
+Done and verified (commits `4156633` restructure, `8a12719` contract, then the docs commit; check `git log`):
 
 - [x] Commit pending work in both old repos
 - [x] Monorepo with both histories, laid out as above
@@ -92,30 +91,23 @@ this session stopped first; check `git status`):
 - [x] Package export extended (visits, data checks, surprises, flow state)
 - [x] Rust: paths per project id, health finds agents folder, two built-in agents, runner builds qa commands,
       knowledge.rs reads the package; fake agent rewritten as a fake `qa_agents`; runner test covers learn + test +
-      package read-back. `cargo test -p ntests-core -p ntests-cli` passes (in WSL), Tauri crate type-checks
+      package read-back. `cargo test -p ntests-core -p ntests-cli` passes (16 tests, in WSL), Tauri crate type-checks
 - [x] Screens: types (Page.confidence, no beliefs), Knowledge pages and field rules, no vision toggle, tester name;
       `pnpm build` passes
-- [x] Agent docs paths updated (cli-commands, demo, handoff, learning_agent README); PLAN.md points to ARCHITECTURE.md
+- [x] Docs: README.md, docs/ARCHITECTURE.md, agents/README.md, AGENT_PROTOCOL.md, agent docs paths; CI has three jobs
+- [x] `agents/pyproject.toml` builds one wheel with both packages (checked with `pip wheel`)
+- [x] Browser profiles that tests write to `agents/vendor/browser_use_data/` are git-ignored, and were removed from
+      the two new commits' history
 
 Left to do:
 
-- [ ] `docs/ARCHITECTURE.md`: the layout and the contract above, as a standing document (this file's middle part
-      can be moved there)
-- [ ] Root `README.md`: what it is, layout, first setup, how to run each part, tests (merge in
-      `docs/desktop/README.old.md`, then delete that file)
-- [ ] `docs/AGENT_PROTOCOL.md`: say the two built-ins are the qa CLI; `agents/README.md` short map of qa_agents and
-      vendor (note which vendor files we patched: `git log --follow` on agents/vendor/browser_use/agent and browser)
-- [ ] `.github/workflows/ci.yml`: still the old single-repo job. Make three jobs: Python (`cd agents; pip install -e
-      ".[dev]"; python benches/run_release_checks.py --quick`), Rust (`cargo test -p ntests-core -p ntests-cli`),
-      screens (`cd apps/desktop; pnpm install; pnpm build`)
-- [ ] Final check: Python suite (`cd agents; python -m pytest -q -m "not slow"`), Rust tests in WSL, `pnpm build`,
-      then one real run: `ntests serve` or `pnpm tauri dev` is blocked by Smart App Control on Windows, so the
-      realistic check is `cargo run -p ntests-cli` in WSL against the fake agent, plus `agents\qa.cmd learn <name>
-      --url http://127.0.0.1:<port>/ --json --visits 1 --actions 10` against a local site, headless
-- [ ] Commit, and tell the user: the old data in `E:\Research_Proects\browser-kernal\qa_workspace` is not moved; copy
-      a project folder into `workspace\projects\` to keep using it from the CLI. Desktop projects made before this
-      change were read by host under `<data>/sites/`; they now read `<data>/projects/<id>/` and show empty until
-      learned again.
+- [ ] One real learner visit through the backend's exact command line (headless, local chain site, 1 visit): see the
+      script described in "How to verify". If it was not reported as done in the session, run it.
+- [ ] The desktop app itself (`pnpm tauri dev`) was never opened on this machine: Smart App Control blocks Rust
+      builds on Windows. Try it after turning Smart App Control off, or on another machine.
+- [ ] Tell the user: the old data in `E:\Research_Proects\browser-kernal\qa_workspace` is not moved; copy a project
+      folder into `workspace\projects\` to keep using it from the CLI. Desktop projects made before this change were
+      read by host under `<data>/sites/`; they now read `<data>/projects/<id>/` and show empty until learned again.
 
 ## How to verify each part
 
