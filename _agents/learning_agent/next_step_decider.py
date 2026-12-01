@@ -1,0 +1,168 @@
+"""
+Decides what to do next, using only what is stored. This is where LLM use falls with experience: the
+LLM is asked only when a page or control hasn't been understood yet. Flows are tried in order of what they would teach
+(knowledge_gain), then the importance the LLM gave them.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from typing import Any
+
+from browser_use.agent.views import ActionLoopDetector, compute_action_hash
+from browser_use.knowledge.memory_graph import page_type_of
+from browser_use.learning_agent.learning_memory import DONE, TODO, LearnedFlow, LearningMemory
+
+MAIN_FEATURE = 5  # the LLM's importance for what a site mainly exists for
+# What a flow would teach, in points: what the site exists for, then a kind of component never explored (the first tab, the
+# first page of a list), then breaking a form already sent, then any control never used. Re-opening a known page teaches nothing
+GAIN_MAIN, GAIN_NEW_KIND, GAIN_NEW_CONTROL, GAIN_KNOWN_FORM, GAIN_KNOWN_PAGE = 3, 2, 2, 1, -2
+# A section of the site where nothing was used yet, like a module the visit hasn't reached: a first pass touches every area once before
+# going deep in any, as a QA's would, so one busy page, like a dashboard full of shortcuts, doesn't take the whole visit
+GAIN_NEW_AREA = 4  # above GAIN_MAIN: reaching an area at all comes before more of the main feature where it was reached
+MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN = 3  # a form's standard checks (form_checks.py) spread over a few visits
+MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN = 2
+MAX_SAME_CHECKS_PER_VISIT = 2  # checking the same controls again in one visit says nothing new
+STUCK_PAGES = 5  # browser-use's own threshold for a page that no action changes
+ASK_LLM, NOTE_CONTROLS, RUN_FLOW, OPEN_PAGE, FINISHED = 'ask_llm', 'note_controls', 'run_flow', 'open_page', 'finished'
+
+
+def _negative_may_run(flow: LearnedFlow, flows: list[LearnedFlow], run: int) -> bool:
+    """Breaking a form on purpose comes after using it properly, as a QA would, and only a little of it each run."""
+    target = flow.steps[-1].get('component')
+    same_target = [f for f in flows if f.steps and f.steps[-1].get('component') == target and len(f.steps) + len(flow.steps) > 2]
+    if flow.intent != 'negative':
+        # Several flows that all end on one button mostly repeat each other, and other features are waiting
+        return sum(f.intent == 'normal' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN
+    # Waits until a normal flow on the same button has really run, however it was ranked, and even if it failed this run
+    if any(f.intent == 'normal' for f in same_target) and not any(f.intent == 'normal' and f.times_done for f in same_target):
+        return False
+    return sum(f.intent == 'negative' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN
+
+
+def _needs_first(flow: LearnedFlow, flows: list[LearnedFlow], memory: LearningMemory, facts: set[str] | None = None) -> LearnedFlow:
+    """A flow learned to work only after another, like checkout after adding to the cart, gets that one run first in this session.
+    A flow that needs a state the session lacks, like being signed in, gets a flow that produces it run first."""
+    if facts is not None:
+        for fact in memory.state.missing_for(flow.id, facts):
+            producer = memory.state.producer_for(fact, flows)
+            if producer is not None and producer.id != flow.id and producer.last_run < memory.run:
+                return producer
+    by_id = {f.id: f for f in flows}
+    for need in memory.needs_of(flow.id):
+        needed = by_id.get(need)
+        if needed is not None and needed.last_run < memory.run and needed.status in (TODO, DONE):
+            return needed
+    return flow
+
+
+def area_of(pages: set[str]) -> Any:
+    """The section of the site a page is in, from its address: the first part after what every page's address shares, like
+    /admin or /recruitment under /web/index.php. Two lists that look alike in different sections are still two areas."""
+    parts = [p.strip('/').split('/') for p in pages] or [[]]
+    shared = 0
+    while all(len(x) > shared + 1 and x[shared] == parts[0][shared] for x in parts):
+        shared += 1
+    return lambda page: '/'.join(page.strip('/').split('/')[:shared + 1])
+
+
+def knowledge_gain(memory: LearningMemory, all_flows: list[LearnedFlow]) -> Any:
+    """How much running a flow would teach, from what is known now. Returns a function of a flow, as the known part is built once."""
+    done = [f for f in all_flows if f.times_done]
+    used = {step.get('component') for f in done for step in f.steps}
+    kinds = memory.widgets.kinds_of(all_flows)
+    explored = {kinds.get(step.get('component')) for f in done for step in f.steps}
+    sent = {f.steps[-1].get('component') for f in done if f.intent == 'normal' and f.steps}
+    opened = {f.steps[0].get('component') for f in done if len(f.steps) == 1}
+    area = area_of({f.page for f in all_flows})
+    tried_areas = {area(f.page) for f in done}
+
+    def gain(flow: LearnedFlow) -> int:
+        if len(flow.steps) == 1 and flow.steps[0].get('component') not in opened and memory.only_reopens_known_pages(flow, any_source=True):
+            return GAIN_KNOWN_PAGE  # a link to a page already opened only shows the way there again
+        points = 0
+        # A refusal check is new until run, as its controls were often used by the normal flow already
+        if flow.intent == 'negative' or any(step.get('component') not in used for step in flow.steps):
+            points += GAIN_NEW_CONTROL
+        if any(kinds.get(step.get('component')) not in explored for step in flow.steps):
+            points += GAIN_NEW_KIND
+        # Being what the site exists for, or breaking a form already sent, adds only to a flow that teaches something new:
+        # an important flow made of controls already used, like a 2nd way to open one product, still waits
+        if points and flow.intent == 'normal' and flow.importance >= MAIN_FEATURE:
+            points += GAIN_MAIN
+        if points and flow.intent == 'normal' and area(flow.page) not in tried_areas:
+            points += GAIN_NEW_AREA
+        if points and flow.intent == 'negative' and flow.steps and flow.steps[-1].get('component') in sent:
+            points += GAIN_KNOWN_FORM
+        return points
+    return gain
+
+
+def flow_action(flow: LearnedFlow) -> tuple[str, dict[str, Any]]:
+    """A flow as one action for browser-use's loop detector: the controls it uses, whatever is typed, so a re-check with another
+    value still counts as the same check."""
+    return 'flow', {'controls': [step.get('component') for step in flow.steps]}
+
+
+def _check_of(flow: LearnedFlow) -> tuple:
+    """What a flow checks. A normal flow that sends a form is the form and its fields: the agent picks the values itself, so the
+    LLM's three ways of signing in are one check once one got through. A negative one is also its values, as each wrong value
+    is its own check."""
+    if flow.intent == 'normal' and len(flow.steps) > 1:
+        return ('form', flow.steps[-1].get('component'), tuple(sorted(str(step.get('component')) for step in flow.steps)))
+    return tuple((step.get('component'), step.get('value') or '') for step in flow.steps)
+
+
+def times_done(loops: ActionLoopDetector | None, flow: LearnedFlow) -> int:
+    return loops.recent_action_hashes.count(compute_action_hash(*flow_action(flow))) if loops else 0
+
+
+@dataclass
+class NextStep:
+    kind: str
+    flow: LearnedFlow | None = None
+    url: str | None = None
+    new_controls: list[dict[str, Any]] | None = None
+
+
+def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, Any]], urls_tried: set[str], pages_asked_this_run: set[str], facts: set[str] | None = None,
+                     loops: ActionLoopDetector | None = None) -> NextStep:
+    new_controls = memory.controls_not_understood(controls)
+    here = page_type_of(url)
+    if memory.page_meaning(url) is None or (memory.needs_rethinking(url) and here not in pages_asked_this_run):
+        return NextStep(ASK_LLM, new_controls=new_controls)
+    if new_controls:
+        # New links on a known page are usually more content, like results after a filter. Only something new to operate is a new
+        # feature, and asking once per page per run stops a page that keeps changing from using the LLM over and over.
+        only_links = all(str(c.get('tag_name')).lower() == 'a' for c in new_controls)
+        return NextStep(NOTE_CONTROLS if only_links or here in pages_asked_this_run else ASK_LLM, new_controls=new_controls)
+
+    # The whole site comes first: a page nobody has seen could matter more than anything on this one
+    unopened = [g for g in memory.gaps()['unopened_pages'] if g['url'] and g['url'] not in urls_tried]
+    # Probably another copy of a template already understood, like the 5th category page: opened only when nothing else is left
+    unopened.sort(key=lambda g: memory.templates.likely_known(g['url']))
+    if unopened:
+        return NextStep(OPEN_PAGE, url=unopened[0]['url'])
+
+    all_flows = memory.flows()
+    not_this_run = [f for f in all_flows if f.status == TODO and f.last_run < memory.run and not memory.only_reopens_known_pages(f) and _negative_may_run(f, all_flows, memory.run)]
+    # Staying on this page wins ties, so one flow follows on from the last
+    # At equal importance, the template tried least comes first, so the budget spreads over the site's features
+    template_of = {page: n for n, pages in enumerate(memory.templates.groups()) for page in pages}
+    tried = Counter(template_of.get(f.page, f.page) for f in all_flows if f.times_done)
+    # The same controls with the same values, like one sign-in form shown on every page, is one check however many pages list it
+    # A form that got through is checked; one the site refused isn't, as another flow with other values is how to get it through
+    done_checks = {_check_of(f) for f in all_flows if f.times_done and (_check_of(f)[0] != 'form' or f.verdict == 'worked')}
+    not_this_run = [f for f in not_this_run if _check_of(f) not in done_checks]
+    gain = knowledge_gain(memory, all_flows)
+    not_this_run.sort(key=lambda f: (-gain(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
+    if not_this_run:
+        return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
+
+    # Nothing new left, so check known flows still hold. This costs no LLM calls and is how a change on the site gets noticed.
+    # Repeating a check already made twice this visit is a loop, and a page no flow has changed in a while is left for another
+    known = [f for f in all_flows if f.status == DONE and f.last_run < memory.run and times_done(loops, f) < MAX_SAME_CHECKS_PER_VISIT]
+    stuck = bool(loops) and loops.consecutive_stagnant_pages >= STUCK_PAGES
+    known.sort(key=lambda f: (-f.importance, (f.page == here) if stuck else (f.page != here)))
+    return NextStep(RUN_FLOW, flow=_needs_first(known[0], all_flows, memory, facts)) if known else NextStep(FINISHED)

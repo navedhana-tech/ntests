@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "browser-use-testing-agents"
+version = "0.1.0"
+description = "Website exploration and test-generation agents built on browser-use"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "aiohttp==3.13.3",
+    "anthropic==0.76.0",
+    "anyio==4.12.1",
+    "bubus==1.5.6",
+    "cdp-use==1.4.5",
+    "click==8.4.2",
+    "groq==1.0.0",
+    "httpx==0.28.1",
+    "markdownify==1.2.2",
+    "networkx==3.6.1",
+    "numpy==1.26.4",
+    "ollama==0.5.1",
+    "openai==2.24.0",
+    "pillow==12.2.0",
+    "portalocker==3.2.0",
+    "posthog==7.5.1",
+    "psutil==7.2.1",
+    "pydantic==2.12.5",
+    "pydantic-settings==2.15.0",
+    "pyotp==2.9.0",
+    "python-docx==1.2.0",
+    "python-dotenv==1.2.1",
+    "requests==2.34.2",
+    "rich==14.2.0",
+    "tiktoken==0.8.0",
+    "typing_extensions==4.15.0",
+    "uuid7==0.1.0",
+    "websockets==15.0.1",
+]
+
+[project.optional-dependencies]
+vector = ["sentence-transformers==5.2.2"]
+dev = ["pytest==8.4.2", "pytest-asyncio==0.24.0", "ruff==0.15.5"]
+
+[tool.setuptools]
+package-dir = { "browser_use" = "." }
+
+[tool.pytest.ini_options]
+pythonpath = [".."]
+testpaths = ["exploration/tests", "knowledge/tests"]
+markers = ["slow: opens real browsers"]

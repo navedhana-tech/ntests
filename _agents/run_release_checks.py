@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""
+The checks CI runs, in order. Stops at the first failure.
+
+    python run_release_checks.py
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+
+KEPT_TESTS = ['learning_agent/tests', 'agents/tests', 'exploration/tests', 'knowledge/tests']
+
+CHECKS = [
+    ('Undefined names and syntax', ['ruff', 'check', '--select', 'F821,E9', 'exploration/', 'knowledge/', 'agents/', 'learning_agent/']),
+    ('Unit and live browser tests', [sys.executable, '-m', 'pytest', '-q', *KEPT_TESTS]),
+]
+
+
+QUICK_TARGETS = KEPT_TESTS
+
+
+def main() -> int:
+    # --quick skips what opens a browser, for checking everyday changes in seconds
+    quick = '--quick' in sys.argv
+    checks = [(CHECKS[0][0], CHECKS[0][1]), ('Fast tests', [sys.executable, '-m', 'pytest', '-q', '-m', 'not slow', *QUICK_TARGETS])] if quick else CHECKS
+    for name, command in checks:
+        print(f'\n=== {name} ===', flush=True)
+        started = time.time()
+        code = subprocess.run(command, check=False).returncode
+        print(f'{"PASS" if code == 0 else "FAIL"} in {time.time() - started:.0f}s', flush=True)
+        if code != 0:
+            return code
+    print('\nAll checks passed.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

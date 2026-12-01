@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+*.egg-info/
+build/
+dist/
+.env
+
+# Runtime data and local leftovers
+/data/
+/data.zip
+/screenshots/
+/scratch/
+
+# Code from earlier experiments, kept locally only
+/archived/

@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANONYMIZED_TELEMETRY: 'false'
+    defaults:
+      run:
+        working-directory: browser_use
+    steps:
+      # The repository root is the package, so it must sit in a folder named browser_use
+      - uses: actions/checkout@v4
+        with:
+          path: browser_use
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[dev,vector]"
+      - name: Run checks
+        run: python run_release_checks.py

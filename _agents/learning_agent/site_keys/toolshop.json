@@ -1,0 +1,10 @@
+{
+  "note": "Hand-checked on 2026-11-02 and 2026-11-03 from runs and the site's own replies. Only facts seen to hold are listed.",
+  "url": "https://practicesoftwaretesting.com/",
+  "pages": ["/", "/auth/login", "/auth/register", "/auth/forgot-password", "/contact", "/category/hand-tools", "/product/{id}", "/account"],
+  "messages": ["Email is required", "Password is required", "Only numbers are allowed", "Invalid email or password", "already exists"],
+  "relationships": [["Register your account", "LEADS_TO", "/auth/register"]],
+  "outcomes": {"Login": true, "Register": true},
+  "purposes": {"/auth/login": ["log", "sign"], "/auth/register": ["regist", "sign up", "account", "creat"], "/contact": ["contact", "message", "inquir", "question"]},
+  "journeys": [["Register", "Login"]]
+}
