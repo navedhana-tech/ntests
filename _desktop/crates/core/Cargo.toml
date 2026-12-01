@@ -1,0 +1,24 @@
+[package]
+name = "ntests-core"
+version = "0.1.0"
+edition = "2024"
+description = "The ntests backend: projects, runs of the Python agents, and what they learned"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { version = "0.37", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+dirs = "6"
+regex = "1"
+keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
+
+# TLS through the OS on Windows (no C compiler needed for it), rustls elsewhere
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ureq = "3"
+
+[dev-dependencies]
+tempfile = "3"

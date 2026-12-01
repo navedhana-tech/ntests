@@ -1,0 +1,16 @@
+[package]
+name = "ntests-cli"
+version = "0.1.0"
+edition = "2024"
+description = "ntests from the command line: the same backend as the desktop app"
+
+[[bin]]
+name = "ntests"
+path = "src/main.rs"
+
+[dependencies]
+ntests-core = { workspace = true }
+clap = { version = "4", features = ["derive"] }
+serde_json = { workspace = true }
+ctrlc = "3"
+tiny_http = "0.12"

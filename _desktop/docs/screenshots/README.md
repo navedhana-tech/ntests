@@ -1,0 +1,30 @@
+# Screenshots
+
+Taken on 2026-11-03 in a browser at the app's window size, with the real Rust backend (`ntests serve`) and the
+stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent run; Demo shop was made by the stand-in.
+
+| File | What it shows |
+| :--- | :--- |
+| 01-projects.jpg | Projects home: each site with pages, flows that work, broken, findings, last run |
+| 02-overview-changes.jpg | A project's overview, led by what changed on the last visit: a regression and a fix |
+| 03-findings.jpg | Findings with evidence, how to confirm each, and triage; the regression first |
+| 04-flows-history.jpg | Flows with their result on every visit, and one opened: steps, result, state in plain words |
+| 05-journeys.jpg | Journeys the agents proved end to end, and those the model expects |
+| 06-what-it-learned.jpg | Every result with the model's reading of it |
+| 07-run-dialog.jpg | Starting a run: visits, actions, browser, forms, screenshots, time estimate |
+| 08-live-run.jpg | A run as it happens: what it does now, counts, and the timeline |
+| 09-run-finished-notifications.jpg | A finished run, and the notification center with a regression |
+| 10-command-palette.jpg | Ctrl+K: jump to any project, screen or action |
+| 11-new-project-light.jpg | New project, light theme; a bare host became https:// |
+| 12-settings-light.jpg | Settings: readiness, agents folder, model, run defaults |
+| 13-settings-share-data-about.jpg | Share projects, data use and cleanup, About and diagnostics |
+| 14-runs.jpg | Every run with status, length and result |
+| 15-agents.jpg | Agents: the built-in site learner, an added agent, and a folder whose agent.json can't be read |
+| 16-run-dialog-agents.jpg | Run dialog: pick the agents to run together |
+| 17-run-dialog-agent-options.jpg | An added agent's options, drawn from its agent.json |
+| 18-run-lanes.jpg | Two agents run at once, one lane each; the checker's findings by severity |
+| 19-findings-by-agent.jpg | Findings filtered to one agent, each tagged with who found it |
+| 20-runs-by-agent.jpg | Run history with the agent of each run |
+| 21-plans.jpg | Saved test plans: steps in order, schedule, last start, Run now |
+| 22-plan-editor.jpg | Plan editor: each step's agent and options, reorder, schedule |
+| 23-plan-run-steps.jpg | A scheduled plan running: step 1 live, step 2 waiting |

@@ -1,0 +1,339 @@
+// What the Rust backend sends. Mirrors ntests-core's models, camelCase.
+
+export type Environment = "local" | "staging" | "production";
+
+export interface Project {
+  id: string;
+  name: string;
+  url: string;
+  environment: Environment;
+  allowForms: boolean;
+  fieldValues: Record<string, string>;
+  logins: string[];
+  notes: string;
+  createdAt: string;
+}
+
+export interface ProjectInput {
+  name: string;
+  url: string;
+  environment: Environment;
+  allowForms: boolean;
+  fieldValues: Record<string, string>;
+  notes: string;
+}
+
+export interface RunOptions {
+  visits: number;
+  actions: number;
+  headless: boolean;
+  allowForms: boolean;
+  vision: boolean;
+  /** The agent to run; empty or missing is the site learner, which the fields above are for */
+  agent?: string;
+  /** Another agent's options, by name */
+  values?: Record<string, unknown>;
+  /** Runs started together share it; empty starts a new group */
+  groupId?: string;
+  /** The plan that starts it */
+  planId?: string;
+}
+
+/** Agents run one after another on a project, by hand, from the CLI or on a schedule. */
+export interface Plan {
+  id: string;
+  projectId: string;
+  name: string;
+  steps: RunOptions[];
+  /** "", "hourly", "daily HH:MM" or "weekdays HH:MM" */
+  schedule: string;
+  stopOnFailure: boolean;
+  lastStartedAt: string | null;
+  createdAt: string;
+  /** Running in the app now; set only when listed */
+  running?: boolean;
+}
+
+export type RunStatus = "running" | "completed" | "failed" | "stopped" | "interrupted";
+
+export interface Run {
+  id: string;
+  projectId: string;
+  agentId: string;
+  groupId: string;
+  planId: string;
+  status: RunStatus;
+  visits: number;
+  actions: number;
+  headless: boolean;
+  allowForms: boolean;
+  vision: boolean;
+  startedAt: string;
+  endedAt: string | null;
+  exitCode: number | null;
+  pid: number | null;
+  logPath: string;
+  summary: string;
+}
+
+export interface Settings {
+  python: string;
+  agentDir: string;
+  llmUrl: string;
+  defaultVisits: number;
+  defaultActions: number;
+  defaultHeadless: boolean;
+  theme: "light" | "dark" | "system";
+  disabledAgents: string[];
+}
+
+export interface Check {
+  name: string;
+  ok: boolean;
+  detail: string;
+  fix: string;
+}
+
+export interface AgentOption {
+  name: string;
+  label: string;
+  kind: "int" | "bool" | "text";
+  default: unknown;
+  help: string;
+  needsConsent: boolean;
+}
+
+/** An agent the app can run, from its agent.json, or the built-in site learner. */
+export interface Agent {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  command: string[];
+  options: AgentOption[];
+  needs: string[];
+  folder: string;
+  builtin: boolean;
+  enabled: boolean;
+  checks: Check[];
+  ready: boolean;
+}
+
+export interface Health {
+  checks: Check[];
+  ready: boolean;
+  python: string;
+  dataDir: string;
+}
+
+export interface Overview {
+  purpose: string;
+  journeys: string[];
+  rules: string[];
+  questions: string[];
+  beliefs: string[];
+  visits: number;
+  pages: number;
+  flowsWorked: number;
+  flowsBroken: number;
+  flowsUnclear: number;
+  flowsUntried: number;
+  needsLogin: number;
+  controlsKnown: number;
+  testAccounts: number;
+  lastVisit: string | null;
+}
+
+export interface ProjectSummary {
+  project: Project;
+  overview: Overview | null;
+  lastRun: Run | null;
+  running: Run | null;
+  openFindings: number;
+}
+
+export type Verdict = "worked" | "did_not_work" | "unclear" | "";
+
+export interface Page {
+  page: string;
+  purpose: string;
+  support: number;
+  doubts: number;
+  flows: number;
+  firstSeen: number | null;
+}
+
+export interface Flow {
+  id: string;
+  page: string;
+  goal: string;
+  importance: number;
+  intent: "normal" | "negative";
+  verdict: Verdict;
+  status: string;
+  lastResult: string;
+  timesDone: number;
+  lastRun: number;
+  steps: string[];
+  requires: string[];
+  produces: string[];
+  history: [number, Verdict][];
+}
+
+export interface Journey {
+  goal: string;
+  steps: string[];
+  verdict: Verdict;
+  failedAt: string;
+  timesRun: number;
+  lastRun: number;
+}
+
+export interface FieldRule {
+  field: string;
+  rule: string;
+  value: string;
+}
+
+export interface DataFlow {
+  field: string;
+  fromPage: string;
+  toPage: string;
+  seen: number;
+}
+
+export interface VisitStats {
+  run: number;
+  started: string;
+  ended: string;
+  actions: number;
+  newRelationships: number;
+  surprises: number;
+  llmCalls: number;
+  llmSeconds: number;
+  llmTokens: number;
+}
+
+export interface DataCheck {
+  flow: string;
+  kind: string;
+  passed: boolean;
+  detail: string;
+  run: number;
+}
+
+export interface Change {
+  flowId: string;
+  goal: string;
+  page: string;
+  intent: string;
+  kind: "broke" | "fixed";
+  beforeVisit: number;
+  afterVisit: number;
+}
+
+export interface Understanding {
+  overview: Overview;
+  pages: Page[];
+  flows: Flow[];
+  journeys: Journey[];
+  fieldRules: FieldRule[];
+  testAccounts: [string, number][];
+  dataFlow: DataFlow[];
+  visits: VisitStats[];
+  dataChecks: DataCheck[];
+  changes: Change[];
+}
+
+export interface Observation {
+  id: number;
+  run: number;
+  goal: string;
+  intent: string;
+  page: string;
+  wentTo: string;
+  reply: string[];
+  tone: string;
+  calls: string[];
+  verdict: Verdict;
+  explanation: string;
+  belief: string;
+  fields: string[];
+}
+
+export type TriageStatus = "open" | "not_a_bug" | "fixed";
+
+export interface Finding {
+  id: string;
+  kind: string;
+  severity: "high" | "medium" | "low";
+  title: string;
+  page: string;
+  evidence: string;
+  nextStep: string;
+  /** The agent that found it */
+  agent: string;
+  lastSeenVisit: number;
+  status: TriageStatus;
+  note: string;
+}
+
+export interface RunEvent {
+  kind: string;
+  text: string;
+  verdict?: Verdict;
+  importance?: number;
+  rule?: string;
+  replay?: boolean;
+  number?: number;
+  severity?: "high" | "medium" | "low";
+  page?: string;
+  evidence?: string;
+  nextStep?: string;
+}
+
+export interface RunDetail {
+  run: Run;
+  project: Project;
+  lines: string[];
+  events: RunEvent[];
+  /** The runs started with it, itself included, one per agent */
+  group: Run[];
+  /** The plan that started it, whose later steps show as waiting */
+  plan: Plan | null;
+}
+
+export type RunUpdate =
+  | { type: "Line"; runId: string; line: string; event: RunEvent | null }
+  | { type: "Ended"; run: Run }
+  | { type: "PlanEnded"; planId: string; groupId: string; ok: boolean; summary: string };
+
+export interface ApiError {
+  code: string;
+  message: string;
+}
+
+export interface AppNotification {
+  id: number;
+  at: string;
+  tone: "pass" | "fail" | "info";
+  title: string;
+  body: string;
+  projectId: string | null;
+  runId: string | null;
+  read: boolean;
+}
+
+export interface About {
+  version: string;
+  dataDir: string;
+  os: string;
+}
+
+export interface DiskUse {
+  dataDir: string;
+  totalBytes: number;
+  runLogsBytes: number;
+  runLogs: number;
+  sites: [string, number][];
+}
