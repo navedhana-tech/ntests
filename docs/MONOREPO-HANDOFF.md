@@ -101,8 +101,9 @@ Done and verified (commits `4156633` restructure, `8a12719` contract, then the d
 
 Left to do:
 
-- [ ] One real learner visit through the backend's exact command line (headless, local chain site, 1 visit): see the
-      script described in "How to verify". If it was not reported as done in the session, run it.
+- [x] One real learner visit through the backend's exact command line (headless, local chain site, 1 visit, 12
+      actions): exit 0, one `done` JSON event, 26 package files including `history/visits.json` (11 actions, 77
+      pages/elements, 11 model calls, 128 s of model time), 50 flows found, 1 tried
 - [ ] The desktop app itself (`pnpm tauri dev`) was never opened on this machine: Smart App Control blocks Rust
       builds on Windows. Try it after turning Smart App Control off, or on another machine.
 - [ ] Tell the user: the old data in `E:\Research_Proects\browser-kernal\qa_workspace` is not moved; copy a project
