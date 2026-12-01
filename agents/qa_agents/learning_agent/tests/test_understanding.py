@@ -997,6 +997,10 @@ def test_the_knowledge_package_answers_without_the_browser_or_the_database(tmp_p
     assert [o['goal'] for o in package.evidence(dependency['id'])] == ['Sign in', 'Sign in']
     assert [s['goal'] for s in package.workflow('sign in')['steps']] == ['Register', 'Sign in']
     assert 'Secret-1' not in (tmp_path / 'knowledge' / 'evidence' / 'observations.json').read_text(), 'passwords stay in the memory'
+    # What the desktop app reads, so it never opens the agents' database
+    flows = {f['goal']: f for f in package.read('behaviour/flows.json')}
+    assert flows['Sign in']['times_done'] and flows['Sign in']['importance'] == 5 and 'requires' in flows['Sign in']
+    assert {'history/visits.json', 'behaviour/data_checks.json', 'behaviour/surprises.json'} <= set(package.manifest['files'])
 
 
 def test_a_form_that_signed_in_never_counts_as_making_accounts(tmp_path):

@@ -100,8 +100,7 @@ pub fn update_project(id: String, input: ProjectInput) -> Result<Project> {
     store()?.update_project(&id, &input)
 }
 
-/// Deletes the project's records and logins. What the agents learned about the site goes too only when asked, as
-/// another project may test the same site.
+/// Deletes the project's records and logins. What the agents learned and their test runs go too only when asked.
 pub fn delete_project(id: String, forget_site: bool) -> Result<()> {
     let store = store()?;
     let project = store.project(&id)?;
@@ -113,9 +112,7 @@ pub fn delete_project(id: String, forget_site: bool) -> Result<()> {
     }
     store.delete_project(&id)?;
     if forget_site {
-        if let Some(dir) = paths::site_dir(&project.url) {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        let _ = std::fs::remove_dir_all(paths::project_dir(&project.id));
     }
     Ok(())
 }

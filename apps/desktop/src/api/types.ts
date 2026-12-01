@@ -131,7 +131,6 @@ export interface Overview {
   journeys: string[];
   rules: string[];
   questions: string[];
-  beliefs: string[];
   visits: number;
   pages: number;
   flowsWorked: number;
@@ -157,10 +156,9 @@ export type Verdict = "worked" | "did_not_work" | "unclear" | "";
 export interface Page {
   page: string;
   purpose: string;
-  support: number;
-  doubts: number;
+  /** 0 to 1: how often what the agents read of the page held */
+  confidence: number;
   flows: number;
-  firstSeen: number | null;
 }
 
 export interface Flow {

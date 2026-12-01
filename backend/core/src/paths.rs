@@ -13,9 +13,19 @@ pub fn app_db() -> PathBuf {
     data_dir().join("app.db")
 }
 
-/// The agent's workspace: it keeps one folder per site host in here.
-pub fn sites_dir() -> PathBuf {
-    data_dir().join("sites")
+/// The agents' workspace (their `QA_WORKSPACE`): one folder per project, named by its id, holding what they learned
+/// (`site_memory.db`, the `website_knowledge/` package) and their test runs.
+pub fn projects_dir() -> PathBuf {
+    data_dir().join("projects")
+}
+
+pub fn project_dir(project_id: &str) -> PathBuf {
+    projects_dir().join(project_id)
+}
+
+/// The package the agents export after every visit: what the app reads to show what they learned.
+pub fn knowledge_dir(project_id: &str) -> PathBuf {
+    project_dir(project_id).join("website_knowledge")
 }
 
 pub fn runs_dir() -> PathBuf {
@@ -45,24 +55,15 @@ pub fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_lowercase())
 }
 
-/// The folder the agent uses for a site: the host with anything but word characters, dots and dashes made `_`,
-/// exactly as `run_learning_agent.py` names it.
-pub fn site_dir(url: &str) -> Option<PathBuf> {
-    let host = host_of(url)?;
-    let safe: String = host.chars().map(|c| if c.is_alphanumeric() || c == '_' || c == '.' || c == '-' { c } else { '_' }).collect();
-    Some(sites_dir().join(safe))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn host_is_read_like_the_agent_reads_it() {
+    fn host_is_read_from_an_absolute_url() {
         assert_eq!(host_of("https://Shop.Example.com:8443/a?b").as_deref(), Some("shop.example.com"));
         assert_eq!(host_of("http://user:pw@127.0.0.1:5000/").as_deref(), Some("127.0.0.1"));
         assert_eq!(host_of("http://[::1]:80/").as_deref(), Some("::1"));
         assert_eq!(host_of("example.com"), None);
-        assert!(site_dir("http://[::1]/").unwrap().ends_with("__1"));
     }
 }

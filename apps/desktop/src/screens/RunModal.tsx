@@ -47,7 +47,6 @@ export function StepFields({ agent, step, onChange, project }: { agent?: Agent; 
           label="Submit forms"
           hint={project.allowForms ? "Sign-ups, sign-ins and other forms are sent with test data." : "Turned off in this project's settings. The agents fill forms but don't send them."}
         />
-        <Toggle checked={step.vision} onChange={(v) => onChange({ vision: v })} label="Let the model see screenshots" hint="For pages drawn in pictures or canvas. Needs a model that reads images." />
       </>
     );
   }

@@ -2,41 +2,12 @@
 
 ntests lets developers, companies and QA engineers point AI agents at a website they build, watch the agents learn
 and test it, and act on what they find. It is a desktop app and a CLI over one Rust backend. The agents themselves are
-the Python project (`browser_use`), which is still under development, so the backend only **drives** it and **reads**
-what it stores. Nothing in the Python project changes for the app.
+the Python package in `agents/`, which the backend **runs** through its `qa` command line and **reads** through the
+knowledge package it exports.
 
 ## How it fits together
 
-```
- Desktop app (Tauri, React)          ntests CLI (Rust)
-           |  invoke / events               |
-           v                                v
- +--------------------------------------------------------+
- | ntests-core (Rust)                                     |
- |  app.db: projects, runs, findings triage, settings     |
- |  runner: starts the Python agent, streams its output,  |
- |          turns lines into events, stops the process tree|
- |  knowledge: reads each site's site_memory.db (read-only)|
- |  health: Python, agent folder, local model             |
- |  secrets: test logins in the OS keychain               |
- |  report: Markdown report of a site                     |
- +--------------------------------------------------------+
-           | spawns                       | reads
-           v                              v
-  python run_learning_agent.py URL     <data>/sites/<host>/site_memory.db
-     --workspace <data>/sites ...          site_knowledge.md
-```
-
-The contract with Python is only:
-
-- the command line of `run_learning_agent.py` (`--runs`, `--actions`, `--allow-forms`, `--headless`, `--vision`,
-  `--profile`, `--workspace`),
-- the lines it prints (`Trying [5] goal`, `goes to ...`, `Understood: ...`, `Safety gate refused ...`), parsed in one
-  place (`core/src/events.rs`); a line it doesn't recognize is still shown as raw output,
-- the tables of `site_memory.db`, read with `SELECT` only; a missing table or column shows as empty, never as a crash,
-- `site_profile.json` in the format of `SiteProfile`, written by the app, with logins as environment variable names.
-
-When the Python service API from `docs/desktop-app-design.md` lands, only `runner.rs` changes.
+See [../ARCHITECTURE.md](../ARCHITECTURE.md): the screens, the Rust backend, the agents and the contract between them.
 
 ## Who it is for, and what they need
 

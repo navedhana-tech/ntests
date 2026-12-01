@@ -32,7 +32,7 @@ pub fn disk_use(store: &Store) -> Result<DiskUse> {
     let sites = store
         .projects()?
         .iter()
-        .map(|p: &Project| (p.name.clone(), paths::site_dir(&p.url).map(|d| size_of(&d)).unwrap_or(0)))
+        .map(|p: &Project| (p.name.clone(), size_of(&paths::project_dir(&p.id))))
         .collect();
     let run_logs = std::fs::read_dir(paths::runs_dir()).map(|e| e.count() as u32).unwrap_or(0);
     Ok(DiskUse {

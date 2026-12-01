@@ -107,8 +107,8 @@ function EventRow({ e }: { e: RunEvent }) {
     );
   }
   if (e.kind === "done") {
-    // The learner names the files it saved, which mean nothing to a person; other agents say what they did
-    const text = e.text.includes("site_memory.db") ? "Saved what the agents learned. It shows in the project." : e.text || "Done";
+    // The learner names the folder it saved to, which means nothing to a person; other agents say what they did
+    const text = e.text.includes("website_knowledge") ? "Saved what the agents learned. It shows in the project." : e.text || "Done";
     return <li className="tl-event"><CheckCircle2 size={14} className="tone-pass" /> {text}</li>;
   }
   return (

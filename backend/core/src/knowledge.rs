@@ -1,16 +1,17 @@
-//! What the agent learned about a site, read from its `site_memory.db`. Opened read-only, and every query is
-//! forgiving: the agents are under development, so a table or column that doesn't exist yet reads as empty.
+//! What the agents learned about a site, read from the knowledge package they export after every visit
+//! (`<data>/projects/<project id>/website_knowledge/`, described in docs/ARCHITECTURE.md). The package is the agents'
+//! published contract, so their database can change without this file changing. Every read is forgiving: a file or a
+//! field that isn't there reads as empty, never as a crash.
 
 use crate::models::Project;
-use crate::{Error, Result, paths};
-use rusqlite::{Connection, OpenFlags, Params, Row};
+use crate::{Result, paths};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 pub struct Site {
-    db: Connection,
-    website: String,
+    dir: PathBuf,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -18,9 +19,9 @@ pub struct Site {
 pub struct Overview {
     pub purpose: String,
     pub journeys: Vec<String>,
+    /// Rules the site showed: validation rules and business rules that were observed or inferred, never guessed
     pub rules: Vec<String>,
     pub questions: Vec<String>,
-    pub beliefs: Vec<String>,
     pub visits: u32,
     pub pages: u32,
     pub flows_worked: u32,
@@ -38,10 +39,9 @@ pub struct Overview {
 pub struct Page {
     pub page: String,
     pub purpose: String,
-    pub support: i64,
-    pub doubts: i64,
+    /// 0 to 1: how often what the agents read of the page held
+    pub confidence: f64,
     pub flows: u32,
-    pub first_seen: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +81,7 @@ pub struct Journey {
 pub struct FieldRule {
     pub field: String,
     pub rule: String,
+    /// How sure: observed, inferred, unverified, contradicted or stale
     pub value: String,
 }
 
@@ -98,8 +99,7 @@ pub struct Observation {
     pub calls: Vec<String>,
     pub verdict: String,
     pub explanation: String,
-    pub belief: String,
-    /// Names of the fields filled; the values stay in the site's memory
+    /// Names of the fields filled; the values stay with the agents
     pub fields: Vec<String>,
 }
 
@@ -145,13 +145,6 @@ pub struct Surprise {
     pub actual: String,
 }
 
-fn list(text: Option<String>) -> Vec<String> {
-    match text.and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
-        Some(Value::Array(items)) => items.into_iter().map(|v| v.as_str().map(String::from).unwrap_or_else(|| v.to_string())).collect(),
-        _ => vec![],
-    }
-}
-
 /// A flow whose result changed between two visits: it broke, or it was fixed.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -164,6 +157,36 @@ pub struct Change {
     pub kind: String,
     pub before_visit: i64,
     pub after_visit: i64,
+}
+
+// Reading JSON values that may be missing or of another type, as the package grows
+fn text(v: &Value, key: &str) -> String {
+    match v.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn int(v: &Value, key: &str) -> i64 {
+    v.get(key).and_then(|x| x.as_i64().or_else(|| x.as_f64().map(|f| f as i64)).or_else(|| x.as_bool().map(i64::from))).unwrap_or(0)
+}
+
+fn float(v: &Value, key: &str) -> f64 {
+    v.get(key).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+/// A list of strings, also when stored as JSON text inside the JSON.
+fn strings(v: &Value, key: &str) -> Vec<String> {
+    let value = match v.get(key) {
+        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(Value::Null),
+        Some(other) => other.clone(),
+        None => Value::Null,
+    };
+    match value {
+        Value::Array(items) => items.into_iter().map(|i| i.as_str().map(String::from).unwrap_or_else(|| i.to_string())).collect(),
+        _ => vec![],
+    }
 }
 
 /// Changes from per-visit verdicts, given as (flow, visit, verdict) in the order they were seen. A visit's verdict for a
@@ -196,257 +219,237 @@ pub fn changes_from(observed: &[(String, i64, String)]) -> Vec<(String, String, 
 }
 
 impl Site {
-    /// The memory of a project's site, or None if the agent hasn't visited it yet.
+    /// What is known about a project's site, or None if the agents haven't exported anything for it yet.
     pub fn open(project: &Project) -> Result<Option<Site>> {
-        let website = paths::host_of(&project.url).ok_or_else(|| Error::invalid("The project's URL has no host."))?;
-        let path = paths::site_dir(&project.url).unwrap().join("site_memory.db");
-        if !path.is_file() {
-            return Ok(None);
+        let dir = paths::knowledge_dir(&project.id);
+        Ok(dir.join("manifest.json").is_file().then_some(Site { dir }))
+    }
+
+    /// One file of the package as a JSON value; Null when it isn't there or can't be read.
+    fn read(&self, name: &str) -> Value {
+        std::fs::read_to_string(self.dir.join(name)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)
+    }
+
+    fn list(&self, name: &str) -> Vec<Value> {
+        match self.read(name) {
+            Value::Array(items) => items,
+            _ => vec![],
         }
-        let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        Ok(Some(Site { db, website }))
-    }
-
-    fn rows<T>(&self, sql: &str, params: impl Params, map: impl FnMut(&Row) -> rusqlite::Result<T>) -> Vec<T> {
-        let Ok(mut statement) = self.db.prepare(sql) else { return vec![] };
-        statement.query_map(params, map).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
-    }
-
-    fn count(&self, sql: &str) -> u32 {
-        self.db.query_row(sql, [&self.website], |r| r.get::<_, i64>(0)).map(|n| n as u32).unwrap_or(0)
     }
 
     pub fn goals(&self) -> HashMap<String, String> {
-        self.rows("SELECT id, goal FROM learned_flows WHERE website = ?1", [&self.website], |r| Ok((r.get(0)?, r.get(1)?))).into_iter().collect()
+        self.list("behaviour/flows.json").iter().map(|f| (text(f, "id"), text(f, "goal"))).collect()
     }
 
     fn component_names(&self) -> HashMap<String, String> {
-        self.rows("SELECT id, name FROM nodes WHERE website = ?1 AND type = 'component'", [&self.website], |r| Ok((r.get(0)?, r.get(1)?)))
-            .into_iter()
-            .collect()
+        self.list("components/component_inventory.json").iter().map(|c| (text(c, "id"), text(c, "name"))).collect()
+    }
+
+    /// The observation log as (flow, visit, verdict), oldest first.
+    fn verdicts(&self) -> Vec<(String, i64, String)> {
+        self.list("evidence/observations.json").iter().map(|o| (text(o, "flow"), int(o, "run"), text(o, "verdict"))).collect()
+    }
+
+    fn claim_texts(&self, name: &str) -> Vec<String> {
+        self.list(name).iter().filter(|c| matches!(text(c, "status").as_str(), "observed" | "inferred")).map(|c| text(c, "claim")).collect()
     }
 
     pub fn overview(&self) -> Overview {
-        let mut overview = self
-            .rows("SELECT purpose, journeys, rules, questions FROM site_overview WHERE website = ?1", [&self.website], |r| {
-                Ok(Overview {
-                    purpose: r.get::<_, Option<String>>(0)?.unwrap_or_default(),
-                    journeys: list(r.get(1)?),
-                    rules: list(r.get(2)?),
-                    questions: list(r.get(3)?),
-                    ..Default::default()
-                })
-            })
-            .pop()
-            .unwrap_or_default();
-        let w = "website = ?1";
-        overview.visits = self.count(&format!("SELECT COUNT(*) FROM runs WHERE {w} AND ended IS NOT NULL"));
-        overview.pages = self.count(&format!("SELECT COUNT(*) FROM page_meanings WHERE {w} AND purpose != ''"));
-        overview.flows_worked = self.count(&format!("SELECT COUNT(*) FROM learned_flows WHERE {w} AND verdict = 'worked'"));
-        overview.flows_broken = self.count(&format!("SELECT COUNT(*) FROM learned_flows WHERE {w} AND verdict = 'did_not_work'"));
-        overview.flows_unclear = self.count(&format!("SELECT COUNT(*) FROM learned_flows WHERE {w} AND verdict = 'unclear'"));
-        overview.flows_untried = self.count(&format!("SELECT COUNT(*) FROM learned_flows WHERE {w} AND times_done = 0 AND status = 'todo'"));
-        overview.needs_login = self.count(&format!("SELECT COUNT(*) FROM learned_flows WHERE {w} AND status = 'needs_login'"));
-        overview.controls_known = self.count(&format!("SELECT COUNT(*) FROM nodes WHERE {w} AND type = 'component'"));
-        overview.test_accounts = self.count(&format!("SELECT COUNT(*) FROM test_identities WHERE {w}"));
-        overview.last_visit = self.rows("SELECT MAX(ended) FROM runs WHERE website = ?1", [&self.website], |r| r.get::<_, Option<String>>(0)).pop().flatten();
-        let mut beliefs: Vec<String> = vec![];
-        for belief in self.rows("SELECT belief FROM observations WHERE website = ?1 AND belief != '' ORDER BY id DESC", [&self.website], |r| r.get::<_, String>(0)) {
-            if !beliefs.contains(&belief) && beliefs.len() < 12 {
-                beliefs.push(belief);
-            }
+        let profile = self.read("website_profile.json");
+        let flows = self.list("behaviour/flows.json");
+        let visits = self.list("history/visits.json");
+        let count = |verdict: &str| flows.iter().filter(|f| text(f, "verdict") == verdict).count() as u32;
+        let mut rules = self.claim_texts("application_data/validation_rules.json");
+        rules.extend(self.claim_texts("business_knowledge/business_rules.json"));
+        Overview {
+            purpose: text(&profile, "purpose"),
+            journeys: strings(&profile, "journeys"),
+            rules,
+            questions: strings(&profile, "questions"),
+            visits: visits.iter().filter(|v| !text(v, "ended").is_empty()).count() as u32,
+            pages: self.list("structure/pages.json").iter().filter(|p| !text(p, "purpose").is_empty()).count() as u32,
+            flows_worked: count("worked"),
+            flows_broken: count("did_not_work"),
+            flows_unclear: count("unclear"),
+            flows_untried: flows.iter().filter(|f| int(f, "times_done") == 0 && text(f, "status") == "todo").count() as u32,
+            needs_login: flows.iter().filter(|f| text(f, "status") == "needs_login").count() as u32,
+            controls_known: self.list("components/component_inventory.json").len() as u32,
+            test_accounts: self.test_accounts().len() as u32,
+            last_visit: visits.iter().map(|v| text(v, "ended")).filter(|e| !e.is_empty()).max(),
         }
-        overview.beliefs = beliefs;
-        overview
     }
 
     pub fn pages(&self) -> Vec<Page> {
-        let flows: HashMap<String, u32> =
-            self.rows("SELECT page, COUNT(*) FROM learned_flows WHERE website = ?1 GROUP BY page", [&self.website], |r| Ok((r.get(0)?, r.get(1)?))).into_iter().collect();
-        let mut pages = self.rows(
-            "SELECT page, purpose, support, doubts, run FROM page_meanings WHERE website = ?1 ORDER BY page",
-            [&self.website],
-            |r| {
-                Ok(Page {
-                    page: r.get(0)?,
-                    purpose: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    support: r.get::<_, Option<i64>>(2)?.unwrap_or(0),
-                    doubts: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
-                    flows: 0,
-                    first_seen: r.get(4)?,
-                })
-            },
-        );
-        for page in &mut pages {
-            page.flows = flows.get(&page.page).copied().unwrap_or(0);
+        let mut flows: HashMap<String, u32> = HashMap::new();
+        for f in self.list("behaviour/flows.json") {
+            *flows.entry(text(&f, "page")).or_default() += 1;
         }
+        let mut pages: Vec<Page> = self
+            .list("structure/pages.json")
+            .iter()
+            .map(|p| {
+                let page = text(p, "route");
+                Page { flows: flows.get(&page).copied().unwrap_or(0), purpose: text(p, "purpose"), confidence: float(p, "confidence"), page }
+            })
+            .collect();
+        pages.sort_by(|a, b| a.page.cmp(&b.page));
         pages
     }
 
     pub fn flows(&self) -> Vec<Flow> {
         let history = self.history();
-        let state: HashMap<String, (Vec<String>, Vec<String>)> = self
-            .rows("SELECT flow, requires, produces FROM flow_state WHERE website = ?1", [&self.website], |r| Ok((r.get::<_, String>(0)?, (list(r.get(1)?), list(r.get(2)?)))))
-            .into_iter()
-            .collect();
-        self.rows(
-            "SELECT id, page, goal, importance, intent, verdict, status, last_result, times_done, last_run, steps FROM learned_flows WHERE website = ?1 ORDER BY importance DESC, page, goal",
-            [&self.website],
-            |r| {
-                let id: String = r.get(0)?;
-                let steps = match r.get::<_, Option<String>>(10)?.and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
-                    Some(Value::Array(steps)) => steps
-                        .iter()
-                        .map(|s| {
-                            let name = s.get("name").and_then(Value::as_str).unwrap_or("");
-                            let action = s.get("action").and_then(Value::as_str).unwrap_or("");
-                            if name.is_empty() { action.to_string() } else { name.to_string() }
-                        })
-                        .collect(),
-                    _ => vec![],
-                };
-                let (requires, produces) = state.get(&id).cloned().unwrap_or_default();
-                let history = history.get(&id).cloned().unwrap_or_default();
-                Ok(Flow {
-                    page: r.get(1)?,
-                    goal: r.get(2)?,
-                    importance: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
-                    intent: r.get::<_, Option<String>>(4)?.unwrap_or_else(|| "normal".into()),
-                    verdict: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
-                    status: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
-                    last_result: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
-                    times_done: r.get::<_, Option<i64>>(8)?.unwrap_or(0),
-                    last_run: r.get::<_, Option<i64>>(9)?.unwrap_or(0),
+        let mut flows: Vec<Flow> = self
+            .list("behaviour/flows.json")
+            .iter()
+            .map(|f| {
+                let id = text(f, "id");
+                let steps = f.get("steps").and_then(Value::as_array).map_or(vec![], |steps| {
+                    steps.iter().map(|s| if text(s, "name").is_empty() { text(s, "component") } else { text(s, "name") }).collect()
+                });
+                Flow {
+                    page: text(f, "page"),
+                    goal: text(f, "goal"),
+                    importance: int(f, "importance"),
+                    intent: Some(text(f, "intent")).filter(|i| !i.is_empty()).unwrap_or_else(|| "normal".into()),
+                    verdict: text(f, "verdict"),
+                    status: text(f, "status"),
+                    last_result: text(f, "last_result"),
+                    times_done: int(f, "times_done"),
+                    last_run: int(f, "last_visit"),
                     steps,
-                    requires,
-                    produces,
-                    history,
+                    requires: strings(f, "requires"),
+                    produces: strings(f, "produces"),
+                    history: history.get(&id).cloned().unwrap_or_default(),
                     id,
-                })
-            },
-        )
+                }
+            })
+            .collect();
+        flows.sort_by(|a, b| b.importance.cmp(&a.importance).then_with(|| a.page.cmp(&b.page)).then_with(|| a.goal.cmp(&b.goal)));
+        flows
     }
 
     pub fn journeys(&self) -> Vec<Journey> {
         let goals = self.goals();
         let name = |id: &str| goals.get(id).cloned().unwrap_or_else(|| "a flow no longer known".into());
-        self.rows("SELECT goal, steps, verdict, failed_at, times_run, last_run FROM journeys WHERE website = ?1", [&self.website], |r| {
-            Ok(Journey {
-                goal: r.get(0)?,
-                steps: list(r.get(1)?).iter().map(|s| name(s)).collect(),
-                verdict: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                failed_at: r.get::<_, Option<String>>(3)?.filter(|s| !s.is_empty()).map(|s| name(&s)).unwrap_or_default(),
-                times_run: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
-                last_run: r.get::<_, Option<i64>>(5)?.unwrap_or(0),
+        self.list("behaviour/workflows.json")
+            .iter()
+            .map(|j| Journey {
+                goal: text(j, "goal"),
+                steps: strings(j, "steps").iter().map(|s| name(s)).collect(),
+                verdict: text(j, "verdict"),
+                failed_at: Some(text(j, "failed_at")).filter(|s| !s.is_empty()).map(|s| name(&s)).unwrap_or_default(),
+                times_run: int(j, "times_run"),
+                last_run: int(j, "last_visit"),
             })
-        })
+            .collect()
     }
 
+    /// What the site showed about its fields: required, a pattern, a length. From the validation rule claims.
     pub fn field_rules(&self) -> Vec<FieldRule> {
         let names = self.component_names();
-        self.rows("SELECT field, rule, value FROM field_rules WHERE website = ?1 ORDER BY field", [&self.website], |r| {
-            let field: String = r.get(0)?;
-            Ok(FieldRule { field: names.get(&field).cloned().unwrap_or(field), rule: r.get(1)?, value: r.get::<_, Option<String>>(2)?.unwrap_or_default() })
-        })
+        let mut rules: Vec<FieldRule> = self
+            .list("application_data/validation_rules.json")
+            .iter()
+            .map(|c| {
+                let field = text(c, "subject");
+                FieldRule { field: names.get(&field).filter(|n| !n.is_empty()).cloned().unwrap_or(field), rule: text(c, "claim"), value: text(c, "status") }
+            })
+            .collect();
+        rules.sort_by(|a, b| a.field.cmp(&b.field));
+        rules
     }
 
+    /// Accounts the agents made on the site: the email of each, and the visit it was made in. Passwords stay with them.
     pub fn test_accounts(&self) -> Vec<(String, i64)> {
-        self.rows("SELECT email, created_run FROM test_identities WHERE website = ?1 ORDER BY created_run", [&self.website], |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0))))
+        let mut accounts: Vec<(String, i64)> = vec![];
+        for row in self.list("application_data/test_data.json") {
+            let email = row.get("vals").and_then(Value::as_object).and_then(|v| v.values().filter_map(Value::as_str).find(|s| s.contains('@')).map(String::from));
+            if let Some(email) = email.filter(|e| !accounts.iter().any(|(a, _)| a == e)) {
+                accounts.push((email, int(&row, "run")));
+            }
+        }
+        accounts.sort_by_key(|a| a.1);
+        accounts
     }
 
     pub fn observations(&self, limit: u32, offset: u32) -> Vec<Observation> {
         let names = self.component_names();
-        self.rows(
-            "SELECT id, run, goal, intent, page, went_to, reply, tone, calls, verdict, explanation, belief, typed FROM observations WHERE website = ?1 ORDER BY id DESC LIMIT ?2 OFFSET ?3",
-            rusqlite::params![self.website, limit, offset],
-            |r| {
-                let fields = match r.get::<_, Option<String>>(12)?.and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
-                    Some(Value::Object(typed)) => typed.keys().map(|k| names.get(k).cloned().unwrap_or_else(|| k.clone())).collect(),
-                    _ => vec![],
-                };
-                Ok(Observation {
-                    id: r.get(0)?,
-                    run: r.get::<_, Option<i64>>(1)?.unwrap_or(0),
-                    goal: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    intent: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                    page: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                    went_to: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
-                    reply: list(r.get(6)?),
-                    tone: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
-                    calls: list(r.get(8)?),
-                    verdict: r.get::<_, Option<String>>(9)?.unwrap_or_default(),
-                    explanation: r.get::<_, Option<String>>(10)?.unwrap_or_default(),
-                    belief: r.get::<_, Option<String>>(11)?.unwrap_or_default(),
-                    fields,
-                })
-            },
-        )
+        self.list("evidence/observations.json")
+            .iter()
+            .rev()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .map(|o| Observation {
+                id: int(o, "id"),
+                run: int(o, "run"),
+                goal: text(o, "goal"),
+                intent: text(o, "intent"),
+                page: text(o, "page"),
+                went_to: text(o, "went_to"),
+                reply: strings(o, "reply"),
+                tone: text(o, "tone"),
+                calls: strings(o, "calls"),
+                verdict: text(o, "verdict"),
+                explanation: text(o, "explanation"),
+                fields: o.get("typed").and_then(Value::as_object).map_or(vec![], |typed| typed.keys().map(|k| names.get(k).cloned().unwrap_or_else(|| k.clone())).collect()),
+            })
+            .collect()
     }
 
     pub fn data_flow(&self) -> Vec<DataFlow> {
         let names = self.component_names();
-        self.rows("SELECT field, from_page, to_page, seen FROM data_flow WHERE website = ?1 ORDER BY seen DESC", [&self.website], |r| {
-            let field: String = r.get(0)?;
-            Ok(DataFlow { field: names.get(&field).cloned().unwrap_or(field), from_page: r.get(1)?, to_page: r.get(2)?, seen: r.get(3)? })
-        })
+        self.list("application_data/data_flow.json")
+            .iter()
+            .map(|d| {
+                let field = text(d, "field");
+                DataFlow { field: names.get(&field).cloned().unwrap_or(field), from_page: text(d, "from_page"), to_page: text(d, "to_page"), seen: int(d, "seen") }
+            })
+            .collect()
     }
 
     pub fn data_checks(&self) -> Vec<DataCheck> {
         let goals = self.goals();
-        self.rows("SELECT flow, kind, passed, detail, run FROM data_checks WHERE website = ?1", [&self.website], |r| {
-            let flow: String = r.get(0)?;
-            Ok(DataCheck {
-                flow: goals.get(&flow).cloned().unwrap_or(flow),
-                kind: r.get(1)?,
-                passed: r.get::<_, i64>(2)? != 0,
-                detail: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                run: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+        self.list("behaviour/data_checks.json")
+            .iter()
+            .map(|c| {
+                let flow = text(c, "flow");
+                DataCheck { flow: goals.get(&flow).cloned().unwrap_or(flow), kind: text(c, "kind"), passed: int(c, "passed") != 0, detail: text(c, "detail"), run: int(c, "run") }
             })
-        })
+            .collect()
     }
 
     pub fn surprises(&self) -> Vec<Surprise> {
         let names = self.component_names();
-        self.rows("SELECT run, component, expected, actual FROM surprises WHERE website = ?1 ORDER BY run DESC LIMIT 200", [&self.website], |r| {
-            let component: String = r.get(1)?;
-            Ok(Surprise { run: r.get(0)?, component: names.get(&component).cloned().unwrap_or(component), expected: r.get(2)?, actual: r.get(3)? })
-        })
+        self.list("behaviour/surprises.json")
+            .iter()
+            .map(|s| {
+                let component = text(s, "component");
+                Surprise { run: int(s, "run"), component: names.get(&component).cloned().unwrap_or(component), expected: text(s, "expected"), actual: text(s, "actual") }
+            })
+            .collect()
     }
 
     pub fn visits(&self) -> Vec<VisitStats> {
-        let usage: HashMap<i64, (i64, f64, i64)> = self
-            .rows(
-                "SELECT run, COUNT(*), SUM(seconds), SUM(COALESCE(prompt_tokens, 0) + COALESCE(answer_tokens, 0)) FROM llm_usage WHERE website = ?1 GROUP BY run",
-                [&self.website],
-                |r| Ok((r.get(0)?, (r.get(1)?, r.get::<_, Option<f64>>(2)?.unwrap_or(0.0), r.get::<_, Option<i64>>(3)?.unwrap_or(0)))),
-            )
-            .into_iter()
-            .collect();
-        self.rows("SELECT run, started, ended, actions, new_edges, surprises FROM runs WHERE website = ?1 ORDER BY run", [&self.website], |r| {
-            let run: i64 = r.get(0)?;
-            let (llm_calls, llm_seconds, llm_tokens) = usage.get(&run).copied().unwrap_or_default();
-            Ok(VisitStats {
-                run,
-                started: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                ended: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                actions: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
-                new_relationships: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
-                surprises: r.get::<_, Option<i64>>(5)?.unwrap_or(0),
-                llm_calls,
-                llm_seconds: (llm_seconds * 10.0).round() / 10.0,
-                llm_tokens,
+        self.list("history/visits.json")
+            .iter()
+            .map(|v| VisitStats {
+                run: int(v, "run"),
+                started: text(v, "started"),
+                ended: text(v, "ended"),
+                actions: int(v, "actions"),
+                new_relationships: int(v, "new_edges"),
+                surprises: int(v, "surprises"),
+                llm_calls: int(v, "llm_calls"),
+                llm_seconds: float(v, "llm_seconds"),
+                llm_tokens: int(v, "llm_tokens"),
             })
-        })
+            .collect()
     }
 
     /// Each flow's verdict per visit, oldest first, from the observation log. Within a visit the last result counts.
     fn history(&self) -> HashMap<String, Vec<(i64, String)>> {
         let mut by_flow: HashMap<String, Vec<(i64, String)>> = HashMap::new();
-        let rows = self.rows("SELECT flow, run, verdict FROM observations WHERE website = ?1 ORDER BY id", [&self.website], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0), r.get::<_, Option<String>>(2)?.unwrap_or_default()))
-        });
-        for (flow, visit, verdict) in rows {
+        for (flow, visit, verdict) in self.verdicts() {
             let visits = by_flow.entry(flow).or_default();
             match visits.last_mut() {
                 Some((v, last)) if *v == visit => *last = verdict,
@@ -458,11 +461,8 @@ impl Site {
 
     /// Flows that broke or were fixed between the last two visits that judged them, read from the observation log.
     pub fn changes(&self) -> Vec<Change> {
-        let observed = self.rows("SELECT flow, run, verdict FROM observations WHERE website = ?1 ORDER BY id", [&self.website], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0), r.get::<_, Option<String>>(2)?.unwrap_or_default()))
-        });
         let flows: HashMap<String, Flow> = self.flows().into_iter().map(|f| (f.id.clone(), f)).collect();
-        changes_from(&observed)
+        changes_from(&self.verdicts())
             .into_iter()
             .filter_map(|(flow_id, kind, before_visit, after_visit)| {
                 let flow = flows.get(&flow_id)?;
@@ -471,9 +471,9 @@ impl Site {
             .collect()
     }
 
-    /// The agent's own write-up, `site_knowledge.md`, if it wrote one.
+    /// The learning agent's own write-up, `site_knowledge.md`, if it wrote one.
     pub fn agent_report(project: &Project) -> Option<String> {
-        std::fs::read_to_string(paths::site_dir(&project.url)?.join("site_knowledge.md")).ok()
+        std::fs::read_to_string(paths::project_dir(&project.id).join("site_knowledge.md")).ok()
     }
 }
 
@@ -497,5 +497,12 @@ mod tests {
             ("login".into(), "broke".into(), 2, 3),
             ("search".into(), "fixed".into(), 1, 3),
         ], "a visit counts by its last result, so a retry that worked within visit 2 is no change");
+    }
+
+    #[test]
+    fn missing_or_odd_fields_read_as_empty() {
+        let v: Value = serde_json::json!({"a": "x", "n": 2.0, "b": true, "l": "[\"p\", \"q\"]", "m": ["r"]});
+        assert_eq!((text(&v, "a"), text(&v, "none"), int(&v, "n"), int(&v, "b")), ("x".into(), String::new(), 2, 1));
+        assert_eq!((strings(&v, "l"), strings(&v, "m"), strings(&v, "a")), (vec!["p".to_string(), "q".into()], vec!["r".to_string()], vec![]));
     }
 }

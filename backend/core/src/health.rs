@@ -6,7 +6,24 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-pub const AGENT_SCRIPT: &str = "run_learning_agent.py";
+/// What marks the agents' folder (`agents/` in the repository): their command line, run as `python -m qa_agents.cli`.
+pub const AGENT_SCRIPT: &str = "qa_agents/cli.py";
+
+/// The agents' folder: the one set in Settings when it holds the agents, else the repository's own `agents/` folder
+/// next to this backend, so a checkout runs without setting anything.
+pub fn agent_dir(settings: &Settings) -> PathBuf {
+    let set = PathBuf::from(settings.agent_dir.trim());
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("agents");
+    if !set.join(AGENT_SCRIPT).is_file() && bundled.join(AGENT_SCRIPT).is_file() {
+        return bundled.canonicalize().unwrap_or(bundled);
+    }
+    set
+}
+
+/// `PYTHONPATH` for the agents: their package, and the browser-use library vendored beside it.
+pub fn python_path(agent_dir: &Path) -> std::ffi::OsString {
+    std::env::join_paths([agent_dir.to_path_buf(), agent_dir.join("vendor")]).unwrap_or_default()
+}
 
 /// Commands started without a console window flashing up on Windows.
 pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -25,7 +42,7 @@ pub fn python_for(settings: &Settings) -> PathBuf {
     if !settings.python.trim().is_empty() {
         return PathBuf::from(settings.python.trim());
     }
-    let agent = Path::new(&settings.agent_dir);
+    let agent = agent_dir(settings);
     let inside = if cfg!(windows) { Path::new("Scripts").join("python.exe") } else { Path::new("bin").join("python") };
     [agent.join(".venv"), agent.join("..").join(".venv"), agent.join("venv")]
         .into_iter()
@@ -51,14 +68,14 @@ fn check_python(python: &Path) -> Check {
     }
 }
 
-fn check_agent(agent_dir: &str) -> Check {
-    let script = Path::new(agent_dir).join(AGENT_SCRIPT);
-    let ok = !agent_dir.is_empty() && script.is_file();
+fn check_agent(agent_dir: &Path) -> Check {
+    let ok = agent_dir.join(AGENT_SCRIPT).is_file();
+    let shown = agent_dir.display().to_string();
     Check {
         name: "Agents".into(),
         ok,
-        detail: if ok { format!("{}", Path::new(agent_dir).display()) } else if agent_dir.is_empty() { "No agent folder set".into() } else { format!("No {AGENT_SCRIPT} in {agent_dir}") },
-        fix: if ok { String::new() } else { format!("Set the folder that holds {AGENT_SCRIPT} in Settings.") },
+        detail: if ok { shown } else if shown.is_empty() { "No agent folder set".into() } else { format!("No {AGENT_SCRIPT} in {shown}") },
+        fix: if ok { String::new() } else { "Set the agents folder (the repository's agents/, which holds qa_agents) in Settings.".into() },
     }
 }
 
@@ -94,7 +111,7 @@ fn check_model(settings: &Settings) -> Check {
 }
 
 pub fn start_script(settings: &Settings) -> Option<PathBuf> {
-    let script = Path::new(&settings.agent_dir).join("scripts").join("start_llm.ps1");
+    let script = agent_dir(settings).join("scripts").join("start_llm.ps1");
     script.is_file().then_some(script)
 }
 
@@ -112,7 +129,7 @@ pub fn start_model(settings: &Settings, vision: bool) -> crate::Result<()> {
 
 pub fn check(settings: &Settings) -> Health {
     let python = python_for(settings);
-    let checks = vec![check_agent(&settings.agent_dir), check_python(&python), check_model(settings)];
+    let checks = vec![check_agent(&agent_dir(settings)), check_python(&python), check_model(settings)];
     // The model isn't needed to start: a run starts a local model itself
     let ready = checks.iter().filter(|c| c.name != "Model").all(|c| c.ok);
     Health { checks, ready, python: python.display().to_string(), data_dir: crate::paths::data_dir().display().to_string() }
@@ -124,8 +141,8 @@ mod tests {
 
     #[test]
     fn a_missing_agent_folder_says_what_to_do() {
-        let check = check_agent("Z:/nowhere");
-        assert!(!check.ok && check.fix.contains(AGENT_SCRIPT));
+        let check = check_agent(Path::new("Z:/nowhere"));
+        assert!(!check.ok && check.fix.contains("qa_agents"));
     }
 
     #[test]
@@ -134,7 +151,8 @@ mod tests {
         let agents = dir.path().join("agents");
         let inside = if cfg!(windows) { Path::new(".venv/Scripts/python.exe") } else { Path::new(".venv/bin/python") };
         std::fs::create_dir_all(dir.path().join(inside).parent().unwrap()).unwrap();
-        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::create_dir_all(agents.join("qa_agents")).unwrap();
+        std::fs::write(agents.join(AGENT_SCRIPT), "").unwrap();
         std::fs::write(dir.path().join(inside), "").unwrap();
         let settings = Settings { agent_dir: agents.display().to_string(), python: String::new(), ..Settings::default() };
         assert!(python_for(&settings).ends_with(inside.file_name().unwrap()));

@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 
 from qa_agents.learning_agent.run import run_once
 from qa_agents.paths import AGENTS_DIR, DATA_HOME, python_path
+from qa_agents import events
 
 from rich.console import Console
 from rich.table import Column, Table
@@ -57,6 +58,8 @@ def visit_seconds(actions: int) -> int:
     return max(900, actions * SECONDS_PER_ACTION)
 # The login's values reach the agents as these environment variables, set only inside this process. Password first: a field
 # named "user-password" must get the password, and the profile tries its keywords in order
+# A login given by the program that started this one, like the desktop app, which keeps it in the OS keychain: used, never saved
+GIVEN_LOGIN = bool(os.environ.get('QA_LOGIN_USERNAME') and os.environ.get('QA_LOGIN_PASSWORD'))
 LOGIN_ENV = {'password': 'QA_LOGIN_PASSWORD', 'user': 'QA_LOGIN_USERNAME', 'email': 'QA_LOGIN_USERNAME', 'login': 'QA_LOGIN_USERNAME'}
 # Route parts that name no feature: what most sites put before the part that does
 NOT_FEATURES = {'web', 'index.php', 'index', 'api', 'v1', 'v2', 'v3', 'app', 'html', 'php', 'www', 'view', 'page', 'pages', 'id'}
@@ -94,7 +97,7 @@ class Project:
         config, login = self.load(), self.login()
         if login.get('username') and login.get('password'):
             os.environ['QA_LOGIN_USERNAME'], os.environ['QA_LOGIN_PASSWORD'] = login['username'], login['password']
-        credentials = LOGIN_ENV if login else {}
+        credentials = LOGIN_ENV if login or GIVEN_LOGIN else {}
         if not credentials and not config.get('field_values'):
             return None
         return SiteProfile(credentials=credentials, field_values=config.get('field_values') or {})
@@ -176,6 +179,22 @@ def _save_given_login(project: Project, args: argparse.Namespace) -> None:
     username, password = getattr(args, 'username', None), _given_password(args)
     if username and password:
         project.login_file.write_text(json.dumps({'username': username, 'password': password}), encoding='utf-8')
+
+
+def _given_project(args: argparse.Namespace) -> Project:
+    """The named project. With --url, as the desktop app runs it, the project is made or brought up to date first, so the
+    program that owns the projects needs no separate step: its URL, whether forms may be sent, and fixed field values."""
+    if not getattr(args, 'url', None):
+        return need(args.name)
+    project = Project(_valid_name(args.name))
+    host = urlsplit(args.url).hostname
+    if not host:
+        raise SystemExit('The url must be absolute, like https://www.example.com/')
+    config = project.load() if project.exists else {'name': args.name, 'upload_files': [], 'visits': 2, 'actions': DEFAULT_ACTIONS,
+                                                    'created': datetime.now().isoformat(timespec='seconds')}
+    fields = dict(item.split('=', 1) for item in args.field if '=' in item)
+    project.save({**config, 'url': args.url, 'host': host, 'allow_forms': args.allow_forms, 'field_values': fields or config.get('field_values') or {}})
+    return project
 
 
 def cmd_project_login(args: argparse.Namespace) -> int:
@@ -305,11 +324,12 @@ async def learn(project: Project, args: argparse.Namespace) -> int:
         finally:
             memory.close()
     console.print()
+    events.emit('done', f"Learned over {visits} visit{'s' if visits != 1 else ''}; the knowledge is in {project.knowledge}")
     return cmd_knowledge(argparse.Namespace(name=project.name, view='summary', limit=15))
 
 
 def cmd_learn(args: argparse.Namespace) -> int:
-    return asyncio.run(learn(need(args.name), args))
+    return asyncio.run(learn(_given_project(args), args))
 
 
 # ---------------------------------------------------------------------------------------------------------------- knowledge
@@ -413,6 +433,7 @@ async def test(project: Project, args: argparse.Namespace) -> int:
     try:
         ensure_llm_ready()
     except LlmNotReady as e:
+        events.emit('fatal', f'Stopped before testing: {e}')
         console.print(f'[red]Stopped before testing:[/] {e}')
         return COULD_NOT
     console.print(f"\n[bold]Testing {project.name}[/]{f' (feature: {feature})' if feature else ''}; forms {'allowed' if allow_forms else 'not allowed'}")
@@ -430,6 +451,7 @@ async def test(project: Project, args: argparse.Namespace) -> int:
         package = _snapshot(project, run_dir)
         cases = build_cases(package, feature)
     if not cases:
+        events.emit('fatal', f"No test cases: nothing known {'matches ' + repr(feature) if feature else 'can be tested yet'}")
         console.print(f"\nNo test cases: nothing known {'matches ' + repr(feature) if feature else 'can be tested yet'}. See: qa knowledge {project.name} features")
         shutil.rmtree(run_dir, ignore_errors=True)
         return COULD_NOT
@@ -440,10 +462,15 @@ async def test(project: Project, args: argparse.Namespace) -> int:
     results = []
     try:
         for number, case in enumerate(cases, 1):
-            console.print(f'\n[{number}/{len(cases)}] {case.kind}: {case.title[:90]}', markup=False)
+            # A driving program reads each case as JSON lines; printing the text too would show every case twice
+            if not events.on():
+                console.print(f'\n[{number}/{len(cases)}] {case.kind}: {case.title[:90]}', markup=False)
+            events.emit('flow_started', f'{case.kind}: {case.title}')
             result = await run_case(case, memory, url, factory, out_dir=run_dir, session=number)
+            events.emit('flow_result', result.actual[:300], verdict=events.VERDICTS.get(result.status, 'unclear'))
             colour = {'passed': 'green', 'failed': 'red', 'inconclusive': 'yellow'}.get(result.status, 'magenta')
-            console.print(f'    [{colour}]{result.status.upper()}[/]: {result.actual[:150]}')
+            if not events.on():
+                console.print(f'    [{colour}]{result.status.upper()}[/]: {result.actual[:150]}')
             results.append(result)
         bugs = triage(results, cases)
         if bugs and not args.no_confirm:
@@ -460,8 +487,14 @@ async def test(project: Project, args: argparse.Namespace) -> int:
     console.print(f'\n[bold]{len(cases)} test cases: {_result_line(saved)}[/] ({sum(r.status == FAILED for r in results)} failed cases, {len(bugs)} bugs found)')
     for bug in bugs:
         console.print(f'  {bug.id} {bug.severity:8} {bug.status:22} {bug.title[:90]}', markup=False)
+        if bug.status != 'not reproduced':
+            events.emit('finding', bug.title, severity=events.SEVERITIES.get(bug.severity, 'medium'), page=(bug.routes or [''])[0],
+                        evidence='; '.join([bug.actual, *bug.evidence][:3]), nextStep=f"{bug.status}. Steps: {' > '.join(bug.steps[:8])}",
+                        report=str(run_dir / 'bugs' / f'{bug.id}.md'))
+    events.emit('done', f'{len(cases)} test cases: {_result_line(saved)}. Report: {report}', report=str(report))
     console.print(f'Report: {report}\nOpen it with: qa report {project.name}')
-    return BUGS if confirmed else DONE
+    # Exit 1 lets a CI job stop on bugs. A driving program reads the findings instead: for it, finding bugs is the work done (docs/AGENT_PROTOCOL.md)
+    return BUGS if confirmed and not events.on() else DONE
 
 
 def cmd_test(args: argparse.Namespace) -> int:
@@ -472,12 +505,12 @@ def cmd_test(args: argparse.Namespace) -> int:
         return worst
     if not args.name:
         raise SystemExit('Name a project, or give --all')
-    return asyncio.run(test(need(args.name), args))
+    return asyncio.run(test(_given_project(args), args))
 
 
 def cmd_run(args: argparse.Namespace) -> int:
     args.learn_first, args.no_learning, args.all = True, False, False
-    return asyncio.run(test(need(args.name), args))
+    return asyncio.run(test(_given_project(args), args))
 
 
 # ---------------------------------------------------------------------------------------------------------------- results
@@ -617,6 +650,13 @@ def parser() -> argparse.ArgumentParser:
     def watch(p: argparse.ArgumentParser) -> None:
         p.add_argument('--watch', action='store_true', help='Show the browser (runs are headless without it)')
 
+    def driven(p: argparse.ArgumentParser) -> None:
+        """What a program that runs the agents, like the desktop app, passes instead of keeping a qa project up to date itself."""
+        p.add_argument('--url', help='Make the project, or update it, with this start URL first')
+        p.add_argument('--allow-forms', action='store_true', help='With --url: the site may be sent forms')
+        p.add_argument('--field', action='append', default=[], metavar='NAME=VALUE', help='With --url: a value a field must get. Repeat for more')
+        p.add_argument('--json', action='store_true', help='Also print what happens as JSON lines (docs/AGENT_PROTOCOL.md)')
+
     project = command('project', 'Add, change, list and remove projects', None)
     sub = project.add_subparsers(dest='action', required=True, metavar='action')
     p = command('add', 'Add a project for a website', cmd_project_add, sub)
@@ -659,6 +699,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--visits', type=int, help="Visits (default: the project's, 2)")
     p.add_argument('--actions', type=int, help=f"Most actions per visit (default: the project's, {DEFAULT_ACTIONS})")
     watch(p)
+    driven(p)
 
     p = command('knowledge', 'Show what is known about the site', cmd_knowledge)
     p.add_argument('name')
@@ -677,6 +718,7 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument('--actions', type=int)
         p.add_argument('--no-confirm', action='store_true', help="Don't re-run each bug in a clean browser to confirm it")
         watch(p)
+        driven(p)
         if name == 'test':
             p.add_argument('--all', action='store_true', help='Test every project')
             p.add_argument('--learn-first', action='store_true', help='Learn the site before testing')
@@ -713,6 +755,8 @@ def main(argv: list[str] | None = None) -> int:
     default_hook = sys.unraisablehook
     sys.unraisablehook = lambda u: None if 'closed pipe' in str(u.exc_value) else default_hook(u)
     args = parser().parse_args(argv)
+    if getattr(args, 'json', False):
+        events.turn_on()
     try:
         return args.func(args)
     except KeyboardInterrupt:

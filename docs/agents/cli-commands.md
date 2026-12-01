@@ -1,34 +1,34 @@
 # Command reference
 
 Every `qa` command and the local LLM commands, in one place.
-Run them from `E:\Research_Proects\browser-kernal\browser_use`. `qa` below means `python qa_cli.py`.
+Run them from the repository root, `E:\Research_Proects\ntests`. `qa` below means `.\agents\qa.cmd`.
 
-Runs are headless; add `--watch` to see the browser. Projects live in `..\qa_workspace\<name>\` (change it with the `QA_WORKSPACE` environment variable).
+Runs are headless; add `--watch` to see the browser. Projects live in `workspace\projects\<name>\` (change it with the `QA_WORKSPACE` environment variable).
 
 ## Quick start
 
 ```bash
-python qa_cli.py doctor
+.\agents\qa.cmd doctor
 ```
 
 ```bash
-python qa_cli.py llm start
+.\agents\qa.cmd llm start
 ```
 
 ```bash
-python qa_cli.py project add hrm https://opensource-demo.orangehrmlive.com/web/index.php/auth/login --allow-forms
+.\agents\qa.cmd project add hrm https://opensource-demo.orangehrmlive.com/web/index.php/auth/login --allow-forms
 ```
 
 ```bash
-python qa_cli.py project login hrm
+.\agents\qa.cmd project login hrm
 ```
 
 ```bash
-python qa_cli.py run hrm
+.\agents\qa.cmd run hrm
 ```
 
 ```bash
-python qa_cli.py report hrm
+.\agents\qa.cmd report hrm
 ```
 
 ## Local LLM

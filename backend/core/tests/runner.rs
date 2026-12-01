@@ -1,5 +1,6 @@
-//! A real run of the fake agent in dev/fake-agent: started, followed line by line, ended with its exit code, and a
-//! second one stopped by the user, which must end the process too. Skipped when no Python is installed.
+//! Real runs of the fake agents in dev/fake-agent (a stand-in for the qa CLI): the learner and the tester started, followed
+//! line by line, ended with their exit code, read back through the knowledge package, and a run stopped by the user,
+//! which must end the process too. Skipped when no Python is installed.
 
 use ntests_core::findings;
 use ntests_core::models::{ProjectInput, RunOptions};
@@ -59,6 +60,27 @@ fn a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process() {
     let reported: Vec<_> = findings::of_project(&store, &project).unwrap().into_iter().filter(|f| f.kind == "reported").collect();
     assert_eq!(reported.iter().map(|f| f.severity.as_str()).collect::<Vec<_>>(), ["high", "low"]);
     assert_eq!(reported[0].page, "/checkout");
+
+    // What the learner exported is read back from its knowledge package, never from its database
+    let site = ntests_core::knowledge::Site::open(&project).unwrap().expect("the learner exported a package");
+    assert_eq!(site.visits().len(), 2);
+    assert!(site.pages().len() > 5 && site.flows().iter().any(|f| f.verdict == "worked" && f.history.len() == 2), "each flow's verdict per visit");
+    assert_eq!(site.overview().visits, 2);
+
+    // The functional tester tests what was learned: a flow that broke since is a high finding of its own
+    unsafe { std::env::set_var("NTESTS_FAKE_BREAK", "register") };
+    let (sender, receiver) = mpsc::channel();
+    let tester = RunOptions { agent: "functional".into(), ..Default::default() };
+    runner::start(&store, &db, &project, &tester, Arc::new(move |u| drop(sender.send(u)))).unwrap();
+    let tested = loop {
+        if let Update::Ended { run } = receiver.recv_timeout(Duration::from_secs(60)).expect("the test run ends") {
+            break run;
+        }
+    };
+    unsafe { std::env::remove_var("NTESTS_FAKE_BREAK") };
+    assert_eq!((tested.status.as_str(), tested.agent_id.as_str()), ("completed", "functional"), "{}", tested.summary);
+    let bugs: Vec<_> = findings::of_project(&store, &project).unwrap().into_iter().filter(|f| f.agent == "functional").collect();
+    assert!(bugs.len() == 1 && bugs[0].severity == "high" && bugs[0].title.starts_with("Register"), "{bugs:?}");
 
     unsafe { std::env::set_var("NTESTS_FAKE_DELAY", "1") };
     let slow = runner::start(&store, &db, &project, &options, Arc::new(|_| {})).unwrap();

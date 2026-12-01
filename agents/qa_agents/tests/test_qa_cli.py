@@ -67,3 +67,31 @@ def test_runs_and_bugs_are_read_from_each_runs_results(home, capsys):
     assert '1 passed, 1 failed; 1 bug' in capsys.readouterr().out
     assert qa_cli.main(['bugs', 'shop']) == qa_cli.BUGS
     assert qa_cli._run_dir(qa_cli.Project('shop'), '20261108') == run
+
+
+def test_a_driving_program_makes_or_updates_the_project_with_url_and_hears_json_lines(home, monkeypatch, capsys):
+    """The desktop app owns its projects: it passes --url, --allow-forms and --field, and reads --json lines."""
+    seen = []
+
+    async def learn(project, args):
+        qa_cli.events.emit('done', 'Learned')
+        seen.append(project.load())
+        return qa_cli.DONE
+    monkeypatch.setattr(qa_cli, 'learn', learn)
+    assert qa_cli.main(['learn', 'p1a2', '--url', 'http://127.0.0.1:5000/', '--allow-forms', '--field', 'phone=555', '--json']) == 0
+    assert seen[-1]['url'] == 'http://127.0.0.1:5000/' and seen[-1]['allow_forms'] is True and seen[-1]['field_values'] == {'phone': '555'}
+    assert json.loads(capsys.readouterr().out.splitlines()[0]) == {'type': 'done', 'text': 'Learned'}
+
+    qa_cli.main(['learn', 'p1a2', '--url', 'https://shop.example.com/'])
+    assert seen[-1]['host'] == 'shop.example.com' and seen[-1]['allow_forms'] is False and seen[-1]['field_values'] == {'phone': '555'}, \
+        'kept what was not given again'
+
+
+def test_a_login_given_in_the_environment_is_used_and_never_written(home, monkeypatch):
+    qa_cli.main(['project', 'add', 'shop', 'https://shop.example.com/'])
+    monkeypatch.setattr(qa_cli, 'GIVEN_LOGIN', True)
+    monkeypatch.setenv('QA_LOGIN_USERNAME', 'tester@example.com')
+    monkeypatch.setenv('QA_LOGIN_PASSWORD', 's3cret!')
+    profile = qa_cli.Project('shop').profile()
+    assert profile.value_for('Password') == 's3cret!' and profile.value_for('Email') == 'tester@example.com'
+    assert not qa_cli.Project('shop').login_file.exists()

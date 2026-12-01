@@ -1,7 +1,7 @@
-//! The agents the app can run. Each one describes itself in an `agent.json`, so adding an agent means adding a folder,
-//! not changing the app. The site learner is built in and needs no file, because its folder is the Python project, which
-//! the app doesn't write to; an `agent.json` there replaces the built-in description. Other agents live in folders under
-//! `<data folder>/agents`.
+//! The agents the app can run. Two are built in, the agents of this repository's `agents/` folder, run through their
+//! `qa` command line: the site learner (`qa learn`) and the functional tester (`qa test`). Any other agent describes
+//! itself in an `agent.json` in a folder under `<data folder>/agents`, so adding one means adding a folder, not
+//! changing the app.
 
 use crate::health;
 use crate::models::{Check, Settings};
@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub const LEARNER: &str = "learning";
+pub const TESTER: &str = "functional";
 pub const MANIFEST: &str = "agent.json";
 
 /// One setting a run of the agent takes, shown as a field in the run dialog.
@@ -63,20 +64,15 @@ fn option(name: &str, label: &str, kind: &str, default: Value, help: &str) -> Ag
     AgentOption { name: name.into(), label: label.into(), kind: kind.into(), default, help: help.into(), needs_consent: false }
 }
 
-fn learner() -> Agent {
+fn builtin(id: &str, name: &str, description: &str, command: &str, options: Vec<AgentOption>) -> Agent {
     Agent {
-        id: LEARNER.into(),
-        name: "Site learner".into(),
-        description: "Explores the site like a senior QA, learns its pages, flows and rules, and finds what broke since the last visit.".into(),
+        id: id.into(),
+        name: name.into(),
+        description: description.into(),
         version: String::new(),
-        command: ["{python}", "-u", health::AGENT_SCRIPT, "{url}", "--workspace", "{workspace}"].map(String::from).to_vec(),
-        options: vec![
-            option("visits", "Visits", "int", json!(2), "Visits in a row; each one learns from the ones before"),
-            option("actions", "Actions per visit", "int", json!(40), "Most actions in each visit"),
-            option("headless", "Hide the browser", "bool", json!(false), ""),
-            AgentOption { needs_consent: true, ..option("allowForms", "Submit forms", "bool", json!(false), "Only for a site you may test") },
-            option("vision", "Use screenshots", "bool", json!(false), "Send screenshots to the model for pages with little text"),
-        ],
+        // Shown on the Agents page; the runner builds the real command line (runner::builtin_command)
+        command: ["{python}", "-m", "qa_agents.cli", command, "{project}", "--url", "{url}", "--json"].map(String::from).to_vec(),
+        options,
         needs: ["python", "llm", "browser"].map(String::from).to_vec(),
         folder: String::new(),
         builtin: true,
@@ -84,6 +80,43 @@ fn learner() -> Agent {
         checks: vec![],
         ready: false,
     }
+}
+
+/// The learner's options are RunOptions' own fields (visits, actions, headless, allowForms); the dialog shows them itself.
+fn learner() -> Agent {
+    builtin(
+        LEARNER,
+        "Site learner",
+        "Explores the site like a senior QA, learns its pages, flows, rules and dependencies, and finds what broke since the last visit.",
+        "learn",
+        vec![
+            option("visits", "Visits", "int", json!(2), "Visits in a row; each one learns from the ones before"),
+            option("actions", "Actions per visit", "int", json!(40), "Most actions in each visit"),
+            option("headless", "Hide the browser", "bool", json!(false), ""),
+            AgentOption { needs_consent: true, ..option("allowForms", "Submit forms", "bool", json!(false), "Only for a site you may test") },
+        ],
+    )
+}
+
+/// The tester's options arrive in RunOptions' values, like an added agent's.
+fn tester() -> Agent {
+    builtin(
+        TESTER,
+        "Functional tester",
+        "Designs test cases from what the learner knows, runs them in a real browser, and re-runs each failure in a clean one to confirm the bug.",
+        "test",
+        vec![
+            option("feature", "Feature", "text", json!(""), "Only this feature, in your words: \"sign in\", \"checkout\". Empty tests everything known"),
+            option("learnFirst", "Learn first", "bool", json!(false), "Learn the site before testing it"),
+            option("confirm", "Confirm bugs", "bool", json!(true), "Re-run each failure in a clean browser before calling it a bug"),
+            option("headless", "Hide the browser", "bool", json!(true), ""),
+            AgentOption { needs_consent: true, ..option("allowForms", "Submit forms", "bool", json!(false), "Only for a site you may test") },
+        ],
+    )
+}
+
+pub fn is_builtin(id: &str) -> bool {
+    id == LEARNER || id == TESTER
 }
 
 fn read_manifest(folder: &Path) -> std::result::Result<Agent, String> {
@@ -124,7 +157,7 @@ fn check(agent: &mut Agent, settings: &Settings, model_ok: Option<bool>) {
         name: "Folder".into(),
         ok: folder.is_dir(),
         detail: agent.folder.clone(),
-        fix: if agent.builtin { format!("Set the folder that holds {} in Settings.", health::AGENT_SCRIPT) } else { "The folder is gone. Add it again.".into() },
+        fix: if agent.builtin { "Set the agents folder (the repository's agents/) in Settings.".into() } else { "The folder is gone. Add it again.".into() },
     }];
     if agent.builtin && folder.is_dir() && !folder.join(health::AGENT_SCRIPT).is_file() {
         checks[0] = Check { ok: false, detail: format!("No {} in {}", health::AGENT_SCRIPT, agent.folder), ..checks[0].clone() };
@@ -147,21 +180,17 @@ fn check(agent: &mut Agent, settings: &Settings, model_ok: Option<bool>) {
     agent.checks = checks;
 }
 
-/// Every agent: the built-in learner first, then the added ones by name. `look_at_model` asks the model once, which
+/// Every agent: the built-in ones first, then the added ones by name. `look_at_model` asks the model once, which
 /// takes up to 3 seconds when it's down.
 pub fn list(settings: &Settings, look_at_model: bool) -> Result<Vec<Agent>> {
-    let mut learner = match read_manifest(Path::new(&settings.agent_dir)) {
-        Ok(own) => Agent { id: LEARNER.into(), builtin: true, ..own },
-        Err(_) => learner(),
-    };
-    learner.folder = settings.agent_dir.clone();
-    let mut agents = vec![learner];
+    let folder = health::agent_dir(settings).display().to_string();
+    let mut agents: Vec<Agent> = [learner(), tester()].into_iter().map(|a| Agent { folder: folder.clone(), ..a }).collect();
 
     let mut added = vec![];
     if let Ok(entries) = std::fs::read_dir(paths::agents_dir()) {
         for folder in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
             added.push(match read_manifest(&folder) {
-                Ok(agent) if agent.id == LEARNER => broken(&folder, format!("id \"{LEARNER}\" is the built-in site learner's")),
+                Ok(agent) if is_builtin(&agent.id) => broken(&folder, format!("id \"{}\" is a built-in agent's", agent.id)),
                 Ok(agent) => Agent { folder: folder.display().to_string(), ..agent },
                 Err(problem) => broken(&folder, problem),
             });
@@ -206,13 +235,14 @@ mod tests {
         let settings = Settings { agent_dir: "Z:/nowhere".into(), disabled_agents: vec!["a11y".into()], ..Settings::default() };
         let agents = list(&settings, false).unwrap();
         let ids: Vec<&str> = agents.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["learning", "a11y", "bad", "copy"]);
+        assert_eq!(ids, ["learning", "functional", "a11y", "bad", "copy"]);
 
-        assert!(agents[0].builtin && agents[0].enabled && !agents[0].ready);
-        assert_eq!(agents[0].options.len(), 5);
-        assert!(!agents[1].enabled && agents[1].ready, "an agent that's off still says whether it could run");
-        assert!(agents[2].checks[0].detail.starts_with(MANIFEST));
-        assert!(agents[3].checks[0].detail.contains("built-in"));
+        assert!(agents[0].builtin && agents[0].enabled && agents[1].builtin);
+        assert_eq!((agents[0].options.len(), agents[1].options.len()), (4, 5));
+        assert!(agents[0].folder.ends_with("agents"), "a checkout finds its own agents folder: {}", agents[0].folder);
+        assert!(!agents[2].enabled && agents[2].ready, "an agent that's off still says whether it could run");
+        assert!(agents[3].checks[0].detail.starts_with(MANIFEST));
+        assert!(agents[4].checks[0].detail.contains("built-in"));
         assert!(!is_enabled(&settings, "a11y") && is_enabled(&settings, LEARNER));
     }
 }

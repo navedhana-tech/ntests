@@ -47,6 +47,10 @@ def _rows(memory: Any, sql: str, *args: Any) -> list[dict[str, Any]]:
     return [dict(r) for r in memory.db.execute(sql, (memory.website, *args))]
 
 
+def _has(memory: Any, table: str) -> bool:
+    return memory.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
+
+
 def _observations_by_flow(memory: Any) -> dict[str, list[dict[str, Any]]]:
     by_flow: dict[str, list[dict[str, Any]]] = {}
     for row in _rows(memory, 'SELECT id, flow, run, verdict FROM observations WHERE website = ? ORDER BY id'):
@@ -155,6 +159,10 @@ def export(memory: Any, out: Path) -> Path:
         if e['relation'] == 'CONTAINS':
             pages_of.setdefault(e['dst'], []).append(e['src'].removeprefix(f'{PAGE}:'))
     every = claims(memory)
+    state = {r['flow']: (json.loads(r['requires'] or '[]'), json.loads(r['produces'] or '[]'))
+             for r in _rows(memory, 'SELECT flow, requires, produces FROM flow_state WHERE website = ?')} if _has(memory, 'flow_state') else {}
+    usage = {r['run']: r for r in _rows(memory, 'SELECT run, COUNT(*) AS calls, SUM(seconds) AS seconds, '
+                                               'SUM(COALESCE(prompt_tokens, 0) + COALESCE(answer_tokens, 0)) AS tokens FROM llm_usage WHERE website = ? GROUP BY run')}
 
     files: dict[str, Any] = {
         'website_profile.json': {'website': memory.website, **(memory.overview() or {})},
@@ -175,9 +183,13 @@ def export(memory: Any, out: Path) -> Path:
             for n in nodes if n['type'] == COMPONENT],
         'behaviour/interactions.json': [c for c in every if c['type'] in ('interaction', 'flow_outcome')],
         'behaviour/flows.json': [{'id': f.id, 'page': f.page, 'goal': f.goal, 'intent': f.intent, 'source': f.source, 'verdict': f.verdict,
+                                  'importance': f.importance, 'status': f.status, 'last_result': f.last_result, 'times_done': f.times_done,
+                                  'requires': state.get(f.id, ([], []))[0], 'produces': state.get(f.id, ([], []))[1],
                                   'steps': [{'component': s.get('component'), 'name': s.get('name')} for s in f.steps], 'last_visit': f.last_run}
                                  for f in memory.flows()],
-        'behaviour/workflows.json': [{'id': j.id, 'goal': j.goal, 'steps': j.steps, 'verdict': j.verdict, 'failed_at': j.failed_at, 'last_visit': j.last_run}
+        'behaviour/data_checks.json': _rows(memory, 'SELECT flow, kind, passed, detail, run FROM data_checks WHERE website = ?') if _has(memory, 'data_checks') else [],
+        'behaviour/surprises.json': _rows(memory, 'SELECT run, component, expected, actual FROM surprises WHERE website = ? ORDER BY run DESC LIMIT 200'),
+        'behaviour/workflows.json': [{'id': j.id, 'goal': j.goal, 'steps': j.steps, 'verdict': j.verdict, 'failed_at': j.failed_at, 'times_run': j.times_run, 'last_visit': j.last_run}
                                      for j in memory.journeys.all()],
         'behaviour/state_transitions.json': [c for c in every if c['type'] == 'state_need'],
         'behaviour/experiments.json': [c for c in every if c['type'] == 'behaviour'],
@@ -192,6 +204,10 @@ def export(memory: Any, out: Path) -> Path:
         'evidence/observations.json': [{**{k: v for k, v in o.items() if k != 'website'}, 'typed': _hide_passwords(memory, o['typed'])}
                                        for o in memory.observations._rows()],
         'intelligence/claims.json': every,
+        # Each visit: when, how many actions, what it added, and what the LLM cost. For a screen that shows learning over time
+        'history/visits.json': [{**r, 'llm_calls': usage.get(r['run'], {}).get('calls', 0), 'llm_seconds': round(usage.get(r['run'], {}).get('seconds') or 0, 1),
+                                 'llm_tokens': usage.get(r['run'], {}).get('tokens') or 0}
+                                for r in _rows(memory, 'SELECT run, started, ended, actions, new_nodes, new_edges, surprises FROM runs WHERE website = ? ORDER BY run')],
         'intelligence/coverage.json': {**memory.coverage(), 'claims_by_status': {s: sum(c['status'] == s for c in every) for s in (OBSERVED, INFERRED, UNVERIFIED, CONTRADICTED, STALE)}},
         'intelligence/knowledge_gaps.json': {**memory.gaps(), 'unverified_claims': [c['id'] for c in every if c['status'] == UNVERIFIED]},
     }

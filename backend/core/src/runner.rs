@@ -1,9 +1,10 @@
-//! Runs the Python agent for a project and follows it. The agent is started through its own command line, in its own
-//! folder, so the Python project needs no change. Every line it prints is saved to the run's log first, then handed on
-//! as an event, so a screen that reloads can rebuild the run from the log.
+//! Runs an agent for a project and follows it. The built-in agents are started through the agents' `qa` command line
+//! (`python -m qa_agents.cli learn|test <project> --url ... --json`), added agents through their `agent.json`. Every
+//! line an agent prints is saved to the run's log first, then handed on as an event, so a screen that reloads can
+//! rebuild the run from the log. The contract is in docs/ARCHITECTURE.md.
 
 use crate::events::{self, Event};
-use crate::health::{self, AGENT_SCRIPT, quiet_command};
+use crate::health::{self, quiet_command};
 use crate::agents::{self, Agent};
 use crate::models::{Project, Run, RunOptions, Settings};
 use crate::store::{Store, new_id, now};
@@ -25,7 +26,7 @@ pub enum Update {
 
 pub type Listener = Arc<dyn Fn(Update) + Send + Sync>;
 
-/// The site profile the agents read: fixed field values, and logins as names of environment variables.
+/// The site profile an added agent reads: fixed field values, and logins as names of environment variables.
 fn write_profile(project: &Project) -> Result<Option<PathBuf>> {
     if project.field_values.is_empty() && project.logins.is_empty() {
         return Ok(None);
@@ -83,43 +84,39 @@ pub fn recover(store: &Store) -> Result<()> {
     Ok(())
 }
 
-/// The agent a run is for: None for the site learner, which has its own command line.
+/// The agent a run is for; empty options mean the site learner.
 fn agent_of(options: &RunOptions) -> &str {
     if options.agent.is_empty() { agents::LEARNER } else { &options.agent }
 }
 
-/// Whether a run can start, and the added agent it runs, if it isn't the site learner.
-pub fn check_can_start(store: &Store, project: &Project, options: &RunOptions) -> Result<Option<Agent>> {
+/// Whether a run can start, and the agent it runs.
+pub fn check_can_start(store: &Store, project: &Project, options: &RunOptions) -> Result<Agent> {
     let id = agent_of(options);
     let settings = store.settings()?;
-    let agent = if id == agents::LEARNER {
-        None
-    } else {
-        Some(agents::list(&settings, false)?.into_iter().find(|a| a.id == id).ok_or_else(|| Error::not_found(format!("No agent {id}. See the Agents page.")))?)
-    };
-    let name = agent.as_ref().map_or("The site learner", |a| a.name.as_str());
-    if agent.is_none() && (options.visits == 0 || options.visits > 10 || options.actions == 0 || options.actions > 500) {
+    let agent = agents::list(&settings, false)?.into_iter().find(|a| a.id == id).ok_or_else(|| Error::not_found(format!("No agent {id}. See the Agents page.")))?;
+    let learner = id == agents::LEARNER;
+    if learner && (options.visits == 0 || options.visits > 10 || options.actions == 0 || options.actions > 500) {
         return Err(Error::invalid("Visits must be 1 to 10, and actions per visit 1 to 500."));
     }
-    let wants_forms = match &agent {
-        None => options.allow_forms,
-        Some(a) => a.options.iter().any(|o| o.needs_consent && options.values.get(&o.name).unwrap_or(&o.default) == &serde_json::Value::Bool(true)),
+    let wants_forms = if learner {
+        options.allow_forms
+    } else {
+        agent.options.iter().any(|o| o.needs_consent && options.values.get(&o.name).unwrap_or(&o.default) == &serde_json::Value::Bool(true))
     };
     if wants_forms && !project.allow_forms {
         return Err(Error::invalid("This project doesn't allow submitting forms. Allow it in the project's settings first, only for a site you may test."));
     }
-    if store.running()?.iter().any(|r| r.project_id == project.id && r.agent_id == id && r.pid.is_some_and(pid_alive)) {
-        return Err(Error::conflict(format!("{name} is already running on this project. Two at once would share one memory of the site.")));
+    // The learner and the tester share one memory of the site, so only one of them runs on a project at a time
+    let shares_memory = |other: &str| other == id || (agent.builtin && agents::is_builtin(other));
+    if store.running()?.iter().any(|r| r.project_id == project.id && shares_memory(&r.agent_id) && r.pid.is_some_and(pid_alive)) {
+        return Err(Error::conflict(format!("{} can't start: an agent sharing its memory of the site is already running on this project.", agent.name)));
     }
     if !agents::is_enabled(&settings, id) {
-        return Err(Error::not_ready(format!("{name} is turned off. Turn it on in Agents.")));
+        return Err(Error::not_ready(format!("{} is turned off. Turn it on in Agents.", agent.name)));
     }
-    let checks = match &agent {
-        None => health::check(&settings).checks,
-        Some(a) => a.checks.clone(),
-    };
+    let checks = if agent.builtin { health::check(&settings).checks } else { agent.checks.clone() };
     if let Some(problem) = checks.iter().find(|c| !c.ok && c.name != "Model") {
-        return Err(Error::not_ready(format!("{name}: {}: {}. {}", problem.name, problem.detail, problem.fix)));
+        return Err(Error::not_ready(format!("{}: {}: {}. {}", agent.name, problem.name, problem.detail, problem.fix)));
     }
     Ok(agent)
 }
@@ -151,28 +148,54 @@ fn agent_command(agent: &Agent, project: &Project, options: &RunOptions, python:
     Ok((command, PathBuf::from(program)))
 }
 
-fn learner_command(settings: &Settings, options: &RunOptions, python: &Path, profile: Option<&Path>) -> Command {
+/// A built-in agent's command line: the agents' `qa` CLI, which makes or updates its own project from `--url`, so the
+/// app's project is the only one anybody edits. The learner takes RunOptions' own fields, the tester its values.
+fn builtin_command(agent: &Agent, settings: &Settings, project: &Project, options: &RunOptions, python: &Path) -> Command {
+    let dir = health::agent_dir(settings);
+    let learner = agent.id == agents::LEARNER;
+    let on = |name: &str, default: bool| options.values.get(name).and_then(serde_json::Value::as_bool).unwrap_or(default);
     let mut command = quiet_command(python);
     command
-        .arg("-u")
-        .arg(Path::new(&settings.agent_dir).join(AGENT_SCRIPT))
-        .args(["--runs", &options.visits.to_string(), "--actions", &options.actions.to_string()])
-        .arg("--workspace")
-        .arg(paths::sites_dir())
-        .current_dir(&settings.agent_dir);
-    if options.allow_forms {
+        .args(["-u", "-m", "qa_agents.cli", if learner { "learn" } else { "test" }, &project.id, "--url", &project.url, "--json"])
+        .current_dir(&dir)
+        .env("PYTHONPATH", health::python_path(&dir))
+        .env("QA_WORKSPACE", paths::projects_dir());
+    let (headless, forms) = if learner { (options.headless, options.allow_forms) } else { (on("headless", true), on("allowForms", false)) };
+    if !headless {
+        command.arg("--watch");
+    }
+    if forms {
         command.arg("--allow-forms");
     }
-    if options.headless {
-        command.arg("--headless");
+    for (name, value) in &project.field_values {
+        command.arg("--field").arg(format!("{name}={value}"));
     }
-    if options.vision {
-        command.arg("--vision");
-    }
-    if let Some(profile) = profile {
-        command.arg("--profile").arg(profile);
+    if learner {
+        command.args(["--visits", &options.visits.to_string(), "--actions", &options.actions.to_string()]);
+    } else {
+        if let Some(feature) = options.values.get("feature").and_then(serde_json::Value::as_str).map(str::trim).filter(|f| !f.is_empty()) {
+            command.arg("--feature").arg(feature);
+        }
+        if on("learnFirst", false) {
+            command.arg("--learn-first");
+        }
+        if !on("confirm", true) {
+            command.arg("--no-confirm");
+        }
     }
     command
+}
+
+/// A project's login as the `qa` agents take it: a keyword naming a password field gives the password, any other the
+/// username. Values come from the OS keychain and go only into the agent's environment.
+fn login_env(project: &Project) -> Result<Vec<(&'static str, String)>> {
+    let mut env = vec![];
+    for keyword in &project.logins {
+        if let Some(value) = secrets::read(&project.id, keyword)? {
+            env.push((if keyword.to_lowercase().contains("pass") { "QA_LOGIN_PASSWORD" } else { "QA_LOGIN_USERNAME" }, value));
+        }
+    }
+    Ok(env)
 }
 
 fn follow(source: impl Read + Send + 'static, run_id: String, log: Arc<Mutex<std::fs::File>>, seen: Arc<Mutex<Vec<Event>>>, listener: Listener) -> std::thread::JoinHandle<()> {
@@ -199,19 +222,26 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
     let agent = check_can_start(store, project, options)?;
     let settings = store.settings()?;
     let python = health::python_for(&settings);
-    let profile = write_profile(project)?;
     let run_id = new_id("r");
     std::fs::create_dir_all(paths::runs_dir())?;
-    std::fs::create_dir_all(paths::sites_dir())?;
+    std::fs::create_dir_all(paths::projects_dir())?;
     let log_path = paths::runs_dir().join(format!("{run_id}.log"));
 
-    let (mut command, program) = match &agent {
-        None => {
-            let mut command = learner_command(&settings, options, &python, profile.as_deref());
-            command.arg(&project.url);
-            (command, python.clone())
+    let (mut command, program) = if agent.builtin {
+        let mut command = builtin_command(&agent, &settings, project, options, &python);
+        command.envs(login_env(project)?);
+        (command, python.clone())
+    } else {
+        let (mut command, program) = agent_command(&agent, project, options, &python)?;
+        if let Some(profile) = write_profile(project)? {
+            command.env("NTESTS_PROFILE", profile);
         }
-        Some(agent) => agent_command(agent, project, options, &python)?,
+        for (n, keyword) in project.logins.iter().enumerate() {
+            if let Some(value) = secrets::read(&project.id, keyword)? {
+                command.env(secrets::env_name(n), value);
+            }
+        }
+        (command, program)
     };
     command
         .env("PYTHONUNBUFFERED", "1")
@@ -220,19 +250,10 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(profile) = &profile {
-        // Added agents find the site profile here; the learner also gets it as --profile
-        command.env("NTESTS_PROFILE", profile);
-    }
-    for (n, keyword) in project.logins.iter().enumerate() {
-        if let Some(value) = secrets::read(&project.id, keyword)? {
-            command.env(secrets::env_name(n), value);
-        }
-    }
 
     let mut child = command.spawn().map_err(|e| Error::not_ready(format!("Could not start {}: {e}", program.display())))?;
     let pid = child.id();
-    let learner = agent.is_none();
+    let learner = agent.id == agents::LEARNER;
     let run = Run {
         id: run_id.clone(),
         project_id: project.id.clone(),

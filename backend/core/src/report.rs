@@ -35,7 +35,7 @@ pub fn markdown(store: &Store, project: &Project) -> Result<String> {
         }
         out.push('\n');
     }
-    let rules: Vec<&String> = overview.rules.iter().chain(&overview.beliefs).collect();
+    let rules: Vec<&String> = overview.rules.iter().collect();
     if !rules.is_empty() {
         out.push_str("Rules the evidence shows:\n\n");
         for r in rules {

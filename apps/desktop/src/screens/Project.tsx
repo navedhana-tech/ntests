@@ -17,7 +17,7 @@ type Tab = "overview" | "findings" | "flows" | "pages" | "journeys" | "learned" 
 
 function Overview({ u, onTab }: { u: Understanding; onTab: (t: Tab) => void }) {
   const o = u.overview;
-  const rules = [...o.rules, ...o.beliefs.filter((b) => !o.rules.includes(b))];
+  const rules = o.rules;
   const broken = u.flows.filter((f) => f.verdict === "did_not_work" && f.intent === "normal").slice(0, 5);
   const maxCalls = Math.max(1, ...u.visits.map((v) => v.llmCalls));
   const lastVisit = Math.max(0, ...u.changes.map((c) => c.afterVisit));

@@ -68,8 +68,8 @@ export function Settings() {
           <div className="card">
             <h3>Agents</h3>
             <div className="form">
-              <Field label="Agents folder" hint="The folder that holds run_learning_agent.py. The app only runs it and reads what it stores; it never changes it.">
-                <input className="input mono" value={settings.agentDir} onChange={(e) => set({ agentDir: e.target.value })} placeholder="E:\\agents\\browser_use" spellCheck={false} />
+              <Field label="Agents folder" hint="The repository's agents folder, which holds qa_agents. Leave empty to use the one next to this app's source. The app runs the agents' qa command and reads the knowledge they export.">
+                <input className="input mono" value={settings.agentDir} onChange={(e) => set({ agentDir: e.target.value })} placeholder="Found by itself: ntests\agents" spellCheck={false} />
               </Field>
               <Field label="Python" hint={`Leave empty to use the virtual environment next to the agents folder. Now using: ${health?.python ?? "?"}`}>
                 <input className="input mono" value={settings.python} onChange={(e) => set({ python: e.target.value })} placeholder="Found next to the agents folder" spellCheck={false} />

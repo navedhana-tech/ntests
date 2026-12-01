@@ -1,6 +1,6 @@
 # Demo: learn OrangeHRM, then test one feature, with `qa`
 
-Every command runs in PowerShell, from the `browser_use` folder (`.\qa` is short for `python qa_cli.py`):
+Every command runs in PowerShell, from the repository root (`.\qa` is short for `.\agents\qa.cmd`):
 
 ```powershell
 cd E:\Research_Proects\browser-kernal\browser_use

@@ -3,7 +3,7 @@
 Learns any website with the LLM first, and needs the LLM less as it gains experience.
 
 ```bash
-python run_learning_agent.py https://www.example.com/ --runs 3 --actions 40
+python -m qa_agents.learning_agent.run https://www.example.com/ --runs 3 --actions 40
 ```
 
 Before each visit, `agents/llm_readiness.py` checks that the model answers. A local server that is down is started with
@@ -254,7 +254,7 @@ Rebuilt from evidence after each run, with no LLM call, and shown at the top of 
 ## Measuring accuracy
 
 ```bash
-python run_accuracy_check.py --runs 2 --actions 25 --label my-change
+python agents/benches/run_accuracy_check.py --runs 2 --actions 25 --label my-change
 ```
 
 Runs the agent on local clinic, bank, blog, news, portal and shop sites (`tests/sector_sites.py`, where the news site holds

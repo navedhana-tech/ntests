@@ -90,10 +90,10 @@ Reused: `knowledge/memory_graph.py` (the graph, SQLite plus NetworkX), `explorat
 
 ```bash
 powershell -File scripts/start_llm.ps1
-python run_learning_agent.py https://site/ --runs 3 --actions 40 --allow-forms
-python run_learning_agent.py https://site/ --allow-forms --allow-test-passwords
-python run_learning_agent.py https://site/ --allow-forms --profile site.json
-python run_accuracy_check.py --runs 2 --actions 25 --label my-change
+python -m qa_agents.learning_agent.run https://site/ --runs 3 --actions 40 --allow-forms
+python -m qa_agents.learning_agent.run https://site/ --allow-forms --allow-test-passwords
+python -m qa_agents.learning_agent.run https://site/ --allow-forms --profile site.json
+python agents/benches/run_accuracy_check.py --runs 2 --actions 25 --label my-change
 ../.venv/Scripts/python -m pytest learning_agent/tests knowledge/tests/test_memory_graph.py -q -p no:cacheprovider
 ```
 

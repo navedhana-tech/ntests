@@ -96,17 +96,14 @@ export function PagesTab({ u }: { u: Understanding }) {
     <table className="table">
       <thead><tr><th>Page</th><th>What it is for</th><th>Flows</th><th>Confidence</th></tr></thead>
       <tbody>
-        {u.pages.map((p) => {
-          const total = p.support + p.doubts;
-          return (
-            <tr key={p.page}>
-              <td className="mono small">{p.page}</td>
-              <td className="selectable">{p.purpose || <span className="muted">Not described</span>}</td>
-              <td>{p.flows}</td>
-              <td>{total === 0 ? <span className="muted small">Not tested yet</span> : <Badge tone={p.support >= p.doubts ? "pass" : "warn"}>{p.support} of {total} results agree</Badge>}</td>
-            </tr>
-          );
-        })}
+        {u.pages.map((p) => (
+          <tr key={p.page}>
+            <td className="mono small">{p.page}</td>
+            <td className="selectable">{p.purpose || <span className="muted">Not described</span>}</td>
+            <td>{p.flows}</td>
+            <td>{p.confidence ? <Badge tone={p.confidence >= 0.5 ? "pass" : "warn"}>{Math.round(p.confidence * 100)}%</Badge> : <span className="muted small">Not tested yet</span>}</td>
+          </tr>
+        ))}
       </tbody>
     </table>
   );
@@ -158,7 +155,7 @@ export function LearnedTab({ project, u }: { project: Project; u: Understanding 
           <h3>Field rules</h3>
           <p className="muted small">What the site said each field must hold, turned into rules the agents fill by.</p>
           {u.fieldRules.length === 0 ? <p className="muted">None yet.</p> : (
-            <ul className="list">{u.fieldRules.map((r) => <li key={`${r.field}${r.rule}`}><strong>{r.field}</strong>: {r.rule.replace("_", " ")} {r.value.replace(/[{}]/g, "")}</li>)}</ul>
+            <ul className="list">{u.fieldRules.map((r) => <li key={`${r.field}${r.rule}`}><strong>{r.field}</strong>: {r.rule} <span className="muted small">({r.value})</span></li>)}</ul>
           )}
         </div>
         <div className="card">

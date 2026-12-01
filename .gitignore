@@ -45,3 +45,6 @@ build/
 /agents/scratch/
 /agents/archived/
 *.jsonl
+
+# Browser profiles browser-use writes next to its package while tests run
+browser_use_data/

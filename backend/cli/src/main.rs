@@ -569,7 +569,7 @@ fn main() -> ExitCode {
                 let verdict = if j.verdict.is_empty() { "not run yet".to_string() } else { j.verdict.replace('_', " ") };
                 println!("journey: {} [{verdict}]", j.steps.join(" -> "));
             }
-            for rule in o.rules.iter().chain(&o.beliefs) {
+            for rule in &o.rules {
                 println!("rule: {rule}");
             }
             ExitCode::SUCCESS
