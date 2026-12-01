@@ -33,8 +33,18 @@ def is_submit_type(control: dict[str, Any]) -> bool:
 def scope_fields(controls: list[dict[str, Any]]) -> None:
     """Each field gets the name of the button that sends it as its scope, so the Email of a sign-up form and the Email of a
     sign-in form are two components, with their own rules and values, even when the site gives both the same id."""
+    # Several buttons can share a container with one field, like a feed's "Most Recent" above a post box and its "Post" below.
+    # The field belongs to the nearest: the button sharing its closest container. The first on the page wins only a tie
+    nearest: dict[int, tuple[int, dict[str, Any]]] = {}
     for button in (c for c in controls if is_submit_type(c)):
+        around = set(button.get('ancestors') or [])
         for field in fields_for(button, controls):
+            distance = next((n for n, ancestor in enumerate(field.get('ancestors') or []) if ancestor in around), len(around))
+            if id(field) not in nearest or distance < nearest[id(field)][0]:
+                nearest[id(field)] = (distance, button)
+    for field in controls:
+        if id(field) in nearest:
+            button = nearest[id(field)][1]
             field.setdefault('scope', ' '.join(str(button.get('ax_name') or button.get('text_content') or '').split()).lower()[:40])
 
 

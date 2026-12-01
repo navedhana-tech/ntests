@@ -106,11 +106,8 @@ def claims(memory: Any) -> list[dict[str, Any]]:
         status = OBSERVED if journey.verdict == 'worked' else CONTRADICTED if journey.verdict == 'did_not_work' else UNVERIFIED
         found.append(_claim(memory, 'workflow', f'journey:{journey.id}', path, status, [f'flow:{s}' for s in journey.steps], journey.last_run, journey.last_run))
 
-    for belief, times in memory.observations.belief_support().items():
-        found.append(_claim(memory, 'business_rule', 'site', belief, INFERRED if times > 1 else UNVERIFIED, ['observations'], 0, 0, times))
-    overview = memory.overview() or {}
-    for rule in overview.get('rules') or []:
-        found.append(_claim(memory, 'business_rule', 'site', rule, INFERRED, ['site_overview'], overview.get('run', 0), overview.get('run', 0)))
+    # A business rule is a claim only when the site showed it: validation rules, state needs and data dependencies above. What an
+    # LLM made of one result is not kept; on a real site most of those were false
 
     for endpoint in memory.api.endpoints():
         what = f"{endpoint['method']} {endpoint['route']} answers {', '.join(sorted(endpoint['statuses']))}"

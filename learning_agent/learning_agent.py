@@ -110,6 +110,7 @@ class LearningAgent:
         self.last_experiment: tuple[str, str] | None = None  # (kind, flow) of the experiment run last
         self.pages_asked_this_run: set[str] = set()
         self.pages_loaded_this_run: set[str] = set()
+        self.pages_reloaded_empty: set[str] = set()  # read with no controls and given a wait and a reload, once per visit
         self.pages_followed_up_this_run: set[str] = set()
         self.api_calls_seen: set[tuple] = set()
         self.done_this_session: list[str] = []  # flows that changed the session's cookies or storage, in order: the state later flows depend on
@@ -153,6 +154,7 @@ class LearningAgent:
                 await self._run_flow(by_id[flow_id], await self._read_and_record_page())
 
     async def run(self, max_actions: int) -> None:
+        began = time.perf_counter()
         self.actions_left = max_actions
         self.checking_budget = int(max_actions * self.CHECKING_SHARE)
         self.checking_spent = 0
@@ -177,6 +179,10 @@ class LearningAgent:
                     self.memory.finish_flow(self.flow_running, self.flow_running.status, f'crashed: {str(e)[:150]}', failed=True)
                     self.flow_running = None
                 await self.browser.open_url(self.start_url)
+        used = max_actions - self.actions_left
+        why = 'the action budget is used up' if self.actions_left <= 0 else 'steps kept failing' if failed_steps >= self.MAX_FAILED_STEPS else 'nothing was left to do'
+        spent = ', '.join(f'{name} {seconds:.0f}s' for name, seconds in sorted(getattr(self.browser, 'seconds', {}).items(), key=lambda item: -item[1]))
+        print(f'  Visit ended after {used} actions in {time.perf_counter() - began:.0f}s: {why}. Browser time: {spent or "not measured"}', flush=True)
         for url in self.pages_to_rethink:
             self.memory.rethink_page(url)  # asked again next run, with this run's results in front of the LLM
         self.memory.journeys.build()  # from what this visit learned, so the summary and the next visit have them
@@ -191,7 +197,7 @@ class LearningAgent:
         overview = await self.advisor.site_overview()
         if overview is not None:
             print(f'  Site overview: {overview.purpose[:120]}', flush=True)
-            self.memory.remember_overview(overview.purpose, overview.journeys, overview.open_questions, overview.business_rules)
+            self.memory.remember_overview(overview.purpose, overview.journeys, overview.open_questions)
 
     def _leave_checks_over_budget(self) -> None:
         """Once experiments have used their share of the visit, the rest wait for the next one. A journey already planned, and the
@@ -264,6 +270,16 @@ class LearningAgent:
             await self.browser.show_status(f'Reading the page {route}')
             await self.browser.load_whole_page()
         page = await self.browser.read_page()
+        if not page.controls and route not in self.pages_reloaded_empty:
+            # A page with nothing to use is almost always one still loading, as on a slow first load. Believing it once ended a whole
+            # visit with "nothing left to learn", so it gets a wait, then one reload, before it counts as empty
+            self.pages_reloaded_empty.add(route)
+            await self.browser.settle()
+            page = await self.browser.read_page()
+            if not page.controls:
+                await self.browser.open_url(page.url)
+                await self.browser.settle()
+                page = await self.browser.read_page()
         page.texts = [{**item, 'text': self._without_secrets(item['text'])} for item in page.texts]
         self.memory.see_texts(page.url, page.texts)
         self.memory.templates.see(page.url, page.structure)
@@ -521,8 +537,8 @@ class LearningAgent:
         return end
 
     async def _observe(self, flow: LearnedFlow, start: PageView, end: PageView, said: list[str], tone: str, verdict: str) -> None:
-        """Every run goes into the observation log. What can be read across runs is read again, and the LLM explains any result
-        that says something, with the steps that led to it, as a QA engineer reads each result before going on."""
+        """Every run goes into the observation log, and what can be read across runs is read again. No LLM reads a result: the rules
+        it wrote from single results were often false, so a rule now comes only from what the site did (see docs/audit-and-target-architecture.md)."""
         calls = [f"{c.get('method')} {page_type_of(urlsplit(str(c.get('url'))).path)} {c.get('status')}" for c in end.api_calls
                  if c not in start.api_calls and str(c.get('method')).upper() in WRITE_METHODS]
         typed = {field: value for field, value in self.typed_this_flow.items() if value}
@@ -540,15 +556,6 @@ class LearningAgent:
             print(f'    Data made by {goal_of(maker)} is no longer usable, so it is made again when needed', flush=True)
         for flow_id, fact, _, _, times in observations.state_dependent():
             self.memory.state.need_from_answers(flow_id, fact, times)
-        observation = observations.get(observation_id)
-        plain = verdict == WORKED and not said and not calls and set(self.facts) == set(self.facts_before) and not self.shown_from
-        if observation is None or plain or observations.explained_before(observation) or not self.advisor.available:
-            return
-        await self.browser.show_status(f'Asking the LLM what this result means: {flow.goal[:60]}')
-        answer = await self.advisor.explain_observation(observation, observations.trail(observation_id), self.memory.page_meaning(flow.url) or '', self.shown_from)
-        if answer is not None:
-            belief = observations.explain(observation_id, answer.meaning, answer.belief)
-            print(f"    Understood: {answer.meaning[:110]}" + (f" | rule: {belief[:80]}" if belief else ''), flush=True)
 
     def _plan_experiments(self) -> list[tuple[str, LearnedFlow]]:
         """Planned at the start, while the session is fresh. A confirm run gets what produces its need queued just before it."""
@@ -771,10 +778,19 @@ class LearningAgent:
             # The agent filled in what the flow left out, so a predicted refusal no longer applies. A flow meant to succeed still
             # is, and the site saying "Required" after it is a refusal, not content that changed
             return effects, '', messages
-        # 201 Created is the server saying a sent thing was made, in any language. A plain 200 may still carry a refusal, so it isn't used
-        created = [f"The server answered 201 Created to {c.get('method')} {urlsplit(str(c.get('url'))).path}"
-                   for c in end.api_calls if c not in start.api_calls and str(c.get('method')).upper() in WRITE_METHODS and c.get('status') == 201]
-        if created and self.submitted is not None:
+        # The server's own answer to what the form sent comes before anyone's reading of the page: 201 Created, or 2xx with a JSON
+        # object that names no error, is the server taking it, in any language. A new line on the page, like a post's timestamp,
+        # was once read as a refusal of a write the server had accepted. A 2xx page of HTML may still be the form shown again
+        # with errors, so that is left to what the page says
+        created = []
+        for c in end.api_calls:
+            status = c.get('status') or 0
+            if c in start.api_calls or str(c.get('method')).upper() not in WRITE_METHODS or not 200 <= status < 300 or self.submitted is None:
+                continue
+            body = await self.browser.response_body(c) if status != 201 and hasattr(self.browser, 'response_body') else None
+            if status == 201 or (isinstance(body, dict) and not any(body.get(key) for key in ('error', 'errors'))):
+                created.append(f"The server answered {status}{' Created' if status == 201 else ''} to {c.get('method')} {urlsplit(str(c.get('url'))).path}")
+        if created:
             self.tone_from_browser = True
             return what_happened(start, end, [*messages, *created]), SUCCESS, created
         return effects, (await self._tone_of(messages, flow.goal) if flow.outcome else ''), messages

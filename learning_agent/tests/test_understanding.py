@@ -765,30 +765,6 @@ def test_the_trail_and_site_model_come_from_the_log(tmp_path):
     assert [o['id'] for o in memory.observations.trail(second)] == [first]
     model = memory.observations.site_model()[0]
     assert model['runs'] == 2 and model['gained'] == {'local:basket': 1} and model['verdicts'] == {'worked': 2}
-    memory.observations.explain(first, 'Adding stores the basket in the browser', 'The basket is kept in the browser')
-    assert memory.observations.explained_before(memory.observations.get(second)), 'same answer and verdict: explained already'
-    assert memory.observations.beliefs() == ['The basket is kept in the browser']
-    memory.close()
-
-
-def test_a_rule_said_again_in_other_words_counts_as_seen_again_and_opinions_are_dropped(tmp_path):
-    from browser_use.learning_agent.understanding.observations import same_rule
-
-    memory = LearningMemory(tmp_path, 'site')
-    memory.add_flow('http://x/', 'Sign in', 5, [{'component': 'component:button:in', 'name': 'In', 'value': ''}], 'llm')
-    flow = memory.flows()[0]
-    log = memory.observations
-    ids = [log.record(flow, {}, set(), set(), '/', [f'reply {n}'], 'error', [], 'did_not_work', None) for n in range(4)]
-    assert log.explain(ids[0], 'refused', 'Signing in needs an account registered first') == 'Signing in needs an account registered first'
-    assert log.explain(ids[1], 'refused', 'Signing in needs a registered account first.') == 'Signing in needs an account registered first'
-    assert log.explain(ids[2], 'refused', 'A working site must verify user credentials before granting access') == '', 'an opinion, not seen'
-    assert log.explain(ids[3], 'refused', 'The site should reject invalid names') == ''
-    assert log.belief_support().most_common() == [('Signing in needs an account registered first', 2)]
-    assert 'seen 2x' in ' '.join(memory.site_summary())
-    extra = log.record(flow, {}, set(), set(), '/', ['other'], 'error', [], 'did_not_work', None)
-    log.explain(extra, 'refused', 'Names need two words')
-    assert 'Guess from one result: Names need two words' in memory.site_summary(), 'one result is a guess, not something learned'
-    assert not same_rule('Passwords need 8 characters', 'The basket is kept in the browser')
     memory.close()
 
 

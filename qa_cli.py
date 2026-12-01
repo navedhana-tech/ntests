@@ -164,6 +164,19 @@ def cmd_project_edit(args: argparse.Namespace) -> int:
     return cmd_project_show(argparse.Namespace(name=args.name))
 
 
+def _given_password(args: argparse.Namespace) -> str:
+    """The QA_PASSWORD environment variable is the way that leaves no trace; --password also works, but stays in the
+    shell's history, so it is for throwaway test accounts only."""
+    return getattr(args, 'password', None) or os.environ.get('QA_PASSWORD', '')
+
+
+def _save_given_login(project: Project, args: argparse.Namespace) -> None:
+    """A login given with the command is saved to the project, as `qa project login` would."""
+    username, password = getattr(args, 'username', None), _given_password(args)
+    if username and password:
+        project.login_file.write_text(json.dumps({'username': username, 'password': password}), encoding='utf-8')
+
+
 def cmd_project_login(args: argparse.Namespace) -> int:
     project = need(args.name)
     if args.clear:
@@ -171,7 +184,7 @@ def cmd_project_login(args: argparse.Namespace) -> int:
         console.print(f'The login of {args.name} is removed.')
         return DONE
     username = args.username or input('Username or email: ').strip()
-    password = getpass('Password (not shown): ')
+    password = _given_password(args) or getpass('Password (not shown): ')
     if not username or not password:
         raise SystemExit('Both a username and a password are needed.')
     # ponytail: kept in plain text on this machine, as agreed for the first release; encrypting it is the second release
@@ -271,6 +284,7 @@ def _learn_options(project: Project, args: argparse.Namespace) -> argparse.Names
 
 
 async def learn(project: Project, args: argparse.Namespace) -> int:
+    _save_given_login(project, args)
     options, profile = _learn_options(project, args), project.profile()
     visits = args.visits or project.load().get('visits', 2)
     for visit in range(1, visits + 1):
@@ -388,6 +402,7 @@ def _snapshot(project: Project, run_dir: Path) -> KnowledgePackage:
 
 
 async def test(project: Project, args: argparse.Namespace) -> int:
+    _save_given_login(project, args)
     config = project.load()
     url, feature = config['url'], args.feature or ''
     allow_forms = bool(config.get('allow_forms')) or is_local_dev_host(url)
@@ -623,6 +638,7 @@ def parser() -> argparse.ArgumentParser:
     p = command('login', "Save the site's test login (asked for, the password hidden as you type)", cmd_project_login, sub)
     p.add_argument('name')
     p.add_argument('--username', help='Given here instead of asked for')
+    p.add_argument('--password', help='Stays in shell history: prefer the QA_PASSWORD environment variable')
     p.add_argument('--clear', action='store_true', help='Remove the saved login')
     command('list', 'List the projects', cmd_project_list, sub)
     p = command('show', "Show a project's settings and what is known", cmd_project_show, sub)
@@ -637,6 +653,8 @@ def parser() -> argparse.ArgumentParser:
 
     p = command('learn', 'Let the learning agent learn the site', cmd_learn)
     p.add_argument('name')
+    p.add_argument('--username', help='Test login username (saved to project)')
+    p.add_argument('--password', help='Test login password (saved to project). Stays in shell history: prefer the QA_PASSWORD environment variable')
     p.add_argument('--visits', type=int, help="Visits (default: the project's, 2)")
     p.add_argument('--actions', type=int, help=f"Most actions per visit (default: the project's, {DEFAULT_ACTIONS})")
     watch(p)
@@ -651,6 +669,8 @@ def parser() -> argparse.ArgumentParser:
                              ('run', 'Learn the site, then test it', cmd_run)]:
         p = command(name, help, func)
         p.add_argument('name', nargs='?' if name == 'test' else None)
+        p.add_argument('--username', help='Test login username (saved to project)')
+        p.add_argument('--password', help='Test login password (saved to project). Stays in shell history: prefer the QA_PASSWORD environment variable')
         p.add_argument('--feature', help='Only this feature, in your words: "sign in", "PIM", "checkout"')
         p.add_argument('--visits', type=int, help='Visits when it learns first')
         p.add_argument('--actions', type=int)

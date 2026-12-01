@@ -226,3 +226,12 @@ def test_a_switch_that_only_renames_controls_is_also_spotted(memory):
     memory.record_action(switch, 'http://x/', 'http://x/', english, german)
     assert memory.known_effects(switch)['blocked']
 
+
+def test_decoration_that_appears_is_not_something_a_control_reveals(memory):
+    save = button('Save')
+    spinner = {'tag_name': 'div', 'ax_name': 'unnamed div spinner 1', 'unnamed': True, 'attributes': {'class': 'spinner'}}
+    box = {'tag_name': 'input', 'ax_name': 'unnamed input 2', 'unnamed': True, 'attributes': {'type': 'text'}}
+    toast = button('Undo')
+    memory.record_action(save, 'http://x/', 'http://x/', [save], [save, spinner, box, toast])
+    revealed = {e['dst'] for e in memory.edges_from(component_id(save), REVEALS)}
+    assert revealed == {component_id(box), component_id(toast)}, 'the spinner is decoration; a field with no label is still a field'

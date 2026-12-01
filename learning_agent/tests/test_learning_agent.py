@@ -27,7 +27,7 @@ from browser_use.learning_agent.control_locators import find_control, locators_o
 from browser_use.learning_agent.learning_agent import LearningAgent, structural_flows
 from browser_use.learning_agent.learning_memory import LearningMemory
 from browser_use.learning_agent.context_builder import CONTROLS_LIMIT, KNOWN_ABOUT_SITE_LIMIT, ContextBuilder, controls_for_llm, describe_controls, fit
-from browser_use.learning_agent.llm_advisor import FlowAnswer, FollowUpAnswer, LlmAdvisor, MessageTonesAnswer, MovedControlAnswer, ObservationAnswer, PageAnswer, SiteOverviewAnswer, _flows_from
+from browser_use.learning_agent.llm_advisor import FlowAnswer, FollowUpAnswer, LlmAdvisor, MessageTonesAnswer, MovedControlAnswer, PageAnswer, SiteOverviewAnswer, _flows_from
 
 
 def button(name, test_id=None, index=1, **extra):
@@ -52,8 +52,6 @@ class FakeLlm:
             answer = MovedControlAnswer(control=1)
         elif output_format is SiteOverviewAnswer:
             answer = SiteOverviewAnswer(purpose='A shop', journeys=['/ then /cart: buy something'], open_questions=[])
-        elif output_format is ObservationAnswer:
-            answer = ObservationAnswer(meaning='Nothing visible happened', as_expected=False, belief='none')
         else:
             answer = FollowUpAnswer(flows=[])
         return SimpleNamespace(completion=answer)
@@ -129,7 +127,7 @@ def test_a_known_site_needs_no_llm_and_a_new_control_asks_again(tmp_path):
     llm = FakeLlm()
     browser = FakeBrowser([button('Save', 'save'), button('Open', 'open', index=2)])
     first = run(tmp_path, browser, llm)
-    assert first[-1]['llm_calls'] == 4 and first[-1]['new_flows_tried'] == 2, 'the page, what each of the 2 results meant, then the whole site'
+    assert first[-1]['llm_calls'] == 2 and first[-1]['new_flows_tried'] == 2, 'the page, then the whole site: no call per result'
 
     second = run(tmp_path, browser, llm)
     assert second[-1]['llm_calls'] == 0, 'nothing is new, so the LLM is not needed'
@@ -137,7 +135,7 @@ def test_a_known_site_needs_no_llm_and_a_new_control_asks_again(tmp_path):
 
     browser.controls.append(button('Compare', 'compare', index=3))
     third = run(tmp_path, browser, llm)
-    assert third[-1]['llm_calls'] == 2, 'one new feature costs one question, and its result one explanation'
+    assert third[-1]['llm_calls'] == 1, 'one new feature costs one question'
     assert 'Compare' in browser.used
 
 
@@ -159,7 +157,7 @@ def test_it_keeps_learning_when_the_llm_is_down_and_asks_on_the_next_run(tmp_pat
 
     working = FakeLlm()
     run(tmp_path, browser, working)
-    assert working.calls == ['PageAnswer', 'ObservationAnswer', 'SiteOverviewAnswer']
+    assert working.calls == ['PageAnswer', 'SiteOverviewAnswer']
 
 
 def test_a_control_with_a_new_identity_is_found_by_its_saved_locators():
@@ -385,7 +383,7 @@ def test_what_was_already_tried_is_told_to_the_llm_and_usage_is_measured(tmp_pat
             return SimpleNamespace(completion=reply.completion, usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20))
 
     browser, llm = FakeBrowser([button('Save', 'save')]), TalkingLlm()
-    assert run(tmp_path, browser, llm)[-1]['llm_tokens'] == 360, 'the page, what the result meant, and the site overview, 120 each'
+    assert run(tmp_path, browser, llm)[-1]['llm_tokens'] == 240, 'the page and the site overview, 120 each'
     browser.controls.append(button('Compare', 'compare', index=2))
     run(tmp_path, browser, llm)
     prompt = next(c for c in reversed(llm.calls) if isinstance(c, str) and 'Controls on the page' in c)
@@ -721,7 +719,7 @@ def test_a_step_that_times_out_does_not_lose_the_run(tmp_path):
             return await super().read_page()
 
     browser = FlakyBrowser([button('Save', 'save')])
-    assert run(tmp_path, browser, FakeLlm())[-1]['llm_calls'] == 3, 'the page, what the result meant, and the site overview'
+    assert run(tmp_path, browser, FakeLlm())[-1]['llm_calls'] == 2, 'the page and the site overview'
     assert 'Save' in browser.used, 'it carried on after the timeout'
 
 
@@ -1863,3 +1861,75 @@ def test_a_button_given_a_value_by_a_plan_is_only_clicked_never_treated_as_a_dro
     asyncio.run(agent._do_step('', cancel, {'component': component_id(cancel), 'name': 'Cancel', 'value': 'admin123'}, view(controls=[cancel])))
     assert browser.used == ['Cancel']
     memory.close()
+
+
+def test_a_page_read_empty_is_waited_for_and_reloaded_before_it_is_believed(tmp_path):
+    class SlowBrowser(FakeBrowser):
+        async def read_page(self):
+            self.reads = getattr(self, 'reads', 0) + 1
+            page = await super().read_page()
+            if self.reads <= 2:
+                page.controls = []
+            return page
+
+    browser = SlowBrowser([button('Save', 'save')])
+    assert run(tmp_path, browser, FakeLlm())[-1]['new_flows_tried'] == 1, 'the page that was still loading was read again, and its button used'
+
+
+def test_typing_that_leaves_the_field_empty_is_a_miss_of_the_tool_not_an_answer_from_the_site():
+    from browser_use.learning_agent.browser_actions import VALUE_DID_NOT_LAND, BrowserActions
+
+    actions = BrowserActions(None, None)
+    box = {'tag_name': 'input', 'ax_name': 'Name', 'attributes': {'type': 'text'}, 'index': 1}
+
+    async def typed(*_, **__):
+        return ActionResult(True)
+
+    async def holds(value):
+        async def live_state(control):
+            return {'value': value}
+        actions.perform, actions._live_state = typed, live_state
+        return await actions.use_control(box, 'Asha', 'http://x/')
+
+    assert asyncio.run(holds('')).error == VALUE_DID_NOT_LAND
+    assert asyncio.run(holds('Asha')).succeeded
+    assert asyncio.run(holds('ASHA ')).succeeded, 'a value the site reformats still landed'
+
+
+def test_a_write_the_server_accepted_is_a_success_whatever_the_llm_makes_of_the_new_text(tmp_path, monkeypatch):
+    """A post's timestamp appearing on the page was read as a refusal, though the server had answered 200 with the post."""
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+
+    class PostingBrowser(ReplyingBrowser):
+        answer = {'data': {'id': 7}}
+
+        async def read_page(self):
+            page = await super().read_page()
+            page.api_calls = [{'method': 'POST', 'url': 'http://x/api/posts', 'status': 200, 'id': '1', 'type': 'application/json'}] if self.used else []
+            return page
+
+        async def response_body(self, call):
+            return self.answer
+
+    def verdict_with(answer, folder):
+        browser, llm = PostingBrowser([button('Join', 'join')]), SubmittingLlm()
+        browser.answer = answer
+        run(tmp_path / folder, browser, llm, actions=2)
+        memory = LearningMemory(tmp_path / folder, 'site', read_only=True)
+        flow = next(f for f in memory.flows() if f.goal == 'Join')
+        memory.close()
+        return flow.verdict, llm.calls
+
+    verdict, asked = verdict_with({'data': {'id': 7}}, 'accepted')
+    assert verdict == 'worked' and 'MessageTonesAnswer' not in asked, 'the server took it: nobody needs to read the page'
+    assert verdict_with({'error': 'Email is not valid'}, 'refused')[0] == 'did_not_work', 'a 200 that names an error is still left to the page'
+
+
+def test_a_field_belongs_to_the_nearest_button_not_the_first_on_the_page():
+    from browser_use.learning_agent.task_groups import scope_fields
+
+    recent = placed(button('Most Recent Posts'), None, [10, 100])
+    box = placed(field('Say something', index=2), None, [20, 10, 100])
+    post = placed(button('Post', index=3), None, [20, 10, 100])
+    scope_fields([recent, box, post])
+    assert box['scope'] == 'post'

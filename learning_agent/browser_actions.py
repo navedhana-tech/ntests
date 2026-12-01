@@ -195,6 +195,9 @@ class PageView:
     widgets: list[dict[str, Any]] = field(default_factory=list)  # tabs, tables, pagination, filters, dialogs, search: understanding/widgets.py
 
 
+VALUE_DID_NOT_LAND = 'the value typed did not land in the field: a miss of the tool, not an answer from the site'
+
+
 @dataclass
 class ActionResult:
     succeeded: bool
@@ -283,6 +286,19 @@ class BrowserActions:
         self.calls: list[dict[str, Any]] = []  # what the page sent and the server answered, from the browser's network events
         self._call_by_request: dict[str, dict[str, Any]] = {}
         self.network_capture = False
+        # Where a visit's time goes, by kind of browser work. use_control includes the perform inside it
+        self.seconds: dict[str, float] = {}
+        for name in ('open_url', 'read_page', 'load_whole_page', 'settle', 'use_control', 'perform'):
+            setattr(self, name, self._timed(name, getattr(self, name)))
+
+    def _timed(self, name: str, method: Any) -> Any:
+        async def run(*args: Any, **kwargs: Any) -> Any:
+            started = time.perf_counter()
+            try:
+                return await method(*args, **kwargs)
+            finally:
+                self.seconds[name] = self.seconds.get(name, 0) + time.perf_counter() - started
+        return run
 
     def capabilities(self) -> dict[str, dict[str, Any]]:
         """Every action browser-use has, read from its registry, so what it adds later shows up here too."""
@@ -568,6 +584,13 @@ class BrowserActions:
         result = await self.perform(kind, control, value, current_url, is_secret)
         if result.succeeded and kind == 'click' and (control.get('attributes') or {}).get('href'):
             await self._let_link_navigate(current_url)
+        if result.succeeded and kind == 'input' and value:
+            # Typing that left the field empty is the tool missing, not the site refusing: said here, so what follows, like
+            # "this field is required", is never learned as how the site treats a filled-in form
+            # ponytail: only an empty field counts; a value the site reformats (a date mask) still passes. Compare text if misses show up
+            state = await self._live_state(control)
+            if state is not None and not str(state.get('value') or '').strip():
+                return ActionResult(False, error=VALUE_DID_NOT_LAND)
         return result
 
     async def _let_link_navigate(self, url_before: str) -> None:

@@ -274,8 +274,7 @@ class ContextBuilder:
             f'{INSTRUCTIONS}\n\n<site_data>\nWhat is known about this website from using it:\n{_without_tag(fit(facts, OVERVIEW_LIMIT))}\n</site_data>\n\n'
             'Goal: say in one sentence what this website is for. Give its main journeys, up to 4, each as the pages in order and what the journey '
             'achieves, using only pages listed above. Give up to 4 open questions: what is not known yet and matters most, like a journey not seen '
-            'to finish, or why something did not work. Give up to 6 business rules the evidence shows the site enforces, like a field rule, '
-            'one account per email, or a step that needs another first, each in one sentence.'
+            'to finish, or why something did not work.'
         )
 
     def field_rules(self, field: str, message: str) -> str:
@@ -285,35 +284,6 @@ class ContextBuilder:
             'Goal: turn what the website said into rules for this field. Use numeric for digits only, min_length or max_length with a number '
             'as value, format with the shape as value (like YYYY-MM-DD), required, unique for a value that must not exist already, or pattern '
             'with a regular expression as value. Give no rules if it states none.'
-        )
-
-    def explain_observation(self, observation: dict[str, Any], trail: list[dict[str, Any]], purpose: str, shown_from: list[str]) -> str:
-        """One result with the path that led to it and what the site already showed, so it is read in context, not alone."""
-        describe = lambda o: (f"{_without_tag(o['goal'][:80])} on {o['page']} -> {o['went_to']}"
-                              + (f", site said ({o['tone'] or 'unread'}): {_without_tag('; '.join(o['reply'])[:120])}" if o['reply'] else '')
-                              + (f", server: {', '.join(o['calls'][:3])}" if o['calls'] else '') + f" [{o['verdict'] or 'unjudged'}]")
-        gained = sorted(set(observation['facts_after']) - set(observation['facts_before']))
-        lost = sorted(set(observation['facts_before']) - set(observation['facts_after']))
-        lines = [f'Page purpose: {_without_tag(purpose[:150]) or "unknown"}',
-                 'Steps just before, oldest first:', *(f'- {describe(o)}' for o in trail), 'This step:', f'- {describe(observation)}',
-                 f"Fields filled: {', '.join(observation['typed']) or 'none'}",
-                 f"Session state before: {', '.join(observation['facts_before']) or 'nothing'}; gained: {', '.join(gained) or 'nothing'}; lost: {', '.join(lost) or 'nothing'}"]
-        if shown_from:
-            lines.append(f"Values typed earlier now shown on this page, from: {', '.join(shown_from)}")
-        known = self.memory.observations.beliefs(6)
-        if known:
-            lines += ['Already believed about the site:', *(f'- {_without_tag(b)}' for b in known)]
-        tested = [line for line in self.memory.state.summary({f.id: f.goal for f in self.memory.flows()}) if 'not confirmed' not in line]
-        if tested:
-            lines += ['Tested by running steps with and without something first:', *(f'- {_without_tag(t)}' for t in tested[:6])]
-        site_data = '\n'.join(lines)
-        return (
-            f'{INSTRUCTIONS}\n\n<site_data>\n{site_data}\n</site_data>\n\n'
-            "Goal: explain what this step's result means for how the site works, using the steps before it. Say whether it is what a working "
-            'site would do. As belief, give in one sentence the rule about this site the results show, as what it does, like what has to '
-            'happen first, what a field accepts, or what it keeps; not what a site ought to do. Say something has to happen first only if '
-            'a step failed or answered differently without it, not because it happened earlier. Write none if it shows no rule beyond '
-            'those already believed.'
         )
 
     def message_tones(self, messages: list[str], goal: str = '') -> str:

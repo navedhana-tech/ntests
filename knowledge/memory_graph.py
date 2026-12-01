@@ -245,6 +245,11 @@ class SiteMemory:
             after_metas = {component_id(m): m for m in after if component_id(m)}
             appeared, gone = set(after_metas) - before_ids, before_ids - set(after_metas)
             before_metas = {component_id(m): m for m in before if component_id(m)}
+            # What has no name, like a divider, an icon or a spinner, is decoration: it still counts for "the whole page changed" above,
+            # but it is nothing a control reveals or hides. On a real site these were most of the graph, and most were contradicted
+            decoration = lambda m: bool(m.get('unnamed')) and str(m.get('tag_name')).lower() not in ('input', 'select', 'textarea')  # a field with no label is still a field
+            named_appeared = {t for t in appeared if not decoration(after_metas[t])}
+            named_gone = {t for t in gone if not decoration(before_metas[t])}
             renamed = sum(1 for key in set(before_metas) & set(after_metas) if component_name(before_metas[key]) != component_name(after_metas[key]))
             # Most of a page changing at one URL is a global switch, like a language or theme. Not to be repeated.
             if (after_metas and len(appeared) > 0.5 * len(after_metas) and len(gone) > 0.5 * len(before_ids)) or renamed > 0.5 * max(1, len(after_metas)):
@@ -256,11 +261,11 @@ class SiteMemory:
                 self.db.commit()
                 return learned
             if len(appeared) <= MAX_CHANGES_PER_ACTION:
-                for target in appeared:
+                for target in named_appeared:
                     self._node(target, COMPONENT, component_name(after_metas[target]), tag=after_metas[target].get('tag_name'), role=after_metas[target].get('role'))
                     happened.add((REVEALS, target))
             if len(gone) <= MAX_CHANGES_PER_ACTION:
-                happened.update((HIDES, target) for target in gone if target != component)
+                happened.update((HIDES, target) for target in named_gone if target != component)
             if not happened and str(after_url or before_url) == before_url:
                 happened.add((NO_EFFECT, f'{PAGE}:{before_page}'))
             elif not happened:
