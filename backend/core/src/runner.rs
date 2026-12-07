@@ -364,6 +364,7 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
     let err = follow(child.stderr.take().unwrap(), run_id.clone(), log.clone(), seen.clone(), listener.clone(), heard.clone());
     watch_silence(run_id.clone(), log, seen.clone(), listener.clone(), heard);
     let db_path = db_path.to_path_buf();
+    let own_words = agent.id == agents::PLAYWRIGHT;
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code());
         if let Ok(mut lines) = LINES.lock() {
@@ -371,7 +372,7 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
         }
         let _ = out.join();
         let _ = err.join();
-        let summary = events::ending(&seen.lock().map(|e| e.clone()).unwrap_or_default(), code);
+        let summary = events::ending(&seen.lock().map(|e| e.clone()).unwrap_or_default(), code, own_words);
         let status = if code == Some(0) { "completed" } else { "failed" };
         if let Ok(store) = Store::open(&db_path) {
             let _ = store.finish_run(&run_id, status, code, &summary);

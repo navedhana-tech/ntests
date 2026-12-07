@@ -222,8 +222,9 @@ pub fn parse(raw: &str) -> Option<Event> {
     Some(event("output", text))
 }
 
-/// The sentence a run ends with, from its last events.
-pub fn ending(events: &[Event], exit_code: Option<i32>) -> String {
+/// The sentence a run ends with, from its last events. `own_words` is for an agent whose visits are only a step of its
+/// work, like the Playwright tests' repair visit: it ends with what it said last, not with visits and flows.
+pub fn ending(events: &[Event], exit_code: Option<i32>, own_words: bool) -> String {
     if let Some(fatal) = events.iter().rev().find(|e| e.kind == "fatal") {
         return format!("Stopped before opening the browser: {}", fatal.text);
     }
@@ -236,7 +237,7 @@ pub fn ending(events: &[Event], exit_code: Option<i32>) -> String {
         n => format!(", {}", count(n, "finding reported", "findings reported")),
     };
     // An agent that doesn't visit or try flows, like a checker, ends with its own words
-    if !events.iter().any(|e| e.kind == "visit" || e.kind == "flow_started") {
+    if own_words || !events.iter().any(|e| e.kind == "visit" || e.kind == "flow_started") {
         let done = events.iter().rev().find(|e| e.kind == "done").map_or("Done".to_string(), |e| e.text.clone());
         return match exit_code {
             Some(0) => format!("{done}{found}"),
@@ -325,7 +326,11 @@ mod tests {
             .iter()
             .filter_map(|l| parse(l))
             .collect();
-        assert_eq!(ending(&events, Some(0)), "1 visit, 1 flow run, 1 did not work");
-        assert!(ending(&[event("fatal", "no model")], Some(1)).contains("no model"));
+        assert_eq!(ending(&events, Some(0), false), "1 visit, 1 flow run, 1 did not work");
+        assert!(ending(&[event("fatal", "no model")], Some(1), false).contains("no model"));
+        // A repair's learner visit says its own done first; the repair's result is the last word
+        let repair = [&events[..], &[event("done", "Learned over 1 visit"), event("finding", "Playwright test fails: Register"),
+            event("done", "2 Playwright test(s) failed: 1 repaired, 1 likely bugs")]].concat();
+        assert_eq!(ending(&repair, Some(0), true), "2 Playwright test(s) failed: 1 repaired, 1 likely bugs, 1 finding reported");
     }
 }
