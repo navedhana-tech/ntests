@@ -411,7 +411,7 @@ def cmd_repair_tests(args: argparse.Namespace) -> int:
     if done['repaired']:
         show(f"Repaired {len(done['repaired'])} test(s): the learner found their controls again and they pass now", done['repaired'])
     if done['still_failing']:
-        show('Still failing (the learner could not find their controls):', done['still_failing'])
+        show('Still failing (a control the learner could not find again, or a browser that did not open):', done['still_failing'])
     if done['likely_bugs']:
         show('Likely bugs, left as they are: the steps ran but the site answered differently', done['likely_bugs'])
     for bug in done['likely_bugs']:

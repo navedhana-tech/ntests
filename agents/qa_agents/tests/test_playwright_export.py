@@ -100,3 +100,11 @@ def test_a_locator_the_learner_healed_is_used_and_one_for_another_control_is_not
     assert healed == 'page.locator("#signup")'
     polluted = playwright_export.locator(button, {'name': 'Register', 'locators': ['div.card', 'role=listitem[name="Register"]', 'role=button[name="Cancel"]']})
     assert 'register-submit' in polluted, 'a locator for another tag, role or name falls back to the id'
+
+
+
+def test_a_flow_with_a_browser_step_is_left_out_with_why(tmp_path):
+    back = {**flow('back', '/welcome', 'Go back to the form'), 'steps': [{'component': None, 'name': 'go_back'}]}
+    package = _package(tmp_path, [back], [seen('back', 1, [None], {}, went_to='/register')], [])
+    done = playwright_export.write(package, 'https://shop.test/', tmp_path / 'out')
+    assert done['tests'] == [] and done['skipped'] == ['Go back to the form: a step uses the browser, not a control (go_back)']

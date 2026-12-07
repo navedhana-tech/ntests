@@ -5,7 +5,7 @@ import asyncio
 import json
 
 from qa_agents.functional import playwright_repair as repair_mod
-from qa_agents.functional.playwright_repair import CHANGED, DRIFT, NEEDS_LOGIN, classify, failures
+from qa_agents.functional.playwright_repair import CHANGED, DRIFT, NEEDS_LOGIN, NO_RUN, classify, failures
 from qa_agents.learning_agent.learning_memory import DONE, LearningMemory
 from qa_agents.learning_agent.next_step_decider import decide_next_step
 from qa_agents.learning_agent.run import read_repairs
@@ -16,6 +16,8 @@ def test_errors_are_sorted_into_drift_changed_results_and_missing_logins():
     assert classify("Error: strict mode violation: getByText('Add') resolved to 2 elements") == DRIFT
     assert classify('Error: \x1b[2mexpect(\x1b[22mpage\x1b[2m).\x1b[22mtoHaveURL\x1b[2m(\x1b[22mexpected\x1b[2m)') == CHANGED
     assert classify('Error: Set QA_LOGIN_USERNAME and QA_LOGIN_PASSWORD') == NEEDS_LOGIN
+    assert classify('Test timeout of 30000ms exceeded while setting up "page".') == NO_RUN, 'a browser that never opened is not a bug'
+    assert classify("browserType.launch: Executable doesn't exist at C:/chrome.exe") == NO_RUN
     assert classify('something nobody expected') == CHANGED, 'an unknown failure is never repaired away'
 
 
@@ -101,3 +103,9 @@ def test_a_flow_whose_test_broke_is_replayed_next_visit_though_it_is_done(tmp_pa
     memory.repair_first = {f.id for f in memory.flows() if f.goal == 'Register'}
     assert decide_next_step(memory, 'http://x/', [], set(), set()).flow.goal == 'Register'
     memory.close()
+
+
+def test_a_test_whose_browser_never_opened_is_neither_repaired_nor_a_bug(tmp_path, monkeypatch):
+    result, runs, asked = _repair(tmp_path, monkeypatch, [_fail('a', NO_RUN)])
+    assert not asked and runs == [''] and not result['likely_bugs']
+    assert [f['flow'] for f in result['still_failing']] == ['a']

@@ -138,6 +138,11 @@ class Exporter:
             # A flow judged on its last run as not working is left out; one with no verdict yet goes by its evidence
             if flow.get('verdict') not in ('worked', '', None) or observation is None:
                 continue
+            # A browser action, like going back, is saved as a step with no control: a test opening the page fresh can't repeat it
+            browser_only = [str(step.get('name') or 'a browser action') for step in flow.get('steps', []) if not step.get('component')]
+            if browser_only or None in (observation.get('controls') or []):
+                skipped.append(f"{flow['goal']}: a step uses the browser, not a control ({', '.join(browser_only) or 'unknown'})")
+                continue
             fields = [c for c in observation.get('controls') or [] if c.split(':')[1:2] == ['input'] and self.kind(c) not in ('checkbox', 'radio', 'submit')]
             if flow.get('intent', 'normal') != 'normal':
                 skipped.append(f"{flow['goal']}: tests bad input, not exported yet")

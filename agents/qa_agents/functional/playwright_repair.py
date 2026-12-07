@@ -28,7 +28,7 @@ from qa_agents.functional.playwright_export import FLOW_TAG
 from qa_agents.learning_agent.knowledge import KnowledgePackage
 from qa_agents.learning_agent.run import REPAIRS_FILE
 
-DRIFT, CHANGED, NEEDS_LOGIN = 'drift', 'changed', 'needs_login'
+DRIFT, CHANGED, NEEDS_LOGIN, NO_RUN = 'drift', 'changed', 'needs_login', 'could_not_run'
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
 
 
@@ -36,6 +36,9 @@ def classify(message: str) -> str:
     text = ANSI.sub('', message)
     if 'Set QA_LOGIN' in text:
         return NEEDS_LOGIN
+    # The test's browser never opened: that says nothing about the site
+    if re.search(r'while setting up "(page|context|browser)"|browserType\.launch|Executable doesn.t exist|Target page, context or browser has been closed', text):
+        return NO_RUN
     # An assertion that ran, or a write call that never came, is a different result from the site, not a control it lost
     if re.search(r'toHaveURL|expect\(received\)|waitForResponse', text):
         return CHANGED
@@ -59,7 +62,7 @@ def failures(report: dict[str, Any]) -> list[dict[str, Any]]:
                 messages = [e.get('message', '') for e in [last.get('error') or {}, *(last.get('errors') or [])] if e.get('message')]
                 # A control that could not be found is the cause of whatever else timed out with it
                 kinds = [classify(m) for m in messages]
-                kind = next((k for k in (NEEDS_LOGIN, DRIFT) if k in kinds), CHANGED)
+                kind = next((k for k in (NO_RUN, NEEDS_LOGIN, DRIFT) if k in kinds), CHANGED)
                 message = messages[kinds.index(kind)] if kind in kinds else (messages[0] if messages else '')
                 found.append({'title': spec.get('title', ''), 'flow': flow, 'kind': kind,
                               'error': ANSI.sub('', message).strip().splitlines()[0][:200] if message.strip() else ''})
@@ -97,7 +100,8 @@ async def repair(project_dir: Path, out: Path, base_url: str, package: Callable[
     result: dict[str, Any] = {'failed': before, 'repaired': [], 'still_failing': [], 'likely_bugs': [f for f in before if f['kind'] == CHANGED],
                               'needs_login': [f for f in before if f['kind'] == NEEDS_LOGIN], 'learner_ran': False}
     drift = [f for f in before if f['kind'] == DRIFT and f['flow']]
-    result['still_failing'] = [f for f in before if f['kind'] == DRIFT and not f['flow']]  # a test written by hand has no flow to replay
+    # A test written by hand has no flow to replay, and one whose browser never opened has nothing to repair: run it again
+    result['still_failing'] = [f for f in before if (f['kind'] == DRIFT and not f['flow']) or f['kind'] == NO_RUN]
     if not drift or result['needs_login']:
         return result
     repairs = Path(project_dir) / REPAIRS_FILE
