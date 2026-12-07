@@ -100,6 +100,19 @@ def component_id(meta: dict[str, Any]) -> str | None:
     return f'{COMPONENT}:{tag}:{name.lower()}:{target}{scope}'
 
 
+DECLARED = ('maxlength', 'minlength', 'min', 'max', 'pattern')
+
+
+def declared(meta: dict[str, Any]) -> dict[str, Any]:
+    """What a field's own HTML says it must hold: the site's declared constraints, the first oracle after the server's answer.
+    ponytail: only ever added, never cleared; a site dropping `required` later keeps it here until the node is forgotten."""
+    attrs = meta.get('attributes') or {}
+    found: dict[str, Any] = {k: str(attrs[k]) for k in DECLARED if attrs.get(k) not in (None, '')}
+    if 'required' in attrs or str(attrs.get('aria-required')).lower() == 'true':
+        found['required'] = True
+    return found
+
+
 def confidence(support: int, contradict: int) -> float:
     """Starts unsure, firms up with repetition, and weakens when contradicted."""
     return (support + 1) / (support + contradict + 2)
@@ -181,7 +194,8 @@ class SiteMemory:
             if component is None:
                 continue
             attrs = meta.get('attributes') or {}
-            self._node(component, COMPONENT, component_name(meta), tag=meta.get('tag_name'), role=meta.get('role'), type=attrs.get('type'), in_form=bool(meta.get('in_form')) or None)
+            self._node(component, COMPONENT, component_name(meta), tag=meta.get('tag_name'), role=meta.get('role'), type=attrs.get('type'),
+                       in_form=bool(meta.get('in_form')) or None, **declared(meta))
             self._edge(page, CONTAINS, component)
             href = (meta.get('attributes') or {}).get('href')
             if isinstance(href, str) and href and not href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):

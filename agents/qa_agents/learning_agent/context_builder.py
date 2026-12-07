@@ -22,7 +22,7 @@ MAX_RESULTS_SHOWN = 6
 MAX_RECENT_ACTIONS = 5
 MAX_UNEXPLORED_SHOWN = 5
 MAX_PAGES_LISTED = 20  # the pages opened so far, so the LLM plans flows to pages that exist
-LLM_ACTIONS = ('scroll', 'send_keys', 'go_back', 'wait')  # all actions still work; these are the ones a small model uses well when exploring
+LLM_ACTIONS = ('scroll', 'send_keys', 'go_back', 'wait', 'hover')  # hover: for a menu that opens when pointed at  # all actions still work; these are the ones a small model uses well when exploring
 
 # Characters, at roughly 4 to a token. Together about 1,500 tokens, leaving room in 8,192 for a long answer.
 KNOWN_ABOUT_SITE_LIMIT = 1500

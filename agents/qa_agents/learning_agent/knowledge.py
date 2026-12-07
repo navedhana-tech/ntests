@@ -22,6 +22,7 @@ from typing import Any
 
 from qa_agents.knowledge.memory_graph import COMPONENT, LEADS_TO, LINKS_TO, NO_EFFECT, PAGE, REVEALS, confidence
 from qa_agents.learning_agent.understanding.dependencies import INVALIDATES, USES_DATA
+from qa_agents.learning_agent.understanding.operations import operations
 
 SCHEMA_VERSION = 1
 STALE_AFTER = 3  # visits without seeing a claim before it counts as stale
@@ -191,6 +192,7 @@ def export(memory: Any, out: Path) -> Path:
         'behaviour/surprises.json': _rows(memory, 'SELECT run, component, expected, actual FROM surprises WHERE website = ? ORDER BY run DESC LIMIT 200'),
         'behaviour/workflows.json': [{'id': j.id, 'goal': j.goal, 'steps': j.steps, 'verdict': j.verdict, 'failed_at': j.failed_at, 'times_run': j.times_run, 'last_visit': j.last_run}
                                      for j in memory.journeys.all()],
+        'behaviour/operations.json': operations(memory),
         'behaviour/state_transitions.json': [c for c in every if c['type'] == 'state_need'],
         'behaviour/experiments.json': [c for c in every if c['type'] == 'behaviour'],
         'application_data/dependencies.json': [c for c in every if c['type'] == 'data_dependency'],
@@ -204,6 +206,8 @@ def export(memory: Any, out: Path) -> Path:
         'evidence/observations.json': [{**{k: v for k, v in o.items() if k != 'website'}, 'typed': _hide_passwords(memory, o['typed'])}
                                        for o in memory.observations._rows()],
         'intelligence/claims.json': every,
+        'intelligence/corrections.json': memory.corrections.all(),  # what a person said about findings, and so about flows
+        'quality/pages.json': memory.quality.latest(),  # accessibility, speed and looks per kind of page
         # Each visit: when, how many actions, what it added, and what the LLM cost. For a screen that shows learning over time
         'history/visits.json': [{**r, 'llm_calls': usage.get(r['run'], {}).get('calls', 0), 'llm_seconds': round(usage.get(r['run'], {}).get('seconds') or 0, 1),
                                  'llm_tokens': usage.get(r['run'], {}).get('tokens') or 0}

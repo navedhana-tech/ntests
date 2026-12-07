@@ -221,7 +221,7 @@ def test_a_made_up_password_really_signs_in_and_stays_out_of_what_is_saved(tmp_p
     assert any(fields.get('password') == 'Made-Up-Secret-1a' for fields in posted), (posted, flows)
     assert '/account' in requested
     # The site memory keeps the account with its password (protecting it is planned for the 2nd release); nothing else holds it
-    for path in tmp_path.iterdir():
+    for path in (p for p in tmp_path.rglob('*') if p.is_file()):
         assert (b'Made-Up-Secret-1a' in path.read_bytes()) == path.name.startswith('site_memory.db'), path.name
 
 

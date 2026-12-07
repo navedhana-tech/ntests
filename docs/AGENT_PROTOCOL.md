@@ -1,5 +1,11 @@
 # How an agent talks to ntests
 
+> Version 2, for many agents in a row and in parallel, is designed in [AGENT_PROTOCOL_V2.md](AGENT_PROTOCOL_V2.md). Its
+> first part works today: an agent whose `agent.json` has `"protocol": {"min": 1, "max": 2}` gets its stdin kept open,
+> receives `welcome` at start and `cancel` (then 30 s before it is killed) when a person stops it, and may print
+> version 2 envelopes. Once it prints a version 2 `hello`, its plain lines are only output. The built-in agents speak
+> version 2. Everything below still holds for version 1 agents.
+
 The two built-in agents (the site learner and the functional tester) are the `qa` command line in `agents/`, started
 as in [ARCHITECTURE.md](ARCHITECTURE.md); with `--json` they print the lines below. Any other agent is a folder with an
 `agent.json` under `<data folder>/agents` and follows the same rules.

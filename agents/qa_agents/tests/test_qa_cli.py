@@ -72,6 +72,8 @@ def test_runs_and_bugs_are_read_from_each_runs_results(home, capsys):
 def test_a_driving_program_makes_or_updates_the_project_with_url_and_hears_json_lines(home, monkeypatch, capsys):
     """The desktop app owns its projects: it passes --url, --allow-forms and --field, and reads --json lines."""
     seen = []
+    monkeypatch.setenv(qa_cli.events.ENV, '')  # restored after, so JSON is off again for the tests that follow
+    monkeypatch.setattr(qa_cli.events, '_started', False)
 
     async def learn(project, args):
         qa_cli.events.emit('done', 'Learned')
@@ -80,7 +82,9 @@ def test_a_driving_program_makes_or_updates_the_project_with_url_and_hears_json_
     monkeypatch.setattr(qa_cli, 'learn', learn)
     assert qa_cli.main(['learn', 'p1a2', '--url', 'http://127.0.0.1:5000/', '--allow-forms', '--field', 'phone=555', '--json']) == 0
     assert seen[-1]['url'] == 'http://127.0.0.1:5000/' and seen[-1]['allow_forms'] is True and seen[-1]['field_values'] == {'phone': '555'}
-    assert json.loads(capsys.readouterr().out.splitlines()[0]) == {'type': 'done', 'text': 'Learned'}
+    hello, done = (json.loads(line) for line in capsys.readouterr().out.splitlines()[:2])
+    assert hello['type'] == 'hello' and hello['data']['agent'] == 'qa learn', 'the agent introduces itself first (docs/AGENT_PROTOCOL_V2.md)'
+    assert (done['v'], done['type'], done['data']) == (2, 'done', {'text': 'Learned'})
 
     qa_cli.main(['learn', 'p1a2', '--url', 'https://shop.example.com/'])
     assert seen[-1]['host'] == 'shop.example.com' and seen[-1]['allow_forms'] is False and seen[-1]['field_values'] == {'phone': '555'}, \

@@ -300,7 +300,8 @@ def _learn_options(project: Project, args: argparse.Namespace) -> argparse.Names
     config = project.load()
     return argparse.Namespace(url=config['url'], actions=args.actions or config.get('actions', DEFAULT_ACTIONS), headless=not args.watch,
                               allow_forms=bool(config.get('allow_forms')) or is_local_dev_host(config['url']), allow_scripts=False,
-                              upload_file=config.get('upload_files') or [], vision=False, no_prompt_library=False, allow_test_passwords=True)
+                              upload_file=config.get('upload_files') or [], vision=False, no_prompt_library=False, allow_test_passwords=True,
+                              keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0))
 
 
 async def learn(project: Project, args: argparse.Namespace) -> int:
@@ -308,6 +309,8 @@ async def learn(project: Project, args: argparse.Namespace) -> int:
     options, profile = _learn_options(project, args), project.profile()
     visits = args.visits or project.load().get('visits', 2)
     for visit in range(1, visits + 1):
+        if events.cancelled():
+            break  # stopped by a person: what earlier visits learned is kept and exported
         console.print(f'\n[bold]Learning {project.name}: visit {visit} of {visits}[/] (up to {options.actions} actions{", headless" if options.headless else ""})')
         try:
             memory = await asyncio.wait_for(run_once(options, project.dir, project.host, profile), timeout=visit_seconds(options.actions))
@@ -389,6 +392,14 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
         for flow in read('behaviour/flows.json')[:args.limit]:
             table.add_row(flow.get('page', ''), str(flow.get('goal', ''))[:80], flow.get('verdict') or 'not run')
         console.print(table)
+    elif args.view == 'operations':
+        operations = read('behaviour/operations.json') if 'behaviour/operations.json' in package.manifest.get('files', []) else []
+        table = Table('Page', 'Operation', 'Kind', 'Fields', 'Request', 'Shows in')
+        for op in operations[:args.limit]:
+            fields = ', '.join(f['name'] + ('*' if f['required'] else '') for f in op['fields'])
+            shown = ', '.join(p for place in op['shows_in'] for p in place['pages'])
+            table.add_row(op['page'], op['name'], op['kind'], fields[:60], op['submit']['request'], shown[:40])
+        console.print(table if operations else 'No operations known yet: learn more with qa learn.')
     elif args.view == 'apis':
         table = Table('Endpoint', 'Answers', 'Seen')
         for api in read('application_data/api_catalog.json')[:args.limit]:
@@ -444,12 +455,13 @@ async def test(project: Project, args: argparse.Namespace) -> int:
         if await learn(project, args) == COULD_NOT:
             return COULD_NOT
     package = _snapshot(project, run_dir)
-    cases = build_cases(package, feature or None)
+    requirements = json.loads(Path(args.requirements).read_text(encoding='utf-8')) if getattr(args, 'requirements', None) else None
+    cases = build_cases(package, feature or None, requirements)
     if not cases and feature and not args.no_learning:
         console.print(f'\nNothing known matches "{feature}": learning more first')
         await learn(project, args)
         package = _snapshot(project, run_dir)
-        cases = build_cases(package, feature)
+        cases = build_cases(package, feature, requirements)
     if not cases:
         events.emit('fatal', f"No test cases: nothing known {'matches ' + repr(feature) if feature else 'can be tested yet'}")
         console.print(f"\nNo test cases: nothing known {'matches ' + repr(feature) if feature else 'can be tested yet'}. See: qa knowledge {project.name} features")
@@ -458,10 +470,13 @@ async def test(project: Project, args: argparse.Namespace) -> int:
 
     console.print(f"Test cases drafted: {write_report(cases, package, run_dir / 'test_cases.html', url, feature=feature)}")
     memory = LearningMemory(copy_memory(project.dir, run_dir), project.host)
-    factory = browser_factory(url, memory, project.dir, run_dir, headless=not args.watch, allow_forms=allow_forms, profile=profile)
+    factory = browser_factory(url, memory, project.dir, run_dir, headless=not args.watch, allow_forms=allow_forms, profile=profile,
+                              keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0))
     results = []
     try:
         for number, case in enumerate(cases, 1):
+            if events.cancelled():
+                break  # stopped by a person: the cases run so far are reported
             # A driving program reads each case as JSON lines; printing the text too would show every case twice
             if not events.on():
                 console.print(f'\n[{number}/{len(cases)}] {case.kind}: {case.title[:90]}', markup=False)
@@ -649,6 +664,10 @@ def parser() -> argparse.ArgumentParser:
 
     def watch(p: argparse.ArgumentParser) -> None:
         p.add_argument('--watch', action='store_true', help='Show the browser (runs are headless without it)')
+        p.add_argument('--fresh-browser', action='store_true',
+                       help="Start signed out, with no cookies or storage. Without it the browser keeps the project's last session, so a login carries over")
+        p.add_argument('--ask-before-risky', type=int, default=0, metavar='SECONDS',
+                       help='Ask before deleting, paying, publishing or changing security settings instead of refusing, waiting this long (no answer is a no)')
 
     def driven(p: argparse.ArgumentParser) -> None:
         """What a program that runs the agents, like the desktop app, passes instead of keeping a qa project up to date itself."""
@@ -703,7 +722,7 @@ def parser() -> argparse.ArgumentParser:
 
     p = command('knowledge', 'Show what is known about the site', cmd_knowledge)
     p.add_argument('name')
-    p.add_argument('view', nargs='?', default='summary', choices=['summary', 'features', 'pages', 'flows', 'apis', 'gaps', 'export'])
+    p.add_argument('view', nargs='?', default='summary', choices=['summary', 'features', 'pages', 'flows', 'operations', 'apis', 'gaps', 'export'])
     p.add_argument('--limit', type=int, default=30)
     p.add_argument('--out', help='For export: where to write the package')
 
@@ -717,6 +736,8 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument('--visits', type=int, help='Visits when it learns first')
         p.add_argument('--actions', type=int)
         p.add_argument('--no-confirm', action='store_true', help="Don't re-run each bug in a clean browser to confirm it")
+        p.add_argument('--requirements', help='A JSON file of what fields must hold, by operation and field name, checked as well as what '
+                                              'the site declares: {"Add Employee": {"First Name": {"required": true, "maxlength": 30}}}')
         watch(p)
         driven(p)
         if name == 'test':
@@ -748,6 +769,15 @@ def parser() -> argparse.ArgumentParser:
     return root
 
 
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version('ntests-agents')
+    except PackageNotFoundError:
+        return '0'
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -757,6 +787,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if getattr(args, 'json', False):
         events.turn_on()
+        events.start(f'qa {args.command}', _version())
     try:
         return args.func(args)
     except KeyboardInterrupt:

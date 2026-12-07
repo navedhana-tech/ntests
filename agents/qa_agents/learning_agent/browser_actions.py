@@ -23,6 +23,7 @@ from qa_agents.exploration.safety import ExplorationSafetyGate, SafetyDecisionSt
 from qa_agents.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
 from qa_agents.knowledge.memory_graph import component_id, component_name
+from qa_agents.learning_agent.approvals import ASKABLE, Approvals
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type, scope_fields
 from qa_agents.learning_agent.understanding.widgets import SURVEY_JS as WIDGETS_JS
@@ -44,6 +45,11 @@ def _field_names(post_data: str | None) -> list[str]:
 
 # Actions on a control, judged by the safety gate
 CONTROL_ACTIONS = ('click', 'input', 'select_dropdown')
+# Done here with the mouse, as browser-use has no such actions: what a person does with a menu that opens on hover, or a list
+# sorted by dragging. Each passes the gate and the same readiness check as a click
+OWN_ACTIONS = {'hover': {'params': [], 'needs_control': True}, 'drag': {'params': ['to'], 'needs_control': True},
+               'double_click': {'params': [], 'needs_control': True}, 'right_click': {'params': [], 'needs_control': True}}
+DRAG_STEPS = 8  # mouse moves between press and release: sortable lists react to movement, not to a jump
 # Only read the page, move around it, or use the agent's own folder of files
 NO_SITE_EFFECT_ACTIONS = (
     'done', 'go_back', 'wait', 'switch', 'close', 'extract', 'search_page', 'find_elements', 'scroll', 'find_text',
@@ -95,11 +101,61 @@ _AROUND_FIELD_JS = """function() {
     const linked = ids.map(id => (document.getElementById(id)?.innerText || '').trim()).filter(Boolean);
     return [box.innerText || '', ...linked].join('\\n');
 }"""
-ACTION_WORDS = {'click': 'Clicking', 'input': 'Typing into', 'select_dropdown': 'Choosing in'}
-REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY = 'REQUIRED_FIELDS_EMPTY', 'CONTROL_NOT_READY'
+# What a person's click would land on: the control brought into view, then whatever is at its centre. A cookie banner, a
+# spinner or a dialog over it takes the click instead, and browser-use reported that as a click that worked, so the agent
+# learned "does nothing" about a control it never reached. Its own label, as for a styled checkbox, or an ancestor (the point
+# fell on padding) counts as the control. Shadow roots are looked into, as elementFromPoint stops at their host
+_HIT_TEST_JS = """function() {
+    const inside = (box) => box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
+    if (!inside(this.getBoundingClientRect())) this.scrollIntoView({block: 'center', inline: 'center'});
+    const box = this.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) return {in_view: false, covered_by: ''};
+    const x = Math.min(Math.max(box.left + box.width / 2, 0), innerWidth - 1);
+    const y = Math.min(Math.max(box.top + box.height / 2, 0), innerHeight - 1);
+    let hit = document.elementFromPoint(x, y);
+    while (hit && hit.shadowRoot) {
+        const deeper = hit.shadowRoot.elementFromPoint(x, y);
+        if (!deeper || deeper === hit) break;
+        hit = deeper;
+    }
+    const within = (node, holder) => { for (let n = node; n; n = n.parentNode || n.host) if (n === holder) return true; return false; };
+    const own = !hit || within(hit, this) || within(this, hit) || [...(this.labels || [])].some(label => within(hit, label));
+    if (own) return {in_view: inside(box), covered_by: ''};
+    // Named by the outermost thing laid over the page that holds it: "the cookie banner", not one span in it
+    let cover = hit;
+    for (let n = hit; n && n !== document.body; n = n.parentElement) {
+        const position = getComputedStyle(n).position;
+        if (position === 'fixed' || position === 'sticky' || n.getAttribute('role') === 'dialog' || n.tagName === 'DIALOG') cover = n;
+    }
+    const name = cover.tagName.toLowerCase() + (cover.id ? '#' + cover.id : '') + (typeof cover.className === 'string' && cover.className.trim() ? '.' + cover.className.trim().split(/\\s+/)[0] : '');
+    const text = (cover.innerText || cover.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
+    return {in_view: inside(box), covered_by: text ? `${name} "${text}"` : name};
+}"""
+# The way out of what covers a control, as a person closes a cookie banner or a notice first: a button inside the cover that
+# accepts, closes or dismisses it. Named by a close label, the × sign, or the usual words; nothing else in it is pressed
+_COVER_WAY_OUT_JS = r"""function() {
+    const box = this.getBoundingClientRect();
+    const x = Math.min(Math.max(box.left + box.width / 2, 0), innerWidth - 1), y = Math.min(Math.max(box.top + box.height / 2, 0), innerHeight - 1);
+    let cover = document.elementFromPoint(x, y);
+    if (!cover || cover === this || this.contains(cover)) return null;
+    for (let n = cover; n && n !== document.body; n = n.parentElement) {
+        const position = getComputedStyle(n).position;
+        if (position === 'fixed' || position === 'sticky' || n.getAttribute('role') === 'dialog' || n.tagName === 'DIALOG') cover = n;
+    }
+    const words = /^(accept( all)?( cookies)?|agree|i agree|allow( all)?|ok(ay)?|got it|close|dismiss|continue|no thanks|reject( all)?|×|✕|x)$/i;
+    const name = b => (b.getAttribute('aria-label') || b.innerText || b.value || b.title || '').trim().replace(/\s+/g, ' ');
+    const ways = [...cover.querySelectorAll('button,[role=button],input[type=button],a:not([href]),a[href="#"]')]
+        .filter(b => b.getClientRects().length && (words.test(name(b)) || /close|dismiss/i.test(b.getAttribute('aria-label') || '')));
+    if (!ways.length) return null;
+    const way = ways[0], r = way.getBoundingClientRect();
+    return {label: name(way).slice(0, 60), x: r.left + r.width / 2, y: r.top + r.height / 2};
+}"""
+ACTION_WORDS = {'click': 'Clicking', 'input': 'Typing into', 'select_dropdown': 'Choosing in', 'hover': 'Pointing at', 'drag': 'Dragging', 'double_click': 'Double-clicking', 'right_click': 'Right-clicking'}
+REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED = 'REQUIRED_FIELDS_EMPTY', 'CONTROL_NOT_READY', 'CONTROL_COVERED'
 READY_LOOKS = 6
 READY_WAIT_SECONDS = 0.5
 MAX_SCROLL_ROUNDS = 5  # an endless feed would otherwise never finish
+WHOLE_PAGE = 10_000_000  # px beyond the viewport still read: every page, however long
 TOO_LITTLE_TEXT = 50  # characters, below which the page's meaning must be in pictures
 
 _SURVEY_JS = """() => {
@@ -193,6 +249,7 @@ class PageView:
     structure: list[str] = field(default_factory=list)  # tag paths outside navigation, to tell templates apart
     entities: dict[str, Any] = field(default_factory=dict)  # schema.org types and table columns the page declares
     widgets: list[dict[str, Any]] = field(default_factory=list)  # tabs, tables, pagination, filters, dialogs, search: understanding/widgets.py
+    downloads: list[str] = field(default_factory=list)  # files the browser downloaded in this session, so far
 
 
 VALUE_DID_NOT_LAND = 'the value typed did not land in the field: a miss of the tool, not an answer from the site'
@@ -222,6 +279,24 @@ def _place_on_page(node: Any) -> dict[str, Any]:
             form_id = parent.backend_node_id
         parent = parent.parent_node
     return {'backend_id': getattr(node, 'backend_node_id', None), 'ancestors': ancestors, 'form_id': form_id}
+
+
+ROW_TAGS = {'tr', 'li', 'article'}
+ROW_ROLES = {'row', 'listitem', 'article'}
+
+
+def _row_of(node: Any) -> str:
+    """The text of the row or list item a control sits in, which tells apart an Edit on every row of a table."""
+    parent = getattr(node, 'parent_node', None)
+    for _ in range(12):
+        if parent is None:
+            return ''
+        role = str((getattr(parent, 'attributes', None) or {}).get('role') or '').lower()
+        if str(getattr(parent, 'tag_name', '') or '').lower() in ROW_TAGS or role in ROW_ROLES:
+            text = parent.get_all_children_text() if hasattr(parent, 'get_all_children_text') else ''
+            return ' '.join(str(text).split())[:200]
+        parent = parent.parent_node
+    return ''
 
 
 def name_the_nameless(controls: list[dict[str, Any]]) -> None:
@@ -281,8 +356,15 @@ class BrowserActions:
         self.controls: list[dict[str, Any]] = []
         self._nodes: dict[int, Any] = {}
         self.flow_intent = 'normal'
+        self.approvals: Approvals | None = None  # set to ask a person before a risky action instead of refusing it
         self.left_empty: set[str] = set()  # optional fields the agent chose not to fill in this flow, so they don't stop the submit
         self.on_check: Any = lambda check: None
+        self._drag_data: Any = None  # what Chrome handed over when an HTML5 drag started, to drop it where the mouse goes
+        self._drags_heard: set[int] = set()  # CDP clients already listening for that
+        self._dragged: dict[str, Any] | None = None
+        self.dialogs: list[str] = []  # what the site asked in its own boxes, and the answer given
+        if hasattr(session, 'answer_dialogs_with'):
+            session.answer_dialogs_with(self.answer_dialog)
         self.calls: list[dict[str, Any]] = []  # what the page sent and the server answered, from the browser's network events
         self._call_by_request: dict[str, dict[str, Any]] = {}
         self.network_capture = False
@@ -301,13 +383,16 @@ class BrowserActions:
         return run
 
     def capabilities(self) -> dict[str, dict[str, Any]]:
-        """Every action browser-use has, read from its registry, so what it adds later shows up here too."""
+        """Every action browser-use has, read from its registry, so what it adds later shows up here too, and this agent's own."""
         return {
-            name: {
-                'params': [k for k, f in action.param_model.model_fields.items() if f.is_required() and k != 'index'],
-                'needs_control': 'index' in action.param_model.model_fields and action.param_model.model_fields['index'].is_required(),
-            }
-            for name, action in self.tools.registry.registry.actions.items()
+            **{
+                name: {
+                    'params': [k for k, f in action.param_model.model_fields.items() if f.is_required() and k != 'index'],
+                    'needs_control': 'index' in action.param_model.model_fields and action.param_model.model_fields['index'].is_required(),
+                }
+                for name, action in self.tools.registry.registry.actions.items()
+            },
+            **OWN_ACTIONS,
         }
 
     def params_for(self, action: str, control: dict[str, Any] | None, value: str) -> dict[str, Any]:
@@ -335,6 +420,17 @@ class BrowserActions:
             return ActionResult(False, refused='UNREADABLE_CONTROL')  # nothing says what it does, so the gate couldn't judge it
         if action in CONTROL_ACTIONS:
             decision = self.safety_gate.evaluate_action(action, params, control or {}, url)
+        elif action == 'hover':
+            return None if control else ActionResult(False, error='hover needs a control')  # pointing changes nothing a click would
+        elif action in ('double_click', 'right_click'):
+            decision = self.safety_gate.evaluate_action('click', params, control or {}, url)  # still a click on what it says
+        elif action == 'drag':
+            # Dropping can reorder or move a record, so both ends meet the rule a click on them would: no dragging onto "Delete"
+            for end in (control, params.get('to')):
+                decision = self.safety_gate.evaluate_action('click', {}, end or {}, url)
+                if decision.decision != SafetyDecisionStatus.ALLOWED:
+                    return ActionResult(False, refused=decision.reason_code, deferred=decision.decision == SafetyDecisionStatus.DEFERRED)
+            return None
         elif action == 'navigate':
             decision = self._judge_as_link(str(params.get('url') or ''), url)
         elif action == 'search':
@@ -356,19 +452,40 @@ class BrowserActions:
             return None
         return ActionResult(False, refused=decision.reason_code, deferred=decision.decision == SafetyDecisionStatus.DEFERRED)
 
+    async def _refusal_or_approval(self, action: str, params: dict[str, Any], control: dict[str, Any] | None, url: str) -> ActionResult | None:
+        """The gate's refusal, unless it is one a person may overrule (see approvals.py) and the person said yes."""
+        refusal = self.action_refusal(action, params, control, url)
+        if refusal is None or self.approvals is None or refusal.refused not in ASKABLE:
+            return refusal
+        what = f'{action.replace("_", " ")} "{component_name(control)[:60]}"' if control else action.replace('_', ' ')
+        return None if await self.approvals.ask(what, refusal.refused) else refusal
+
+    def answer_dialog(self, kind: str, message: str) -> bool:
+        """The site's own OK/Cancel box, answered as a person would who reads it. OK on "Delete this record?" is the delete, so
+        it meets the rule a button with that text would; browser-use pressed OK on every one. A prompt is cancelled: nothing was
+        planned to type into it."""
+        accept = kind in ('alert', 'beforeunload')
+        if kind == 'confirm':
+            decision = self.safety_gate.evaluate_action('click', {}, {'tag_name': 'button', 'label': message}, '')
+            accept = decision.decision == SafetyDecisionStatus.ALLOWED
+        self.dialogs = [*self.dialogs[-19:], f"{kind}: {message[:150]} -> {'OK' if accept else 'Cancel'}"]
+        return accept
+
     def _judge_as_link(self, destination: str, url: str) -> Any:
         """Judged as a link, because the gate only reads where a link goes for clicks, and /delete-account must be refused here too."""
         return self.safety_gate.evaluate_action('click', {}, {'tag_name': 'a', 'attributes': {'href': destination}}, url)
 
     async def perform(self, action: str, control: dict[str, Any] | None, value: str, url: str, is_secret: bool = False) -> ActionResult:
+        if action in OWN_ACTIONS:
+            return await self._own_action(action, control, value, url)
         if action not in self.tools.registry.registry.actions:
             return ActionResult(False, error=f'browser-use has no action named {action}')
         params = self.params_for(action, control, value)
-        refusal = self.action_refusal(action, params, control, url)
+        refusal = await self._refusal_or_approval(action, params, control, url)
         if refusal is not None:
             return refusal
         if control is not None and action in CONTROL_ACTIONS:
-            not_ready = await self._precondition_refusal(control)
+            not_ready = await self._ready_or_cleared(control, url)
             if not_ready is not None:
                 return not_ready
             await self.show_status(f'{ACTION_WORDS[action]} {component_name(control)[:60]}')
@@ -392,8 +509,123 @@ class BrowserActions:
         error = getattr(result, 'error', None)
         return ActionResult(not error, error=str(error or '')[:200], content=str(getattr(result, 'extracted_content', '') or ''))
 
+    async def _own_action(self, action: str, control: dict[str, Any] | None, value: str, url: str) -> ActionResult:
+        """Hover, or drag onto the control whose index is the value."""
+        target = next((c for c in self.controls if str(c.get('index')) == str(value)), None) if action == 'drag' else None
+        if action == 'drag' and target is None:
+            return ActionResult(False, error='where to drag it is not on the page')
+        refusal = await self._refusal_or_approval(action, {'to': target}, control, url)
+        if refusal is not None:
+            return refusal
+        for end in (control, target):
+            if end is not None:
+                not_ready = await self._ready_or_cleared(end, url, sending=False)
+                if not_ready is not None:
+                    return not_ready
+        await self.show_status(f'{ACTION_WORDS[action]} {component_name(control or {})[:60]}')
+        try:
+            start = await self._centre(control)
+            if start is None:
+                return ActionResult(False, error=f'{component_name(control or {})} has no place on screen')
+            cdp, x, y = start
+            if action == 'hover':
+                await self._mouse(cdp, 'mouseMoved', x, y)
+                return ActionResult(True)
+            if action in ('double_click', 'right_click'):
+                button, count = ('right', 1) if action == 'right_click' else ('left', 2)
+                await self._mouse(cdp, 'mouseMoved', x, y)
+                for clicks in range(1, count + 1):  # a double click is two clicks, the second counted as such
+                    await self._mouse(cdp, 'mousePressed', x, y, button=button, clicks=clicks)
+                    await self._mouse(cdp, 'mouseReleased', x, y, button=button, clicks=clicks)
+                return ActionResult(True)
+            self._dragged = control
+            return await self._drag(cdp, x, y, target)
+        except Exception as e:
+            return ActionResult(False, error=str(e)[:200])
+
+    async def _ready_or_cleared(self, control: dict[str, Any], url: str, sending: bool = True) -> ActionResult | None:
+        """Ready, or once more after closing what covers it, if the cover has a way out the safety gate allows."""
+        not_ready = await self._precondition_refusal(control, sending)
+        if not_ready is None or not_ready.refused != CONTROL_COVERED:
+            return not_ready
+        way = await self._live_state(control, _COVER_WAY_OUT_JS)
+        if not isinstance(way, dict) or not way.get('label'):
+            return not_ready
+        decision = self.safety_gate.evaluate_action('click', {}, {'tag_name': 'button', 'label': way['label']}, url)
+        node = self._nodes.get(control.get('index'))
+        if decision.decision != SafetyDecisionStatus.ALLOWED or node is None:
+            return not_ready
+        cdp = await self.session.cdp_client_for_node(node)
+        await self._mouse(cdp, 'mouseMoved', way['x'], way['y'])
+        await self._mouse(cdp, 'mousePressed', way['x'], way['y'])
+        await self._mouse(cdp, 'mouseReleased', way['x'], way['y'])
+        self.dialogs = [*self.dialogs[-19:], f"closed what covered {component_name(control)[:40]}: pressed {way['label']}"]
+        await asyncio.sleep(0.3)
+        return await self._precondition_refusal(control, sending)
+
+    async def _centre(self, control: dict[str, Any] | None) -> tuple[Any, float, float] | None:
+        """Where the control's middle is on screen, after bringing it into view. From Chrome's own layout, so a control in an
+        iframe gets the place a mouse must go, not its place inside the frame."""
+        node = self._nodes.get((control or {}).get('index'))
+        if node is None:
+            return None
+        cdp = await self.session.cdp_client_for_node(node)
+        params = {'backendNodeId': node.backend_node_id}
+        await cdp.cdp_client.send.DOM.scrollIntoViewIfNeeded(params=params, session_id=cdp.session_id)
+        quads = (await cdp.cdp_client.send.DOM.getContentQuads(params=params, session_id=cdp.session_id)).get('quads') or []
+        if not quads:
+            return None
+        quad = quads[0]
+        return cdp, sum(quad[0::2]) / 4, sum(quad[1::2]) / 4
+
+    @staticmethod
+    async def _mouse(cdp: Any, kind: str, x: float, y: float, held: bool = False, button: str = 'left', clicks: int = 1) -> None:
+        pressing = kind in ('mousePressed', 'mouseReleased')
+        await cdp.cdp_client.send.Input.dispatchMouseEvent(params={
+            'type': kind, 'x': x, 'y': y, 'button': button if pressing or held else 'none',
+            'buttons': ({'left': 1, 'right': 2}[button] if held or kind == 'mousePressed' else 0), 'clickCount': clicks if pressing else 0,
+        }, session_id=cdp.session_id)
+
+    async def _drag(self, cdp: Any, x: float, y: float, target: dict[str, Any]) -> ActionResult:
+        """Press, move in steps, release, as a hand does. A list sorted by script follows the mouse; an HTML5 drag (draggable=true)
+        doesn't start from synthetic moves in a headless browser, so Chrome is asked to hand the drag over and it is dropped on the
+        target the same way a real one would be."""
+        client = cdp.cdp_client
+        if id(client) not in self._drags_heard:
+            client.register.Input.dragIntercepted(lambda event, session_id=None: setattr(self, '_drag_data', event.get('data')))
+            self._drags_heard.add(id(client))
+        self._drag_data = None
+        await client.send.Input.setInterceptDrags(params={'enabled': True}, session_id=cdp.session_id)
+        try:
+            # Moving the mouse can move the page: a menu open under it closes and everything below shifts. So the mouse goes to
+            # the item first, and the press is where the item is once the page has settled
+            await self._mouse(cdp, 'mouseMoved', x, y)
+            await asyncio.sleep(0.15)
+            settled = await self._centre(self._dragged)
+            if settled is not None:
+                _, x, y = settled
+                await self._mouse(cdp, 'mouseMoved', x, y)
+            await self._mouse(cdp, 'mousePressed', x, y)
+            end = await self._centre(target)
+            if end is None:
+                await self._mouse(cdp, 'mouseReleased', x, y)
+                return ActionResult(False, error=f'{component_name(target)} has no place on screen')
+            _, to_x, to_y = end
+            for step in range(1, DRAG_STEPS + 1):
+                await self._mouse(cdp, 'mouseMoved', x + (to_x - x) * step / DRAG_STEPS, y + (to_y - y) * step / DRAG_STEPS, held=True)
+                await asyncio.sleep(0.03)
+            if self._drag_data is not None:
+                for kind in ('dragEnter', 'dragOver', 'drop'):
+                    await client.send.Input.dispatchDragEvent(params={'type': kind, 'x': to_x, 'y': to_y, 'data': self._drag_data}, session_id=cdp.session_id)
+            await self._mouse(cdp, 'mouseReleased', to_x, to_y)
+        finally:
+            await client.send.Input.setInterceptDrags(params={'enabled': False}, session_id=cdp.session_id)
+        return ActionResult(True, content=f'dropped on {component_name(target)}')
+
     def _read_beyond_the_viewport(self) -> None:
-        """browser-use skips elements over 1000 px off screen, which suits an LLM choosing one action but not learning a whole page."""
+        """browser-use skips elements over 1000 px off screen, which suits an LLM choosing one action but not learning a whole page.
+        A huge distance, not None: with None browser-use also skips moving iframe content to where the frame sits, so a button
+        in an iframe seemed to lie over the page's own control at the same spot, and paint order dropped that control"""
         watchdog = self.session._dom_watchdog
         if watchdog is None:
             return
@@ -401,9 +633,9 @@ class BrowserActions:
             profile = self.session.browser_profile
             watchdog._dom_service = DomService(
                 browser_session=self.session, logger=watchdog.logger, cross_origin_iframes=profile.cross_origin_iframes, paint_order_filtering=profile.paint_order_filtering,
-                max_iframes=profile.max_iframes, max_iframe_depth=profile.max_iframe_depth, viewport_threshold=None,
+                max_iframes=profile.max_iframes, max_iframe_depth=profile.max_iframe_depth, viewport_threshold=WHOLE_PAGE,
             )
-        watchdog._dom_service.viewport_threshold = None
+        watchdog._dom_service.viewport_threshold = WHOLE_PAGE
 
     async def load_whole_page(self) -> None:
         """Scrolls to the bottom and back, so content that loads on scrolling exists before the page is read."""
@@ -422,6 +654,13 @@ class BrowserActions:
 
     async def current_url(self) -> str:
         return await self.session.get_current_page_url()
+
+    async def page_quality(self) -> dict[str, Any]:
+        """Accessibility, speed and timing of the open page: see understanding/page_quality.py."""
+        from qa_agents.learning_agent.understanding.page_quality import QUALITY_JS
+
+        page = await self.session.get_current_page()
+        return json.loads(await page.evaluate(QUALITY_JS)) if page else {}
 
     async def screenshot(self) -> str | None:
         page = await self.session.get_current_page()
@@ -462,13 +701,14 @@ class BrowserActions:
         except Exception:
             pass
 
-    async def _precondition_refusal(self, control: dict[str, Any]) -> ActionResult | None:
-        """The one place every use of a control passes, whoever planned it: the LLM, the agent's rules, or a replay."""
+    async def _precondition_refusal(self, control: dict[str, Any], sending: bool = True) -> ActionResult | None:
+        """The one place every use of a control passes, whoever planned it: the LLM, the agent's rules, or a replay. Pointing at a
+        submit button or dragging it sends nothing, so only an action that may send (sending) waits for the form's fields."""
         check = await self.check_before_action(control)
         # Empty fields come first: many forms keep their submit button disabled until the fields are filled
         # A normal flow means to succeed, as a person filling the form in would, so every empty field is filled, not only those the
         # site marks required: many sites check some fields, like a password, only in their own script
-        if check['submit_type'] and self.flow_intent == 'normal' and (check['empty_fields'] or set(check['blank_fields']) - self.left_empty):
+        if sending and check['submit_type'] and self.flow_intent == 'normal' and (check['empty_fields'] or set(check['blank_fields']) - self.left_empty):
             wanted = set(check['empty_fields']) | (set(check['blank_fields']) - self.left_empty)
             missing = [f for f in fields_for(control, self.controls) if component_name(f) in wanted]
             return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True, missing=missing, required=list(check['empty_fields']))
@@ -479,6 +719,8 @@ class BrowserActions:
             await asyncio.sleep(READY_WAIT_SECONDS)
             check = await self.check_before_action(control)
         else:
+            if check.get('covered_by'):
+                return ActionResult(False, refused=CONTROL_COVERED, deferred=True, error=f"covered by {check['covered_by']}"[:200])
             return ActionResult(False, refused=CONTROL_NOT_READY, deferred=True)
         self.on_check(check)  # written only for what actually goes ahead, so the score reports what the agent did
         return None
@@ -526,8 +768,13 @@ class BrowserActions:
         check: dict[str, Any] = {
             'control': component_name(control), 'submit_type': is_submit_type(control), 'empty_fields': [], 'fields': 0, 'unreadable': int(state is None),
             'page_ready': state is None or state['page_loaded'], 'control_ready': state is None or (state['visible'] and state['enabled']),
-            'blank_fields': [],
+            'blank_fields': [], 'covered_by': '',
         }
+        if check['control_ready'] and state is not None and action_kind(control) in ('click', 'select_dropdown'):
+            hit = await self._live_state(control, _HIT_TEST_JS)
+            if isinstance(hit, dict) and hit.get('covered_by'):
+                check['covered_by'] = str(hit['covered_by'])
+                check['control_ready'] = False  # waited for like a spinner, refused if it stays
         if check['submit_type']:
             fields = fields_for(control, self.controls)
             states = [(field, await self._live_state(field)) for field in fields]
@@ -554,6 +801,9 @@ class BrowserActions:
             if isinstance(text, str) and text.strip():
                 control['text_content'] = text.strip()[:200]
             control.update(_place_on_page(node))
+            row = _row_of(node)
+            if row:
+                control['row_text'] = row
         name_the_nameless(controls)
         scope_fields(controls)
         self.controls = controls
@@ -571,7 +821,7 @@ class BrowserActions:
             state.url, evidence.get('title') or state.title or '', text, controls, list(self.calls) if self.network_capture else evidence.get('calls') or [],
             survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
             survey.get('hidden_links') or [], evidence.get('errors') or [], survey.get('items') or [], survey.get('structure') or [], survey.get('entities') or {},
-            survey.get('widgets') or [],
+            survey.get('widgets') or [], list(getattr(self.session, 'downloaded_files', None) or []),
         )
 
     async def open_url(self, url: str) -> ActionResult:

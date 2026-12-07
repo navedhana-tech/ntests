@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS page_widgets (
     first_run INTEGER, last_run INTEGER, PRIMARY KEY (website, page, kind, name)
 );
 """
-TABS, TABLE, PAGINATION, FILTERS, DIALOG, SEARCH, LIST = 'tabs', 'table', 'pagination', 'filters', 'dialog', 'search', 'list'
+TABS, TABLE, PAGINATION, FILTERS, DIALOG, SEARCH, LIST, SORTABLE = 'tabs', 'table', 'pagination', 'filters', 'dialog', 'search', 'list', 'sortable'
 EXPLORE_IMPORTANCE = 3  # with a form's checks: how a list sorts, pages and filters says as much as what a form refuses
 
 # The page script's part that finds them; browser_actions.py runs it with the rest of the page survey
@@ -70,6 +70,12 @@ SURVEY_JS = r"""
         if (shown(d)) widgets.push({kind: 'dialog', name: label(d.querySelector('h1,h2,h3,[role=heading]') || d).slice(0, 40), members: []});
     for (const s of document.querySelectorAll('input[type=search],[role=searchbox],[role=search] input'))
         if (shown(s)) widgets.push({kind: 'search', name: s.getAttribute('aria-label') || s.placeholder || s.name || 'search', members: []});
+    // A list sorted by dragging: two or more items shown side by side that each say they can be dragged
+    const draggable = [...document.querySelectorAll('[draggable=true],[aria-grabbed],[data-sortable-item],.sortable-item')].filter(shown);
+    const lists = new Map();
+    for (const d of draggable) if (d.parentElement) lists.set(d.parentElement, [...(lists.get(d.parentElement) || []), d]);
+    for (const [holder, items] of lists)
+        if (items.length >= 2) widgets.push({kind: 'sortable', name: holder.getAttribute('aria-label') || 'list', members: items.map(label).filter(Boolean)});
 """
 
 
@@ -138,6 +144,12 @@ def widget_flows(widgets: list[dict[str, Any]], controls: list[dict[str, Any]], 
             control = named(numbers[0]) if numbers else None
             if control is not None:
                 flows.append(proposed(f'Go to page {numbers[0]} of the list', EXPLORE_IMPORTANCE + 1, [step(control)], 'changes_content'))
+        elif widget['kind'] == SORTABLE:
+            # The first item dropped on the second: whether the order changes, and stays, is what the list does
+            first, second = (named(m) for m in (widget['members'][:2] + ['', ''])[:2])
+            if first is not None and second is not None:
+                flows.append(proposed(f"Drag {component_name(first)} onto {component_name(second)}", EXPLORE_IMPORTANCE,
+                                      [{**step(first, str(component_id(second))), 'action': 'drag', 'to_name': component_name(second)}], 'changes_content'))
         elif widget['kind'] == FILTERS:
             control = named(widget['members'][0]) if widget['members'] else None
             if control is not None:

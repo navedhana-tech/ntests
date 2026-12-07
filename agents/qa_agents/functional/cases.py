@@ -15,7 +15,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from qa_agents.learning_agent.form_checks import _wrong_value
 from qa_agents.learning_agent.knowledge import CONTRADICTED, OBSERVED, KnowledgePackage
+from qa_agents.learning_agent.learning_memory import flow_id_of
 from qa_agents.learning_agent.understanding.experiments import SESSION_FACTS
 from qa_agents.learning_agent.understanding.site_state import SIGNED_IN
 
@@ -39,6 +41,10 @@ class TestCase(BaseModel):
     pages: list[str] = Field(default_factory=list)
     fresh_session: bool = False  # run in a browser with nothing signed in or stored, like a first visit
     url: str = ''  # for a page case, which runs no flow: the page to open
+    # Flows the learning agent never ran, designed from an operation (a field left empty, a value one past its limit). The runner
+    # adds each to its copy of the memory before running it; a value of TYPED is replaced by what the flow before it typed
+    plans: list[dict[str, Any]] = Field(default_factory=list)
+    technique: str = ''  # for a designed case: positive, required, format, boundary, workflow
 
 
 # The oracles the runner knows. Every one is a property of what the site did, so it holds on any site:
@@ -53,7 +59,9 @@ ORACLES = {
     'reload_keeps': 'what the flow left in the browser survives a reload',
     'repeat_answers': 'doing it twice gives the same second answer as before',
     'page_ok': 'the page loads without an error status, a server error or a JavaScript error',
+    'reads_back': 'the flow worked, and a page where its result shows holds the values it sent',
 }
+TYPED = '{typed}'  # in a plan's step: the longest value the flow before it typed, known only once that flow has run
 
 
 def _id(*parts: str) -> str:
@@ -74,6 +82,9 @@ class _Knowledge:
         self.claims = package.claims()
         self.outcome = {_flow_of(c['subject']): c for c in self.claims if c['type'] == 'flow_outcome'}
         self.purposes = {p['route']: p.get('purpose') or '' for p in package.pages()}
+        self.urls = {r['route']: r['url'] for r in package.read('structure/routes.json') if r.get('url')}
+        # A package exported before operations were modelled has none: its cases are the replayed ones only
+        self.operations = package.read('behaviour/operations.json') if 'behaviour/operations.json' in package.manifest.get('files', []) else []
 
     def setup_for(self, flow_id: str) -> list[str]:
         """What a flow needs run before it: the steps before it in the shortest journey holding it."""
@@ -250,6 +261,139 @@ def _pages(k: _Knowledge) -> list[TestCase]:
             for route in k.package.read('structure/routes.json') if route['opened'] and not route['blocked'] and route['url']]
 
 
+PLAIN_TEXT = ('', 'text', 'textarea', 'search', 'input')
+WRITES = ('create', 'update')
+REQUIREMENT_KEYS = ('required', 'maxlength', 'minlength', 'min', 'max', 'pattern')
+
+
+def apply_requirements(operations: list[dict[str, Any]], requirements: dict[str, Any]) -> None:
+    """What a person says the site must do, as constraints on an operation's fields: the oracle for what no tool can call a bug
+    from the site alone, like a limit it never declares. Shape, by operation name and field name (any case, part of the name):
+
+        {"Add Employee": {"First Name": {"required": true, "maxlength": 30}, "Age": {"min": 18, "max": 99}}}
+    """
+    for op in operations:
+        for op_name, fields in requirements.items():
+            if op_name.lower() not in f"{op['name']} {op['id']}".lower():
+                continue
+            for field in op['fields']:
+                for field_name, wanted in fields.items():
+                    if field_name.lower() in field['name'].lower():
+                        wanted = {k: v for k, v in wanted.items() if k in REQUIREMENT_KEYS}
+                        field.update({k: v if k == 'required' else str(v) for k, v in wanted.items()})
+                        field['from'] = {**field['from'], 'requirement': sorted(wanted)}
+
+
+def _source(field: dict[str, Any], constraint: str) -> str:
+    """Where a constraint came from, for the expected result: a requirement beats the field's HTML beats what the site said."""
+    origin = field.get('from') or {}
+    if constraint in origin.get('requirement', []):
+        return 'the requirements'
+    if constraint in origin.get('html', []) or constraint == 'type':
+        return "the field's HTML"
+    return 'what the site said before'
+
+
+def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
+    """Cases designed from each operation by technique, each expected result taken from a declared constraint, the server's
+    answer or a requirement, never from "as last time". So a bug present from the first visit, like a required field the site
+    doesn't enforce, fails. covered: flows another case already checks the same way."""
+    cases = []
+    for op in k.operations:
+        button = {'component': op['submit']['control'], 'name': op['name']}
+        fields = op['fields']
+        step = lambda f, value='': {'component': f['component'], 'name': f['name'], 'value': value}
+
+        def plan(goal: str, steps: list[dict[str, Any]], outcome: str) -> dict[str, Any]:
+            steps = [*steps, button]
+            return {'id': flow_id_of(op['url'], steps), 'url': op['url'], 'goal': goal, 'steps': steps, 'intent': 'negative',
+                    'outcome': outcome, 'expect': 'shows_message'}
+
+        def check(technique: str, goal: str, steps: list[dict[str, Any]], expected: str, field: dict[str, Any], refused: bool = True,
+                  weight: str = CONFIRMABLE) -> None:
+            designed = plan(goal, steps, 'error' if refused else 'success')
+            if designed['id'] in covered:
+                return
+            cases.append(TestCase(kind=VALIDATION, technique=technique, title=f"{technique.title()}: {goal}", flows=[designed['id']],
+                                  oracle={'refused': True} if refused else {'last_worked': True}, expected=expected,
+                                  evidence=[f"operation:{op['id']}", f"field:{field['component']}"], weight=weight, pages=[op['page']], plans=[designed]))
+
+        others = lambda field: [step(f) for f in fields if f is not field]
+        for field in fields:
+            name = field['name']
+            if field['required']:
+                check('required', f'Leave {name} empty and use {op["name"]}', others(field),
+                      f'Refused: {name} is required, by {_source(field, "required")}', field)
+            attrs = {'type': field['type'], 'pattern': field.get('pattern'), 'minlength': field.get('minlength')}
+            wrong = _wrong_value({'attributes': {k: v for k, v in attrs.items() if v}}, [tuple(r) for r in field['rules']])
+            if wrong and field['type'] != 'password':
+                check('format', f'Enter {wrong!r} in {name} and use {op["name"]}', [*others(field), step(field, wrong)],
+                      f"Refused: {wrong!r} is not what {name} takes, by {_source(field, 'pattern' if field.get('pattern') else 'type')}", field)
+            text = field['type'] in PLAIN_TEXT
+            limits = {rule: value for rule, value in field['rules']}
+            shortest = field.get('minlength') or limits.get('min_length')
+            longest = field.get('maxlength') or limits.get('max_length')
+            if text and str(shortest or '').isdigit() and int(shortest) > 1:
+                n = int(shortest)
+                check('boundary', f'Enter {n - 1} characters in {name} (fewest {n}) and use {op["name"]}', [*others(field), step(field, 'a' * (n - 1))],
+                      f'Refused: {name} takes at least {n} characters, by {_source(field, "minlength")}', field)
+            if text and str(longest or '').isdigit():
+                n = int(longest)
+                if field.get('maxlength') is None:  # HTML's maxlength stops typing at n, so one more is testable only where the site says it
+                    check('boundary', f'Enter {n + 1} characters in {name} (most {n}) and use {op["name"]}', [*others(field), step(field, 'a' * (n + 1))],
+                          f'Refused: {name} takes at most {n} characters, by {_source(field, "max_length")}', field)
+                # Exactly the limit must be taken. Other fields get values the site took before, which a form that makes records may
+                # refuse as already taken, so there it asks for review
+                check('boundary', f'Enter {n} characters in {name} (most {n}) and use {op["name"]}', [*others(field), step(field, 'a' * n)],
+                      f'Accepted: {name} takes {n} characters, by {_source(field, "maxlength")}', field, refused=False,
+                      weight=REVIEW if op['kind'] == 'create' else CONFIRMABLE)
+            for edge, bad in (('min', -1), ('max', 1)):
+                if field['type'] == 'number' and re.fullmatch(r'-?\d+', str(field.get(edge) or '')):
+                    value = str(int(field[edge]) + bad)
+                    check('boundary', f'Enter {value} in {name} ({edge} {field[edge]}) and use {op["name"]}', [*others(field), step(field, value)],
+                          f'Refused: {name} must be {"at least" if edge == "min" else "at most"} {field[edge]}, by {_source(field, edge)}', field)
+        cases += _positive(k, op)
+    return cases
+
+
+def _best_normal(k: _Knowledge, op: dict[str, Any]) -> str:
+    normal = [k.flows[f] for f in op['flows']['normal'] if f in k.flows]
+    best = max(normal, key=lambda f: (f['verdict'] == 'worked', f['times_done']), default=None)
+    return best['id'] if best else ''
+
+
+def _positive(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
+    """What makes or changes a record must make it readable where such records show: the server's word plus the read-back,
+    not the page's tone. Then, where a search shows those records, finding it by what was typed (create, then find)."""
+    flow = _best_normal(k, op)
+    if op['kind'] not in WRITES or not flow:
+        return []
+    cases = []
+    seen_shown = [p for place in op['shows_in'] if not place['endpoint'] for p in place['pages']]  # seen holding typed values before
+    by_api = [p for place in op['shows_in'] if place['endpoint'] for p in place['pages']]
+    pages = [p for p in dict.fromkeys(seen_shown + by_api) if p in k.urls and p != op['page']]
+    if pages:
+        # A page that loads these records may still not list a new one first (paging, sorting), so only one seen showing typed
+        # values before can confirm a bug
+        cases.append(TestCase(kind=FEATURE, technique='positive', title=f"Saved and shown: {op['name']} reads back on {pages[0]}",
+                              flows=[*k.setup_for(flow), flow], oracle={'reads_back': [k.urls[p] for p in pages[:2]]},
+                              expected=f"{op['name']} is accepted and what it sent shows on {pages[0]}", evidence=[f"operation:{op['id']}"],
+                              weight=CONFIRMABLE if seen_shown else REVIEW, pages=[op['page'], *pages[:2]]))
+    for search in k.operations:
+        if search['kind'] != 'search' or search['page'] not in pages or not search['fields']:
+            continue
+        box = search['fields'][0]
+        steps = [{'component': box['component'], 'name': box['name'], 'value': TYPED},
+                 {'component': search['submit']['control'], 'name': search['name']}]
+        find = {'id': flow_id_of(search['url'], steps), 'url': search['url'], 'goal': f"Find what {op['name']} made with {search['name']}",
+                'steps': steps, 'intent': 'negative', 'outcome': 'success', 'expect': 'changes_content'}
+        cases.append(TestCase(kind=WORKFLOW, technique='workflow', title=f"Workflow: {op['name']}, then find it with {search['name']}",
+                              flows=[*k.setup_for(flow), flow, find['id']], oracle={'shows_values_of': flow},
+                              expected=f"What {op['name']} made is found by {search['name']}", evidence=[f"operation:{op['id']}", f"operation:{search['id']}"],
+                              weight=REVIEW, pages=[op['page'], search['page']], plans=[find]))
+    return cases
+
+
 def _mentions(case: TestCase, k: _Knowledge, words: list[str]) -> bool:
     """A case is about the feature when its title, its last flow's goal or page, or its endpoint names it. What a page is for
     is left out: a sign-in page described as "to book a seat" doesn't make signing in a booking case."""
@@ -266,10 +410,14 @@ def _stem(word: str) -> str:
     return word
 
 
-def build_cases(package: KnowledgePackage, feature: str | None = None) -> list[TestCase]:
-    """Every case the knowledge gives, or only those about a feature ("booking", "sign in"), each with what it depends on."""
+def build_cases(package: KnowledgePackage, feature: str | None = None, requirements: dict[str, Any] | None = None) -> list[TestCase]:
+    """Every case the knowledge gives, or only those about a feature ("booking", "sign in"), each with what it depends on.
+    requirements: what a person says the site must do (see apply_requirements), checked as well as what the site declares."""
     k = _Knowledge(package)
-    cases = [*_workflows(k), *_features(k), *_validation(k), *_access(k), *_data(k), *_api(k), *_components(k), *_behaviour(k), *_pages(k)]
+    apply_requirements(k.operations, requirements or {})
+    validation = _validation(k)
+    covered = {c.flows[-1] for c in validation}
+    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *_access(k), *_data(k), *_api(k), *_components(k), *_behaviour(k), *_pages(k)]
     words = [w for w in re.findall(r'\w+', (feature or '').lower()) if len(w) > 2]
     if words:
         cases = [c for c in cases if _mentions(c, k, words)]

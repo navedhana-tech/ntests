@@ -28,6 +28,17 @@ STUCK_PAGES = 5  # browser-use's own threshold for a page that no action changes
 ASK_LLM, NOTE_CONTROLS, RUN_FLOW, OPEN_PAGE, FINISHED = 'ask_llm', 'note_controls', 'run_flow', 'open_page', 'finished'
 
 
+def normal_ran_first(flow: LearnedFlow, flows: list[LearnedFlow]) -> bool:
+    """A negative flow may run once a normal flow on the same button has really run, however it was ranked, and even if it
+    failed. Every flow ending there counts, a one-step "See what Submit does" too: leaving it out let a one-step check, like
+    "Submit with nothing filled in", run before the button was ever used properly."""
+    if flow.intent != 'negative' or not flow.steps:
+        return True
+    target = flow.steps[-1].get('component')
+    normal = [f for f in flows if f.intent == 'normal' and f.steps and f.steps[-1].get('component') == target]
+    return not normal or any(f.times_done for f in normal)
+
+
 def _negative_may_run(flow: LearnedFlow, flows: list[LearnedFlow], run: int) -> bool:
     """Breaking a form on purpose comes after using it properly, as a QA would, and only a little of it each run."""
     target = flow.steps[-1].get('component')
@@ -35,8 +46,7 @@ def _negative_may_run(flow: LearnedFlow, flows: list[LearnedFlow], run: int) -> 
     if flow.intent != 'negative':
         # Several flows that all end on one button mostly repeat each other, and other features are waiting
         return sum(f.intent == 'normal' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN
-    # Waits until a normal flow on the same button has really run, however it was ranked, and even if it failed this run
-    if any(f.intent == 'normal' for f in same_target) and not any(f.intent == 'normal' and f.times_done for f in same_target):
+    if not normal_ran_first(flow, flows):
         return False
     return sum(f.intent == 'negative' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NEGATIVE_FLOWS_PER_TARGET_PER_RUN
 
@@ -138,6 +148,9 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
         only_links = all(str(c.get('tag_name')).lower() == 'a' for c in new_controls)
         return NextStep(NOTE_CONTROLS if only_links or here in pages_asked_this_run else ASK_LLM, new_controls=new_controls)
 
+    # What a person asked about, a fix or a failure they could not reproduce, is answered before anything else
+    if due := memory.corrections.due(memory.flows()):
+        return NextStep(RUN_FLOW, flow=_needs_first(due[0], memory.flows(), memory, facts))
     # The whole site comes first: a page nobody has seen could matter more than anything on this one
     unopened = [g for g in memory.gaps()['unopened_pages'] if g['url'] and g['url'] not in urls_tried]
     # Probably another copy of a template already understood, like the 5th category page: opened only when nothing else is left
@@ -162,7 +175,8 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
 
     # Nothing new left, so check known flows still hold. This costs no LLM calls and is how a change on the site gets noticed.
     # Repeating a check already made twice this visit is a loop, and a page no flow has changed in a while is left for another
-    known = [f for f in all_flows if f.status == DONE and f.last_run < memory.run and times_done(loops, f) < MAX_SAME_CHECKS_PER_VISIT]
+    known = [f for f in all_flows if f.status == DONE and f.last_run < memory.run and times_done(loops, f) < MAX_SAME_CHECKS_PER_VISIT
+             and normal_ran_first(f, all_flows)]
     stuck = bool(loops) and loops.consecutive_stagnant_pages >= STUCK_PAGES
     known.sort(key=lambda f: (-f.importance, (f.page == here) if stuck else (f.page != here)))
     return NextStep(RUN_FLOW, flow=_needs_first(known[0], all_flows, memory, facts)) if known else NextStep(FINISHED)

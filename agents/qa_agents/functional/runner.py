@@ -19,9 +19,9 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from qa_agents.functional.bugs import _classify_browser_error
-from qa_agents.functional.cases import REVIEW, TestCase
+from qa_agents.functional.cases import REVIEW, TYPED, TestCase
 from qa_agents.knowledge.memory_graph import component_id, page_type_of
-from qa_agents.learning_agent.learning_memory import sign_in_flow
+from qa_agents.learning_agent.learning_memory import flow_id_of, sign_in_flow
 from qa_agents.learning_agent.understanding.data_checks import in_order
 from qa_agents.learning_agent.understanding.site_state import facts_from_storage
 
@@ -100,6 +100,17 @@ def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, e
 def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, Any], before: Any, after: Any, extra: dict[str, Any]) -> tuple[str, str]:
     said = '; '.join(last['reply'][:2]) or 'nothing'
     oracle = case.oracle
+    if oracle.get('reads_back'):
+        if last['verdict'] != 'worked':
+            return FAILED, f"{last['verdict'].replace('_', ' ')}: {said}"
+        values = [str(v) for v in last['typed'].values() if len(str(v)) >= MIN_SHOWN and v != HIDDEN]
+        if not values:
+            return INCONCLUSIVE, 'it worked, but nothing distinctive was typed to look for'
+        for url, text in (extra.get('read_back') or {}).items():
+            shown = [v for v in values if v.lower() in text.lower()]
+            if shown:
+                return PASSED, f'it worked, and {shown[0][:40]} shows on {page_type_of(url)}'
+        return FAILED, f"it said it worked ({said}), but none of {', '.join(v[:30] for v in values)} shows on {', '.join(page_type_of(u) for u in oracle['reads_back'])}"
     if oracle.get('last_worked'):
         return (PASSED, f'it worked: {said}') if last['verdict'] == 'worked' else (FAILED, f"{last['verdict'].replace('_', ' ')}: {said}")
     if oracle.get('refused'):
@@ -181,6 +192,16 @@ def _ordered_column(items: list[str]) -> str:
         if len(set(column)) > 1 and in_order(column):
             return 'the last number of each item' if position == 1 else f'number {position} from the end of each item'
     return 'their text' if in_order([item.lower() for item in items]) else ''
+
+
+def _waits_for_typed(plan: dict[str, Any]) -> bool:
+    return any(s.get('value') == TYPED for s in plan['steps'])
+
+
+def _add_plan(memory: Any, plan: dict[str, Any], steps: list[dict[str, Any]]) -> str:
+    """A designed flow, added to the test run's memory as any learned flow is. Gives its id."""
+    memory.add_flow(plan['url'], plan['goal'], 3, steps, 'designed', plan['expect'], plan['intent'], plan['outcome'])
+    return flow_id_of(plan['url'], steps)
 
 
 def _steps(memory: Any, runs: list[dict[str, Any]]) -> list[str]:
@@ -265,13 +286,24 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
     start = memory.db.execute('SELECT COALESCE(MAX(id), 0) FROM observations WHERE website = ?', (memory.website,)).fetchone()[0]
     extra: dict[str, Any] = {}
     shot = ''
+    flows = list(case.flows)
+    for plan in case.plans:  # designed flows join the test run's memory, never the learning agent's
+        if not _waits_for_typed(plan):
+            _add_plan(memory, plan, plan['steps'])
     try:
-        first = next((f for f in memory.flows() if f.id == case.flows[0]), None)
+        first = next((f for f in memory.flows() if f.id == flows[0]), None)
         if first is not None:
             await _signed_in_for(first.url, agent, browser, memory)  # a case behind a login starts signed in
-        await agent.run_flows(case.flows[:-1])  # opens the start page, then runs what the case depends on
+        await agent.run_flows(flows[:-1])  # opens the start page, then runs what the case depends on
+        pending = next((p for p in case.plans if p['id'] == flows[-1] and _waits_for_typed(p)), None)
+        if pending is not None:
+            # A value only known now, like the name the record before was made with: the longest typed is the most distinctive
+            typed = [str(v) for o in memory.observations._rows('AND id > ?', (start,)) for v in o['typed'].values() if v != HIDDEN]
+            value = max(typed, key=len, default='')
+            steps = [{**s, 'value': value if s.get('value') == TYPED else s.get('value', '')} for s in pending['steps']]
+            flows[-1] = _add_plan(memory, pending, steps)
         # "Before" is the page the last flow runs on, so a list is compared with itself and not with the start page
-        last = next((f for f in memory.flows() if f.id == case.flows[-1]), None)
+        last = next((f for f in memory.flows() if f.id == flows[-1]), None)
         if last is not None and page_type_of(await browser.current_url()) != last.page:
             await browser.open_url(last.url)
         await browser.settle()  # a page that fills its list after loading would otherwise be read empty
@@ -286,8 +318,14 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         if state and not state['enabled']:
             extra['switched_off'] = last.steps[0].get('name')
         seen_calls = {c.get('id') for c in browser.calls}  # by id: the browser keeps only its last 100 calls, so positions shift
-        await agent.run_flows(case.flows[-1:], open_start=False)
+        await agent.run_flows(flows[-1:], open_start=False)
         after = await browser.read_page()
+        if case.oracle.get('reads_back'):
+            extra['read_back'] = {}
+            for url in case.oracle['reads_back']:  # where the result should show, read in the same session
+                await browser.open_url(url)
+                await browser.settle()
+                extra['read_back'][url] = (await browser.read_page()).text
         # A site that fetches the next page or a sorted list after the click shows it a moment later: a list unchanged at first
         # is read again for a few seconds before "it did not change" is believed
         if any(case.oracle.get(k) for k in ('list_changes', 'list_ordered')):
@@ -352,7 +390,8 @@ def copy_memory(site_dir: Path, run_dir: Path) -> Path:
     return target
 
 
-def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headless: bool = False, allow_forms: bool = True, profile: Any = None) -> Any:
+def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headless: bool = False, allow_forms: bool = True, profile: Any = None,
+                    keep_session: bool = False, ask_before_risky: int = 0) -> Any:
     """What run_case() calls for each case: a browser of its own, with the learning agent's safety gate and runner on the test
     run's memory. Forms only where the caller allows them, as for the learning agent."""
     from qa_agents.llm.inference import local_llm
@@ -362,18 +401,25 @@ def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headle
     from qa_agents.learning_agent.learning_agent import LearningAgent
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
     from qa_agents.learning_agent.made_up_password import made_up_password_for
+    from qa_agents.learning_agent.run import session_file
 
     parts = urlsplit(url)
     llm = local_llm(max_tokens=2048)
 
     async def start() -> tuple[Any, Any, Any]:
         session = BrowserSession(browser_profile=BrowserProfile(headless=headless, keep_alive=False, allowed_domains=[parts.hostname],
-                                                                minimum_wait_page_load_time=0.3, wait_for_network_idle_page_load_time=0.7))
+                                                                minimum_wait_page_load_time=0.3, wait_for_network_idle_page_load_time=0.7,
+                                                                storage_state=session_file(site_dir) if keep_session else None,
+                                                                downloads_path=run_dir / 'agent_files' / 'downloads'))
         try:
             await session.start()
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None,
                                                             defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
             browser = BrowserActions(session, gate, allow_forms=allow_forms, files_dir=run_dir / 'agent_files', show_status=not headless)
+            if ask_before_risky:
+                from qa_agents.learning_agent.approvals import Approvals
+
+                browser.approvals = Approvals(site_dir, wait_seconds=ask_before_risky)
             await browser.guard_page_loads()
             await browser.capture_calls_and_errors()
         except BaseException:

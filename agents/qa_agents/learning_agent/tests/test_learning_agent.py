@@ -11,7 +11,7 @@ from urllib.request import urlopen
 import pytest
 
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate, SafetyDecisionStatus
-from qa_agents.knowledge.memory_graph import component_id
+from qa_agents.knowledge.memory_graph import component_id, component_name
 from qa_agents.learning_agent.accuracy_score import score_learning
 from qa_agents.learning_agent.flow_verdict import judge_flow, what_happened
 from qa_agents.learning_agent.tests.sector_sites import SECTOR_SITES, AnswerKey, RunningSite
@@ -963,6 +963,21 @@ class ReplyingBrowser(FakeBrowser):
         page = await super().read_page()
         page.text = 'Email is not valid' if self.used else ''
         return page
+
+
+def test_a_form_planned_from_structure_alone_is_judged_by_what_the_site_said(tmp_path, monkeypatch):
+    """No predicted outcome, so only the kind of effect was judged: "Email is not valid" was new text, and new text was "worked"."""
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    email, join = field('Email', 'email', index=1), button('Join', 'join', index=2, attributes={'type': 'submit'})
+    browser = ReplyingBrowser([email, join])
+    memory = LearningMemory(tmp_path, 'site')
+    steps = [{'component': component_id(email), 'name': 'Email', 'value': ''}, {'component': component_id(join), 'name': 'Join'}]
+    memory.add_flow('http://x/', 'Fill in Email and use Join', 1, steps, 'structure', 'shows_message', 'normal')
+    agent = LearningAgent(browser, memory, LlmAdvisor(SubmittingLlm(), memory), 'http://x/')
+    agent.actions_left = 5
+    asyncio.run(agent._run_flow(memory.flows()[0], asyncio.run(browser.read_page())))
+    assert memory.flows()[0].verdict == 'did_not_work'
+    memory.close()
 
 
 def test_a_field_the_browser_refused_fails_a_normal_flow_without_asking_the_llm(tmp_path, monkeypatch):
@@ -1933,3 +1948,21 @@ def test_a_field_belongs_to_the_nearest_button_not_the_first_on_the_page():
     post = placed(button('Post', index=3), None, [20, 10, 100])
     scope_fields([recent, box, post])
     assert box['scope'] == 'post'
+
+
+
+def test_a_known_check_is_not_rechecked_while_its_form_was_never_used_properly(tmp_path):
+    """Rechecks skipped the decider's guard: a sign-up whose normal use needs a login it lacks still had its checks run again."""
+    email, join = field('Email', 'email', index=1), button('Join', 'join', index=2, attributes={'type': 'submit'})
+    steps = lambda *controls: [{'component': component_id(c), 'name': component_name(c)} for c in controls]
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/', 'Fill in Email and use Join', 1, steps(email, join), 'structure', 'shows_message', 'normal')
+    memory.add_flow('http://x/', 'Use Join with nothing filled in', 2, steps(join), 'structure', 'shows_message', 'negative', 'error')
+    normal, check = sorted(memory.flows(), key=lambda f: f.intent != 'normal')
+    memory.finish_flow(normal, 'needs_login', 'needs a test login, so it was not attempted')
+    memory.finish_flow(check, 'done', 'refused', verdict='worked')
+    memory.remember_page_meaning('http://x/', 'Sign up')
+    memory.close()
+    memory = LearningMemory(tmp_path, 'site')  # the next visit
+    assert decide_next_step(memory, 'http://x/', [], set(), set()).kind == 'finished'
+    memory.close()

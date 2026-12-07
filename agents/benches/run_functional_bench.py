@@ -6,6 +6,7 @@ failed for it; a failure no planted bug explains is a false alarm. Both numbers 
 
     python benches/run_functional_bench.py --runs 2
     python benches/run_functional_bench.py --runs 2 --bugs reset_server_error help_missing --label after-change
+    python benches/run_functional_bench.py --first-visit --bugs register_takes_no_email --requirements reqs.json   # there from the start
 """
 
 from __future__ import annotations
@@ -63,6 +64,8 @@ async def main() -> int:
     parser.add_argument('--bugs', nargs='*', default=list(ChainSite.BUGS), choices=list(ChainSite.BUGS))
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--label', default='')
+    parser.add_argument('--first-visit', action='store_true', help='Plant the bugs before learning, so the site never showed them working')
+    parser.add_argument('--requirements', help='A JSON file of what fields must hold, as for qa test --requirements')
     args = parser.parse_args()
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -76,6 +79,8 @@ async def main() -> int:
     site = RunningSite(chain)
     url = site.start()
     site_dir = Path(tempfile.mkdtemp(prefix='functional_bench_'))
+    if args.first_visit:
+        chain.bugs = set(args.bugs)
     options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=True, allow_scripts=False, upload_file=[],
                                  vision=False, no_prompt_library=False, allow_test_passwords=True)
     try:
@@ -84,7 +89,7 @@ async def main() -> int:
         memory = LearningMemory(site_dir, HOST, read_only=True)
         package = KnowledgePackage(export(memory, site_dir / 'website_knowledge'))
         memory.close()
-        cases = build_cases(package)
+        cases = build_cases(package, requirements=json.loads(Path(args.requirements).read_text(encoding='utf-8')) if args.requirements else None)
         print(f"Test cases drafted: {write_report(cases, package, site_dir / 'test_run' / 'test_cases.html', url)}", flush=True)
         chain.bugs = set(args.bugs)
         print(f'\n=== {len(cases)} cases; planted: {", ".join(sorted(chain.bugs))} ===', flush=True)
@@ -124,6 +129,7 @@ async def main() -> int:
     history = DATA_HOME / 'functional_bench_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
         output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'runs': args.runs, 'bugs': args.bugs, 'found': found,
+                                 'first_visit': args.first_visit, 'requirements': bool(args.requirements),
                                  'false_alarms': len(false_alarms), 'counts': counts, 'results': [r.model_dump() for r in results]}) + '\n')
     print(f'Saved to {history}; report: {report}')
     return 0

@@ -14,6 +14,8 @@ from typing import Any
 from qa_agents.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, SiteMemory, component_id, confidence, page_type_of
 from qa_agents.learning_agent.control_locators import locators_of
 from qa_agents.learning_agent.understanding.api_catalog import ApiCatalog
+from qa_agents.learning_agent.understanding.corrections import Corrections
+from qa_agents.learning_agent.understanding.page_quality import PageQuality
 from qa_agents.learning_agent.understanding.data_checks import DataChecks
 from qa_agents.learning_agent.understanding.dependencies import Dependencies
 from qa_agents.learning_agent.understanding.entities import Entities
@@ -75,6 +77,13 @@ class LearnedFlow:
     outcome: str = ''  # what the site's reply should mean: success or error
 
 
+def flow_id_of(url: str, steps: list[dict[str, Any]]) -> str:
+    """A flow's id is what it does: its controls and values, on its page. So another agent can name a flow before it exists."""
+    identity = [(s['component'], s.get('action') or '', s.get('value') or '') for s in steps]
+    scope = '' if len(steps) == 1 and steps[0]['component'] and not steps[0].get('value') else page_type_of(url)
+    return hashlib.sha256(repr((scope, identity)).encode()).hexdigest()[:16]
+
+
 def sign_in_flow(memory: Any, page: str) -> Any:
     """How the learning agent signed in on this page: a flow there that ran and either types a password or sends the form the
     learning agent saw sign in (it types the password a flow leaves out itself)."""
@@ -104,6 +113,8 @@ class LearningMemory(SiteMemory):
         self.observations = Observations(self)  # every flow run as seen, and what is read from all of them
         self.api = ApiCatalog(self)  # the site's own API: endpoints, their shapes, and the entities in their answers
         self.widgets = Widgets(self)  # tabs, tables, pagination, filters, dialogs and search boxes on each page
+        self.quality = PageQuality(self)  # accessibility, speed and looks of each kind of page: see understanding/page_quality.py
+        self.corrections = Corrections(self)  # what a person said about findings: see understanding/corrections.py
         columns = {row['name'] for row in self.db.execute('PRAGMA table_info(llm_usage)')}
         for column in ('prompt_tokens', 'answer_tokens'):  # databases from before these were measured
             if column not in columns:
@@ -189,9 +200,7 @@ class LearningMemory(SiteMemory):
 
     def add_flow(self, url: str, goal: str, importance: int, steps: list[dict[str, Any]], source: str, expect: str = '', intent: str = 'normal', outcome: str = '') -> bool:
         """Returns whether this flow is new. One control alone is one flow, whichever page it was seen on, so a menu isn't repeated per page."""
-        identity = [(s['component'], s.get('action') or '', s.get('value') or '') for s in steps]
-        scope = '' if len(steps) == 1 and steps[0]['component'] and not steps[0].get('value') else page_type_of(url)
-        flow_id = hashlib.sha256(repr((scope, identity)).encode()).hexdigest()[:16]
+        flow_id = flow_id_of(url, steps)
         added = self.db.execute(
             'INSERT OR IGNORE INTO learned_flows (website, id, page, url, goal, importance, steps, source, expect, intent, outcome) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (self.website, flow_id, page_type_of(url), url, goal[:200], max(1, min(5, importance)), json.dumps(steps), source, expect, intent, outcome),

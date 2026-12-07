@@ -18,9 +18,18 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 BROWSER_START_SECONDS = 90
+SESSION_FILE = 'browser_session.json'
+
+
+def session_file(site_dir: Path) -> Path:
+    """The browser's cookies and storage, kept in the project folder between runs by browser-use's storage state watchdog: loaded
+    when the browser starts, saved whenever cookies change. A login then carries over, and each test case skips signing in again.
+    It holds live session cookies, so it stays with the project and is never exported."""
+    return Path(site_dir) / SESSION_FILE
 os.environ.setdefault('ANONYMIZED_TELEMETRY', 'false')
 os.environ.setdefault('BROWSER_USE_LOGGING_LEVEL', 'result')
 
+from qa_agents.events import say
 from qa_agents.llm.inference import local_llm
 from qa_agents.paths import DATA_HOME
 from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready
@@ -29,6 +38,7 @@ from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGa
 from qa_agents.learning_agent.knowledge import export as export_knowledge
 from qa_agents.exploration.views import SiteProfile
 from qa_agents.learning_agent.browser_actions import BrowserActions
+from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.learning_agent import LearningAgent
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor
@@ -50,12 +60,16 @@ def build_safety_gate(url: str, profile: SiteProfile | None, allow_forms: bool, 
 async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile: SiteProfile | None) -> LearningMemory:
     ensure_llm_ready(vision=args.vision)  # before every visit, so a server that stopped in between is caught, not measured
     memory = LearningMemory(site_dir, host)
-    print(f'\n=== Run {memory.run}: {args.url} (up to {args.actions} actions) ===', flush=True)
+    say('visit', f'\n=== Run {memory.run}: {args.url} (up to {args.actions} actions) ===', text=f'Visit {memory.run} to {args.url}', number=memory.run)
+    if corrected := memory.corrections.read_file(site_dir):
+        say('note', f'  {corrected} finding(s) triaged by a person since the last visit, taken into what is known')
     if args.allow_forms:
         memory.reopen_blocked_flows()
     for tries_left in (1, 0):  # Chrome sometimes fails to connect at start; a second browser usually does
         session = BrowserSession(browser_profile=BrowserProfile(
             headless=args.headless, keep_alive=False, allowed_domains=[host], minimum_wait_page_load_time=0.3, wait_for_network_idle_page_load_time=0.7,
+            storage_state=session_file(site_dir) if getattr(args, 'keep_session', False) else None,
+            downloads_path=Path(site_dir) / 'agent_files' / 'downloads',  # what a download button gives, kept with the project
         ))
         try:
             await asyncio.wait_for(session.start(), timeout=BROWSER_START_SECONDS)
@@ -64,7 +78,7 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
             await session.kill()
             if not tries_left:
                 raise
-            print(f'  The browser did not start ({type(e).__name__}), trying once more', flush=True)
+            say('note', f'  The browser did not start ({type(e).__name__}), trying once more')
     try:
         llm = local_llm(max_tokens=2048)
         has_profile_login = bool(profile and profile.credentials)
@@ -72,6 +86,8 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
             session, build_safety_gate(args.url, profile, args.allow_forms, args.allow_test_passwords), allow_forms=args.allow_forms, allow_scripts=args.allow_scripts,
             upload_files=args.upload_file, files_dir=site_dir / 'agent_files', extraction_llm=llm, show_status=not args.headless,
         )
+        if getattr(args, 'ask_before_risky', 0):
+            browser.approvals = Approvals(site_dir, wait_seconds=args.ask_before_risky)
         await browser.guard_page_loads()
         await browser.capture_calls_and_errors()
         await LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities(), can_see_images=args.vision, has_login=has_profile_login or args.allow_test_passwords, given_login=has_profile_login, library=[] if args.no_prompt_library else load_library()), args.url, profile, test_password=made_up_password_for(site_dir) if args.allow_test_passwords else '').run(args.actions)
@@ -82,11 +98,11 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
 
 
 def print_progress(memory: LearningMemory) -> None:
-    print(f'\nDiscipline: {memory.discipline()}')
-    print(f'Coverage: {memory.coverage()}')
-    print('\n Run | Actions | LLM calls | LLM seconds | LLM tokens | Steps used | Corrected | Dropped | New flows | Replayed | Found again | Surprises | Calls per new relationship')
+    say('summary', f'\nDiscipline: {memory.discipline()}')
+    say('summary', f'Coverage: {memory.coverage()}')
+    say('summary', '\n Run | Actions | LLM calls | LLM seconds | LLM tokens | Steps used | Corrected | Dropped | New flows | Replayed | Found again | Surprises | Calls per new relationship')
     for row in memory.learning_by_run():
-        print(f" {row['run']:>3} | {row['actions']:>7} | {row['llm_calls']:>9} | {row['llm_seconds']:>11} | {row['llm_tokens']:>10} | {row['llm_steps_used']:>10} | {row['llm_steps_corrected']:>9} | {row['llm_steps_dropped']:>7} | {row['new_flows_tried']:>9} | "
+        say('summary', f" {row['run']:>3} | {row['actions']:>7} | {row['llm_calls']:>9} | {row['llm_seconds']:>11} | {row['llm_tokens']:>10} | {row['llm_steps_used']:>10} | {row['llm_steps_corrected']:>9} | {row['llm_steps_dropped']:>7} | {row['new_flows_tried']:>9} | "
               f"{row['known_flows_replayed']:>8} | {row['controls_found_again']:>11} | {row['surprises']:>9} | {'asked, learned nothing' if row['llm_calls_per_new_relationship'] is None else row['llm_calls_per_new_relationship']}")
 
 
@@ -97,6 +113,8 @@ async def main() -> int:
     parser.add_argument('--actions', type=int, default=40, help='Most actions in each run')
     parser.add_argument('--allow-forms', action='store_true', help='Allow submitting forms. Use only on sites you may test')
     parser.add_argument('--allow-scripts', action='store_true', help='Allow running JavaScript. It can press anything without the safety gate seeing it')
+    parser.add_argument('--ask-before-risky', type=int, default=0, metavar='SECONDS',
+                        help='Ask a person before deleting, paying, publishing or changing security settings, waiting this long; no answer is a no')
     parser.add_argument('--upload-file', action='append', default=[], help='A file the agent may upload. Repeat for more')
     parser.add_argument('--vision', action='store_true', help='Send a screenshot to the LLM for pages with canvas or little text. Start the LLM with: start_llm.ps1 -Vision')
     # Password fields are filled like any other field, with a made-up password per site unless the profile names a test login
@@ -120,14 +138,14 @@ async def main() -> int:
         try:
             memory = await run_once(args, site_dir, host, profile)
         except LlmNotReady as e:
-            print(f'\nStopped before opening the browser: {e}', flush=True)
+            say('fatal', f'\nStopped before opening the browser: {e}', text=str(e))
             return 1
         print_progress(memory)
         (site_dir / 'site_knowledge.md').write_text(memory.learning_report(), encoding='utf-8')
         (site_dir / 'llm_prompts.md').write_text(memory.prompts_report(), encoding='utf-8')
         export_knowledge(memory, site_dir / 'website_knowledge')  # what other agents read, without a browser
         memory.close()
-    print(f'\nEverything learned: {site_dir / "site_memory.db"}; for other agents: {site_dir / "website_knowledge"}')
+    say('done', f'\nEverything learned: {site_dir / "site_memory.db"}; for other agents: {site_dir / "website_knowledge"}', text=f'Everything learned: {site_dir / "site_memory.db"}; for other agents: {site_dir / "website_knowledge"}')
     return 0
 
 

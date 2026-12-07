@@ -191,6 +191,10 @@ init script), a 4xx or 5xx answer to something sent is an error, and 201 Created
 
 Some results stay `unclear` on purpose, because they say nothing about the site: a flow that fills a field and stops, a link to the page already open, a flow expected to go somewhere after its password was skipped, and an on-page change on a page that also changes by itself.
 
+What a person said outranks all of this: a finding triaged in the app reaches the learner as `corrections.json`
+(`understanding/corrections.py`). A flow a person did by hand that the agent failed is `unclear`, not `did_not_work`; a
+refusal check the site fails on purpose is `worked`; and flows marked fixed, or that work by hand, run first on the next visit.
+
 ## Watching it work
 
 In a visible browser, one line at the bottom of the page says what's happening, like `Typing into Email` or `Result: worked`. It names fields but never shows what's typed. It sits outside `<body>` and lets clicks through, so it isn't read as the site's text and can't block anything. It's hidden from screenshots sent to the LLM.

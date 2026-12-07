@@ -27,11 +27,16 @@ def locators_of(control: dict[str, Any]) -> list[str]:
     return found + [f'xpath={c}' for c in candidates if is_xpath(c)]
 
 
-def find_control(component: str, ranked_locators: list[str], controls: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str | None]:
-    """The control now on the page, and the saved locator that found it if its identity had changed."""
-    for control in controls:
-        if component_id(control) == component:
-            return control, None
+def find_control(component: str, ranked_locators: list[str], controls: list[dict[str, Any]], row: str = '') -> tuple[dict[str, Any] | None, str | None]:
+    """The control now on the page, and the saved locator that found it if its identity had changed. The same control repeated on
+    every row, like Edit, is one component; a step that names a row (its text, like the record it made) gets that row's one."""
+    same = [control for control in controls if component_id(control) == component]
+    if row and len(same) > 1:
+        in_row = [control for control in same if row.strip().lower() in str(control.get('row_text') or '').lower()]
+        if in_row:
+            return in_row[0], None
+    if same:
+        return same[0], None
     for locator in ranked_locators:
         matches = [control for control in controls if locator in locators_of(control)]
         if len(matches) == 1:  # more than one match would be a guess

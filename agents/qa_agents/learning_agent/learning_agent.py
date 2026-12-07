@@ -10,21 +10,23 @@ import json
 import os
 import re
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from qa_agents.events import cancelled, say
 from qa_agents.exploration.views import SiteProfile
 from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
-from qa_agents.learning_agent.browser_actions import CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
+from qa_agents.learning_agent.browser_actions import CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
 from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_plain_text, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.form_checks import WRONG_PASSWORD, form_checks
-from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SHOWS_MESSAGE, SUCCESS, UNCLEAR, WORKED, judge_flow, what_happened
+from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SHOWS_MESSAGE, SUCCESS, UNCLEAR, WORKED, judge_flow, new_downloads, what_happened
 from qa_agents.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, TODO, LearnedFlow, LearningMemory, sign_in_flow
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.agent.views import ActionLoopDetector
-from qa_agents.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, times_done, MAX_SAME_CHECKS_PER_VISIT
+from qa_agents.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, normal_ran_first, times_done, MAX_SAME_CHECKS_PER_VISIT
 from qa_agents.learning_agent.understanding.api_catalog import body_of
 from qa_agents.learning_agent.understanding.data_checks import REFUSES, RELOAD, REORDER, RESULTS, check_reorder, check_results
 from qa_agents.learning_agent.understanding.experiments import COLD, CONFIRM, REPEAT
@@ -166,23 +168,23 @@ class LearningAgent:
         self.facts = await self._current_facts()
         self.experiment_queue = self._plan_experiments()
         failed_steps = 0
-        while self.actions_left > 0 and failed_steps < self.MAX_FAILED_STEPS:
+        while self.actions_left > 0 and failed_steps < self.MAX_FAILED_STEPS and not cancelled():
             try:
                 if not await self._take_one_step():
                     break
                 failed_steps = 0
             except Exception as e:  # a page that times out must not lose the whole run
                 failed_steps += 1
-                print(f'  That step failed: {str(e)[:120] or type(e).__name__}', flush=True)
+                say('error', f'  That step failed: {str(e)[:120] or type(e).__name__}')
                 if self.flow_running is not None:
                     # Counted against the flow, so a broken one is dropped after a few tries instead of being picked again and again
                     self.memory.finish_flow(self.flow_running, self.flow_running.status, f'crashed: {str(e)[:150]}', failed=True)
                     self.flow_running = None
                 await self.browser.open_url(self.start_url)
         used = max_actions - self.actions_left
-        why = 'the action budget is used up' if self.actions_left <= 0 else 'steps kept failing' if failed_steps >= self.MAX_FAILED_STEPS else 'nothing was left to do'
+        why = 'a person stopped it' if cancelled() else 'the action budget is used up' if self.actions_left <= 0 else 'steps kept failing' if failed_steps >= self.MAX_FAILED_STEPS else 'nothing was left to do'
         spent = ', '.join(f'{name} {seconds:.0f}s' for name, seconds in sorted(getattr(self.browser, 'seconds', {}).items(), key=lambda item: -item[1]))
-        print(f'  Visit ended after {used} actions in {time.perf_counter() - began:.0f}s: {why}. Browser time: {spent or "not measured"}', flush=True)
+        say('note', f'  Visit ended after {used} actions in {time.perf_counter() - began:.0f}s: {why}. Browser time: {spent or "not measured"}')
         for url in self.pages_to_rethink:
             self.memory.rethink_page(url)  # asked again next run, with this run's results in front of the LLM
         self.memory.journeys.build()  # from what this visit learned, so the summary and the next visit have them
@@ -196,7 +198,7 @@ class LearningAgent:
         await self.browser.show_status('Asking the LLM what the whole site is for')
         overview = await self.advisor.site_overview()
         if overview is not None:
-            print(f'  Site overview: {overview.purpose[:120]}', flush=True)
+            say('overview', f'  Site overview: {overview.purpose[:120]}', text=overview.purpose[:120])
             self.memory.remember_overview(overview.purpose, overview.journeys, overview.open_questions)
 
     def _leave_checks_over_budget(self) -> None:
@@ -207,7 +209,7 @@ class LearningAgent:
         started = lambda kind, flow: kind == JOURNEY or (kind == REPEAT and self.last_experiment == (REPEAT, flow.id))
         kept = [(kind, flow) for kind, flow in self.experiment_queue if started(kind, flow)]
         if len(kept) < len(self.experiment_queue):
-            print(f'  Leaving {len(self.experiment_queue) - len(kept)} experiments for the next visit, so this one has room to learn something new', flush=True)
+            say('note', f'  Leaving {len(self.experiment_queue) - len(kept)} experiments for the next visit, so this one has room to learn something new')
             self.experiment_queue = kept
 
     async def _take_one_step(self) -> bool:
@@ -217,7 +219,7 @@ class LearningAgent:
         if self.experiment_queue:
             kind, flow = self.experiment_queue.pop(0)
             self.last_experiment = (kind, flow.id)
-            print(f"  {'Journey step' if kind == JOURNEY else f'Experiment ({kind})'}: {flow.goal[:90]}", flush=True)
+            say('journey' if kind == JOURNEY else 'experiment', f"  {'Journey step' if kind == JOURNEY else f'Experiment ({kind})'}: {flow.goal[:90]}", text=f"{'step' if kind == JOURNEY else kind}: {flow.goal[:90]}")
             before = self.actions_left
             await self._run_flow(flow, page)
             if kind != JOURNEY:
@@ -237,7 +239,7 @@ class LearningAgent:
         if step.kind == FINISHED:
             retry = self._retry_due()
             if retry is None:
-                print('  Nothing left to learn or check on what is reachable.', flush=True)
+                say('note', '  Nothing left to learn or check on what is reachable.')
                 return False
             await self._run_flow(retry, page)  # nothing new is left, so the checking share no longer matters
             return True
@@ -247,7 +249,7 @@ class LearningAgent:
         elif step.kind == NOTE_CONTROLS:
             self._add_flows(page, [], set())
         elif step.kind == OPEN_PAGE:
-            print(f'  Opening a page not seen yet: {step.url}', flush=True)
+            say('page_opened', f'  Opening a page not seen yet: {step.url}', text=step.url)
             self.urls_tried.add(step.url)  # some never open, like a download, so one try per run
             await self._open_unseen_page(step.url, page)
             landed = await self.browser.current_url()
@@ -269,6 +271,7 @@ class LearningAgent:
             self.pages_loaded_this_run.add(route)
             await self.browser.show_status(f'Reading the page {route}')
             await self.browser.load_whole_page()
+            await self.memory.quality.check(self.browser, await self.browser.current_url())
         page = await self.browser.read_page()
         if not page.controls and route not in self.pages_reloaded_empty:
             # A page with nothing to use is almost always one still loading, as on a slow first load. Believing it once ended a whole
@@ -326,7 +329,7 @@ class LearningAgent:
         if result.refused or wrong_place:
             self.memory.mark_blocked(component_id(link))
             self.memory.mark_blocked(target)
-            print(f'    Not opening it through {component_name(link)}: {result.refused or wrong_place}', flush=True)
+            say('flow_result', f'    Not opening it through {component_name(link)}: {result.refused or wrong_place}')
             if wrong_place:
                 await self.browser.open_url(self.start_url)
             return
@@ -351,7 +354,7 @@ class LearningAgent:
             self.memory.remember_page_meaning(page.url, '')
             proposed, avoid = [], set()
         else:
-            print(f'  LLM on {page_type_of(page.url)}: {understanding.purpose[:110]}', flush=True)
+            say('page_understood', f'  LLM on {page_type_of(page.url)}: {understanding.purpose[:110]}', text=f'{page_type_of(page.url)}: {understanding.purpose[:110]}')
             self.memory.remember_page_meaning(page.url, understanding.purpose)
             proposed, avoid = understanding.flows, understanding.avoid
         self._add_flows(page, proposed, avoid)
@@ -379,7 +382,7 @@ class LearningAgent:
     async def _run_flow_steps(self, flow: LearnedFlow, page: PageView) -> None:
         replay = flow.status == DONE
         self.memory.count_activity('replayed_flow' if replay else 'new_flow')
-        print(f"  {'Checking' if replay else 'Trying'} [{flow.importance}] {flow.goal[:100]}", flush=True)
+        say('flow_started', f"  {'Checking' if replay else 'Trying'} [{flow.importance}] {flow.goal[:100]}", text=flow.goal[:100], importance=flow.importance, replay=replay)
         await self.browser.show_status(f"{'Checking' if replay else 'Trying'}{' (breaking it on purpose)' if flow.intent == 'negative' else ''}: {flow.goal[:100]}")
         opened = page_type_of(page.url) != flow.page
         if opened:
@@ -389,7 +392,7 @@ class LearningAgent:
             if sign_in is not None and sign_in.id != flow.id:
                 # Sent to a page where the agent knows how to sign in, as when a new visit starts signed out: it signs in, as a
                 # person would, and opens the page again
-                print(f'    {flow.page} needs signing in first', flush=True)
+                say('flow_result', f'    {flow.page} needs signing in first')
                 await self._run_flow(sign_in, page)
                 self.flow_running = flow
                 await self._open(flow.url)
@@ -397,13 +400,13 @@ class LearningAgent:
             if page_type_of(page.url) != flow.page and sign_in_flow(self.memory, flow.page) is not None and hasattr(self.browser, 'sign_out'):
                 # A sign-in page sends a signed-in visitor on, so its own checks never ran. A tester signs out first; what needs
                 # the login later signs in again when its page bounces
-                print(f'    {flow.page} shows only when signed out, so signing out first', flush=True)
+                say('flow_result', f'    {flow.page} shows only when signed out, so signing out first')
                 await self.browser.sign_out()
                 self.done_this_session = []  # what the session held is gone with it
                 await self._open(flow.url)
                 page = await self._read_and_record_page()
             if page_type_of(page.url) != flow.page:
-                print(f'    {flow.page} did not open, went to {page_type_of(page.url)}', flush=True)
+                say('flow_result', f'    {flow.page} did not open, went to {page_type_of(page.url)}')
                 self.memory.finish_flow(flow, flow.status, f'{flow.page} did not open, went to {page_type_of(page.url)}', failed=True)
                 return
 
@@ -431,32 +434,34 @@ class LearningAgent:
             action = step.get('action') or ''
             control = await self._locate(step, page, flow) if step.get('component') else None
             if step.get('component') and control is None:
-                print(f"    could not find {step['name']}", flush=True)
+                say('flow_result', f"    could not find {step['name']}")
                 self.memory.finish_flow(flow, flow.status, f"could not find {step['name']}", failed=True)
                 return
             before = page
             result = await self._do_step(action, control, step, page)
             self.actions_left -= 1
             if result.refused == NEEDS_TEST_LOGIN:
-                print(f"    {step['name']} needs a test login, so not attempting it", flush=True)
+                say('flow_result', f"    {step['name']} needs a test login, so not attempting it")
                 await self.browser.show_status(f"{step['name'][:60]} needs a test login, skipping")
                 self.memory.finish_flow(flow, NEEDS_LOGIN, 'needs a test login, so it was not attempted')
                 return
-            if result.refused in (REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY):
-                print(f"    Not using {step['name']}: {result.refused}", flush=True)
-                self.memory.finish_flow(flow, flow.status, f"not used: {result.refused}", failed=True)
+            if result.refused in (REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED):
+                # Not the site's answer: the agent couldn't reach the control, so no verdict. A cover that never went is kept by name
+                why = f'{result.refused} ({result.error})' if result.error else result.refused
+                say('flow_result', f"    Not using {step['name']}: {why}")
+                self.memory.finish_flow(flow, flow.status, f"not used: {why}"[:300], failed=True)
                 return
             if result.refused:
                 if not result.deferred and step.get('component'):
                     self.memory.mark_blocked(step['component'])
-                print(f"    Safety gate refused {step['name']}: {result.refused}", flush=True)
+                say('refused', f"    Safety gate refused {step['name']}: {result.refused}", text=f"{step['name']}: {result.refused}")
                 await self.browser.show_status(f"Refused by safety rules: {step['name'][:60]}")
                 self.memory.finish_flow(flow, BLOCKED, f"refused {step['name']}: {result.refused}")
                 return
             wrong_place = await self.browser.place_refusal(self.start_url)
             if wrong_place:
                 # Checked before reading, so a page that isn't allowed, like another site's, never enters this site's graph. It isn't used again.
-                print(f"    {step['name']} went where it may not ({wrong_place}), so going back and not using it again", flush=True)
+                say('flow_result', f"    {step['name']} went where it may not ({wrong_place}), so going back and not using it again")
                 await self.browser.open_url(self.start_url)
                 if step.get('component'):
                     self.memory.mark_blocked(step['component'])
@@ -477,7 +482,7 @@ class LearningAgent:
                 self.memory.finish_flow(flow, flow.status, f"{step['name']} failed: {result.error}", failed=True)
                 return
             for surprise in learned.surprises:
-                print(f'    Surprise: {surprise[:150]}', flush=True)
+                say('surprise', f'    Surprise: {surprise[:150]}', text=surprise[:150])
             # A control going somewhere else means the site changed, so look again. What it reveals often depends on the page's state.
             if any('expected LEADS_TO' in surprise for surprise in learned.surprises):
                 self.memory.forget_page_meaning(flow.url)
@@ -493,7 +498,7 @@ class LearningAgent:
     async def _finish_with_verdict(self, flow: LearnedFlow, start: PageView, end: PageView, messages: list[str], result_text: str) -> PageView:
         """A page can answer a moment late, so nothing happening gets one more look before it counts as a failure."""
         effects, tone, said = await self._evidence(flow, start, end, messages)
-        verdict = judge_flow(flow.expect, effects, flow.outcome, tone)
+        verdict = judge_flow(flow.expect, effects, self._outcome(flow), tone)
         if verdict == DID_NOT_WORK and not tone and (self._links_to_page_already_open(flow, start) or self._ends_on_a_field(flow)):
             verdict = UNCLEAR  # going where it already is, or filling a field and stopping, says nothing about the site
         if verdict == DID_NOT_WORK and not tone:
@@ -501,7 +506,7 @@ class LearningAgent:
                 await asyncio.sleep(self.SETTLE_SECONDS)
                 end = await self._read_and_record_page()
                 effects, tone, said = await self._evidence(flow, start, end, [*messages, *self._new_lines(start, end)])
-                verdict = judge_flow(flow.expect, effects, flow.outcome, tone)
+                verdict = judge_flow(flow.expect, effects, self._outcome(flow), tone)
                 if verdict != DID_NOT_WORK:
                     break
         page_errors = [e for e in end.errors if e not in start.errors]
@@ -510,6 +515,8 @@ class LearningAgent:
             result_text = f"{result_text} | page errors: {'; '.join(e[:80] for e in page_errors[:2])}"[:300]
         if tone and said:
             result_text = f'{result_text} | site said ({tone}): {"; ".join(said[:2])}'[:300]
+        if downloaded := new_downloads(start, end):
+            result_text = f"{result_text} | downloaded {', '.join(Path(f).name for f in downloaded[:3])}"[:300]
         if tone == ERROR and self.flow_intent == 'normal':
             await self._tied_to_fields(flow, said, end, all_errors=self.tone_from_browser)  # every refusal teaches which value a field won't take, not only those asked about
         if verdict == WORKED and not self.tone_from_browser and GOES_TO_PAGE not in effects and await self._changes_by_itself(end):
@@ -520,7 +527,8 @@ class LearningAgent:
             # Nothing at all happened: a form that needs nothing, like a search, or a button switched off until it does. Neither is
             # the site failing, and only a person can say which was meant
             verdict, result_text = UNCLEAR, f'{result_text} | nothing happened: it may need nothing, or its button stays off until it does'[:300]
-        print(f"    {result_text[:120]}{f' [{verdict}]' if flow.expect else ''}", flush=True)
+        verdict, result_text = self.memory.corrections.judge(flow, verdict, result_text)  # last: a person's word outranks the agent's reading
+        say('flow_result', f"    {result_text[:120]}{f' [{verdict}]' if flow.expect else ''}", text=result_text[:300], verdict=verdict if flow.expect else None)
         await self.browser.show_status(f"Result: {verdict.replace('_', ' ') if flow.expect else 'recorded'}")
         self.memory.finish_flow(flow, DONE, result_text, verdict=verdict)
         self.loops.record_action(*flow_action(flow))
@@ -549,11 +557,11 @@ class LearningAgent:
         made_by = self.memory.dependencies.learn(observation) + self.memory.dependencies.learn_shown(observation, start.text, end.text) if observation else []
         goal_of = lambda flow_id: next((f.goal for f in self.memory.flows() if f.id == flow_id), flow_id)[:70]
         for maker in made_by:
-            print(f'    Uses data made by: {goal_of(maker)}', flush=True)
+            say('flow_result', f'    Uses data made by: {goal_of(maker)}')
         for breaker, maker in self.memory.dependencies.learn_breaks(observation) if observation else []:
-            print(f'    Learned that {goal_of(breaker)} makes data from {goal_of(maker)} unusable', flush=True)
+            say('flow_result', f'    Learned that {goal_of(breaker)} makes data from {goal_of(maker)} unusable')
         for maker in self.memory.dependencies.apply_breaks(observation) if observation else []:
-            print(f'    Data made by {goal_of(maker)} is no longer usable, so it is made again when needed', flush=True)
+            say('flow_result', f'    Data made by {goal_of(maker)} is no longer usable, so it is made again when needed')
         for flow_id, fact, _, _, times in observations.state_dependent():
             self.memory.state.need_from_answers(flow_id, fact, times)
 
@@ -572,7 +580,7 @@ class LearningAgent:
         self.journey, self.journey_verdicts = self.memory.journeys.next_to_run(), []
         by_id = {f.id: f for f in flows}
         if self.journey is not None:
-            print(f'  Journey planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)', flush=True)
+            say('journey', f'  Journey planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)', text=f'planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)')
             steps = [by_id[step] for step in self.journey.steps if step in by_id]
             # An experiment that runs the same flows in the same order, like confirming sign-in needs an account, is the journey:
             # run once, it counts for both, so a visit doesn't spend its steps repeating them
@@ -599,7 +607,7 @@ class LearningAgent:
         if verdict != WORKED or len(self.journey_verdicts) == len(self.journey.steps):
             self.experiment_queue = [(kind, flow) for kind, flow in self.experiment_queue if kind != JOURNEY]
             result = self.memory.journeys.finish(self.journey, self.journey_verdicts)
-            print(f'  Journey {result.replace("_", " ")}: {self.journey.goal[:80]}', flush=True)
+            say('journey', f'  Journey {result.replace("_", " ")}: {self.journey.goal[:80]}', text=f'{result.replace("_", " ")}: {self.journey.goal[:80]}', verdict=result if result in (WORKED, DID_NOT_WORK) else None)
             self.journey = None
             self.journey_also = {}
 
@@ -715,18 +723,22 @@ class LearningAgent:
         that may be what it lacked. Without another try, what it needs could never be seen. A few per run, as each costs actions."""
         if self.retries_left <= 0:
             return None
-        # Once per visit: a flow that fails again after its retry isn't missing what the session just gained
-        due = next((flow_id for flow_id, changes in self.failed_at.items() if self.session_changes > max(changes, 0) and flow_id not in self.retried), None)
+        # Once per visit: a flow that fails again after its retry isn't missing what the session just gained. A check whose button
+        # was never used properly waits, as in the decider
+        flows = self.memory.flows()
+        by_id = {f.id: f for f in flows}
+        due = next((flow_id for flow_id, changes in self.failed_at.items() if self.session_changes > max(changes, 0) and flow_id not in self.retried
+                    and (flow_id not in by_id or normal_ran_first(by_id[flow_id], flows))), None)
         if due is None:
             return None
         self.retries_left -= 1
         self.retried.add(due)
         del self.failed_at[due]
-        flow = next((f for f in self.memory.flows() if f.id == due), None)
+        flow = by_id.get(due)
         if flow is not None and times_done(self.loops, flow) >= MAX_SAME_CHECKS_PER_VISIT:
             return None  # failed the same way twice in this visit already: another try is a loop, not a new chance
         if flow is not None:
-            print('  Trying a failed flow again, as the session has changed since', flush=True)
+            say('note', '  Trying a failed flow again, as the session has changed since')
         return flow
 
     def _revise_beliefs(self, flow: LearnedFlow, verdict: str, taught: int) -> None:
@@ -774,7 +786,7 @@ class LearningAgent:
         self.tone_from_browser = bool(problems)
         if problems:
             return effects, ERROR, problems
-        if self.outcome_void and flow.outcome != SUCCESS:
+        if self.outcome_void and self._outcome(flow) != SUCCESS:
             # The agent filled in what the flow left out, so a predicted refusal no longer applies. A flow meant to succeed still
             # is, and the site saying "Required" after it is a refusal, not content that changed
             return effects, '', messages
@@ -793,7 +805,13 @@ class LearningAgent:
         if created:
             self.tone_from_browser = True
             return what_happened(start, end, [*messages, *created]), SUCCESS, created
-        return effects, (await self._tone_of(messages, flow.goal) if flow.outcome else ''), messages
+        return effects, (await self._tone_of(messages, flow.goal) if self._outcome(flow) else ''), messages
+
+    def _outcome(self, flow: LearnedFlow) -> str:
+        """What the site's reply should mean. A normal flow that sent a form means to succeed, whoever planned it: without this, a
+        flow planned from structure alone was judged by the kind of effect, and "Email is not valid" counted as it working."""
+        sent_a_form = self.submitted is not None and any(self.typed_this_flow.values())  # a bare button, like Refresh, sends no form
+        return flow.outcome or (SUCCESS if flow.intent == 'normal' and sent_a_form else '')
 
     def _still_shows_a_reply(self, page: PageView) -> bool:
         """Only replies known to mean success or error count, so a page whose content just changes isn't reloaded before every flow."""
@@ -858,6 +876,13 @@ class LearningAgent:
             if result.missing:
                 result = await self._fill_and_retry(result, control, step, page)
             return result
+        if action == 'drag':
+            # The value names where it goes, as a component, found the way any step's control is
+            to = {'component': str(step.get('value') or ''), 'name': str(step.get('to_name') or step.get('value') or '')}
+            target = await self._locate(to, page, self.flow_running) if to['component'] else None
+            if target is None:
+                return ActionResult(False, error=f"could not find {to['name']} to drag onto")
+            return await self.browser.perform('drag', control, str(target.get('index')), page.url)
         started = time.perf_counter()
         result = await self.browser.perform(action, control, step.get('value') or '', page.url)
         if action == 'extract' and not result.refused:  # it asks the LLM itself, so it has to count
@@ -935,7 +960,7 @@ class LearningAgent:
         if self.memory.is_avoided(component):
             return None
         ranked = self.memory.ranked_locators(component)
-        control, healed_by = find_control(component, ranked, page.controls)
+        control, healed_by = find_control(component, ranked, page.controls, str(step.get('row') or ''))
         if control is not None:
             if healed_by:
                 self.memory.locator_result(component, healed_by, True)
