@@ -14,6 +14,9 @@ const KINDS: Record<string, string> = {
   data_check: "Wrong data",
   broken_journey: "Journey broke",
   changed_behaviour: "Changed behaviour",
+  accessibility: "Accessibility",
+  slow_page: "Slow page",
+  looks_different: "Looks different",
   reported: "Reported by an agent",
 };
 

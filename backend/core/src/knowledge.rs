@@ -145,6 +145,26 @@ pub struct Surprise {
     pub actual: String,
 }
 
+/// One kind of page as last checked: accessibility rules it fails, speed past Google's "poor" lines, and how much its look
+/// changed since the visit before (0 to 1). From the learner's `quality/pages.json`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageQuality {
+    pub page: String,
+    pub run: i64,
+    pub issues: Vec<QualityIssue>,
+    pub slow: Vec<String>,
+    pub looks_changed: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QualityIssue {
+    pub rule: String,
+    pub severity: String,
+    pub example: String,
+    pub count: i64,
+}
+
 /// A flow whose result changed between two visits: it broke, or it was fixed.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -157,6 +177,22 @@ pub struct Change {
     pub kind: String,
     pub before_visit: i64,
     pub after_visit: i64,
+}
+
+pub(crate) fn quality_of(pages: &Value) -> Vec<PageQuality> {
+    let list = |v: &Value, key: &str| v.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+    pages
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| PageQuality {
+            page: text(p, "page"),
+            run: int(p, "run"),
+            issues: list(p, "issues").iter().map(|i| QualityIssue { rule: text(i, "rule"), severity: text(i, "severity"), example: text(i, "example"), count: int(i, "count") }).collect(),
+            slow: list(p, "slow").iter().filter_map(|s| s.as_str().map(String::from)).collect(),
+            looks_changed: p.get("looks_changed").and_then(Value::as_f64),
+        })
+        .collect()
 }
 
 // Reading JSON values that may be missing or of another type, as the package grows
@@ -416,6 +452,10 @@ impl Site {
                 DataCheck { flow: goals.get(&flow).cloned().unwrap_or(flow), kind: text(c, "kind"), passed: int(c, "passed") != 0, detail: text(c, "detail"), run: int(c, "run") }
             })
             .collect()
+    }
+
+    pub fn page_quality(&self) -> Vec<PageQuality> {
+        quality_of(&self.read("quality/pages.json"))
     }
 
     pub fn surprises(&self) -> Vec<Surprise> {

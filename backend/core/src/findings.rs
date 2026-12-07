@@ -2,7 +2,7 @@
 //! triaged it (open, not a bug, fixed) holds across runs. These are evidence, not judged bugs: the screens say so.
 
 use crate::events::Event;
-use crate::knowledge::{Change, Site};
+use crate::knowledge::{Change, PageQuality, Site};
 use crate::runner;
 use std::collections::HashMap;
 use crate::models::Project;
@@ -27,6 +27,8 @@ pub struct Finding {
     /// The agent that found it: the site learner for what it learned, or the agent that reported it
     pub agent: String,
     pub last_seen_visit: i64,
+    /// The learned flow it is about, or empty: what the agent revises when a person triages it (see `write_corrections`)
+    pub flow: String,
     /// open, not_a_bug or fixed
     pub status: String,
     pub note: String,
@@ -47,8 +49,8 @@ fn page_errors(result: &str) -> Option<&str> {
 }
 
 pub fn of_site(site: &Site) -> Vec<Finding> {
-    let mut found = vec![];
-    let mut add = |kind: &str, severity: &str, title: String, page: String, evidence: String, next_step: &str, visit: i64, key: &str| {
+    let mut found = of_quality(&site.page_quality());
+    let mut add = |kind: &str, severity: &str, title: String, page: String, evidence: String, next_step: &str, visit: i64, key: &str, flow: &str| {
         found.push(Finding {
             id: stable_id(&[kind, key]),
             kind: kind.into(),
@@ -59,6 +61,7 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
             next_step: next_step.into(),
             agent: crate::agents::LEARNER.into(),
             last_seen_visit: visit,
+            flow: flow.into(),
             status: "open".into(),
             note: String::new(),
         });
@@ -81,6 +84,7 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
                 next_step,
                 flow.last_run,
                 &flow.id,
+                &flow.id,
             );
             continue;
         }
@@ -94,6 +98,7 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
                 "Do the same steps by hand. If it works for a person, the agent misread the page; if not, it is a bug.",
                 flow.last_run,
                 &flow.id,
+                &flow.id,
             );
         }
         if flow.verdict == "did_not_work" && flow.intent == "negative" {
@@ -105,6 +110,7 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
                 flow.last_result.clone(),
                 "Enter the same wrong value by hand. The site should refuse it with a message.",
                 flow.last_run,
+                &flow.id,
                 &flow.id,
             );
         }
@@ -118,6 +124,7 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
                 "Open the browser console on this page and repeat the flow.",
                 flow.last_run,
                 &format!("{}{errors}", flow.id),
+                &flow.id,
             );
         }
     }
@@ -131,6 +138,7 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
             "Repeat the flow and compare what the page shows with what was done.",
             check.run,
             &format!("{}{}", check.flow, check.kind),
+            "",
         );
     }
     for journey in site.journeys().into_iter().filter(|j| j.verdict == "did_not_work") {
@@ -143,6 +151,7 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
             "Walk the journey by hand, step by step, from a fresh browser.",
             journey.last_run,
             &journey.steps.join(">"),
+            "",
         );
     }
     for surprise in site.surprises().into_iter().take(30) {
@@ -155,11 +164,56 @@ pub fn of_site(site: &Site) -> Vec<Finding> {
             "Check whether the site changed on purpose.",
             surprise.run,
             &format!("{}{}{}", surprise.component, surprise.expected, surprise.actual),
+            "",
         );
     }
     // The same evidence seen in several places is one finding
     let mut seen = std::collections::HashSet::new();
     found.retain(|f| seen.insert(f.id.clone()));
+    found
+}
+
+/// A page that looks this much different (share of its picture) from the visit before is worth a look
+const LOOKS_CHANGED: f64 = 0.25;
+
+/// What each kind of page is like to use: one finding per accessibility rule it fails, one if it is slow, one if it looks different.
+fn of_quality(pages: &[PageQuality]) -> Vec<Finding> {
+    let finding = |kind: &str, severity: &str, title: String, page: &PageQuality, evidence: String, next_step: &str, key: &str| Finding {
+        id: stable_id(&[kind, &page.page, key]),
+        kind: kind.into(),
+        severity: severity.into(),
+        title,
+        page: page.page.clone(),
+        evidence,
+        next_step: next_step.into(),
+        agent: crate::agents::LEARNER.into(),
+        last_seen_visit: page.run,
+        flow: String::new(),
+        status: "open".into(),
+        note: String::new(),
+    };
+    let mut found = vec![];
+    for page in pages {
+        for issue in &page.issues {
+            found.push(finding(
+                "accessibility",
+                if issue.severity.is_empty() { "low" } else { &issue.severity },
+                format!("{} on {}", issue.rule.replace('_', " "), page.page),
+                page,
+                format!("{} on the page, for example: {}", issue.count, issue.example),
+                "Check it with a screen reader or the browser's accessibility panel, then fix the markup.",
+                &issue.rule,
+            ));
+        }
+        if !page.slow.is_empty() {
+            found.push(finding("slow_page", "medium", format!("Slow page: {}", page.page), page, page.slow.join(", "),
+                "Open it with the browser's performance panel and see what holds the first paint or moves the layout.", ""));
+        }
+        if let Some(share) = page.looks_changed.filter(|share| *share > LOOKS_CHANGED) {
+            found.push(finding("looks_different", "low", format!("Looks different than last visit: {}", page.page), page,
+                format!("{:.0}% of the page's picture changed", share * 100.0), "Compare it with the last visit's picture; a change not made on purpose is a bug.", ""));
+        }
+    }
     found
 }
 
@@ -182,6 +236,7 @@ pub fn of_events(agent: &str, events: &[Event]) -> Vec<Finding> {
                 next_step: e.next_step.clone().unwrap_or_else(|| "Check it by hand on the page named.".into()),
                 agent: agent.into(),
                 last_seen_visit: e.number.map_or(0, i64::from),
+                flow: String::new(),
                 status: "open".into(),
                 note: String::new(),
             }
@@ -207,7 +262,12 @@ pub fn of_project(store: &Store, project: &Project) -> Result<Vec<Finding>> {
     }
     let triage = store.triage(&project.id)?;
     for finding in &mut findings {
-        if let Some((status, note)) = triage.get(&finding.id) {
+        if let Some((status, note, visit)) = triage.get(&finding.id) {
+            if status == "fixed" && finding.last_seen_visit > *visit {
+                // Seen failing on a visit after the one it was marked fixed on: the fix didn't hold
+                finding.note = format!("Came back on visit {} after being marked fixed on visit {visit}. {note}", finding.last_seen_visit).trim().into();
+                continue;
+            }
             finding.status = status.clone();
             finding.note = note.clone();
         }
@@ -221,6 +281,26 @@ pub fn of_project(store: &Store, project: &Project) -> Result<Vec<Finding>> {
     Ok(findings)
 }
 
+/// Triages a finding, from the screens or `ntests triage`, and tells the agents: what a person says about a flow's finding
+/// is written to the project folder's `corrections.json`, which the site learner reads before each visit.
+pub fn triage(store: &Store, project: &Project, finding_id: &str, status: &str, note: &str) -> Result<()> {
+    let visit = of_project(store, project)?.into_iter().find(|f| f.id == finding_id).map_or(0, |f| f.last_seen_visit);
+    store.set_triage(&project.id, finding_id, status, note, visit)?;
+    write_corrections(&crate::paths::project_dir(&project.id), &of_project(store, project)?)
+}
+
+/// Every triaged finding about a flow, for the agent. Only those still triaged are written, so one put back to open is taken back.
+pub fn write_corrections(dir: &std::path::Path, findings: &[Finding]) -> Result<()> {
+    let corrections: Vec<_> = findings
+        .iter()
+        .filter(|f| f.status != "open" && !f.flow.is_empty())
+        .map(|f| serde_json::json!({"finding": f.id, "flow": f.flow, "kind": f.kind, "status": f.status, "note": f.note, "visit": f.last_seen_visit}))
+        .collect();
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join("corrections.json"), serde_json::to_string_pretty(&corrections).unwrap_or_else(|_| "[]".into()))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,5 +311,56 @@ mod tests {
         assert_ne!(stable_id(&["a", "b"]), stable_id(&["ab", ""]));
         assert_eq!(page_errors("goes to /x | page errors: HTTP 500 /api | site said (error): no"), Some("HTTP 500 /api"));
         assert_eq!(page_errors("goes to /x"), None);
+    }
+
+    fn finding(id: &str, kind: &str, flow: &str, status: &str) -> Finding {
+        Finding {
+            id: id.into(),
+            kind: kind.into(),
+            severity: "medium".into(),
+            title: String::new(),
+            page: String::new(),
+            evidence: String::new(),
+            next_step: String::new(),
+            agent: crate::agents::LEARNER.into(),
+            last_seen_visit: 4,
+            flow: flow.into(),
+            status: status.into(),
+            note: "by hand".into(),
+        }
+    }
+
+    #[test]
+    fn only_triaged_findings_about_a_flow_reach_the_agent() {
+        let dir = std::env::temp_dir().join(format!("ntests-corrections-{}", std::process::id()));
+        let findings = [
+            finding("f1", "broken_flow", "flow:a", "not_a_bug"),
+            finding("f2", "accepted_bad_input", "flow:b", "open"),
+            finding("f3", "data_check", "", "fixed"),
+            finding("f4", "regression", "flow:c", "fixed"),
+        ];
+        write_corrections(&dir, &findings).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("corrections.json")).unwrap()).unwrap();
+        let ids: Vec<_> = written.as_array().unwrap().iter().map(|c| c["finding"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ids, ["f1", "f4"]);
+        assert_eq!(written[0]["flow"], "flow:a");
+        assert_eq!(written[0]["status"], "not_a_bug");
+        assert_eq!(written[1]["visit"], 4);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn page_quality_becomes_findings() {
+        let pages = crate::knowledge::quality_of(&serde_json::json!([
+            {"page": "/a", "run": 3, "issues": [{"rule": "image_without_alt", "severity": "medium", "example": "/logo.png", "count": 2}],
+             "slow": ["lcp_ms 5000"], "looks_changed": 0.4},
+            {"page": "/b", "run": 3, "issues": [], "slow": [], "looks_changed": 0.1}
+        ]));
+        let found = of_quality(&pages);
+        let kinds: Vec<_> = found.iter().map(|f| f.kind.as_str()).collect();
+        assert_eq!(kinds, ["accessibility", "slow_page", "looks_different"]);
+        assert_eq!(found[0].title, "image without alt on /a");
+        assert!(found[0].evidence.contains("/logo.png") && found[2].evidence.contains("40%"));
+        assert_ne!(found[0].id, of_quality(&crate::knowledge::quality_of(&serde_json::json!([{"page": "/c", "issues": [{"rule": "image_without_alt"}]}])))[0].id);
     }
 }

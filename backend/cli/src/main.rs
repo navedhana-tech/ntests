@@ -593,7 +593,7 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Command::Triage { project, finding, status, note } => match project_named(&project).and_then(|p| store.set_triage(&p.id, &finding, &status, &note)) {
+        Command::Triage { project, finding, status, note } => match project_named(&project).and_then(|p| ntests_core::findings::triage(&store, &p, &finding, &status, &note)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => fail(e),
         },

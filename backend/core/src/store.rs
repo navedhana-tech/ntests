@@ -141,6 +141,10 @@ impl Store {
                 _ => {}
             }
         }
+        match db.execute("ALTER TABLE triage ADD COLUMN visit INTEGER NOT NULL DEFAULT 0", []) {
+            Err(e) if !e.to_string().contains("duplicate column") => return Err(e.into()),
+            _ => {}
+        }
         Ok(Store { db })
     }
 
@@ -312,19 +316,21 @@ impl Store {
 
     // --- triage ---------------------------------------------------------------------------------------------------
 
-    pub fn triage(&self, project_id: &str) -> Result<std::collections::HashMap<String, (String, String)>> {
-        let mut statement = self.db.prepare("SELECT finding, status, note FROM triage WHERE project_id = ?1")?;
-        let rows = statement.query_map([project_id], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?))))?;
+    /// Each triaged finding: its status, note, and the last visit it had been seen on when triaged
+    pub fn triage(&self, project_id: &str) -> Result<std::collections::HashMap<String, (String, String, i64)>> {
+        let mut statement = self.db.prepare("SELECT finding, status, note, visit FROM triage WHERE project_id = ?1")?;
+        let rows = statement.query_map([project_id], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn set_triage(&self, project_id: &str, finding: &str, status: &str, note: &str) -> Result<()> {
+    pub fn set_triage(&self, project_id: &str, finding: &str, status: &str, note: &str, visit: i64) -> Result<()> {
         if !["open", "not_a_bug", "fixed"].contains(&status) {
             return Err(Error::invalid("Status must be open, not_a_bug or fixed."));
         }
         self.db.execute(
-            "INSERT INTO triage VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = excluded.updated_at",
-            params![project_id, finding, status, note, now()],
+            "INSERT INTO triage (project_id, finding, status, note, updated_at, visit) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT DO UPDATE SET status = excluded.status, note = excluded.note, updated_at = excluded.updated_at, visit = excluded.visit",
+            params![project_id, finding, status, note, now(), visit],
         )?;
         Ok(())
     }
@@ -437,9 +443,9 @@ mod tests {
         store.finish_run(&run.id, "failed", Some(1), "ignored").unwrap();
         assert_eq!(store.run(&run.id).unwrap().status, "stopped", "an ended run keeps how it ended");
 
-        store.set_triage(&shop.id, "f1", "not_a_bug", "by design").unwrap();
-        assert_eq!(store.triage(&shop.id).unwrap()["f1"].0, "not_a_bug");
-        assert!(store.set_triage(&shop.id, "f1", "maybe", "").is_err());
+        store.set_triage(&shop.id, "f1", "not_a_bug", "by design", 3).unwrap();
+        assert_eq!(store.triage(&shop.id).unwrap()["f1"], ("not_a_bug".into(), "by design".into(), 3));
+        assert!(store.set_triage(&shop.id, "f1", "maybe", "", 0).is_err());
 
         let mut settings = store.settings().unwrap();
         settings.default_visits = 3;

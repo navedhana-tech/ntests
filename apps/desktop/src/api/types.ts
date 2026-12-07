@@ -272,6 +272,8 @@ export interface Finding {
   /** The agent that found it */
   agent: string;
   lastSeenVisit: number;
+  /** The learned flow it is about, or "": triaging it tells the site learner (corrections.json) */
+  flow: string;
   status: TriageStatus;
   note: string;
 }

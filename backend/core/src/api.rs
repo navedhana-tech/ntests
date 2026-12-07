@@ -194,7 +194,8 @@ pub fn list_findings(project_id: String) -> Result<Vec<Finding>> {
 }
 
 pub fn triage_finding(project_id: String, finding_id: String, status: String, note: String) -> Result<()> {
-    store()?.set_triage(&project_id, &finding_id, &status, &note)
+    let store = store()?;
+    findings::triage(&store, &store.project(&project_id)?, &finding_id, &status, &note)
 }
 
 pub fn agent_report(project_id: String) -> Result<Option<String>> {
