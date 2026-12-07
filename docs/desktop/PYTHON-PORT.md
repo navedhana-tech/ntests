@@ -64,6 +64,8 @@ Each step ends with its tests passing and a commit; the Rust code stays until st
    reads and writes logins where the Rust app kept them (Windows: a generic credential named `<project>:<keyword>.ntests`).
 2. **Reading what agents did**: `events` (the protocol v1 and v2 lines and the learner's text, with its regexes),
    `knowledge`, `findings`, `report`. Tests: the Rust ones for each, run on the same log and package fixtures.
+   *Done*: on 16 knowledge packages from real learner runs, Python and the Rust `ntests serve` gave the same answers
+   to `understanding`, `list_findings`, `report_markdown`, `agent_report` and `observations` (80 of 80).
 3. **Running agents**: `agents`, `health`, `runner` (start, follow stdout and stderr, heartbeats and silence, approvals
    on stdin, stop with the whole process tree, recover after a crash), `plans` with the scheduler, `housekeeping`.
    Tests: `backend/core/tests/runner.rs` ported, with its fake agent.
