@@ -5,7 +5,7 @@ import { api, onRunUpdate } from "../api/client";
 import type { RunDetail, RunEvent } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
 import { Button, ErrorBox, Loading, RunStatusBadge, Stat, Tabs, duration } from "../components/ui";
-import { useAgentName } from "./Agents";
+import { useRole } from "../components/staff";
 
 interface FlowItem {
   kind: "flow";
@@ -34,7 +34,7 @@ function group(events: RunEvent[]): Item[] {
 }
 
 function nowDoing(e: RunEvent | undefined): string {
-  if (!e) return "Starting the agent";
+  if (!e) return "Getting started";
   switch (e.kind) {
     case "visit": return `${e.text}: opening the site`;
     case "page_opened": return `Opening ${e.text}`;
@@ -99,7 +99,7 @@ function ApprovalRow({ e, projectId, answered }: { e: RunEvent; projectId: strin
           <Button onClick={() => answer(true)}>Allow</Button> <Button onClick={() => answer(false)}>Refuse</Button>
         </div>
       )}
-      {sent !== undefined && !answered && <div className="tl-detail muted">{sent ? "Allowed" : "Refused"}, telling the agent…</div>}
+      {sent !== undefined && !answered && <div className="tl-detail muted">{sent ? "Allowed" : "Refused"}, passing it on…</div>}
       {error && <div className="tl-detail tone-fail">{error}</div>}
     </li>
   );
@@ -119,7 +119,7 @@ function EventRow({ e }: { e: RunEvent }) {
     return (
       <li className="tl-event tl-finding">
         <Bug size={14} className={e.severity === "high" ? "tone-fail" : e.severity === "low" ? "muted" : "tone-warn"} />
-        <span className="muted">Found{e.severity ? ` (${e.severity})` : ""}:</span> <span className="selectable">{e.text}</span>
+        <span className="muted">Filed a bug ticket{e.severity ? ` (${e.severity})` : ""}:</span> <span className="selectable">{e.text}</span>
         {e.page && <> <span className="mono muted small">{e.page}</span></>}
         {e.evidence && <div className="tl-detail selectable">{e.evidence}</div>}
       </li>
@@ -127,7 +127,7 @@ function EventRow({ e }: { e: RunEvent }) {
   }
   if (e.kind === "done") {
     // The learner names the folder it saved to, which means nothing to a person; other agents say what they did
-    const text = e.text.includes("website_knowledge") ? "Saved what the agents learned. It shows in the project." : e.text || "Done";
+    const text = e.text.includes("website_knowledge") ? "Saved what I learned. It shows on the client's page." : e.text || "Done";
     return <li className="tl-event"><CheckCircle2 size={14} className="tone-pass" /> {text}</li>;
   }
   return (
@@ -141,7 +141,7 @@ export function RunView() {
   const { runId = "" } = useParams();
   const navigate = useNavigate();
   const { reloadProjects, toast } = useApp();
-  const agentName = useAgentName();
+  const role = useRole();
   const [detail, setDetail] = useState<RunDetail>();
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"timeline" | "output">("timeline");
@@ -227,24 +227,24 @@ export function RunView() {
   return (
     <div className="page page-run">
       <PageHeader
-        title={<><button className="icon-btn" onClick={() => navigate(`/p/${project.id}`)} aria-label="Back to project"><ArrowLeft size={16} /></button> {project.name} <RunStatusBadge status={run.status} /></>}
+        title={<><button className="icon-btn" onClick={() => navigate(`/p/${project.id}`)} aria-label="Back to the client"><ArrowLeft size={16} /></button> {project.name} <RunStatusBadge status={run.status} /></>}
         subtitle={learner
-          ? <>{plan && `Plan ${plan.name} · `}{detail.group.length > 1 && "Site learner · "}{run.visits} visits, up to {run.actions} actions each · {run.headless ? "hidden browser" : "visible browser"}{run.allowForms ? " · forms on" : ""} · {duration(run.startedAt, run.endedAt)}</>
-          : <>{plan && `Plan ${plan.name} · `}{agentName(run.agentId)} · {duration(run.startedAt, run.endedAt)}</>}
+          ? <>{plan && `Line ${plan.name} · `}{detail.group.length > 1 && "Site analyst · "}{run.visits} visits, up to {run.actions} actions each · {run.headless ? "hidden browser" : "visible browser"}{run.allowForms ? " · forms on" : ""} · {duration(run.startedAt, run.endedAt)}</>
+          : <>{plan && `Line ${plan.name} · `}{role(run.agentId).title} · {duration(run.startedAt, run.endedAt)}</>}
         actions={running ? <Button kind="danger" onClick={stop} busy={stopping}><Square size={13} /> Stop</Button> :
-          learner ? <Button onClick={() => navigate(`/p/${project.id}`)}>See what it learned</Button> :
-          <Button onClick={() => navigate(`/p/${project.id}?tab=findings`)}>See findings</Button>}
+          learner ? <Button onClick={() => navigate(`/p/${project.id}`)}>See what the analyst learned</Button> :
+          <Button onClick={() => navigate(`/p/${project.id}?tab=findings`)}>See the bug tickets</Button>}
       />
       {(detail.group.length > 1 || waiting.length > 0) && (
-        <div className="lanes" role="tablist" aria-label={plan ? "Steps of the plan" : "Agents in this run"}>
+        <div className="lanes" role="tablist" aria-label={plan ? "Stations of the line" : "Staff on this job"}>
           {detail.group.map((r, n) => (
             <button key={r.id} role="tab" aria-selected={r.id === run.id} className={`lane${r.id === run.id ? " on" : ""}`} onClick={() => navigate(`/runs/${r.id}`)}>
-              {plan ? <span className="plan-step-no">{n + 1}</span> : <Bot size={14} />} {agentName(r.agentId)} <RunStatusBadge status={r.status} />
+              {plan ? <span className="plan-step-no">{n + 1}</span> : <Bot size={14} />} {role(r.agentId).title} <RunStatusBadge status={r.status} />
             </button>
           ))}
           {waiting.map((step, n) => (
             <span key={n} className="lane waiting">
-              <span className="plan-step-no">{detail.group.length + n + 1}</span> {agentName(step.agent || "learning")} <span className="badge badge-muted">{groupRunning ? "Waiting" : "Not run"}</span>
+              <span className="plan-step-no">{detail.group.length + n + 1}</span> {role(step.agent || "learning").title} <span className="badge badge-muted">{groupRunning ? "Waiting in line" : "Didn't start"}</span>
             </span>
           ))}
         </div>
@@ -261,15 +261,15 @@ export function RunView() {
       {learner ? <div className="stats">
         <Stat label="Visit" value={`${count((e) => e.kind === "visit")} / ${run.visits}`} />
         <Stat label="Pages read" value={count((e) => e.kind === "page_understood")} />
-        <Stat label="Flows run" value={count((e) => e.kind === "flow_started")} />
+        <Stat label="Flows tried" value={count((e) => e.kind === "flow_started")} />
         <Stat label="Worked" value={count((e) => e.verdict === "worked" && e.kind === "flow_result")} tone="pass" />
         <Stat label="Did not work" value={count((e) => e.verdict === "did_not_work" && e.kind === "flow_result")} tone="fail" />
         <Stat label="Refused" hint="Actions the safety rules refused, like paying or deleting" value={count((e) => e.kind === "refused")} tone="warn" />
         <Stat label="Rules learned" value={count((e) => e.kind === "understood" && !!e.rule)} />
-        {findings.length > 0 && <Stat label="Findings" value={findings.length} tone="fail" />}
+        {findings.length > 0 && <Stat label="Tickets filed" value={findings.length} tone="fail" />}
       </div> : <div className="stats">
         <Stat label="Pages checked" value={count((e) => e.kind === "page_understood")} />
-        <Stat label="Findings" value={findings.length} tone={findings.length ? "fail" : undefined} />
+        <Stat label="Tickets filed" value={findings.length} tone={findings.length ? "fail" : undefined} />
         <Stat label="High" value={findings.filter((e) => e.severity === "high").length} tone="fail" />
         <Stat label="Medium" value={findings.filter((e) => e.severity === "medium" || !e.severity).length} tone="warn" />
         <Stat label="Low" value={findings.filter((e) => e.severity === "low").length} />
@@ -280,7 +280,7 @@ export function RunView() {
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
       }}>
         {tab === "timeline" ? (
-          items.length === 0 ? <p className="muted pad">{running ? "Waiting for the agents' first step." : "Nothing was recorded."}</p> : (
+          items.length === 0 ? <p className="muted pad">{running ? "Waiting for the first word from the team." : "Nothing was recorded."}</p> : (
             <ul className="timeline">
               {items.map((item, n) => item.kind === "flow" ? <FlowRow key={n} item={item} />
                 : item.event.kind === "approval_needed" ? <ApprovalRow key={n} e={item.event} projectId={detail.project.id} answered={answeredIds.has(item.event.id ?? "")} />

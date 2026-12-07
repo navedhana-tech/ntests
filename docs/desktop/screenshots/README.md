@@ -28,3 +28,6 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 21-plans.jpg | Saved test plans: steps in order, schedule, last start, Run now |
 | 22-plan-editor.jpg | Plan editor: each step's agent and options, reorder, schedule |
 | 23-plan-run-steps.jpg | A scheduled plan running: step 1 live, step 2 waiting |
+| 24-team.jpg | Team (phase 1 of the factory redesign): staff by role, status lights, experience per client, open roles |
+| 25-bug-tickets.jpg | A client's bug tickets: number, who filed it, status, evidence and your decision |
+| 26-work-order-dialog.jpg | New work order: who works on it, by role, and the Site analyst's instructions |

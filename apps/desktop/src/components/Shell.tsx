@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
-import { Activity, Bot, Circle, FolderPlus, History, LayoutGrid, Search, Settings as SettingsIcon } from "lucide-react";
+import { Activity, Circle, ClipboardList, FolderPlus, LayoutGrid, Search, Settings as SettingsIcon, Users } from "lucide-react";
 import { api, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { NewProjectModal } from "../screens/NewProject";
@@ -42,10 +42,10 @@ export function Logo({ size = 22 }: { size?: number }) {
 }
 
 function projectDot(p: ProjectSummary): { tone: string; label: string } {
-  if (p.running) return { tone: "info", label: "Running now" };
-  if (!p.overview) return { tone: "muted", label: "Not visited yet" };
-  if (p.overview.flowsBroken > 0 || p.openFindings > 0) return { tone: "fail", label: `${p.openFindings} open findings` };
-  return { tone: "pass", label: "No open findings" };
+  if (p.running) return { tone: "info", label: "The team is working on it now" };
+  if (!p.overview) return { tone: "muted", label: "Nobody has visited it yet" };
+  if (p.overview.flowsBroken > 0 || p.openFindings > 0) return { tone: "fail", label: `${p.openFindings} new bug ticket${p.openFindings === 1 ? "" : "s"}` };
+  return { tone: "pass", label: "No new bug tickets" };
 }
 
 export function Shell() {
@@ -84,7 +84,7 @@ export function Shell() {
     const stop = onRunUpdate((u) => {
       if (u.type === "Ended") {
         reloadProjects();
-        const name = projectsRef.current.find((p) => p.project.id === u.run.projectId)?.project.name ?? "A run";
+        const name = projectsRef.current.find((p) => p.project.id === u.run.projectId)?.project.name ?? "A work order";
         toast(`${name}: ${u.run.summary || u.run.status}`, u.run.status === "completed" ? "pass" : "fail");
       }
     });
@@ -106,7 +106,7 @@ export function Shell() {
           <Logo />
           <span className="brand">ntests</span>
           <button className="search-trigger" onClick={() => setPaletteOpen(true)}>
-            <Search size={14} /> <span className="grow">Go to a project, screen or action</span> <kbd>Ctrl K</kbd>
+            <Search size={14} /> <span className="grow">Go to a client, screen or action</span> <kbd>Ctrl K</kbd>
           </button>
           <div className="titlebar-right">
             <NotificationBell />
@@ -114,15 +114,15 @@ export function Shell() {
           </div>
         </header>
         <nav className="sidebar" aria-label="Main">
-          <NavLink to="/" end className="nav-item"><LayoutGrid size={16} /> Projects</NavLink>
-          <NavLink to="/runs" className="nav-item"><History size={16} /> Runs</NavLink>
-          <NavLink to="/agents" className="nav-item"><Bot size={16} /> Agents</NavLink>
+          <NavLink to="/" end className="nav-item"><LayoutGrid size={16} /> Clients</NavLink>
+          <NavLink to="/runs" className="nav-item"><ClipboardList size={16} /> Work orders</NavLink>
+          <NavLink to="/team" className="nav-item"><Users size={16} /> Team</NavLink>
           <div className="nav-section">
-            <span>Projects</span>
-            <button className="icon-btn" title="New project" aria-label="New project" onClick={() => setNewProject(true)}><FolderPlus size={15} /></button>
+            <span>Clients</span>
+            <button className="icon-btn" title="New client" aria-label="New client" onClick={() => setNewProject(true)}><FolderPlus size={15} /></button>
           </div>
           <div className="nav-projects">
-            {projects.length === 0 && <p className="nav-empty">No projects yet.</p>}
+            {projects.length === 0 && <p className="nav-empty">No clients yet.</p>}
             {projects.map((p) => {
               const dot = projectDot(p);
               return (
@@ -137,7 +137,7 @@ export function Shell() {
             <NavLink to="/settings" className="nav-item"><SettingsIcon size={16} /> Settings</NavLink>
             <button className="health-line" onClick={() => navigate("/settings")} title={model?.detail}>
               <Circle size={8} fill="currentColor" className={health === undefined ? "tone-muted" : health?.ready ? (model?.ok ? "tone-pass" : "tone-warn") : "tone-fail"} />
-              {health === undefined ? "Checking readiness" : !health ? "Backend not answering" : !health.ready ? "Setup needed" : model?.ok ? "Ready, model answering" : "Ready, model will start with a run"}
+              {health === undefined ? "Checking readiness" : !health ? "Backend not answering" : !health.ready ? "The team needs setting up" : model?.ok ? "Team ready, model answering" : "Team ready, model starts with a work order"}
             </button>
           </div>
         </nav>

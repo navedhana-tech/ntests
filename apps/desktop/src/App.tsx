@@ -1,11 +1,11 @@
 import { HashRouter, Navigate, Route, Routes } from "react-router";
 import { Shell } from "./components/Shell";
-import { Agents } from "./screens/Agents";
 import { Home } from "./screens/Home";
 import { Project } from "./screens/Project";
 import { RunView } from "./screens/RunView";
 import { Runs } from "./screens/Runs";
 import { Settings } from "./screens/Settings";
+import { Team } from "./screens/Team";
 
 export default function App() {
   return (
@@ -15,7 +15,8 @@ export default function App() {
           <Route index element={<Home />} />
           <Route path="runs" element={<Runs />} />
           <Route path="runs/:runId" element={<RunView />} />
-          <Route path="agents" element={<Agents />} />
+          <Route path="team" element={<Team />} />
+          <Route path="agents" element={<Navigate to="/team" replace />} />
           <Route path="settings" element={<Settings />} />
           <Route path="p/:projectId" element={<Project />} />
           <Route path="*" element={<Navigate to="/" replace />} />

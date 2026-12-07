@@ -141,7 +141,7 @@ export function NotificationBell() {
               <Button small kind="ghost" onClick={() => api.clearNotifications().then(load)}><Trash2 size={13} /> Clear</Button>
             )}
           </div>
-          {items.length === 0 ? <p className="muted pad small"><CheckCheck size={14} /> Nothing yet. Runs that end and regressions show here.</p> : (
+          {items.length === 0 ? <p className="muted pad small"><CheckCheck size={14} /> Nothing yet. Work orders that end and regressions show here.</p> : (
             <ul className="bell-list">
               {items.map((n) => (
                 <li key={n.id}>
@@ -175,17 +175,17 @@ export function CloseGuard() {
   if (!running) return null;
   return (
     <Modal
-      title={running === 1 ? "A run is going on" : `${running} runs are going on`}
+      title={running === 1 ? "The team is still working" : `${running} work orders are going on`}
       onClose={() => setRunning(0)}
       footer={
         <>
           <Button kind="ghost" onClick={() => setRunning(0)}>Cancel</Button>
-          <Button kind="danger" busy={busy} onClick={() => { setBusy(true); desktop.quit(true); }}>Stop and quit</Button>
-          <Button kind="primary" onClick={() => { setRunning(0); desktop.hideToTray(); }}>Keep running in the tray</Button>
+          <Button kind="danger" busy={busy} onClick={() => { setBusy(true); desktop.quit(true); }}>Stop the work and quit</Button>
+          <Button kind="primary" onClick={() => { setRunning(0); desktop.hideToTray(); }}>Keep working in the tray</Button>
         </>
       }
     >
-      <p>Quitting stops the agents. What they learned so far is kept. Or keep them running: the ntests icon in the tray brings this window back, and you'll get a notification when they finish.</p>
+      <p>Quitting stops the team mid-job. What they learned so far is kept. Or let them carry on: the ntests icon in the tray brings this window back, and you'll get a notification when they finish.</p>
     </Modal>
   );
 }

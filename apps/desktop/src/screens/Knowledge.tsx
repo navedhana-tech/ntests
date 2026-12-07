@@ -112,7 +112,7 @@ export function PagesTab({ u }: { u: Understanding }) {
 export function JourneysTab({ u }: { u: Understanding }) {
   return (
     <div className="stack">
-      <p className="muted">A journey is several flows in order that reach a goal, like registering and then signing in. The agents chain them from evidence: what each flow needs and what the one before it made. One journey runs end to end each visit.</p>
+      <p className="muted">A journey is several flows in order that reach a goal, like registering and then signing in. The Site analyst chains them from evidence: what each flow needs and what the one before it made. One journey runs end to end each visit.</p>
       {u.journeys.length === 0 ? <Empty title="No journeys yet">They appear once a flow has been seen to need another one first.</Empty> : u.journeys.map((j) => (
         <div key={j.steps.join(">")} className="card">
           <div className="journey">
@@ -133,7 +133,7 @@ export function JourneysTab({ u }: { u: Understanding }) {
       {u.overview.journeys.length > 0 && (
         <div className="card">
           <h3>Journeys the model expects</h3>
-          <p className="muted small">From the agents' picture of the whole site, not yet proven by runs.</p>
+          <p className="muted small">From the analyst's picture of the whole site, not yet proven by a visit.</p>
           <ul className="list selectable">{u.overview.journeys.map((j) => <li key={j}>{j}</li>)}</ul>
         </div>
       )}
@@ -153,13 +153,13 @@ export function LearnedTab({ project, u }: { project: Project; u: Understanding 
       <div className="two-col">
         <div className="card">
           <h3>Field rules</h3>
-          <p className="muted small">What the site said each field must hold, turned into rules the agents fill by.</p>
+          <p className="muted small">What the site said each field must hold, turned into rules the team fills forms by.</p>
           {u.fieldRules.length === 0 ? <p className="muted">None yet.</p> : (
             <ul className="list">{u.fieldRules.map((r) => <li key={`${r.field}${r.rule}`}><strong>{r.field}</strong>: {r.rule} <span className="muted small">({r.value})</span></li>)}</ul>
           )}
         </div>
         <div className="card">
-          <h3>Test accounts the agents made</h3>
+          <h3>Test accounts the team made</h3>
           <p className="muted small">Their passwords are never stored by the app.</p>
           {u.testAccounts.length === 0 ? <p className="muted">None yet.</p> : (
             <ul className="list mono small selectable">{u.testAccounts.map(([email, visit]) => <li key={email}>{email} <span className="muted">(visit {visit})</span></li>)}</ul>

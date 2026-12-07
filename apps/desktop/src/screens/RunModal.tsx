@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { AlertTriangle, Bot, Info } from "lucide-react";
+import { AlertTriangle, Info } from "lucide-react";
 import { api } from "../api/client";
 import type { Agent, AgentOption, Project, Run, RunOptions } from "../api/types";
 import { useApp } from "../components/Shell";
 import { Button, Field, Modal, Toggle } from "../components/ui";
+import { roleOf } from "../words";
 
 const LEARNER = "learning";
 
@@ -12,7 +13,7 @@ const LEARNER = "learning";
 function OptionField({ option, value, onChange, project }: { option: AgentOption; value: unknown; onChange: (v: unknown) => void; project: Project }) {
   if (option.kind === "bool") {
     const blocked = option.needsConsent && !project.allowForms;
-    return <Toggle checked={value === true} disabled={blocked} onChange={onChange} label={option.label} hint={blocked ? "Turned off in this project's settings." : option.help} />;
+    return <Toggle checked={value === true} disabled={blocked} onChange={onChange} label={option.label} hint={blocked ? "Turned off in this client's settings." : option.help} />;
   }
   return (
     <Field label={option.label} hint={option.help}>
@@ -32,31 +33,31 @@ export function StepFields({ agent, step, onChange, project }: { agent?: Agent; 
     return (
       <>
         <div className="form-row">
-          <Field label="Visits" hint="2 or 3 shows what the agents learn over time">
+          <Field label="Visits" hint="2 or 3 shows what the analyst learns over time">
             <input className="input" type="number" min={1} max={10} value={step.visits} onChange={(e) => onChange({ visits: Number(e.target.value) })} />
           </Field>
           <Field label="Actions per visit" hint="Clicks, fills and page openings">
             <input className="input" type="number" min={1} max={500} value={step.actions} onChange={(e) => onChange({ actions: Number(e.target.value) })} />
           </Field>
         </div>
-        <Toggle checked={!step.headless} onChange={(v) => onChange({ headless: !v })} label="Show the browser" hint="Watch the agents work. Hide it to run in the background." />
+        <Toggle checked={!step.headless} onChange={(v) => onChange({ headless: !v })} label="Show the browser" hint="Watch the team work. Hide it to work in the background." />
         <Toggle
           checked={step.allowForms}
           onChange={(v) => onChange({ allowForms: v })}
           disabled={!project.allowForms}
           label="Submit forms"
-          hint={project.allowForms ? "Sign-ups, sign-ins and other forms are sent with test data." : "Turned off in this project's settings. The agents fill forms but don't send them."}
+          hint={project.allowForms ? "Sign-ups, sign-ins and other forms are sent with test data." : "Turned off in this client's settings. The team fills forms but doesn't send them."}
         />
         <Toggle
           checked={Number(step.values?.askBeforeRisky ?? 0) > 0}
           onChange={(v) => onChange({ values: { ...step.values, askBeforeRisky: v ? 120 : 0 } })}
           label="Ask me before risky actions"
-          hint="Deleting, paying, publishing or changing security settings wait up to 2 minutes for you to allow them in the run. Off, they are never done."
+          hint="Deleting, paying, publishing or changing security settings wait up to 2 minutes for you to allow them in the work order. Off, they are never done."
         />
       </>
     );
   }
-  if (!agent.options.length) return <p className="muted small">{agent.name} has no options.</p>;
+  if (!agent.options.length) return <p className="muted small">{roleOf(agent.id, agent.name).title} needs no instructions.</p>;
   return (
     <>
       {agent.options.map((o) => (
@@ -113,7 +114,7 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
     setBusy(false);
     if (!started.length) return setError(failed.join("\n"));
     reloadProjects();
-    if (failed.length) toast(`Some agents didn't start. ${failed.join(" ")}`, "fail");
+    if (failed.length) toast(`Some of the team couldn't start. ${failed.join(" ")}`, "fail");
     else toast(`Started testing ${project.name}${started.length > 1 ? ` with ${started.length} agents` : ""}`, "info");
     onClose();
     navigate(`/runs/${started[0].id}`);
@@ -121,14 +122,14 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
 
   return (
     <Modal
-      title={`Test ${project.name}`}
+      title={`New work order for ${project.name}`}
       onClose={onClose}
       footer={
         <>
           {error && <span className="field-error grow selectable pre-line">{error}</span>}
           <Button kind="ghost" onClick={onClose}>Cancel</Button>
           <Button kind="primary" onClick={start} busy={busy} disabled={!order.length}>
-            {order.length > 1 ? `Start ${order.length} agents` : "Start run"}
+            {order.length > 1 ? `Put ${order.length} on the job` : "Start the work order"}
           </Button>
         </>
       }
@@ -136,16 +137,18 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
       <div className="form">
         {agents.length > 1 && (
           <div className="agent-picks">
-            <span className="field-label">Agents</span>
+            <span className="field-label">Who works on it</span>
             {agents.map((a) => {
-              const why = busyAgents.includes(a.id) ? "Running on this project now." : a.ready ? "" : "Not ready. See the Agents page.";
+              const why = busyAgents.includes(a.id) ? "Already working on this client." : a.ready ? "" : "Can't work yet. See the Team page.";
+              const role = roleOf(a.id, a.name, a.description);
+              const Icon = role.icon;
               return (
                 <label key={a.id} className={`agent-pick${chosen.includes(a.id) ? " on" : ""}${why ? " disabled" : ""}`}>
                   <input type="checkbox" checked={chosen.includes(a.id)} disabled={!!why} onChange={(e) => pick(a.id, e.target.checked)} />
-                  <Bot size={15} />
+                  <Icon size={15} />
                   <span className="grow">
-                    <strong>{a.name}</strong>
-                    <span className="muted small block">{why || a.description}</span>
+                    <strong>{role.title}</strong>
+                    <span className="muted small block">{why || role.does || a.description}</span>
                   </span>
                 </label>
               );
@@ -154,18 +157,18 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
         )}
         {learner && (
           <>
-            {agents.length > 1 && <h3 className="form-section">Site learner</h3>}
-            <p className="muted">The agents open <span className="mono">{project.url}</span>, read each page, try what it offers, and judge what worked. Each visit starts fresh and uses what the earlier ones learned.</p>
+            {agents.length > 1 && <h3 className="form-section">Site analyst</h3>}
+            <p className="muted">The Site analyst opens <span className="mono">{project.url}</span>, reads each page, tries what it offers, and judges what worked. Each visit starts fresh and uses what the earlier ones learned.</p>
             <StepFields step={options} onChange={set} project={project} />
             <div className="callout callout-info">
               <Info size={16} />
-              <span>About {minutes} minutes with a local model. {model?.ok ? "The model is answering." : "The model isn't running; the run starts it first, which can take up to 3 minutes."}</span>
+              <span>About {minutes} minutes with a local model. {model?.ok ? "The model is answering." : "The model isn't running; the work order starts it first, which can take up to 3 minutes."}</span>
             </div>
           </>
         )}
         {agents.filter((a) => a.id !== LEARNER && chosen.includes(a.id) && a.options.length > 0).map((a) => (
           <div key={a.id} className="form">
-            <h3 className="form-section">{a.name}</h3>
+            <h3 className="form-section">{roleOf(a.id, a.name).title}</h3>
             <StepFields agent={a} step={{ ...options, values: values[a.id] }} project={project}
               onChange={(patch) => setValues((all) => ({ ...all, [a.id]: patch.values ?? all[a.id] }))} />
           </div>

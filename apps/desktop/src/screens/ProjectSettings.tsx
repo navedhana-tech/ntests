@@ -37,7 +37,7 @@ function Logins({ project, onChanged }: { project: Project; onChanged: () => voi
   return (
     <div className="card">
       <h3><KeyRound size={15} /> Test login</h3>
-      <p className="muted small">For sites behind a sign-in. Give the word in the field's label, like <em>email</em> or <em>password</em>, and the test account's value. Values go to your system's keychain, never to a file or log, and reach the agents only while they run.</p>
+      <p className="muted small">For sites behind a sign-in. Give the word in the field's label, like <em>email</em> or <em>password</em>, and the test account's value. Values go to your system's keychain, never to a file or log, and reach the team only while they work.</p>
       {project.logins.length > 0 && (
         <ul className="list">
           {project.logins.map((k) => (
@@ -117,15 +117,15 @@ export function ProjectSettings({ project, onSaved }: { project: Project; onSave
       <Logins project={project} onChanged={onSaved} />
       <FieldValues value={input.fieldValues} onChange={(fieldValues) => { const next = { ...input, fieldValues }; setInput(next); save(next); }} />
       <div className="card card-danger">
-        <h3>Delete project</h3>
-        <p className="muted small">Removes the project, its run history, triage and saved logins.</p>
-        <div className="card-foot"><span className="grow" /><Button kind="danger" onClick={() => setDeleting(true)}><Trash2 size={14} /> Delete project</Button></div>
+        <h3>Drop this client</h3>
+        <p className="muted small">Removes the client, its work orders, ticket decisions and saved logins.</p>
+        <div className="card-foot"><span className="grow" /><Button kind="danger" onClick={() => setDeleting(true)}><Trash2 size={14} /> Drop client</Button></div>
       </div>
       {deleting && (
         <Modal title={`Delete ${project.name}?`} onClose={() => setDeleting(false)} footer={<><Button kind="ghost" onClick={() => setDeleting(false)}>Cancel</Button><Button kind="danger" onClick={remove}>Delete</Button></>}>
           <div className="form">
             <p>This can't be undone.</p>
-            <Toggle checked={forgetSite} onChange={setForgetSite} label="Also forget what the agents learned about this site" hint="Keep it if another project tests the same site, or you may add it again." />
+            <Toggle checked={forgetSite} onChange={setForgetSite} label="Also forget what the team learned about this site" hint="Keep it if another client uses the same site, or you may take it on again." />
           </div>
         </Modal>
       )}

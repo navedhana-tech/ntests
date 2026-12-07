@@ -1,0 +1,115 @@
+/**
+ * The testing company's words, in one place (docs/desktop/FACTORY-REDESIGN.md): sites are clients, agents are staff
+ * with a role, runs are work orders, plans are lines, findings are bug tickets. The API keeps its own names.
+ */
+import { ClipboardCheck, Code2, Compass, Eye, Gauge, HardHat, Accessibility, ShieldCheck, type LucideIcon } from "lucide-react";
+
+export const WORDS = {
+  client: "client",
+  clients: "clients",
+  Client: "Client",
+  Clients: "Clients",
+  workOrder: "work order",
+  workOrders: "work orders",
+  WorkOrder: "Work order",
+  WorkOrders: "Work orders",
+  line: "line",
+  lines: "lines",
+  Line: "Line",
+  Lines: "Lines",
+  ticket: "bug ticket",
+  tickets: "bug tickets",
+  Ticket: "Bug ticket",
+  Tickets: "Bug tickets",
+  Team: "Team",
+} as const;
+
+export interface Role {
+  /** The job title, shown everywhere the agent is named */
+  title: string;
+  /** The kind of work, which groups the roster */
+  desk: string;
+  icon: LucideIcon;
+  /** What they do, in their own words */
+  does: string;
+}
+
+/** The staff built into ntests, by agent id. */
+export const ROLES: Record<string, Role> = {
+  learning: {
+    title: "Site analyst",
+    desk: "Discovery",
+    icon: Compass,
+    does: "I explore the site, work out what each page is for, try its flows and keep a map of it. I also check each page's accessibility, speed and look.",
+  },
+  functional: {
+    title: "Functional tester",
+    desk: "Testing",
+    icon: ClipboardCheck,
+    does: "I turn what the analyst learned into test cases and run them.",
+  },
+  playwright: {
+    title: "Automation engineer",
+    desk: "Automation",
+    icon: Code2,
+    does: "I write Playwright tests from the site map, and repair them when the site changes.",
+  },
+};
+
+/** An agent added from a folder works as a contractor, under its own name. */
+export function roleOf(id: string, name?: string, description?: string): Role {
+  return ROLES[id] ?? { title: name || id, desk: "Contractor", icon: HardHat, does: description || "" };
+}
+
+export interface OpenRole {
+  title: string;
+  desk: string;
+  icon: LucideIcon;
+  would: string;
+  /** What part of it someone on the team already covers, if anyone */
+  coveredBy?: string;
+}
+
+/** Kinds of testing nobody on the team does in full yet. Shown honestly as open, not as staff. */
+export const OPEN_ROLES: OpenRole[] = [
+  {
+    title: "Accessibility auditor",
+    desk: "Accessibility",
+    icon: Accessibility,
+    would: "Audit every page and journey against WCAG, with keyboard and screen reader checks.",
+    coveredBy: "The Site analyst runs automatic accessibility checks on each page it reads.",
+  },
+  {
+    title: "Performance analyst",
+    desk: "Speed",
+    icon: Gauge,
+    would: "Measure load and interaction speed under realistic conditions, and find what slows pages down.",
+    coveredBy: "The Site analyst flags pages past Google's \"poor\" speed lines.",
+  },
+  {
+    title: "Visual reviewer",
+    desk: "Visual",
+    icon: Eye,
+    would: "Compare every page's look across visits and screen sizes, and judge which changes are bugs.",
+    coveredBy: "The Site analyst notices when a kind of page looks different from the visit before.",
+  },
+  {
+    title: "Security reviewer",
+    desk: "Security",
+    icon: ShieldCheck,
+    would: "Look for common web security problems the site shows from the outside, within what you allow.",
+  },
+];
+
+/** A person's word for each kind of status a staff member can be in. */
+export type StaffState = "working" | "waiting_you" | "waiting_line" | "stuck" | "free" | "cant_work" | "off";
+
+export const STAFF_STATES: Record<StaffState, { label: string; tone: string }> = {
+  working: { label: "Working", tone: "accent" },
+  waiting_you: { label: "Waiting for you", tone: "warn" },
+  waiting_line: { label: "Waiting in line", tone: "info" },
+  stuck: { label: "Stuck", tone: "fail" },
+  free: { label: "Free", tone: "muted" },
+  cant_work: { label: "Can't work", tone: "fail" },
+  off: { label: "Off duty", tone: "muted" },
+};

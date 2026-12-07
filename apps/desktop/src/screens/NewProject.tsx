@@ -29,7 +29,7 @@ export function ProjectForm({ value, onChange }: { value: ProjectInput; onChange
       <Field label="Name" hint="What your team calls this site">
         <input className="input" value={value.name} onChange={(e) => set({ name: e.target.value })} placeholder="Shop staging" autoFocus />
       </Field>
-      <Field label="Address" hint="Where the agents start. They stay on this host." error={value.url && urlProblem(value.url) ? urlProblem(value.url) : undefined}>
+      <Field label="Address" hint="Where the team starts. They stay on this host." error={value.url && urlProblem(value.url) ? urlProblem(value.url) : undefined}>
         <input
           className="input mono"
           value={value.url}
@@ -60,14 +60,14 @@ export function ProjectForm({ value, onChange }: { value: ProjectInput; onChange
       {production && (
         <div className="callout callout-warn">
           <AlertTriangle size={16} />
-          <span>On a live site the agents only read and click. Forms stay off unless you turn them on below, and actions like paying or deleting are always refused.</span>
+          <span>On a live site the team only reads and clicks. Forms stay off unless you turn them on below, and actions like paying or deleting are always refused.</span>
         </div>
       )}
       <Toggle
         checked={value.allowForms}
         onChange={(allowForms) => set({ allowForms })}
         label="Allow submitting forms"
-        hint={production ? "Sends real data to your live site. Turn on only if you are sure." : "Lets the agents sign up, sign in and send forms with test data. Only for a site you may test."}
+        hint={production ? "Sends real data to your live site. Turn on only if you are sure." : "Lets the team sign up, sign in and send forms with test data. Only for a site you may test."}
       />
       <Field label="Notes" hint="Anything your team should know, like which test account to use">
         <textarea className="input" rows={2} value={value.notes} onChange={(e) => set({ notes: e.target.value })} />
@@ -94,13 +94,13 @@ export function NewProjectModal({ onClose, onCreated }: { onClose: () => void; o
   };
   return (
     <Modal
-      title="New project"
+      title="New client"
       onClose={onClose}
       footer={
         <>
           {error && <span className="field-error grow">{error}</span>}
           <Button kind="ghost" onClick={onClose}>Cancel</Button>
-          <Button kind="primary" onClick={create} disabled={!ready} busy={busy}>Create project</Button>
+          <Button kind="primary" onClick={create} disabled={!ready} busy={busy}>Take on client</Button>
         </>
       }
     >
