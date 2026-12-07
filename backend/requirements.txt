@@ -1,3 +1,7 @@
 # The Python backend (backend/ntests). Run its tests from backend/: python -m pytest ntests/tests
 keyring==25.*   # logins in the OS keychain; on Windows it brings pywin32-ctypes, which secrets.py uses directly
 pytest
+# The desktop app (python -m ntests.desktop)
+pywebview==6.*  # the window, on Edge WebView2
+pystray==0.19.*  # the tray icon; brings Pillow
+winotify==1.1.*; sys_platform == "win32"  # desktop notifications

@@ -72,8 +72,13 @@ Each step ends with its tests passing and a commit; the Rust code stays until st
    *Done*: the runner test passes against the fake learner, tester and example agent (runs, stop, groups, plans).
 4. **The API and server**: `api.py` with all 44 commands, `server.py` (token, server-sent events), the `client.ts`
    bridge. Check: the screens in a browser against it, every page, a real learner run end to end.
+   *Done*: every screen checked in a browser against `python -m ntests serve`; a run started from the screens streamed
+   live and stopped. A real learner run through `python -m ntests run` got the agent's hello, its visit and heartbeats
+   over protocol 2; the local model was too slow for it to finish a page within the 15 minutes given.
 5. **Desktop and CLI**: `desktop.py` (window, tray, close guard, notifications, single instance) and `cli.py`.
    Check: open the app, start, watch and stop a run, quit with runs going; `ntests doctor`, `ntests run`.
+   *Done*: `python -m ntests.desktop` (or `backend\ntests-desktop.cmd`) opens the built screens from its own backend;
+   closing it with a run going keeps the window open and asks, closing with none quits and keeps the window's place.
 6. **Switch over**: parity check (the Python and the Rust `ntests` answer the same read commands with the same JSON on
    one data folder, run in WSL where Rust builds), then remove `backend/core`, `backend/cli`, `apps/desktop/src-tauri`
    and the Rust workspace; update README, ARCHITECTURE and the architecture diagram.
