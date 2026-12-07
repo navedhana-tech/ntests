@@ -3,6 +3,8 @@
 It drives the Python agents through their command line and reads what they store. It never changes the agents' memory.
 """
 
+__version__ = '0.1.0'
+
 
 class Error(Exception):
     """An error a person can read, with a code the screens can act on: invalid, not_found, conflict, not_ready or internal."""

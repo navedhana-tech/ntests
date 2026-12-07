@@ -24,9 +24,11 @@ def _snake(name: str) -> str:
 
 def wire(value: Any) -> Any:
     """A dataclass (or a list or dict of them) as the JSON the screens get."""
+    if hasattr(value, 'wire') and not isinstance(value, type):
+        return value.wire()  # a type with its own shape on the wire, like an event without its empty fields
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {_camel(f.name): wire(getattr(value, f.name)) for f in dataclasses.fields(value)}
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [wire(v) for v in value]
     if isinstance(value, dict):
         return {k: wire(v) for k, v in value.items()}

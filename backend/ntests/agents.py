@@ -1,0 +1,192 @@
+"""The agents the app can run. Three are built in, the agents of this repository's `agents/` folder, run through their `qa`
+command line: the site learner (`qa learn`), the functional tester (`qa test`) and the Playwright tests (`qa export-tests`,
+`qa repair-tests`). Any other agent describes itself in an `agent.json` in a folder under `<data folder>/agents`, so adding
+one means adding a folder, not changing the app."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+from ntests import health, paths
+from ntests.models import LEARNER, Check, Settings
+
+TESTER, PLAYWRIGHT, MANIFEST = 'functional', 'playwright', 'agent.json'
+
+
+@dataclass
+class AgentOption:
+    """One setting a run of the agent takes, shown as a field in the run dialog."""
+    name: str
+    label: str
+    kind: str  # int, bool or text
+    default: Any = None
+    help: str = ''
+    needs_consent: bool = False  # for a bool: allowed only when the project allows it, like submitting forms
+
+
+@dataclass
+class Protocol:
+    """The protocol versions an agent speaks (docs/AGENT_PROTOCOL_V2.md). An `agent.json` without it speaks version 1 only."""
+    min: int = 1
+    max: int = 1
+
+
+PROTOCOL = Protocol(1, 2)  # the newest version ntests speaks, and the oldest it still runs
+
+
+@dataclass
+class Agent:
+    id: str
+    name: str
+    command: list[str]  # run in the agent's folder; `{python}`, `{url}` and `{workspace}` are filled in
+    description: str = ''
+    version: str = ''
+    options: list[AgentOption] = field(default_factory=list)
+    needs: list[str] = field(default_factory=list)  # what it needs to run: python, llm, browser
+    protocol: Protocol = field(default_factory=Protocol)
+    folder: str = ''
+    builtin: bool = False
+    enabled: bool = False
+    checks: list[Check] = field(default_factory=list)
+    ready: bool = False
+
+
+def _option(name, label, kind, default, help='', needs_consent=False) -> AgentOption:
+    return AgentOption(name, label, kind, default, help, needs_consent)
+
+
+FORMS = _option('allowForms', 'Submit forms', 'bool', False, 'Only for a site you may test', True)
+HIDE = _option('headless', 'Hide the browser', 'bool', True)
+
+
+def _builtin(id, name, description, command, options) -> Agent:
+    # Shown on the Agents page; the runner builds the real command line (runner.builtin_command)
+    return Agent(id, name, ['{python}', '-m', 'qa_agents.cli', command, '{project}', '--url', '{url}', '--json'], description,
+                 options=options, needs=['python', 'llm', 'browser'], protocol=replace(PROTOCOL), builtin=True, enabled=True)
+
+
+def _builtins() -> list[Agent]:
+    return [
+        # The learner's options are RunOptions' own fields; the dialog shows them itself
+        _builtin(LEARNER, 'Site learner', 'Explores the site like a senior QA, learns its pages, flows, rules and dependencies, and finds '
+                 'what broke since the last visit.', 'learn', [
+                     _option('visits', 'Visits', 'int', 2, 'Visits in a row; each one learns from the ones before'),
+                     _option('actions', 'Actions per visit', 'int', 40, 'Most actions in each visit'),
+                     replace(HIDE, default=False), replace(FORMS)]),
+        # The tester's options arrive in RunOptions' values, like an added agent's
+        _builtin(TESTER, 'Functional tester', 'Designs test cases from what the learner knows, runs them in a real browser, and re-runs '
+                 'each failure in a clean one to confirm the bug.', 'test', [
+                     _option('feature', 'Feature', 'text', '', 'Only this feature, in your words: "sign in", "checkout". Empty tests everything known'),
+                     _option('learnFirst', 'Learn first', 'bool', False, 'Learn the site before testing it'),
+                     _option('confirm', 'Confirm bugs', 'bool', True, 'Re-run each failure in a clean browser before calling it a bug'),
+                     replace(HIDE), replace(FORMS)]),
+        _builtin(PLAYWRIGHT, 'Playwright tests', 'Writes the flows that worked as Playwright tests that run without a model, and repairs '
+                 'them: a test whose control moved is replayed by the learner, a changed result is reported as a likely bug.', 'repair-tests', [
+                     _option('repair', 'Run and repair', 'bool', True, 'Run the tests and repair those whose controls moved. Off only writes them'),
+                     _option('actions', 'Actions for the repair visit', 'int', 40, 'Most actions while the learner replays the broken flows'),
+                     replace(HIDE), replace(FORMS)]),
+    ]
+
+
+def is_builtin(id: str) -> bool:
+    return id in (LEARNER, TESTER, PLAYWRIGHT)
+
+
+def _read_manifest(folder: Path) -> Agent:
+    """The agent an `agent.json` describes; raises ValueError with what is wrong."""
+    try:
+        data = json.loads((folder / MANIFEST).read_text(encoding='utf-8'))
+    except OSError as e:
+        raise ValueError(str(e)) from None
+    if not isinstance(data, dict):
+        raise ValueError('it is not a JSON object')
+    texts = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)
+    if not isinstance(data.get('id'), str) or not isinstance(data.get('name'), str) or not texts(data.get('command')):
+        raise ValueError('id, name and command (a list of words) are required')
+    for key in ('description', 'version'):
+        if not isinstance(data.get(key, ''), str):
+            raise ValueError(f'{key} must be text')
+    if not texts(data.get('needs', [])):
+        raise ValueError('needs must be a list of words')
+    options = []
+    for o in data.get('options', []) if isinstance(data.get('options', []), list) else [None]:
+        if not isinstance(o, dict) or not all(isinstance(o.get(k), str) for k in ('name', 'label', 'kind')):
+            raise ValueError('each option needs a name, label and kind')
+        options.append(AgentOption(o['name'], o['label'], o['kind'], o.get('default'), str(o.get('help', '')), o.get('needsConsent') is True))
+    protocol = data.get('protocol', {'min': 1, 'max': 1})
+    if not isinstance(protocol, dict) or not all(isinstance(protocol.get(k), int) and protocol[k] >= 0 for k in ('min', 'max')):
+        raise ValueError('protocol needs a min and a max version')
+    agent = Agent(data['id'], data['name'], data['command'], data.get('description', ''), data.get('version', ''), options,
+                  data.get('needs', []), Protocol(protocol['min'], protocol['max']))
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', agent.id):
+        raise ValueError('id must be letters, digits, - or _')
+    if not agent.name.strip() or not agent.command:
+        raise ValueError('name and command are required')
+    return agent
+
+
+def _broken(folder: Path, problem: str) -> Agent:
+    """An agent folder whose description can't be read still shows, with why, so it doesn't vanish silently."""
+    return Agent(folder.name, folder.name, [], folder=str(folder),
+                 checks=[Check('Description', False, f'{MANIFEST}: {problem}', f'Fix {MANIFEST} in this folder.')])
+
+
+def _check(agent: Agent, settings: Settings, model_ok: bool | None) -> None:
+    folder = Path(agent.folder)
+    checks = [Check('Folder', folder.is_dir(), agent.folder, "Set the agents folder (the repository's agents/) in Settings."
+                    if agent.builtin else 'The folder is gone. Add it again.')]
+    if agent.builtin and folder.is_dir() and not (folder / health.AGENT_SCRIPT).is_file():
+        checks[0] = replace(checks[0], ok=False, detail=f'No {health.AGENT_SCRIPT} in {agent.folder}')
+    if '{python}' in agent.command:
+        python = health.python_for(settings)
+        ok = health.python_runs(python) is not None
+        checks.append(Check('Python', ok, str(python), '' if ok else "Set the agents' Python in Settings."))
+    if 'llm' in agent.needs and model_ok is not None:
+        # A run starts a local model itself, so a model that's down is shown, not counted against being ready
+        checks.append(Check('Model', model_ok, settings.llm_url, '' if model_ok else 'Start the model, or let a run start it.'))
+    for c in checks:
+        if c.ok:
+            c.fix = ''
+    agent.ready = all(c.ok for c in checks if c.name != 'Model')
+    agent.checks = checks
+
+
+def list_agents(settings: Settings, look_at_model: bool) -> list[Agent]:
+    """Every agent: the built-in ones first, then the added ones by name. `look_at_model` asks the model once, which takes up
+    to 3 seconds when it's down."""
+    folder = str(health.agent_dir(settings))
+    agents = [replace(a, folder=folder) for a in _builtins()]
+    added = []
+    root = paths.agents_dir()
+    for path in sorted(root.iterdir()) if root.is_dir() else []:
+        if not path.is_dir():
+            continue
+        try:
+            agent = _read_manifest(path)
+        except ValueError as e:
+            added.append(_broken(path, str(e)))
+            continue
+        p = agent.protocol
+        if is_builtin(agent.id):
+            added.append(_broken(path, f'id "{agent.id}" is a built-in agent\'s'))
+        elif p.min > PROTOCOL.max or p.max < PROTOCOL.min or p.min > p.max:
+            added.append(_broken(path, f'speaks protocol {p.min} to {p.max}, and ntests {PROTOCOL.min} to {PROTOCOL.max}'))
+        else:
+            added.append(replace(agent, folder=str(path)))
+    agents += sorted(added, key=lambda a: a.name.lower())
+    wants_model = look_at_model and any('llm' in a.needs for a in agents)
+    model_ok = health.model_answers(settings.llm_url) if wants_model else None
+    for agent in agents:
+        if not agent.command:
+            continue  # a broken description, already says why
+        agent.enabled = agent.id not in settings.disabled_agents
+        _check(agent, settings, model_ok)
+    return agents
+
+
+def is_enabled(settings: Settings, id: str) -> bool:
+    return id not in settings.disabled_agents

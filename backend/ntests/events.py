@@ -209,9 +209,12 @@ def log_lines(log_path: str) -> list[str]:
     """A run's printed lines, from its log."""
     try:
         with open(log_path, 'rb') as f:
-            return f.read().decode('utf-8', errors='replace').splitlines()
+            text = f.read().decode('utf-8', errors='replace')
     except OSError:
         return []
+    # As Rust's lines(): split at newlines only, a carriage return before one dropped, no empty line after the last
+    lines = [line.removesuffix(chr(13)) for line in text.split(chr(10))]
+    return lines[:-1] if lines and lines[-1] == '' else lines
 
 
 def events_of(run) -> list[Event]:

@@ -69,6 +69,7 @@ Each step ends with its tests passing and a commit; the Rust code stays until st
 3. **Running agents**: `agents`, `health`, `runner` (start, follow stdout and stderr, heartbeats and silence, approvals
    on stdin, stop with the whole process tree, recover after a crash), `plans` with the scheduler, `housekeeping`.
    Tests: `backend/core/tests/runner.rs` ported, with its fake agent.
+   *Done*: the runner test passes against the fake learner, tester and example agent (runs, stop, groups, plans).
 4. **The API and server**: `api.py` with all 44 commands, `server.py` (token, server-sent events), the `client.ts`
    bridge. Check: the screens in a browser against it, every page, a real learner run end to end.
 5. **Desktop and CLI**: `desktop.py` (window, tray, close guard, notifications, single instance) and `cli.py`.
