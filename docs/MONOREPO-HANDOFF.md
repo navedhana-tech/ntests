@@ -72,9 +72,10 @@ bugs (the findings say so); without it, exit 1 still lets CI stop on bugs.
 last_result, times_done, requires, produces; `behaviour/workflows.json` times_run; new files `history/visits.json`
 (per-visit actions and LLM use), `behaviour/data_checks.json`, `behaviour/surprises.json`.
 
-**Agents.** Two built-ins in `backend/core/src/agents.rs`: `learning` (Site learner, options are RunOptions' own
-fields) and `functional` (Functional tester, options in `values`: feature, learnFirst, confirm, headless, allowForms).
-The two share one site memory, so only one of them runs on a project at a time. Added agents (folders with
+**Agents.** Three built-ins in `backend/core/src/agents.rs`: `learning` (Site learner, options are RunOptions' own
+fields), `functional` (Functional tester, options in `values`: feature, learnFirst, confirm, headless, allowForms) and
+`playwright` (Playwright tests: `qa repair-tests`, or `qa export-tests` when `values.repair` is false; also actions,
+headless, allowForms). They share one site memory, so only one of them runs on a project at a time. Added agents (folders with
 `agent.json` under `<data>/agents`) work as before.
 
 **Folders.** `health::agent_dir(settings)`: the agents folder set in Settings if it holds `qa_agents/cli.py`, else the

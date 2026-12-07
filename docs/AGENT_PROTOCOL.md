@@ -6,7 +6,7 @@
 > version 2 envelopes. Once it prints a version 2 `hello`, its plain lines are only output. The built-in agents speak
 > version 2. Everything below still holds for version 1 agents.
 
-The two built-in agents (the site learner and the functional tester) are the `qa` command line in `agents/`, started
+The built-in agents (the site learner, the functional tester and the Playwright tests) are the `qa` command line in `agents/`, started
 as in [ARCHITECTURE.md](ARCHITECTURE.md); with `--json` they print the lines below. Any other agent is a folder with an
 `agent.json` under `<data folder>/agents` and follows the same rules.
 
