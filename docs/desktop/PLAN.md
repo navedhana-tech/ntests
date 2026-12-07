@@ -1,13 +1,13 @@
 # ntests desktop: plan
 
 ntests lets developers, companies and QA engineers point AI agents at a website they build, watch the agents learn
-and test it, and act on what they find. It is a desktop app and a CLI over one Rust backend. The agents themselves are
+and test it, and act on what they find. It is a desktop app and a CLI over one Python backend. The agents themselves are
 the Python package in `agents/`, which the backend **runs** through its `qa` command line and **reads** through the
 knowledge package it exports.
 
 ## How it fits together
 
-See [../ARCHITECTURE.md](../ARCHITECTURE.md): the screens, the Rust backend, the agents and the contract between them.
+See [../ARCHITECTURE.md](../ARCHITECTURE.md): the screens, the Python backend, the agents and the contract between them.
 
 ## Who it is for, and what they need
 

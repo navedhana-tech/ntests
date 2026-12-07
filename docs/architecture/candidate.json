@@ -2,22 +2,22 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "ntests architecture: desktop, Rust backend and Python agents",
+    "title": "ntests architecture: desktop, Python backend and agents",
     "output": "docs/architecture/ntests-architecture.html",
     "quality_profile": "showcase",
     "locale": "en",
     "repository": {
       "url": "https://local.invalid/ntests.git",
       "link_mode": "local-only",
-      "revision": "23e175cacb2e140c944469281bd98409c1e5be4c"
+      "revision": "3604fda0e79fd00f5b00c8d1b897b831a3c3e55f"
     }
   },
   "components": [
     {
       "id": "ntests-cli",
       "type": "backend",
-      "label": "ntests CLI · serve",
-      "sublabel": "terminal · CI · HTTP",
+      "label": "ntests CLI",
+      "sublabel": "terminal · CI",
       "pos": [
         450,
         40
@@ -26,19 +26,12 @@
         125,
         60
       ],
-      "tag": "token",
       "sources": [
         {
-          "path": "backend/cli/src/main.rs",
-          "line": 383,
-          "end_line": 384,
+          "path": "backend/ntests/cli.py",
+          "line": 409,
+          "end_line": 409,
           "label": "main"
-        },
-        {
-          "path": "backend/cli/src/serve.rs",
-          "line": 119,
-          "end_line": 126,
-          "label": "dispatch over HTTP"
         }
       ]
     },
@@ -57,9 +50,9 @@
       ],
       "sources": [
         {
-          "path": "backend/core/src/secrets.rs",
-          "line": 9,
-          "end_line": 24
+          "path": "backend/ntests/secrets.py",
+          "line": 68,
+          "end_line": 79
         }
       ]
     },
@@ -93,14 +86,14 @@
       "sources": [
         {
           "path": "apps/desktop/src/api/client.ts",
-          "line": 41,
-          "end_line": 41,
+          "line": 62,
+          "end_line": 62,
           "label": "call()"
         },
         {
           "path": "apps/desktop/src/api/client.ts",
-          "line": 82,
-          "end_line": 82,
+          "line": 85,
+          "end_line": 85,
           "label": "event stream"
         }
       ]
@@ -108,8 +101,8 @@
     {
       "id": "tauri",
       "type": "backend",
-      "label": "Tauri shell",
-      "sublabel": "commands.rs",
+      "label": "Window · HTTP server",
+      "sublabel": "desktop.py · server.py",
       "pos": [
         450,
         180
@@ -120,23 +113,31 @@
       ],
       "sources": [
         {
-          "path": "apps/desktop/src-tauri/src/lib.rs",
-          "line": 82,
-          "end_line": 82
+          "path": "backend/ntests/desktop.py",
+          "line": 98,
+          "end_line": 98,
+          "label": "window"
         },
         {
-          "path": "apps/desktop/src-tauri/src/commands.rs",
-          "line": 81,
-          "end_line": 81,
-          "label": "start_run"
+          "path": "backend/ntests/server.py",
+          "line": 146,
+          "end_line": 146,
+          "label": "POST /api/<command>"
+        },
+        {
+          "path": "backend/ntests/server.py",
+          "line": 172,
+          "end_line": 172,
+          "label": "event stream"
         }
-      ]
+      ],
+      "tag": "token"
     },
     {
       "id": "core-api",
       "type": "backend",
       "label": "Core API",
-      "sublabel": "ntests_core::api",
+      "sublabel": "ntests.api",
       "pos": [
         655,
         180
@@ -147,21 +148,21 @@
       ],
       "sources": [
         {
-          "path": "backend/core/src/api.rs",
-          "line": 392,
-          "end_line": 392,
+          "path": "backend/ntests/api.py",
+          "line": 390,
+          "end_line": 390,
           "label": "dispatch"
         },
         {
-          "path": "backend/core/src/knowledge.rs",
-          "line": 259,
-          "end_line": 265,
+          "path": "backend/ntests/knowledge.py",
+          "line": 239,
+          "end_line": 239,
           "label": "reads the package"
         },
         {
-          "path": "backend/core/src/findings.rs",
-          "line": 293,
-          "end_line": 293,
+          "path": "backend/ntests/findings.py",
+          "line": 171,
+          "end_line": 171,
           "label": "writes corrections"
         }
       ]
@@ -182,21 +183,21 @@
       "tag": "protocol v2",
       "sources": [
         {
-          "path": "backend/core/src/runner.rs",
-          "line": 274,
-          "end_line": 285,
+          "path": "backend/ntests/runner.py",
+          "line": 283,
+          "end_line": 283,
           "label": "start"
         },
         {
-          "path": "backend/core/src/runner.rs",
-          "line": 189,
-          "end_line": 198,
+          "path": "backend/ntests/runner.py",
+          "line": 208,
+          "end_line": 208,
           "label": "agent command + env"
         },
         {
-          "path": "backend/core/src/runner.rs",
-          "line": 93,
-          "end_line": 93,
+          "path": "backend/ntests/runner.py",
+          "line": 115,
+          "end_line": 115,
           "label": "send welcome/cancel"
         }
       ]
@@ -216,14 +217,14 @@
       ],
       "sources": [
         {
-          "path": "backend/core/src/store.rs",
-          "line": 11,
-          "end_line": 24
+          "path": "backend/ntests/store.py",
+          "line": 17,
+          "end_line": 30
         },
         {
-          "path": "backend/core/src/store.rs",
-          "line": 129,
-          "end_line": 129
+          "path": "backend/ntests/store.py",
+          "line": 95,
+          "end_line": 95
         }
       ]
     },
@@ -460,7 +461,7 @@
   "boundaries": [
     {
       "kind": "region",
-      "label": "backend/core · Rust",
+      "label": "backend/ntests · Python",
       "wraps": [
         "core-api",
         "runner"
@@ -479,14 +480,14 @@
       "id": "invoke",
       "from": "screens",
       "to": "tauri",
-      "label": "invoke",
+      "label": "HTTP · token",
       "variant": "emphasis"
     },
     {
       "id": "tauri-core",
       "from": "tauri",
       "to": "core-api",
-      "label": "calls",
+      "label": "dispatch",
       "variant": "emphasis"
     },
     {
@@ -612,7 +613,7 @@
       "items": [
         "Every click, typed value and drag passes the safety gate; payments, deletions and card or ID fields are refused on real sites",
         "With ask-before-risky, a refused consequential action waits for Allow or Refuse in the run screen (approvals/<id>.json)",
-        "Logins come from the OS keychain as environment variables, never files; ntests serve needs its printed token"
+        "Logins come from the OS keychain as environment variables, never files; the backend answers only with its token, on 127.0.0.1"
       ]
     },
     {
@@ -628,7 +629,7 @@
       "dot": "slate",
       "title": "Not shown",
       "items": [
-        "ntests serve also serves the screens in a browser over HTTP; the plan scheduler; added agents from <data>/agents with an agent.json"
+        "ntests serve: the same server for the screens in a browser; the tray and notifications; the plan scheduler; added agents from <data>/agents with an agent.json"
       ]
     }
   ]

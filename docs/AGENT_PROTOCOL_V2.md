@@ -16,7 +16,7 @@ version 1 working (see "Moving from version 1").
 
 ## The rule everything rests on
 
-**Agents never talk to each other.** Each agent talks only to the **orchestrator** (the Rust backend). Agents share
+**Agents never talk to each other.** Each agent talks only to the **orchestrator** (the ntests backend). Agents share
 work only through **resources** the orchestrator owns.
 
 ```
@@ -161,7 +161,7 @@ agent → done       {summary} | fatal {reason}
 
 ## 4. Running agents in a row and side by side
 
-A **plan** (today a list of steps in `plans.rs`) becomes a **graph**:
+A **plan** (today a list of steps in `plans.py`) becomes a **graph**:
 
 ```json
 {"steps": [
@@ -208,7 +208,7 @@ Everything in both directions goes to the run's append-only log, so any run can 
 - **The package declares itself**: `manifest.json` in the knowledge package has the schema version of each
   collection, so a consumer refuses a package it can't read instead of misreading it.
 - **No special cases**: the orchestrator decides by manifest, never by agent id (today `LEARNER` is checked in 13
-  places in `backend/core`). The built-in agents get manifests like everyone else.
+  places in `backend/ntests`). The built-in agents get manifests like everyone else.
 - **A conformance kit**: `ntests agent check <folder>` runs an agent against the fake site and fake model in
   `backend/dev`, and checks its handshake, messages, artifacts, heartbeats and cancel handling. An agent that passes
   works with the app.
@@ -219,7 +219,7 @@ Everything in both directions goes to the run's append-only log, so any run can 
 
 | Today | Version 2 |
 |---|---|
-| Unversioned JSON lines, plus text lines read with patterns (`events.rs`) | The envelope with `v: 2`. A line with no `v` is still read as version 1. The learner prints JSON only. |
+| Unversioned JSON lines, plus text lines read with patterns (`events.py`) | The envelope with `v: 2`. A line with no `v` is still read as version 1. The learner prints JSON only. |
 | `corrections.json` in the project folder | A file in the run's inbox, listed in `welcome` |
 | `approvals/<id>.json` and `.answer`, checked every second | `ask` / `answer` on stdin; the files stay as the terminal fallback |
 | "One of learner or tester per project" (by agent id) | `state: own` and the `browser` lease, for any agent |

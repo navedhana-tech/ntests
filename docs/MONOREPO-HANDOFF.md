@@ -3,6 +3,11 @@
 Written 2026-12-01 while the work was in progress, so another session can finish it. Read this first, then
 `git log --oneline -10` to see what was committed after it was written.
 
+> **Since 2026-12-07 the backend is Python** (`backend/ntests`) and the desktop shell is pywebview, because Smart App
+> Control blocks every Rust build on this machine: see [desktop/PYTHON-PORT.md](desktop/PYTHON-PORT.md). The Rust and
+> Tauri paths below (`backend/core`, `backend/cli`, `src-tauri`, `*.rs`) are history; each has a Python module of the
+> same name in `backend/ntests` (`runner.rs` is `runner.py`, `knowledge.rs` is `knowledge.py`, and so on).
+
 ## The request
 
 > Build a desktop application on this backend project using Tauri. Connect both, and redesign the codebase structure
@@ -105,8 +110,8 @@ Left to do:
 - [x] One real learner visit through the backend's exact command line (headless, local chain site, 1 visit, 12
       actions): exit 0, one `done` JSON event, 26 package files including `history/visits.json` (11 actions, 77
       pages/elements, 11 model calls, 128 s of model time), 50 flows found, 1 tried
-- [ ] The desktop app itself (`pnpm tauri dev`) was never opened on this machine: Smart App Control blocks Rust
-      builds on Windows. Try it after turning Smart App Control off, or on another machine.
+- [x] The desktop app opens on this machine since the Python port: `backend
+tests-desktop.cmd`.
 - [x] Old data: every project in `E:\Research_Proects\browser-kernal\qa_workspace` was copied (not moved) to
       `workspace\projects\` on 2026-12-02 and opens with `qa`. The copies' file times are the copy's, so "Learned" shows
       2026-12-02. The desktop app's database had no projects, so nothing was lost there; it reads `<data>/projects/<id>/`.
@@ -116,13 +121,12 @@ Left to do:
 ```
 cd E:\Research_Proects\ntests\agents;  python -m pytest -q -m "not slow"        # Python, ~2.5 min
 .\agents\qa.cmd doctor                                                          # qa CLI wiring
-wsl -e bash -lc 'cd /mnt/e/Research_Proects/ntests && CARGO_TARGET_DIR=$HOME/ntests-target cargo test -p ntests-core -p ntests-cli'
-wsl -e bash -lc 'cd /mnt/e/Research_Proects/ntests && sed "s/\r$//" backend/dev/check-tauri.sh > /tmp/c.sh && bash /tmp/c.sh'   # Tauri type-check
+cd E:\Research_Proects
+testsackend;  python -m pytest ntests/tests          # backend and CLI
 cd apps\desktop; pnpm install; pnpm build                                       # screens
 ```
 
-Windows' Smart App Control blocks `cargo build` on this machine ("An Application Control policy has blocked this
-file"), which is why Rust runs in WSL. Editing files from bash heredocs mangled backslashes and quotes several times
+Editing files from bash heredocs mangled backslashes and quotes several times
 in this session: write a small Python script to a file and run it instead.
 
 ## Rules that still hold (from the user)

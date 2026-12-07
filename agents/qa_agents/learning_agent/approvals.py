@@ -2,7 +2,7 @@
 Asking a person before a risky action, instead of always refusing it. With --ask-before-risky, an action the safety gate
 refuses as consequential (deleting, paying, publishing, changing security settings, a submit whose intent is unclear) waits
 for an answer: typed in the terminal, or, when the desktop app runs the agent, given in the app, which writes
-`approvals/<id>.answer` in the project folder (backend/core/src/api.rs). No answer in time is a no. Never asked for what
+`approvals/<id>.answer` in the project folder (backend/ntests/api.py). No answer in time is a no. Never asked for what
 the gate refuses outright, like another site or a card number.
 """
 

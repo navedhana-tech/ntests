@@ -1,7 +1,7 @@
 """
 What a page is like to use, beyond whether its controls work: accessibility, speed, and whether it looks different than on the
 last visit. Checked once per kind of page per visit, from the page's structure and the browser's own timings, so in any
-language and with no LLM. Each becomes a finding in the app (backend/core/src/findings.rs).
+language and with no LLM. Each becomes a finding in the app (backend/ntests/findings.py).
 
 Accessibility rules are WCAG's most common failures that code can decide: an image with no alt, a field with no label, a
 button or link with no name, no page language, duplicate ids, a forced tab order, and text whose contrast with what is behind

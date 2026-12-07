@@ -23,8 +23,6 @@ dist-ssr
 *.sln
 *.sw?
 
-# Cargo workspace build output
-/target/
 
 # Python
 __pycache__/

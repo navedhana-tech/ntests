@@ -6,11 +6,11 @@ and a folder of JSON files. The same picture, interactive and with links to the 
 [architecture/candidate.json](architecture/candidate.json) with Archify (`archify finalize architecture`).
 
 ```
- apps/desktop  (React screens + Tauri shell)          backend/cli  (the ntests command, `ntests serve`)
-        |  invoke / events                                   |
-        v                                                    v
+ apps/desktop  (React screens)  in the desktop window (desktop.py) or a browser       the ntests command (cli.py)
+        |  POST /api/<command>, GET /api/events (server.py, 127.0.0.1)                     |
+        v                                                                                  v
  +--------------------------------------------------------------------------------+
- | backend/core  (Rust)                                                           |
+ | backend/ntests  (Python)                                                       |
  |   app.db: projects, runs, findings triage, plans, settings, notifications      |
  |   runner: starts an agent, saves every line it prints, turns lines into events |
  |   knowledge: reads the package the agents export                               |
@@ -27,9 +27,10 @@ and a folder of JSON files. The same picture, interactive and with links to the 
 | Folder | What lives there | Language |
 |---|---|---|
 | `apps/desktop/src` | Screens. They talk only to `src/api/client.ts` | TypeScript, React |
-| `apps/desktop/src-tauri` | The desktop shell: each command calls `ntests_core::api` | Rust |
-| `backend/core` | Everything the app knows and does, shared by the desktop and the CLI | Rust |
-| `backend/cli` | `ntests` for terminals and CI, and `ntests serve` (the same API over HTTP on 127.0.0.1) | Rust |
+| `backend/ntests` | Everything the app knows and does (`api.py`: one function per command), shared by the desktop and the CLI | Python |
+| `backend/ntests/server.py` | The API over HTTP on 127.0.0.1, with run updates as server-sent events; serves the built screens too | Python |
+| `backend/ntests/desktop.py` | The desktop app: the screens in an Edge WebView2 window (pywebview), tray, close guard, notifications | Python |
+| `backend/ntests/cli.py` | `ntests` for terminals and CI, and `ntests serve` | Python |
 | `backend/dev` | A fake `qa` CLI and an example agent, for tests and for UI work without a browser or a model | Python |
 | `agents/qa_agents` | The agents and their `qa` command line | Python |
 | `agents/vendor/browser_use` | The browser-use library, kept apart from our code; patched in a few places | Python |
@@ -61,14 +62,14 @@ Other agents are folders under `<data>/agents` with an `agent.json` (see [AGENT_
 One JSON object per line. The built-in agents print version 2 envelopes ([AGENT_PROTOCOL_V2.md](AGENT_PROTOCOL_V2.md)):
 `hello` first, then `flow_started`, `flow_result`, `finding`, `done`, `fatal` and the rest, with a `heartbeat` every
 15 s. After a hello, a plain line is only output. A version 1 agent's readable lines (`=== Run 2: ...`, `Trying [5]
-Sign in`) are still understood by `backend/core/src/events.rs`. The backend sends `welcome` on stdin at start and
+Sign in`) are still understood by `backend/ntests/events.py`. The backend sends `welcome` on stdin at start and
 `cancel` when a person stops the run; a run silent for 60 s gets a note that it may be stuck. A `finding` becomes a
 project finding that can be triaged. With `--json`, the agents exit 0 when they did their work, bugs or not.
 
 ## 3. What the app reads
 
 After every visit the learner exports `website_knowledge/` next to its database. The app reads only this package
-(`backend/core/src/knowledge.rs`), so the agents' tables can change freely.
+(`backend/ntests/knowledge.py`), so the agents' tables can change freely.
 
 | File | Used for |
 |---|---|
@@ -117,6 +118,7 @@ answered with Allow or Refuse in the run (`answer_approval`, which writes `<data
 or typed in a terminal. No answer in time is a no. What the gate refuses outright, like another site, is never asked.
 The site's own OK/Cancel boxes are answered by the same gate: OK on "Save changes?", Cancel on "Delete this record?".
 
-`ntests serve` answers only on 127.0.0.1, and every request must carry the token it prints at start (`X-Ntests:
+The backend answers only on 127.0.0.1, and every request must carry the token made at start (the desktop app puts it
+in its window's link; `ntests serve` prints it) (`X-Ntests:
 <token>`, or `?token=` for the event stream; `--token` or `NTESTS_TOKEN` to fix it), so other programs on the machine
 can't drive it. Browsers must also come from an `--allow-origin`. The screens take the token from the link it prints.

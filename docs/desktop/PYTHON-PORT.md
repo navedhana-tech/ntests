@@ -82,6 +82,9 @@ Each step ends with its tests passing and a commit; the Rust code stays until st
 6. **Switch over**: parity check (the Python and the Rust `ntests` answer the same read commands with the same JSON on
    one data folder, run in WSL where Rust builds), then remove `backend/core`, `backend/cli`, `apps/desktop/src-tauri`
    and the Rust workspace; update README, ARCHITECTURE and the architecture diagram.
+   *Done*: on one data folder of 18 projects, the Rust `ntests serve` (in WSL) and the Python one gave the same JSON to
+   151 of 153 read requests (every read command, and errors for a wrong id, type or command); the other two differ only
+   in the OS name and the agents folder's path. The Rust and Tauri code is removed; CI runs `pytest` for the backend.
 
 ## Running and shipping
 

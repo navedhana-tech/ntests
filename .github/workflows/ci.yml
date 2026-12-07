@@ -26,14 +26,17 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5  # the runner test starts the fake agent
         with:
           python-version: '3.11'
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Test the core and the CLI
-        run: cargo test -p ntests-core -p ntests-cli
+      - run: pip install keyring pytest
+      - name: Test the backend and the CLI
+        run: python -m pytest ntests/tests
 
   screens:
     runs-on: ubuntu-latest

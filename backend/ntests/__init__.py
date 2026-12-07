@@ -1,4 +1,4 @@
-"""The ntests backend, shared by the desktop app and the CLI (the Python port of backend/core, see docs/desktop/PYTHON-PORT.md).
+"""The ntests backend, shared by the desktop app and the CLI (see docs/desktop/PYTHON-PORT.md).
 
 It drives the Python agents through their command line and reads what they store. It never changes the agents' memory.
 """
