@@ -38,6 +38,7 @@ from rich.console import Console
 from rich.table import Column, Table
 
 from qa_agents.functional.bugs import write_bug_reports
+from qa_agents.functional import playwright_export
 from qa_agents.functional.cases import build_cases
 from qa_agents.functional.report import write_report
 from qa_agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
@@ -343,6 +344,21 @@ def _package(project: Project) -> KnowledgePackage:
     return KnowledgePackage(project.knowledge)
 
 
+def cmd_export_tests(args: argparse.Namespace) -> int:
+    project = need(args.name)
+    out = Path(args.out) if args.out else project.dir / 'playwright'
+    done = playwright_export.write(_package(project), project.load()['url'], out)
+    console.print(f"[bold]{len(done['tests'])} Playwright test(s)[/] written to {out / 'tests' / 'learned.spec.ts'}", markup=True)
+    for goal in done['tests']:
+        console.print(f'  - {goal}', markup=False)
+    if done['sign_in']:
+        console.print(f"Signs in first with: {done['sign_in']}  (set QA_LOGIN_USERNAME and QA_LOGIN_PASSWORD)", markup=False)
+    for why in done['skipped']:
+        console.print(f'  left out: {why}', markup=False)
+    console.print(f'Run them: cd "{out}"; npm install; npx playwright test')
+    return 0
+
+
 def features(package: KnowledgePackage) -> list[tuple[str, int]]:
     """The features there are cases for, named by the parts of the pages' routes, with how many cases each would test."""
     words: set[str] = set()
@@ -642,6 +658,7 @@ EXAMPLES = {
     'project': 'qa project add shop https://practicesoftwaretesting.com/ --allow-forms\n  qa project login shop\n  qa project list\n  qa project show shop',
     'learn': 'qa learn shop\n  qa learn shop --visits 3 --actions 60 --watch',
     'knowledge': 'qa knowledge shop\n  qa knowledge shop features\n  qa knowledge shop apis --limit 50',
+    'export-tests': 'qa export-tests shop\n  qa export-tests shop --out ../shop-e2e',
     'test': 'qa test shop\n  qa test shop --feature "sign in"\n  qa test shop --feature checkout --learn-first\n  qa test --all',
     'run': 'qa run shop --feature search',
     'report': 'qa report shop\n  qa report shop 20261106-2152 --cases',
@@ -725,6 +742,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('view', nargs='?', default='summary', choices=['summary', 'features', 'pages', 'flows', 'operations', 'apis', 'gaps', 'export'])
     p.add_argument('--limit', type=int, default=30)
     p.add_argument('--out', help='For export: where to write the package')
+
+    p = command('export-tests', 'Write the flows that worked as Playwright tests, to rerun without a model', cmd_export_tests)
+    p.add_argument('name')
+    p.add_argument('--out', help="Where to write the Playwright project (default: the project's playwright folder)")
 
     for name, help, func in [('test', 'Test the site, or one feature of it, from what is known', cmd_test),
                              ('run', 'Learn the site, then test it', cmd_run)]:

@@ -93,6 +93,7 @@ A hosted model is only checked, never started.
 |---|---|
 | `qa learn NAME [--visits N] [--actions N] [--watch]` | The learning agent learns the site. About 20 s per action, so 2 × 150 actions is about an hour |
 | `qa knowledge NAME [summary\|features\|pages\|flows\|operations\|apis\|gaps\|export] [--limit N] [--out DIR]` | Shows what is known. `summary` is the default. `operations` lists each form as a tester names it (create, search, sign-in), its fields (`*` required), its request and where its result shows. `export` writes the knowledge package to `--out` (passwords masked) |
+| `qa export-tests NAME [--out DIR]` | Writes the flows that worked as a Playwright project (TypeScript, `@playwright/test`), by default in the project's `playwright\` folder: each test's steps, typed values and checks (where it went, which write call answered) come from the flow's evidence in the knowledge package. A sign-in flow becomes a setup step, with the login read from `QA_LOGIN_USERNAME` and `QA_LOGIN_PASSWORD`; sign-up passwords and emails are made new each run. Flows with nothing to check, on pages that need an id, or testing bad input are listed as left out. Run with `npm install; npx playwright test` there (installed Chrome by default). |
 
 ## Testing: `qa test`, `qa run`
 
