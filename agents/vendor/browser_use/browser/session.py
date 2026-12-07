@@ -515,6 +515,15 @@ class BrowserSession(BaseModel):
 	_cached_selector_map: dict[int, EnhancedDOMTreeNode] = PrivateAttr(default_factory=dict)
 	_downloaded_files: list[str] = PrivateAttr(default_factory=list)  # Track files downloaded during this session
 	_closed_popup_messages: list[str] = PrivateAttr(default_factory=list)  # Store messages from auto-closed JavaScript dialogs
+	# ntests patch: (dialog type, message) -> accept? Set by whoever drives the browser; see watchdogs/popups_watchdog.py
+	_dialog_answer: Any = PrivateAttr(default=None)
+
+	@property
+	def dialog_answer(self) -> Any:
+		return self._dialog_answer
+
+	def answer_dialogs_with(self, decide: Any) -> None:
+		self._dialog_answer = decide
 
 	# Watchdogs
 	_crash_watchdog: Any | None = PrivateAttr(default=None)

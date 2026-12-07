@@ -23,6 +23,11 @@ scripts/start_llm.ps1 Starts the local model (llama-server)
 (`E:\Research_Proects\browser-kernal\browser_use`): `68e6a35` no logo screen on blank tabs, `f0f78b7` real new tabs,
 cached answers and a shorter click wait, `77d960b` locators and evidence, alert stall, `bfb9a22` coverage, speed and
 safety fixes. Look there before updating the library.
+Made here since (each marked `ntests patch` in the code): `browser/watchdogs/popups_watchdog.py` lets whoever drives the
+browser answer the site's OK/Cancel boxes, as it pressed OK on every confirm, "Delete this record?" included; and
+`browser/session.py` has `answer_dialogs_with()` for that. Our own code works around one more library bug:
+`viewport_threshold=None` skipped iframe coordinates, so paint-order filtering dropped real controls (`WHOLE_PAGE` in
+`qa_agents/learning_agent/browser_actions.py`).
 
 ```powershell
 pip install -e ".[dev]"                 # both packages, and the qa command

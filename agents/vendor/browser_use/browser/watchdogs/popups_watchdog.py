@@ -73,18 +73,27 @@ class PopupsWatchdog(BaseWatchdog):
 					dialog_type = event_data.get('type', 'alert')
 					message = event_data.get('message', '')
 
-					# Store the popup message in browser session for inclusion in browser state
-					if message:
-						formatted_message = f'[{dialog_type}] {message}'
-						self.browser_session._closed_popup_messages.append(formatted_message)
-						self.logger.debug(f'📝 Stored popup message: {formatted_message[:100]}')
-
 					# Choose action based on dialog type:
 					# - alert: accept=true (click OK to dismiss)
 					# - confirm: accept=true (click OK to proceed - safer for automation)
 					# - prompt: accept=false (click Cancel since we can't provide input)
 					# - beforeunload: accept=true (allow navigation)
 					should_accept = dialog_type in ('alert', 'confirm', 'beforeunload')
+					# ntests patch: whoever drives the browser may answer instead, as OK on "Delete this record?" is the
+					# delete itself, and the click that opened it said nothing about that
+					decide = getattr(self.browser_session, 'dialog_answer', None)
+					if decide is not None:
+						try:
+							should_accept = bool(decide(dialog_type, message))
+						except Exception as e:
+							self.logger.error(f'Dialog decider failed, so dismissing: {e}')
+							should_accept = False
+
+					# Store the popup message in browser session for inclusion in browser state
+					if message:
+						formatted_message = f'[{dialog_type}] {message}' + ('' if should_accept or dialog_type != 'confirm' else ' (answered Cancel)')
+						self.browser_session._closed_popup_messages.append(formatted_message)
+						self.logger.debug(f'📝 Stored popup message: {formatted_message[:100]}')
 
 					action_str = 'accepting (OK)' if should_accept else 'dismissing (Cancel)'
 					self.logger.info(f"🔔 JavaScript {dialog_type} dialog: '{message[:100]}' - {action_str}...")
