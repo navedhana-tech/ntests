@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 /// The kinds of event, which are also the `type`s an agent may print.
-pub const KINDS: [&str; 19] = [
+pub const KINDS: [&str; 21] = [
     "visit", "page_opened", "page_understood", "flow_started", "flow_result", "understood", "refused", "surprise", "experiment",
     "journey", "overview", "model", "error", "fatal", "note", "summary", "done", "output", "finding",
+    "approval_needed", "approval_answered",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -45,12 +46,39 @@ pub struct Event {
     /// For a finding: what a tester should do to confirm it
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_step: Option<String>,
+    /// For approval_needed: the question's id, to answer it with `answer_approval`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+}
+
+/// Messages of the protocol itself, which are not something that happened in the run
+pub const PROTOCOL_TYPES: [&str; 4] = ["hello", "heartbeat", "welcome", "cancel"];
+
+/// A version 2 envelope (`{"v": 2, "type", "data": {...}}`, docs/AGENT_PROTOCOL_V2.md) as the flat object of version 1.
+/// None when the line is not one.
+fn unwrap_envelope(value: &serde_json::Value) -> Option<serde_json::Value> {
+    let version = value.get("v")?.as_u64()?;
+    if version < 2 {
+        return None;
+    }
+    let mut flat = value.get("data").and_then(|d| d.as_object()).cloned().unwrap_or_default();
+    flat.insert("type".into(), value.get("type").cloned().unwrap_or_default());
+    Some(serde_json::Value::Object(flat))
+}
+
+/// Whether a printed line is an agent's version 2 hello, after which its plain lines are only output.
+pub fn is_hello(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with('{')
+        && serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| v.get("v").and_then(|x| x.as_u64()).is_some_and(|x| x >= 2) && v.get("type").and_then(|t| t.as_str()) == Some("hello"))
 }
 
 /// A line an agent printed as JSON. A type the app doesn't know yet still shows, as a note.
 fn from_json(line: &str) -> Option<Event> {
-    let mut event: Event = serde_json::from_str(line).ok()?;
-    if event.kind.is_empty() {
+    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    let value = unwrap_envelope(&value).unwrap_or(value);
+    let mut event: Event = serde_json::from_value(value).ok()?;
+    if event.kind.is_empty() || PROTOCOL_TYPES.contains(&event.kind.as_str()) {
         return None;
     }
     if !KINDS.contains(&event.kind.as_str()) {
@@ -81,7 +109,35 @@ fn event(kind: &str, text: impl Into<String>) -> Event {
     Event { kind: kind.into(), text: text.into(), ..Default::default() }
 }
 
-/// One printed line as an event. None for a blank line.
+/// One printed line of an agent that said a version 2 hello: JSON is its events, and anything else is output, never guessed
+/// from its wording. A traceback is still an error, as a crash prints one whatever the agent meant to say.
+pub fn parse_v2(raw: &str) -> Option<Event> {
+    let line = ANSI.replace_all(raw, "");
+    let text = line.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if text.starts_with('{') {
+        if let Some(event) = from_json(text) {
+            return Some(event);
+        }
+        if serde_json::from_str::<serde_json::Value>(text).is_ok() {
+            return None; // a protocol message, like a heartbeat
+        }
+    }
+    Some(event(if text.starts_with("Traceback") { "error" } else { "output" }, text))
+}
+
+/// Every line of a run, read as version 2 once the agent said its hello, and as version 1 before.
+pub fn parse_all<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<Event> {
+    let mut v2 = false;
+    lines.into_iter().filter_map(|line| {
+        v2 = v2 || is_hello(line);
+        if v2 { parse_v2(line) } else { parse(line) }
+    }).collect()
+}
+
+/// One printed line as an event, as version 1 agents print them. None for a blank line.
 pub fn parse(raw: &str) -> Option<Event> {
     let line = ANSI.replace_all(raw, "");
     let line = line.trim_end();
@@ -200,6 +256,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_2_envelopes_are_read_and_plain_lines_after_a_hello_are_only_output() {
+        let lines = [
+            "=== Run 1: https://shop.test/ (up to 5 actions) ===",
+            r#"{"v": 2, "seq": 1, "type": "hello", "data": {"agent": "qa learn", "protocol": {"min": 1, "max": 2}}}"#,
+            r#"{"v": 2, "seq": 2, "type": "flow_started", "data": {"text": "Sign in", "importance": 4, "replay": true}}"#,
+            "  Trying [3] Looks like a flow but is only output now",
+            r#"{"v": 2, "seq": 3, "type": "heartbeat", "data": {}}"#,
+            r#"{"v": 2, "seq": 4, "type": "welcome", "data": {"run": "r1"}}"#,
+            r#"{"v": 2, "seq": 5, "type": "finding", "data": {"text": "No alt", "severity": "low", "nextStep": "Look"}}"#,
+            r#"{"v": 2, "seq": 6, "type": "brand_new", "data": {"text": "Something new"}}"#,
+            "Traceback (most recent call last):",
+        ];
+        let events = parse_all(lines);
+        let kinds: Vec<_> = events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["visit", "flow_started", "output", "finding", "note", "error"]);
+        assert_eq!((events[1].importance, events[1].replay), (Some(4), true));
+        assert_eq!(events[3].next_step.as_deref(), Some("Look"));
+        assert_eq!(events[4].text, "Something new");
+        assert!(is_hello(lines[1]) && !is_hello(lines[2]));
+    }
+
+    #[test]
     fn the_agents_lines_become_events() {
         let visit = parse("=== Run 2: https://shop.test/ (up to 40 actions) ===").unwrap();
         assert_eq!((visit.kind.as_str(), visit.number), ("visit", Some(2)));
@@ -235,8 +313,8 @@ mod tests {
         let result = parse(r#"  {"type":"flow_result","text":"Signed in","verdict":"worked"}"#).unwrap();
         assert_eq!(result.verdict.as_deref(), Some("worked"));
         assert_eq!(parse(r#"{"type":"flow_result","text":"?","verdict":"great"}"#).unwrap().verdict, None);
-        let unknown = parse(r#"{"type":"heartbeat"}"#).unwrap();
-        assert_eq!((unknown.kind.as_str(), unknown.text.as_str()), ("note", "heartbeat"));
+        let unknown = parse(r#"{"type":"progress_bar"}"#).unwrap();
+        assert_eq!((unknown.kind.as_str(), unknown.text.as_str()), ("note", "progress_bar"));
         assert_eq!(parse(r#"{"no":"type"}"#).unwrap().kind, "output", "JSON that isn't an event is kept as printed");
         assert_eq!(parse("{ not json").unwrap().kind, "output");
     }

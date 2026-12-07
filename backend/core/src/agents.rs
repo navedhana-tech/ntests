@@ -31,6 +31,22 @@ pub struct AgentOption {
     pub needs_consent: bool,
 }
 
+/// The protocol versions an agent speaks (docs/AGENT_PROTOCOL_V2.md). An `agent.json` without it speaks version 1 only.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Protocol {
+    pub min: u32,
+    pub max: u32,
+}
+
+impl Default for Protocol {
+    fn default() -> Self {
+        Protocol { min: 1, max: 1 }
+    }
+}
+
+/// The newest version ntests speaks, and the oldest it still runs.
+pub const PROTOCOL: Protocol = Protocol { min: 1, max: 2 };
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Agent {
@@ -48,6 +64,8 @@ pub struct Agent {
     /// What it needs to run: python, llm, browser
     #[serde(default)]
     pub needs: Vec<String>,
+    #[serde(default)]
+    pub protocol: Protocol,
     #[serde(skip_deserializing)]
     pub folder: String,
     #[serde(skip_deserializing)]
@@ -74,6 +92,7 @@ fn builtin(id: &str, name: &str, description: &str, command: &str, options: Vec<
         command: ["{python}", "-m", "qa_agents.cli", command, "{project}", "--url", "{url}", "--json"].map(String::from).to_vec(),
         options,
         needs: ["python", "llm", "browser"].map(String::from).to_vec(),
+        protocol: PROTOCOL,
         folder: String::new(),
         builtin: true,
         enabled: true,
@@ -143,6 +162,7 @@ fn broken(folder: &Path, problem: String) -> Agent {
         command: vec![],
         options: vec![],
         needs: vec![],
+        protocol: Protocol::default(),
         folder: folder.display().to_string(),
         builtin: false,
         enabled: false,
@@ -191,6 +211,10 @@ pub fn list(settings: &Settings, look_at_model: bool) -> Result<Vec<Agent>> {
         for folder in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
             added.push(match read_manifest(&folder) {
                 Ok(agent) if is_builtin(&agent.id) => broken(&folder, format!("id \"{}\" is a built-in agent's", agent.id)),
+                Ok(agent) if agent.protocol.min > PROTOCOL.max || agent.protocol.max < PROTOCOL.min || agent.protocol.min > agent.protocol.max => broken(
+                    &folder,
+                    format!("speaks protocol {} to {}, and ntests {} to {}", agent.protocol.min, agent.protocol.max, PROTOCOL.min, PROTOCOL.max),
+                ),
                 Ok(agent) => Agent { folder: folder.display().to_string(), ..agent },
                 Err(problem) => broken(&folder, problem),
             });

@@ -13,7 +13,11 @@ use serde::Serialize;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::process::ChildStdin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
@@ -69,6 +73,38 @@ pub fn kill_tree(pid: u32) {
 
 /// Runs this process follows. Their end is recorded by their own watcher, which knows the exit code.
 static WATCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Seconds an agent of protocol version 2 gets to stop by itself after a cancel, before it is killed
+const CANCEL_GRACE: u64 = 30;
+/// Silence after which an agent that sends heartbeats is presumed stuck (it sends one every 15 s)
+const SILENCE: Duration = Duration::from_secs(60);
+
+/// The way to each running version 2 agent: its stdin, and the run's log, where what is sent to it is kept too.
+struct Line {
+    stdin: ChildStdin,
+    log: Arc<Mutex<std::fs::File>>,
+    seq: u64,
+}
+
+static LINES: LazyLock<Mutex<HashMap<String, Line>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Sends a message to a run's agent (docs/AGENT_PROTOCOL_V2.md) and keeps it in the run's log. False when the agent
+/// can't be reached: it speaks only version 1, or it has ended.
+pub fn send(run_id: &str, kind: &str, data: serde_json::Value) -> bool {
+    let Ok(mut lines) = LINES.lock() else { return false };
+    let Some(line) = lines.get_mut(run_id) else { return false };
+    line.seq += 1;
+    let message = serde_json::json!({"v": 2, "seq": line.seq, "type": kind, "id": new_id("m"), "at": now(), "data": data}).to_string();
+    let sent = writeln!(line.stdin, "{message}").and_then(|_| line.stdin.flush()).is_ok();
+    if sent {
+        if let Ok(mut file) = line.log.lock() {
+            let _ = writeln!(file, "{message}");
+        }
+    } else {
+        lines.remove(run_id);
+    }
+    sent
+}
 
 fn watched(run_id: &str) -> bool {
     WATCHED.lock().map(|w| w.iter().any(|id| id == run_id)).unwrap_or(false)
@@ -198,7 +234,14 @@ fn login_env(project: &Project) -> Result<Vec<(&'static str, String)>> {
     Ok(env)
 }
 
-fn follow(source: impl Read + Send + 'static, run_id: String, log: Arc<Mutex<std::fs::File>>, seen: Arc<Mutex<Vec<Event>>>, listener: Listener) -> std::thread::JoinHandle<()> {
+/// What both of a run's outputs know about it: whether the agent said a version 2 hello, and when it last printed
+#[derive(Clone)]
+struct Heard {
+    v2: Arc<AtomicBool>,
+    last: Arc<Mutex<Instant>>,
+}
+
+fn follow(source: impl Read + Send + 'static, run_id: String, log: Arc<Mutex<std::fs::File>>, seen: Arc<Mutex<Vec<Event>>>, listener: Listener, heard: Heard) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(source);
         let mut buffer = Vec::new();
@@ -208,7 +251,13 @@ fn follow(source: impl Read + Send + 'static, run_id: String, log: Arc<Mutex<std
             if let Ok(mut file) = log.lock() {
                 let _ = writeln!(file, "{line}");
             }
-            let event = events::parse(&line);
+            if let Ok(mut last) = heard.last.lock() {
+                *last = Instant::now();
+            }
+            if events::is_hello(&line) {
+                heard.v2.store(true, Ordering::Relaxed);
+            }
+            let event = if heard.v2.load(Ordering::Relaxed) { events::parse_v2(&line) } else { events::parse(&line) };
             if let (Some(e), Ok(mut all)) = (&event, seen.lock()) {
                 all.push(e.clone());
             }
@@ -247,7 +296,8 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
         .env("PYTHONUNBUFFERED", "1")
         .env("PYTHONIOENCODING", "utf-8")
         .env("LOCAL_LLM_BASE_URL", &settings.llm_url)
-        .stdin(Stdio::null())
+        // stdin stays open only for an agent that reads the orchestrator's messages: a version 1 agent reading it would wait forever
+        .stdin(if agent.protocol.max >= 2 { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -280,11 +330,24 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
 
     let log = Arc::new(Mutex::new(std::fs::File::create(&log_path)?));
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let out = follow(child.stdout.take().unwrap(), run_id.clone(), log.clone(), seen.clone(), listener.clone());
-    let err = follow(child.stderr.take().unwrap(), run_id.clone(), log, seen.clone(), listener.clone());
+    let heard = Heard { v2: Arc::new(AtomicBool::new(false)), last: Arc::new(Mutex::new(Instant::now())) };
+    if let Some(stdin) = child.stdin.take() {
+        if let Ok(mut lines) = LINES.lock() {
+            lines.insert(run_id.clone(), Line { stdin, log: log.clone(), seq: 0 });
+        }
+        send(&run_id, "welcome", serde_json::json!({
+            "run": run_id, "project": project.id, "protocol": agents::PROTOCOL.max, "dataTag": format!("ntests-{run_id}"),
+        }));
+    }
+    let out = follow(child.stdout.take().unwrap(), run_id.clone(), log.clone(), seen.clone(), listener.clone(), heard.clone());
+    let err = follow(child.stderr.take().unwrap(), run_id.clone(), log.clone(), seen.clone(), listener.clone(), heard.clone());
+    watch_silence(run_id.clone(), log, seen.clone(), listener.clone(), heard);
     let db_path = db_path.to_path_buf();
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code());
+        if let Ok(mut lines) = LINES.lock() {
+            lines.remove(&run_id);
+        }
         let _ = out.join();
         let _ = err.join();
         let summary = events::ending(&seen.lock().map(|e| e.clone()).unwrap_or_default(), code);
@@ -301,6 +364,29 @@ pub fn start(store: &Store, db_path: &Path, project: &Project, options: &RunOpti
         }
     });
     Ok(run)
+}
+
+/// Says once in the run when an agent that sends heartbeats has been silent too long, as it is then likely stuck. It
+/// isn't killed for that: a person can stop it, and its deadline ends it anyway.
+fn watch_silence(run_id: String, log: Arc<Mutex<std::fs::File>>, seen: Arc<Mutex<Vec<Event>>>, listener: Listener, heard: Heard) {
+    std::thread::spawn(move || {
+        while LINES.lock().map(|l| l.contains_key(&run_id)).unwrap_or(false) {
+            std::thread::sleep(Duration::from_secs(5));
+            let quiet = heard.last.lock().map(|l| l.elapsed()).unwrap_or_default();
+            if heard.v2.load(Ordering::Relaxed) && quiet > SILENCE {
+                let line = serde_json::json!({"v": 2, "type": "error", "data": {"text": format!("The agent has said nothing for {} s, not even its heartbeat, so it may be stuck", quiet.as_secs()), "source": "ntests"}}).to_string();
+                if let Ok(mut file) = log.lock() {
+                    let _ = writeln!(file, "{line}");
+                }
+                let event = events::parse_v2(&line);
+                if let (Some(e), Ok(mut all)) = (&event, seen.lock()) {
+                    all.push(e.clone());
+                }
+                listener(Update::Line { run_id: run_id.clone(), line, event });
+                return;
+            }
+        }
+    });
 }
 
 /// A notification for a run that ended by itself: what broke since the last visit first, as that is what to act on.
@@ -334,7 +420,18 @@ pub fn stop(store: &Store, run_id: &str) -> Result<Run> {
     }
     store.finish_run(run_id, "stopped", None, "Stopped by you. What it learned so far is kept.")?;
     if let Some(pid) = run.pid {
-        kill_tree(pid);
+        // A version 2 agent is asked to stop, so it ends its step and saves what it learned; killed only if it doesn't
+        if send(run_id, "cancel", serde_json::json!({"reason": "stopped by a person", "graceSeconds": CANCEL_GRACE})) {
+            let run_id = run_id.to_string();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(CANCEL_GRACE));
+                if LINES.lock().map(|l| l.contains_key(&run_id)).unwrap_or(false) {
+                    kill_tree(pid);
+                }
+            });
+        } else {
+            kill_tree(pid);
+        }
     }
     store.run(run_id)
 }
@@ -345,5 +442,5 @@ pub fn log_lines(run: &Run) -> Vec<String> {
 }
 
 pub fn events_of(run: &Run) -> Vec<Event> {
-    log_lines(run).iter().filter_map(|l| events::parse(l)).collect()
+    events::parse_all(log_lines(run).iter().map(String::as_str))
 }

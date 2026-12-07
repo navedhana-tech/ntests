@@ -161,7 +161,7 @@ pub fn get_run(run_id: String) -> Result<RunDetail> {
     let run = store.run(&run_id)?;
     let project = store.project(&run.project_id)?;
     let lines = runner::log_lines(&run);
-    let events = lines.iter().filter_map(|l| crate::events::parse(l)).collect();
+    let events = crate::events::parse_all(lines.iter().map(String::as_str));
     let group = store.group(&run.group_id)?;
     let plan = if run.plan_id.is_empty() { None } else { store.plan(&run.plan_id).ok().map(|p| Plan { running: plans::is_running(&p.id), ..p }) };
     Ok(RunDetail { run, project, lines, events, group, plan })

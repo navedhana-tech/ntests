@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +25,18 @@ from urllib.parse import urlsplit
 DELAY = float(os.environ.get('NTESTS_FAKE_DELAY', '0.4'))
 BREAKING = os.environ.get('NTESTS_FAKE_BREAK', '').lower()
 RECORDED = Path(__file__).resolve().parent.parent / 'recorded_run.txt'
+STOPPED = threading.Event()  # the orchestrator's cancel (docs/AGENT_PROTOCOL_V2.md), which a real agent obeys too
+
+
+def listen():
+    """Prints as version 1 still, but takes a version 2 cancel on stdin, as an agent part way through moving would."""
+    for line in sys.stdin:
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(message, dict) and message.get('v') == 2 and message.get('type') == 'cancel':
+            STOPPED.set()
 
 
 def emit(kind, text, **fields):
@@ -109,7 +122,8 @@ def learn(args, memory: Memory) -> int:
         elif text.startswith('Site overview: '):
             memory.data['overview'] = text.removeprefix('Site overview: ')
         print(line, flush=True)
-        time.sleep(DELAY * (3 if text.startswith(('LLM on', 'Understood')) else 1))
+        if STOPPED.wait(DELAY * (3 if text.startswith(('LLM on', 'Understood')) else 1)):
+            break
     if flow:
         memory.flow(visit, flow)
     if memory.data['visits'] and not memory.data['visits'][-1]['ended']:
@@ -134,7 +148,8 @@ def test(args, memory: Memory) -> int:
     failed = 0
     for flow in flows:
         emit('flow_started', f"workflow: {flow['goal']}")
-        time.sleep(DELAY)
+        if STOPPED.wait(DELAY):
+            break
         broken = bool(BREAKING) and BREAKING in flow['goal'].lower()
         failed += broken
         emit('flow_result', 'the button did nothing' if broken else 'worked as learned', verdict='did_not_work' if broken else 'worked')
@@ -157,6 +172,8 @@ def main() -> int:
     for flag in ('--json', '--watch', '--allow-forms', '--learn-first', '--no-confirm'):
         parser.add_argument(flag, action='store_true')
     args = parser.parse_args()
+    if sys.stdin is not None and not sys.stdin.isatty():
+        threading.Thread(target=listen, daemon=True).start()
     memory = Memory(Path(os.environ.get('QA_WORKSPACE', '.')) / args.name, args.url)
     return learn(args, memory) if args.command == 'learn' else test(args, memory)
 
