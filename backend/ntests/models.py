@@ -1,0 +1,157 @@
+"""What the app stores and sends to the screens. Fields are snake_case here and camelCase on the wire (`wire`, `from_wire`)."""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import re
+from dataclasses import dataclass, field
+from typing import Any, TypeVar
+
+LEARNER = 'learning'  # the built-in site learner's agent id
+
+T = TypeVar('T')
+
+
+def _camel(name: str) -> str:
+    head, *rest = name.split('_')
+    return head + ''.join(p.title() for p in rest)
+
+
+def _snake(name: str) -> str:
+    return re.sub(r'(?<!^)([A-Z])', r'_\1', name).lower()
+
+
+def wire(value: Any) -> Any:
+    """A dataclass (or a list or dict of them) as the JSON the screens get."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {_camel(f.name): wire(getattr(value, f.name)) for f in dataclasses.fields(value)}
+    if isinstance(value, list):
+        return [wire(v) for v in value]
+    if isinstance(value, dict):
+        return {k: wire(v) for k, v in value.items()}
+    return value
+
+
+def from_wire(cls: type[T], data: dict[str, Any]) -> T:
+    """A dataclass from camelCase JSON: missing fields keep their defaults, unknown ones are ignored."""
+    names = {f.name for f in dataclasses.fields(cls) if f.init}
+    return cls(**{_snake(k): v for k, v in data.items() if _snake(k) in names})
+
+
+@dataclass
+class Project:
+    id: str
+    name: str
+    url: str
+    environment: str  # local, staging or production
+    allow_forms: bool
+    field_values: dict[str, str]  # field keyword -> value typed into fields whose label, name or placeholder contains it
+    logins: list[str]  # field keywords with a value kept in the OS keychain, like "password"
+    notes: str
+    created_at: str
+
+
+@dataclass
+class ProjectInput:
+    name: str = ''
+    url: str = ''
+    environment: str = ''
+    allow_forms: bool = False
+    field_values: dict[str, str] = field(default_factory=dict)
+    notes: str = ''
+
+
+@dataclass
+class RunOptions:
+    visits: int = 0  # visits in a row; each one learns from the ones before
+    actions: int = 0  # most actions in each visit
+    headless: bool = False
+    allow_forms: bool = False
+    vision: bool = False  # send screenshots to the model for pages with little text
+    agent: str = ''  # the agent to run; empty is the site learner
+    values: dict[str, Any] = field(default_factory=dict)  # another agent's run options, by name, from its agent.json
+    group_id: str = ''  # runs started together share it; empty starts a new group
+    plan_id: str = ''  # the plan that started it, if any
+
+
+@dataclass
+class Run:
+    id: str
+    project_id: str
+    status: str  # running, completed, failed, stopped or interrupted
+    visits: int
+    actions: int
+    headless: bool
+    allow_forms: bool
+    vision: bool
+    started_at: str
+    log_path: str
+    agent_id: str = LEARNER
+    group_id: str = ''  # the id of the first run started with it, or its own
+    plan_id: str = ''
+    ended_at: str | None = None
+    exit_code: int | None = None
+    pid: int | None = None
+    summary: str = ''  # why it ended, in a sentence
+
+
+@dataclass
+class Plan:
+    """Agents run one after another on a project; the scheduler that starts them is plans.py."""
+    project_id: str
+    name: str
+    steps: list[RunOptions]  # each step is one agent's run, in the order they run
+    id: str = ''
+    schedule: str = ''  # empty, "hourly", "daily HH:MM" or "weekdays HH:MM", in local time
+    stop_on_failure: bool = True
+    last_started_at: str | None = None
+    created_at: str = ''
+    running: bool = False  # running in this process now; filled in when listed
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> Plan:
+        plan = from_wire(Plan, {k: v for k, v in data.items() if k != 'running'})
+        plan.steps = [s if isinstance(s, RunOptions) else from_wire(RunOptions, s) for s in plan.steps]
+        return plan
+
+
+@dataclass
+class Settings:
+    python: str = ''  # the Python that runs the agents; empty means found next to the agent folder
+    agent_dir: str = field(default_factory=lambda: os.environ.get('NTESTS_AGENT_DIR', ''))
+    llm_url: str = field(default_factory=lambda: os.environ.get('LOCAL_LLM_BASE_URL', 'http://127.0.0.1:8080/v1'))
+    default_visits: int = 2
+    default_actions: int = 40
+    default_headless: bool = False
+    theme: str = 'system'  # light, dark or system
+    disabled_agents: list[str] = field(default_factory=list)  # agents turned off on the Agents page
+
+
+@dataclass
+class Check:
+    name: str
+    ok: bool
+    detail: str
+    fix: str  # what to do about it, when not ok
+
+
+@dataclass
+class Health:
+    checks: list[Check]
+    ready: bool
+    python: str
+    data_dir: str
+
+
+@dataclass
+class Notification:
+    """Something the user should hear about, like a run that ended or a regression, kept until read or cleared."""
+    id: int
+    at: str
+    tone: str  # pass, fail or info
+    title: str
+    body: str
+    project_id: str | None
+    run_id: str | None
+    read: bool

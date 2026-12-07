@@ -60,6 +60,8 @@ Each step ends with its tests passing and a commit; the Rust code stays until st
 
 1. **Data layer**: `models`, `paths`, `store`, `secrets`. Tests: the store tests, plus opening an `app.db` the Rust app
    wrote (old schema included, as `store.rs` migrates it).
+   *Done*: `backend/ntests` (run `python -m pytest ntests/tests` in `backend/`); it opens the Rust app's own `app.db`, and
+   reads and writes logins where the Rust app kept them (Windows: a generic credential named `<project>:<keyword>.ntests`).
 2. **Reading what agents did**: `events` (the protocol v1 and v2 lines and the learner's text, with its regexes),
    `knowledge`, `findings`, `report`. Tests: the Rust ones for each, run on the same log and package fixtures.
 3. **Running agents**: `agents`, `health`, `runner` (start, follow stdout and stderr, heartbeats and silence, approvals
