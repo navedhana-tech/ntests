@@ -203,6 +203,10 @@ fn builtin_command(agent: &Agent, settings: &Settings, project: &Project, option
     if forms {
         command.arg("--allow-forms");
     }
+    // Seconds a risky action waits for a person in the app before it counts as refused; 0 refuses it at once, as before
+    if let Some(seconds) = options.values.get("askBeforeRisky").and_then(serde_json::Value::as_u64).filter(|s| *s > 0) {
+        command.arg("--ask-before-risky").arg(seconds.to_string());
+    }
     for (name, value) in &project.field_values {
         command.arg("--field").arg(format!("{name}={value}"));
     }

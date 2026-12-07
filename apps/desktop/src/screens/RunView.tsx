@@ -86,6 +86,25 @@ function FlowRow({ item }: { item: FlowItem }) {
   );
 }
 
+/** A risky action the agent is waiting on (run with --ask-before-risky): Allow or Refuse here, or it is refused when time runs out. */
+function ApprovalRow({ e, projectId, answered }: { e: RunEvent; projectId: string; answered: boolean }) {
+  const [sent, setSent] = useState<boolean>();
+  const [error, setError] = useState("");
+  const answer = (allowed: boolean) => api.answerApproval(projectId, e.id ?? "", allowed).then(() => setSent(allowed), (err) => setError(String(err?.message ?? err)));
+  return (
+    <li className="tl-event tl-approval">
+      <ShieldAlert size={14} className="tone-warn" /> <span className="selectable">{e.text}</span>
+      {!answered && sent === undefined && !error && (
+        <div className="tl-detail">
+          <Button onClick={() => answer(true)}>Allow</Button> <Button onClick={() => answer(false)}>Refuse</Button>
+        </div>
+      )}
+      {sent !== undefined && !answered && <div className="tl-detail muted">{sent ? "Allowed" : "Refused"}, telling the agent…</div>}
+      {error && <div className="tl-detail tone-fail">{error}</div>}
+    </li>
+  );
+}
+
 function EventRow({ e }: { e: RunEvent }) {
   const icon = {
     visit: <Compass size={15} />, page_opened: <FileSearch size={14} className="muted" />, page_understood: <BookOpen size={14} className="muted" />,
@@ -172,6 +191,7 @@ export function RunView() {
   }, [runId]);
 
   const items = useMemo(() => group(detail?.events ?? []), [detail?.events]);
+  const answeredIds = useMemo(() => new Set((detail?.events ?? []).filter((e) => e.kind === "approval_answered").map((e) => e.id ?? "")), [detail?.events]);
   useEffect(() => {
     if (follow.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [items.length, detail?.lines.length, tab]);
@@ -262,7 +282,9 @@ export function RunView() {
         {tab === "timeline" ? (
           items.length === 0 ? <p className="muted pad">{running ? "Waiting for the agents' first step." : "Nothing was recorded."}</p> : (
             <ul className="timeline">
-              {items.map((item, n) => item.kind === "flow" ? <FlowRow key={n} item={item} /> : <EventRow key={n} e={item.event} />)}
+              {items.map((item, n) => item.kind === "flow" ? <FlowRow key={n} item={item} />
+                : item.event.kind === "approval_needed" ? <ApprovalRow key={n} e={item.event} projectId={detail.project.id} answered={answeredIds.has(item.event.id ?? "")} />
+                : <EventRow key={n} e={item.event} />)}
             </ul>
           )
         ) : (

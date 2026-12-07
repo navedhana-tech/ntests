@@ -99,6 +99,7 @@ pub fn run() {
             commands::observations,
             commands::list_findings,
             commands::triage_finding,
+            commands::answer_approval,
             commands::agent_report,
             commands::report_markdown,
             commands::export_report,

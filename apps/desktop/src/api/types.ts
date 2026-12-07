@@ -290,6 +290,8 @@ export interface RunEvent {
   page?: string;
   evidence?: string;
   nextStep?: string;
+  /** For approval_needed: the question to answer */
+  id?: string;
 }
 
 export interface RunDetail {

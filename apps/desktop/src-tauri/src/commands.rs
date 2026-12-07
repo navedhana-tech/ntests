@@ -242,6 +242,11 @@ pub fn list_findings(project_id: String) -> Result<Vec<Finding>> {
 }
 
 #[tauri::command]
+pub fn answer_approval(project_id: String, id: String, allowed: bool) -> Result<()> {
+    api::answer_approval(project_id, id, allowed)
+}
+
+#[tauri::command]
 pub fn triage_finding(project_id: String, finding_id: String, status: String, note: String) -> Result<()> {
     api::triage_finding(project_id, finding_id, status, note)
 }

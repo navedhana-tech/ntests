@@ -105,6 +105,7 @@ export const api = {
   listFindings: (projectId: string) => call<Finding[]>("list_findings", { projectId }),
   triageFinding: (projectId: string, findingId: string, status: TriageStatus, note = "") =>
     call<void>("triage_finding", { projectId, findingId, status, note }),
+  answerApproval: (projectId: string, id: string, allowed: boolean) => call<void>("answer_approval", { projectId, id, allowed }),
   agentReport: (projectId: string) => call<string | null>("agent_report", { projectId }),
   reportMarkdown: (projectId: string) => call<string>("report_markdown", { projectId }),
   exportReport: (projectId: string) => call<string>("export_report", { projectId }),

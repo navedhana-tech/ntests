@@ -193,6 +193,30 @@ pub fn list_findings(project_id: String) -> Result<Vec<Finding>> {
     findings::of_project(&store, &store.project(&project_id)?)
 }
 
+/// What an agent run with `--ask-before-risky` is waiting for a person to allow (see agents/qa_agents/learning_agent/approvals.py).
+pub fn pending_approvals(project_id: String) -> Result<Vec<Value>> {
+    let dir = paths::project_dir(&store()?.project(&project_id)?.id).join("approvals");
+    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(vec![]) };
+    Ok(entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok().and_then(|t| serde_json::from_str(&t).ok()))
+        .collect())
+}
+
+/// A person's answer to one of them. Only to a question the agent is still asking, by its id, so nothing else can be written.
+pub fn answer_approval(project_id: String, id: String, allowed: bool) -> Result<()> {
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(Error::invalid("No such question"));
+    }
+    let dir = paths::project_dir(&store()?.project(&project_id)?.id).join("approvals");
+    if !dir.join(format!("{id}.json")).is_file() {
+        return Err(Error::not_found("The agent is no longer asking that"));
+    }
+    std::fs::write(dir.join(format!("{id}.answer")), if allowed { "yes" } else { "no" })?;
+    Ok(())
+}
+
 pub fn triage_finding(project_id: String, finding_id: String, status: String, note: String) -> Result<()> {
     let store = store()?;
     findings::triage(&store, &store.project(&project_id)?, &finding_id, &status, &note)
@@ -346,6 +370,8 @@ struct Args {
     #[serde(default)]
     enabled: bool,
     #[serde(default)]
+    allowed: bool,
+    #[serde(default)]
     quick: bool,
     #[serde(default)]
     limit: Option<u32>,
@@ -388,6 +414,8 @@ pub fn dispatch(name: &str, args: Value, listener: Listener) -> Result<Value> {
         "observations" => answer(observations(a.project_id, a.limit.unwrap_or(50), a.offset.unwrap_or(0))),
         "list_findings" => answer(list_findings(a.project_id)),
         "triage_finding" => answer(triage_finding(a.project_id, a.finding_id, a.status, a.note)),
+        "pending_approvals" => answer(pending_approvals(a.project_id)),
+        "answer_approval" => answer(answer_approval(a.project_id, a.id, a.allowed)),
         "agent_report" => answer(agent_report(a.project_id)),
         "report_markdown" => answer(report_markdown(a.project_id)),
         "export_report" => answer(export_report(a.project_id)),

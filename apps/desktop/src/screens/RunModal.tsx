@@ -47,6 +47,12 @@ export function StepFields({ agent, step, onChange, project }: { agent?: Agent; 
           label="Submit forms"
           hint={project.allowForms ? "Sign-ups, sign-ins and other forms are sent with test data." : "Turned off in this project's settings. The agents fill forms but don't send them."}
         />
+        <Toggle
+          checked={Number(step.values?.askBeforeRisky ?? 0) > 0}
+          onChange={(v) => onChange({ values: { ...step.values, askBeforeRisky: v ? 120 : 0 } })}
+          label="Ask me before risky actions"
+          hint="Deleting, paying, publishing or changing security settings wait up to 2 minutes for you to allow them in the run. Off, they are never done."
+        />
       </>
     );
   }
@@ -99,7 +105,7 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
     const failed: string[] = [];
     for (const id of order) {
       try {
-        started.push(await api.startRun(project.id, { ...options, agent: id, values: values[id] ?? {}, groupId: started[0]?.groupId ?? "" }));
+        started.push(await api.startRun(project.id, { ...options, agent: id, values: { askBeforeRisky: options.values?.askBeforeRisky ?? 0, ...(values[id] ?? {}) }, groupId: started[0]?.groupId ?? "" }));
       } catch (e) {
         failed.push(`${agents.find((a) => a.id === id)?.name ?? id}: ${(e as Error).message}`);
       }
