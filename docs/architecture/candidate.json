@@ -1,0 +1,635 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "ntests architecture: desktop, Rust backend and Python agents",
+    "output": "docs/architecture/ntests-architecture.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "repository": {
+      "url": "https://local.invalid/ntests.git",
+      "link_mode": "local-only",
+      "revision": "d0aecb302535835bb792f4dc77e9f525df4cf7a4"
+    }
+  },
+  "components": [
+    {
+      "id": "ntests-cli",
+      "type": "backend",
+      "label": "ntests CLI · serve",
+      "sublabel": "terminal · CI · HTTP",
+      "pos": [
+        450,
+        40
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "tag": "token",
+      "sources": [
+        {
+          "path": "backend/cli/src/main.rs",
+          "line": 383,
+          "end_line": 384,
+          "label": "main"
+        },
+        {
+          "path": "backend/cli/src/serve.rs",
+          "line": 119,
+          "end_line": 126,
+          "label": "dispatch over HTTP"
+        }
+      ]
+    },
+    {
+      "id": "keychain",
+      "type": "security",
+      "label": "OS keychain",
+      "sublabel": "test logins",
+      "pos": [
+        860,
+        40
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "backend/core/src/secrets.rs",
+          "line": 9,
+          "end_line": 24
+        }
+      ]
+    },
+    {
+      "id": "qa-engineer",
+      "type": "external",
+      "label": "QA engineer",
+      "sublabel": "tester or CI job",
+      "pos": [
+        40,
+        180
+      ],
+      "size": [
+        125,
+        60
+      ]
+    },
+    {
+      "id": "screens",
+      "type": "frontend",
+      "label": "Desktop screens",
+      "sublabel": "React · api/client.ts",
+      "pos": [
+        245,
+        180
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "apps/desktop/src/api/client.ts",
+          "line": 41,
+          "end_line": 41,
+          "label": "call()"
+        },
+        {
+          "path": "apps/desktop/src/api/client.ts",
+          "line": 82,
+          "end_line": 82,
+          "label": "event stream"
+        }
+      ]
+    },
+    {
+      "id": "tauri",
+      "type": "backend",
+      "label": "Tauri shell",
+      "sublabel": "commands.rs",
+      "pos": [
+        450,
+        180
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "apps/desktop/src-tauri/src/lib.rs",
+          "line": 82,
+          "end_line": 82
+        },
+        {
+          "path": "apps/desktop/src-tauri/src/commands.rs",
+          "line": 81,
+          "end_line": 81,
+          "label": "start_run"
+        }
+      ]
+    },
+    {
+      "id": "core-api",
+      "type": "backend",
+      "label": "Core API",
+      "sublabel": "ntests_core::api",
+      "pos": [
+        655,
+        180
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "backend/core/src/api.rs",
+          "line": 392,
+          "end_line": 392,
+          "label": "dispatch"
+        },
+        {
+          "path": "backend/core/src/knowledge.rs",
+          "line": 259,
+          "end_line": 265,
+          "label": "reads the package"
+        },
+        {
+          "path": "backend/core/src/findings.rs",
+          "line": 293,
+          "end_line": 293,
+          "label": "writes corrections"
+        }
+      ]
+    },
+    {
+      "id": "runner",
+      "type": "backend",
+      "label": "Runner",
+      "sublabel": "spawn, follow, cancel",
+      "pos": [
+        860,
+        180
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "tag": "protocol v2",
+      "sources": [
+        {
+          "path": "backend/core/src/runner.rs",
+          "line": 274,
+          "end_line": 285,
+          "label": "start"
+        },
+        {
+          "path": "backend/core/src/runner.rs",
+          "line": 189,
+          "end_line": 198,
+          "label": "agent command + env"
+        },
+        {
+          "path": "backend/core/src/runner.rs",
+          "line": 93,
+          "end_line": 93,
+          "label": "send welcome/cancel"
+        }
+      ]
+    },
+    {
+      "id": "app-db",
+      "type": "database",
+      "label": "app.db",
+      "sublabel": "projects, runs, triage",
+      "pos": [
+        450,
+        320
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "backend/core/src/store.rs",
+          "line": 11,
+          "end_line": 24
+        },
+        {
+          "path": "backend/core/src/store.rs",
+          "line": 129,
+          "end_line": 129
+        }
+      ]
+    },
+    {
+      "id": "qa-cli",
+      "type": "backend",
+      "label": "qa CLI",
+      "sublabel": "qa_agents.cli",
+      "pos": [
+        860,
+        320
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "agents/qa_agents/cli.py",
+          "line": 781,
+          "end_line": 781,
+          "label": "main"
+        },
+        {
+          "path": "agents/qa_agents/events.py",
+          "line": 63,
+          "end_line": 63,
+          "label": "hello + heartbeat"
+        }
+      ]
+    },
+    {
+      "id": "project-files",
+      "type": "database",
+      "label": "Project files",
+      "sublabel": "website_knowledge/ …",
+      "pos": [
+        1065,
+        320
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "tag": "the contract",
+      "sources": [
+        {
+          "path": "agents/qa_agents/learning_agent/knowledge.py",
+          "line": 150,
+          "end_line": 150,
+          "label": "export"
+        },
+        {
+          "path": "agents/qa_agents/learning_agent/understanding/corrections.py",
+          "line": 45,
+          "end_line": 45,
+          "label": "read corrections"
+        }
+      ]
+    },
+    {
+      "id": "functional",
+      "type": "backend",
+      "label": "Functional tester",
+      "sublabel": "cases from knowledge",
+      "pos": [
+        655,
+        460
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "agents/qa_agents/cli.py",
+          "line": 436,
+          "end_line": 436,
+          "label": "qa test"
+        },
+        {
+          "path": "agents/qa_agents/functional/runner.py",
+          "line": 393,
+          "end_line": 393,
+          "label": "browser_factory"
+        }
+      ]
+    },
+    {
+      "id": "local-llm",
+      "type": "external",
+      "label": "Local LLM",
+      "sublabel": "llama-server :8080",
+      "pos": [
+        860,
+        460
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "agents/qa_agents/llm/inference.py",
+          "line": 25,
+          "end_line": 26
+        }
+      ]
+    },
+    {
+      "id": "learner",
+      "type": "backend",
+      "label": "Site learner",
+      "sublabel": "LearningAgent",
+      "pos": [
+        1065,
+        460
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "agents/qa_agents/learning_agent/run.py",
+          "line": 60,
+          "end_line": 83,
+          "label": "run_once"
+        },
+        {
+          "path": "agents/qa_agents/learning_agent/learning_agent.py",
+          "line": 158,
+          "end_line": 158
+        }
+      ]
+    },
+    {
+      "id": "safety-gate",
+      "type": "security",
+      "label": "Safety gate",
+      "sublabel": "BrowserActions",
+      "pos": [
+        860,
+        600
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "tag": "asks before risky",
+      "sources": [
+        {
+          "path": "agents/qa_agents/exploration/safety.py",
+          "line": 441,
+          "end_line": 441,
+          "label": "evaluate_action"
+        },
+        {
+          "path": "agents/qa_agents/learning_agent/browser_actions.py",
+          "line": 422,
+          "end_line": 441
+        },
+        {
+          "path": "agents/qa_agents/learning_agent/approvals.py",
+          "line": 27,
+          "end_line": 45,
+          "label": "Approvals"
+        }
+      ]
+    },
+    {
+      "id": "browser-use",
+      "type": "backend",
+      "label": "browser-use",
+      "sublabel": "vendored, patched",
+      "pos": [
+        860,
+        740
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "agents/vendor/browser_use/browser/session.py",
+          "line": 100,
+          "end_line": 100
+        },
+        {
+          "path": "agents/vendor/browser_use/browser/session.py",
+          "line": 525,
+          "end_line": 526,
+          "label": "ntests patch"
+        }
+      ]
+    },
+    {
+      "id": "site-memory",
+      "type": "database",
+      "label": "site_memory.db",
+      "sublabel": "agents' own SQLite",
+      "pos": [
+        1065,
+        740
+      ],
+      "size": [
+        125,
+        60
+      ],
+      "sources": [
+        {
+          "path": "agents/qa_agents/knowledge/memory_graph.py",
+          "line": 133,
+          "end_line": 135
+        }
+      ]
+    },
+    {
+      "id": "website",
+      "type": "external",
+      "label": "Website under test",
+      "sublabel": "real Chrome",
+      "pos": [
+        860,
+        880
+      ],
+      "size": [
+        125,
+        60
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "backend/core · Rust",
+      "wraps": [
+        "core-api",
+        "runner"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "uses-screens",
+      "from": "qa-engineer",
+      "to": "screens",
+      "label": "uses",
+      "variant": "emphasis"
+    },
+    {
+      "id": "invoke",
+      "from": "screens",
+      "to": "tauri",
+      "label": "invoke",
+      "variant": "emphasis"
+    },
+    {
+      "id": "tauri-core",
+      "from": "tauri",
+      "to": "core-api",
+      "label": "calls",
+      "variant": "emphasis"
+    },
+    {
+      "id": "start-run",
+      "from": "core-api",
+      "to": "runner",
+      "label": "start run",
+      "variant": "emphasis"
+    },
+    {
+      "id": "spawn",
+      "from": "runner",
+      "to": "qa-cli",
+      "label": "spawn · JSON lines",
+      "variant": "emphasis"
+    },
+    {
+      "id": "learn",
+      "from": "qa-cli",
+      "to": "learner",
+      "label": "learn"
+    },
+    {
+      "id": "test",
+      "from": "qa-cli",
+      "to": "functional",
+      "label": "test"
+    },
+    {
+      "id": "learner-acts",
+      "from": "learner",
+      "to": "safety-gate",
+      "label": "actions"
+    },
+    {
+      "id": "tester-acts",
+      "from": "functional",
+      "to": "safety-gate",
+      "label": "actions"
+    },
+    {
+      "id": "allowed",
+      "from": "safety-gate",
+      "to": "browser-use",
+      "label": "allowed only",
+      "variant": "security"
+    },
+    {
+      "id": "drives",
+      "from": "browser-use",
+      "to": "website",
+      "label": "CDP"
+    },
+    {
+      "id": "learner-llm",
+      "from": "learner",
+      "to": "local-llm",
+      "label": "asks"
+    },
+    {
+      "id": "tester-llm",
+      "from": "functional",
+      "to": "local-llm",
+      "label": "asks"
+    },
+    {
+      "id": "learner-files",
+      "from": "learner",
+      "to": "project-files",
+      "label": "export knowledge"
+    },
+    {
+      "id": "core-files",
+      "from": "core-api",
+      "to": "project-files",
+      "label": "read knowledge, write corrections"
+    },
+    {
+      "id": "learner-memory",
+      "from": "learner",
+      "to": "site-memory",
+      "label": "SQLite"
+    },
+    {
+      "id": "terminal",
+      "from": "qa-engineer",
+      "to": "ntests-cli",
+      "label": "terminal"
+    },
+    {
+      "id": "cli-core",
+      "from": "ntests-cli",
+      "to": "core-api",
+      "label": "dispatch"
+    },
+    {
+      "id": "core-db",
+      "from": "core-api",
+      "to": "app-db",
+      "label": "SQL"
+    },
+    {
+      "id": "login",
+      "from": "runner",
+      "to": "keychain",
+      "label": "reads login",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Two contracts",
+      "items": [
+        "Backend → agents: the qa command line, one JSON envelope per line (protocol v2: hello, events, heartbeat; welcome and cancel on stdin)",
+        "Agents → backend: the website_knowledge/ package in the project folder; the app never reads site_memory.db",
+        "Back to the learner: triage written as corrections.json, read before each visit"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Safety",
+      "items": [
+        "Every click, typed value and drag passes the safety gate; payments, deletions and card or ID fields are refused on real sites",
+        "With ask-before-risky, a refused consequential action waits for Allow or Refuse in the run screen (approvals/<id>.json)",
+        "Logins come from the OS keychain as environment variables, never files; ntests serve needs its printed token"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Data",
+      "items": [
+        "app.db: projects, runs, triage, plans, settings; run logs in <data>/runs/",
+        "Project files: website_knowledge/, corrections.json, approvals/ under <data>/projects/<id>/",
+        "The functional tester runs on a copy of site_memory.db, so testing never changes what was learned"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown",
+      "items": [
+        "ntests serve also serves the screens in a browser over HTTP; the plan scheduler; added agents from <data>/agents with an agent.json"
+      ]
+    }
+  ]
+}

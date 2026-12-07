@@ -12,7 +12,8 @@ agents/           The Python agents: qa_agents/ (ours) and vendor/browser_use/ (
 docs/             ARCHITECTURE.md first, then AGENT_PROTOCOL.md, agents/ and desktop/
 ```
 
-How the parts connect: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+How the parts connect: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and as an interactive diagram:
+[docs/architecture/ntests-architecture.html](docs/architecture/ntests-architecture.html) (open it in a browser).
 
 ## First setup
 

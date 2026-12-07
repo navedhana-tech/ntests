@@ -1,7 +1,9 @@
 # Architecture
 
 ntests is three parts in one repository. Each has one job, and they meet at two documented points: a command line
-and a folder of JSON files.
+and a folder of JSON files. The same picture, interactive and with links to the source lines:
+[architecture/ntests-architecture.html](architecture/ntests-architecture.html), drawn from
+[architecture/candidate.json](architecture/candidate.json) with Archify (`archify finalize architecture`).
 
 ```
  apps/desktop  (React screens + Tauri shell)          backend/cli  (the ntests command, `ntests serve`)
