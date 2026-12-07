@@ -151,6 +151,10 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     # What a person asked about, a fix or a failure they could not reproduce, is answered before anything else
     if due := memory.corrections.due(memory.flows()):
         return NextStep(RUN_FLOW, flow=_needs_first(due[0], memory.flows(), memory, facts))
+    # Then flows whose exported Playwright tests broke: replaying one finds its moved controls again (qa repair-tests)
+    repair = getattr(memory, 'repair_first', ())
+    if broken := [f for f in memory.flows() if f.id in repair and f.last_run < memory.run and f.status in (DONE, TODO)]:
+        return NextStep(RUN_FLOW, flow=_needs_first(broken[0], memory.flows(), memory, facts))
     # The whole site comes first: a page nobody has seen could matter more than anything on this one
     unopened = [g for g in memory.gaps()['unopened_pages'] if g['url'] and g['url'] not in urls_tried]
     # Probably another copy of a template already understood, like the 5th category page: opened only when nothing else is left

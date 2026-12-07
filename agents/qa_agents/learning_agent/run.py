@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import re
 import sys
@@ -26,6 +27,19 @@ def session_file(site_dir: Path) -> Path:
     when the browser starts, saved whenever cookies change. A login then carries over, and each test case skips signing in again.
     It holds live session cookies, so it stays with the project and is never exported."""
     return Path(site_dir) / SESSION_FILE
+
+
+REPAIRS_FILE = 'repairs.json'
+
+
+def read_repairs(site_dir: Path) -> set[str]:
+    """The flows `qa repair-tests` asks to replay first, as their exported tests could no longer find a control."""
+    try:
+        return {str(r['flow']) for r in json.loads((Path(site_dir) / REPAIRS_FILE).read_text(encoding='utf-8')) if isinstance(r, dict) and r.get('flow')}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
 os.environ.setdefault('ANONYMIZED_TELEMETRY', 'false')
 os.environ.setdefault('BROWSER_USE_LOGGING_LEVEL', 'result')
 
@@ -63,6 +77,9 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
     say('visit', f'\n=== Run {memory.run}: {args.url} (up to {args.actions} actions) ===', text=f'Visit {memory.run} to {args.url}', number=memory.run)
     if corrected := memory.corrections.read_file(site_dir):
         say('note', f'  {corrected} finding(s) triaged by a person since the last visit, taken into what is known')
+    memory.repair_first = read_repairs(site_dir)
+    if memory.repair_first:
+        say('note', f'  Replaying first {len(memory.repair_first)} flow(s) whose exported tests broke')
     if args.allow_forms:
         memory.reopen_blocked_flows()
     for tries_left in (1, 0):  # Chrome sometimes fails to connect at start; a second browser usually does

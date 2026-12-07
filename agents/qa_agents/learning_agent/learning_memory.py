@@ -115,6 +115,7 @@ class LearningMemory(SiteMemory):
         self.widgets = Widgets(self)  # tabs, tables, pagination, filters, dialogs and search boxes on each page
         self.quality = PageQuality(self)  # accessibility, speed and looks of each kind of page: see understanding/page_quality.py
         self.corrections = Corrections(self)  # what a person said about findings: see understanding/corrections.py
+        self.repair_first: set[str] = set()  # flows whose exported tests broke, replayed first this visit (run.py, qa repair-tests)
         columns = {row['name'] for row in self.db.execute('PRAGMA table_info(llm_usage)')}
         for column in ('prompt_tokens', 'answer_tokens'):  # databases from before these were measured
             if column not in columns:

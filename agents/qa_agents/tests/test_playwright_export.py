@@ -92,3 +92,11 @@ def test_flows_that_worked_become_playwright_tests(tmp_path):
     assert json.loads((tmp_path / 'out/package.json').read_text(encoding='utf-8')) == {'name': 'mine'}
     assert not (tmp_path / 'out/tests/auth.setup.ts').exists()
     assert "[{ name: 'learned' }]" in (tmp_path / 'out/playwright.config.ts').read_text(encoding='utf-8')
+
+
+def test_a_locator_the_learner_healed_is_used_and_one_for_another_control_is_not():
+    button = 'component:button:#register-submit'
+    healed = playwright_export.locator(button, {'name': 'Register', 'locators': ['stable_hash=9', '#signup', '#register-submit']})
+    assert healed == 'page.locator("#signup")'
+    polluted = playwright_export.locator(button, {'name': 'Register', 'locators': ['div.card', 'role=listitem[name="Register"]', 'role=button[name="Cancel"]']})
+    assert 'register-submit' in polluted, 'a locator for another tag, role or name falls back to the id'

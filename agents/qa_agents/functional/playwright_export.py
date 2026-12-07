@@ -24,8 +24,8 @@ from qa_agents.learning_agent.understanding.site_state import SIGNED_IN
 MASKED = '***'
 ARIA_ROLES = {'button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'listbox', 'option', 'tab', 'menuitem', 'switch',
               'searchbox', 'spinbutton', 'slider', 'row', 'cell', 'heading', 'img', 'dialog'}  # roles named by their text
-CLICKED_TAGS = {'button', 'a', 'li', 'span', 'div', 'label', 'summary'}
 STATE_FILE = '.auth/state.json'
+FLOW_TAG = '@flow-'  # each test is tagged with its flow's id, so a failing test leads back to the flow to repair
 
 
 def _js(value: str) -> str:
@@ -38,25 +38,32 @@ def _route_regex(route: str) -> str:
     return '[^/]+'.join(parts).replace('/', r'\/') + r'\/?(\?|#|$)'
 
 
+def _trusted(saved: str, tag: str, name: str) -> str | None:
+    """A saved locator as Playwright code, if it is a form that can only be this control: an id or test id, CSS on the
+    control's own tag, or a role whose accessible name is the control's. A saved list can hold a neighbour's text or link
+    after a wrong match, which these rule out."""
+    if re.fullmatch(r'#[\w-]+|\[data-test(id)?="[^"]+"\]', saved) or (tag and saved.startswith(f'{tag}[') and '/' not in saved):
+        return f'page.locator({_js(saved)})'
+    found = re.fullmatch(r'role=(\w+)\[name="(.*)"\]', saved)
+    if found and found[1].lower() in ARIA_ROLES and name and found[2].lower() == name.lower():
+        return f'page.getByRole({_js(found[1].lower())}, {{ name: {_js(found[2])}, exact: true }})'
+    return None
+
+
 def locator(component: str, info: dict[str, Any]) -> str:
-    """The Playwright locator for a learned control, sturdiest first: the id or test id its component is named by, then a
-    saved CSS form on the same tag, then its role and accessible name, then its text."""
+    """The Playwright locator for a learned control. The learner's saved locators come best first, and one that found the
+    control after it moved goes to the top, so the first trusted one is what a repaired test uses. Without one, the id or
+    test id the component is named by, then its tag and text."""
     tag = component.split(':')[1] if component.count(':') > 1 else ''
     key = component.split(':', 2)[2].split('@', 1)[0] if component.count(':') > 1 else ''
+    name = str(info.get('name') or '')
+    for saved in info.get('locators') or []:
+        if code := _trusted(str(saved), tag, name):
+            return code
     if key.startswith('#'):
         # The learner names a control by its id or data-test(id) attribute; a CSS list matches whichever it was
         stable = json.dumps(key[1:])  # a quoted CSS attribute value
         return f'page.locator({_js(", ".join(f"[{attr}={stable}]" for attr in ("id", "data-test", "data-testid")))})'
-    name = str(info.get('name') or '')
-    saved = [str(loc) for loc in info.get('locators') or []]
-    # ponytail: a saved list can hold a neighbour's form after a page change; only CSS on the control's own tag is trusted
-    css = next((loc for loc in saved if tag and loc.startswith(f'{tag}[') and '/' not in loc), None)
-    if css:
-        return f'page.locator({_js(css)})'
-    for loc in saved:
-        found = re.fullmatch(r'role=(\w+)\[name="(.*)"\]', loc)
-        if found and found[1].lower() in ARIA_ROLES and found[2].lower() == name.lower():
-            return f'page.getByRole({_js(found[1].lower())}, {{ name: {_js(found[2])}, exact: true }})'
     if tag and name:
         return f'page.locator({_js(tag)}, {{ hasText: {_js(name)} }})'
     return f'page.getByText({_js(name)}, {{ exact: true }})'
@@ -175,7 +182,7 @@ class Exporter:
             if n == len(order) - 1:
                 for i, (method, route, _) in enumerate(calls):
                     lines.append(f'const answer{i} = page.waitForResponse((r) => r.request().method() === {_js(method)} '
-                                 f'&& /{_route_regex(route)}/.test(new URL(r.url()).pathname))')
+                                 f'&& /{_route_regex(route)}/.test(new URL(r.url()).pathname), {{ timeout: 0 }})')  # bounded by the test; a missing button reports itself
             lines.append(_action(locator(component, info), self.kind(component), tag, text, value))
         for i, (_, _, status) in enumerate(calls):
             lines.append(f'expect((await answer{i}).status()).toBe({status})' if status < 300
@@ -214,14 +221,14 @@ def write(package: KnowledgePackage, base_url: str, out: Path) -> dict[str, Any]
     spec = ["import { test, expect } from '@playwright/test';", '', HELPERS,
             '// Written by `qa export-tests` from what the ntests learner saw work. Rewrite freely; exporting again replaces this file.', '']
     for flow, observation in tests:
-        spec += [f"test({_js(flow['goal'])}, async ({{ page }}) => {{", _indent(exporter.body(flow, observation)), '});', '']
+        spec += [f"test({_js(flow['goal'])}, {{ tag: {_js(FLOW_TAG + flow['id'])} }}, async ({{ page }}) => {{", _indent(exporter.body(flow, observation)), '});', '']
     (tests_dir / 'learned.spec.ts').write_text('\n'.join(spec), encoding='utf-8')
     setup = tests_dir / 'auth.setup.ts'
     if sign_in:
         flow, observation = sign_in
         setup.write_text('\n'.join([
             "import { test as setup, expect } from '@playwright/test';", '', HELPERS,
-            f"setup({_js('sign in: ' + flow['goal'])}, async ({{ page }}) => {{",
+            f"setup({_js('sign in: ' + flow['goal'])}, {{ tag: {_js(FLOW_TAG + flow['id'])} }}, async ({{ page }}) => {{",
             _indent(exporter.body(flow, observation, sign_in=True) + [f"await page.context().storageState({{ path: {_js(STATE_FILE)} }})"]),
             '});', '']), encoding='utf-8')
     elif setup.exists():
@@ -239,6 +246,7 @@ export default defineConfig({{
     baseURL: process.env.BASE_URL ?? {_js(origin)},
     channel: process.env.PLAYWRIGHT_CHANNEL ?? 'chrome',
     trace: 'retain-on-failure',
+    actionTimeout: 10_000,  // a control that moved fails in seconds, so qa repair-tests can tell it apart
   }},
   projects: {projects},
 }});
@@ -248,4 +256,5 @@ export default defineConfig({{
         package_json.write_text(json.dumps({'name': 'ntests-learned-tests', 'private': True, 'scripts': {'test': 'playwright test'},
                                             'devDependencies': {'@playwright/test': '^1.50.0'}}, indent=2) + '\n', encoding='utf-8')
     (out / '.gitignore').write_text('node_modules/\n.auth/\ntest-results/\nplaywright-report/\n', encoding='utf-8')
-    return {'tests': [f['goal'] for f, _ in tests], 'sign_in': sign_in[0]['goal'] if sign_in else None, 'skipped': skipped, 'out': str(out)}
+    return {'tests': [f['goal'] for f, _ in tests], 'sign_in': sign_in[0]['goal'] if sign_in else None, 'skipped': skipped, 'out': str(out),
+            'flows': [f['id'] for f, _ in tests] + ([sign_in[0]['id']] if sign_in else [])}
