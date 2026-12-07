@@ -9,7 +9,7 @@
     "repository": {
       "url": "https://local.invalid/ntests.git",
       "link_mode": "local-only",
-      "revision": "d0aecb302535835bb792f4dc77e9f525df4cf7a4"
+      "revision": "23e175cacb2e140c944469281bd98409c1e5be4c"
     }
   },
   "components": [
