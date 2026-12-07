@@ -54,6 +54,7 @@ def test_commands_answer_json_and_refuse_what_is_wrong(home):
 
     plan = api.dispatch('save_plan', {'plan': {'projectId': shop['id'], 'name': 'Nightly', 'steps': [{'visits': 1, 'actions': 5}]}})
     assert api.dispatch('list_plans', {'projectId': shop['id']})[0]['id'] == plan['id'] and plan['stopOnFailure'] is True
+    assert [p['id'] for p in api.dispatch('list_plans', {})] == [plan['id']]  # every client's, for the Floor's coming up
     api.dispatch('delete_plan', {'id': plan['id']})
     shared = api.dispatch('export_projects', {})
     api.dispatch('delete_project', {'id': shop['id'], 'forgetSite': True})

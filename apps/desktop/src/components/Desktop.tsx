@@ -1,12 +1,12 @@
 // What a desktop app needs around its screens: theme that follows the system, keyboard shortcuts, a notification
-// center, and asking before closing while runs go on.
+// count, and asking before closing while runs go on.
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router";
-import { Bell, CheckCheck, Monitor, Moon, Sun, Trash2 } from "lucide-react";
-import { api, desktop, onRunUpdate } from "../api/client";
-import type { AppNotification, ProjectSummary } from "../api/types";
-import { Button, Modal, timeAgo } from "./ui";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { Bell, Monitor, Moon, Sun } from "lucide-react";
+import { desktop } from "../api/client";
+import type { ProjectSummary } from "../api/types";
+import { Button, Modal } from "./ui";
 import { SHORTCUTS } from "./Palette";
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -95,75 +95,14 @@ export function ShortcutsHelp({ onClose }: { onClose: () => void }) {
 }
 
 /** The bell: what happened while you were elsewhere, kept by the backend so it survives a restart. */
-export function NotificationBell() {
+/** The bell keeps the count of what's new; the Inbox is where it's read. */
+export function NotificationBell({ unread }: { unread: number }) {
   const navigate = useNavigate();
-  const location = useLocation();
-  const [items, setItems] = useState<AppNotification[]>([]);
-  const [open, setOpen] = useState(false);
-  const panel = useRef<HTMLDivElement>(null);
-  const load = useCallback(() => {
-    api.notifications(50).then(setItems).catch(() => {});
-  }, []);
-  useEffect(() => {
-    load();
-    return onRunUpdate((u) => u.type === "Ended" && setTimeout(load, 300));
-  }, [load]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => panel.current && !panel.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("mousedown", away);
-    window.addEventListener("keydown", esc);
-    return () => {
-      window.removeEventListener("mousedown", away);
-      window.removeEventListener("keydown", esc);
-    };
-  }, [open]);
-  // Going to another screen closes the panel, as clicking anywhere else does
-  useEffect(() => setOpen(false), [location.pathname, location.search]);
-  const unread = items.filter((n) => !n.read).length;
-  const toggle = () => {
-    setOpen((o) => !o);
-    if (!open && unread) api.markNotificationsRead().then(() => setTimeout(load, 1500)).catch(() => {});
-  };
   return (
-    <div className="bell" ref={panel}>
-      <button className="icon-btn" onClick={toggle} aria-label={`Notifications, ${unread} unread`} aria-expanded={open} title="Notifications">
-        <Bell size={15} />
-        {unread > 0 && <span className="bell-count">{unread > 9 ? "9+" : unread}</span>}
-      </button>
-      {open && (
-        <div className="bell-panel" role="dialog" aria-label="Notifications">
-          <div className="bell-head">
-            <strong>Notifications</strong>
-            <span className="grow" />
-            {items.length > 0 && (
-              <Button small kind="ghost" onClick={() => api.clearNotifications().then(load)}><Trash2 size={13} /> Clear</Button>
-            )}
-          </div>
-          {items.length === 0 ? <p className="muted pad small"><CheckCheck size={14} /> Nothing yet. Work orders that end and regressions show here.</p> : (
-            <ul className="bell-list">
-              {items.map((n) => (
-                <li key={n.id}>
-                  <button
-                    className={`bell-item tone-border-${n.tone}${n.read ? "" : " unread"}`}
-                    onClick={() => {
-                      setOpen(false);
-                      if (n.runId) navigate(`/runs/${n.runId}`);
-                      else if (n.projectId) navigate(`/p/${n.projectId}`);
-                    }}
-                  >
-                    <span className="bell-title">{n.title}</span>
-                    {n.body && <span className="bell-body">{n.body}</span>}
-                    <span className="muted small">{timeAgo(n.at)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-    </div>
+    <button className="icon-btn bell" onClick={() => navigate("/inbox")} aria-label={`Inbox, ${unread} new`} title="Inbox">
+      <Bell size={15} />
+      {unread > 0 && <span className="bell-count">{unread > 9 ? "9+" : unread}</span>}
+    </button>
   );
 }
 

@@ -216,6 +216,14 @@ agent (`backend/dev/fake-agent`) and a real client, screenshots in `docs/desktop
    the recorded one. Screenshots 27 to 29.
 3. **Floor and Inbox.** Needs-you list, staff cards with live status from the event stream, today and coming up.
    *Check:* starting, stopping and an approval each update the Floor without reloading.
+   *Done*: `screens/floor/live.ts` keeps, once in the Shell, who is on what (each running work order's events from the
+   stream), what waits on you and the notifications; `Floor.tsx` is the home at `/#/` (Clients moved to `/#/clients`)
+   and `Needs.tsx` the needs list, shared with `screens/inbox/Inbox.tsx`. On the Floor, new tickets fold into one line
+   so the staff stay in view; the Inbox lists them by client. The bell keeps its count and opens the Inbox. The backend
+   lists every client's lines when none is named, for Coming up. Checked against `ntests serve`, with no reloads: a
+   work order started from outside lit the Site analyst "Waiting for you" with the ask on top; Allow on the Floor and
+   Refuse in the Inbox each reached the agent; a stop turned the light to Free; on a running line the Functional tester
+   showed "Waiting in line", then Working when its station started. Screenshots 30 and 31.
 4. **Clients, coverage, bug board, lines.** Client page tabs, coverage grid, the board with drag and keys, lines.
    *Check:* triage from the board matches `ntests findings`; a line runs and lights its stations.
 5. **Talking back (backend and agents).**

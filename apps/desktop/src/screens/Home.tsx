@@ -4,7 +4,7 @@ import { PageHeader, useApp } from "../components/Shell";
 import { Badge, Button, RunStatusBadge, timeAgo } from "../components/ui";
 import type { ProjectSummary } from "../api/types";
 
-function SetupCard() {
+export function SetupCard() {
   const { health } = useApp();
   const navigate = useNavigate();
   if (health === undefined || health?.ready) return null;

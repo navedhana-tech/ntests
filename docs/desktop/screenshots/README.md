@@ -34,3 +34,5 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 27-work-order-ask.jpg | A work order as a conversation (phase 2): the Site analyst asks for your OK, answered inline |
 | 28-work-order-conversation.jpg | A finished work order: flow cards, bug tickets filed in the thread, the brief and progress beside it |
 | 29-job-everyone.jpg | A job's Everyone tab: the Site analyst's and the Functional tester's threads as one conversation |
+| 30-floor.jpg | The Floor (phase 3), the new home: what needs you first, with an approval answered right there; the staff's lights and latest words; today and coming up |
+| 31-inbox.jpg | The Inbox: everything waiting on you by client, then what happened lately (the bell's old list) |

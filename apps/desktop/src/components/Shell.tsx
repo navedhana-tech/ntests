@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
-import { Activity, Circle, ClipboardList, FolderPlus, LayoutGrid, Search, Settings as SettingsIcon, Users } from "lucide-react";
+import { Activity, Circle, ClipboardList, Factory, FolderPlus, Inbox as InboxIcon, LayoutGrid, Search, Settings as SettingsIcon, Users } from "lucide-react";
 import { api, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
+import { atAGlance, useLive, type Live } from "../screens/floor/live";
 import { NewProjectModal } from "../screens/NewProject";
 import { CloseGuard, NotificationBell, ShortcutsHelp, ThemeButton, useShortcuts, useTheme } from "./Desktop";
 import { Palette } from "./Palette";
@@ -21,6 +22,8 @@ interface AppContext {
   reloadHealth: () => void;
   toast: (text: string, tone?: Toast["tone"]) => void;
   openNewProject: () => void;
+  /** Who is working on what right now and what waits on you: the Floor, the Inbox and the counts */
+  live: Live;
 }
 
 const Ctx = createContext<AppContext | null>(null);
@@ -96,8 +99,10 @@ export function Shell() {
   }, []);
 
   useShortcuts(projects, { palette: () => setPaletteOpen(true), newProject: () => setNewProject(true), help: () => setHelpOpen(true) });
+  const live = useLive(projects);
+  const waiting = atAGlance(live.needs).length;
   const model = health?.checks.find((c) => c.name === "Model");
-  const value: AppContext = { projects, reloadProjects, health, reloadHealth, toast, openNewProject: () => setNewProject(true) };
+  const value: AppContext = { projects, reloadProjects, health, reloadHealth, toast, openNewProject: () => setNewProject(true), live };
 
   return (
     <Ctx.Provider value={value}>
@@ -109,12 +114,17 @@ export function Shell() {
             <Search size={14} /> <span className="grow">Go to a client, screen or action</span> <kbd>Ctrl K</kbd>
           </button>
           <div className="titlebar-right">
-            <NotificationBell />
+            <NotificationBell unread={live.unread} />
             <ThemeButton choice={theme.choice} cycle={theme.cycle} />
           </div>
         </header>
         <nav className="sidebar" aria-label="Main">
-          <NavLink to="/" end className="nav-item"><LayoutGrid size={16} /> Clients</NavLink>
+          <NavLink to="/" end className="nav-item"><Factory size={16} /> Floor</NavLink>
+          <NavLink to="/inbox" className="nav-item">
+            <InboxIcon size={16} /> <span className="grow">Inbox</span>
+            {waiting > 0 && <span className="nav-count" aria-label={`${waiting} waiting on you`}>{waiting}</span>}
+          </NavLink>
+          <NavLink to="/clients" className="nav-item"><LayoutGrid size={16} /> Clients</NavLink>
           <NavLink to="/runs" className="nav-item"><ClipboardList size={16} /> Work orders</NavLink>
           <NavLink to="/team" className="nav-item"><Users size={16} /> Team</NavLink>
           <div className="nav-section">

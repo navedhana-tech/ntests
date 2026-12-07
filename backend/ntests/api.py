@@ -290,7 +290,7 @@ def agents_folder(**_):
 
 def list_plans(project_id='', **_):
     with _Open() as store:
-        found = store.plans(project_id)
+        found = store.plans(project_id or None)  # every client's, when none is named
     for plan in found:
         plan.running = plans.is_running(plan.id)
     return found

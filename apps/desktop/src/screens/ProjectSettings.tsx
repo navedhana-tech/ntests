@@ -103,7 +103,7 @@ export function ProjectSettings({ project, onSaved }: { project: Project; onSave
     try {
       await api.deleteProject(project.id, forgetSite);
       reloadProjects();
-      navigate("/");
+      navigate("/clients");
     } catch (e) {
       toast((e as Error).message, "fail");
     }
