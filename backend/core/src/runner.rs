@@ -190,37 +190,54 @@ fn builtin_command(agent: &Agent, settings: &Settings, project: &Project, option
     let dir = health::agent_dir(settings);
     let learner = agent.id == agents::LEARNER;
     let on = |name: &str, default: bool| options.values.get(name).and_then(serde_json::Value::as_bool).unwrap_or(default);
+    let subcommand = match agent.id.as_str() {
+        agents::LEARNER => "learn",
+        agents::PLAYWRIGHT if on("repair", true) => "repair-tests",
+        agents::PLAYWRIGHT => "export-tests",
+        _ => "test",
+    };
     let mut command = quiet_command(python);
     command
-        .args(["-u", "-m", "qa_agents.cli", if learner { "learn" } else { "test" }, &project.id, "--url", &project.url, "--json"])
+        .args(["-u", "-m", "qa_agents.cli", subcommand, &project.id, "--url", &project.url, "--json"])
         .current_dir(&dir)
         .env("PYTHONPATH", health::python_path(&dir))
         .env("QA_WORKSPACE", paths::projects_dir());
     let (headless, forms) = if learner { (options.headless, options.allow_forms) } else { (on("headless", true), on("allowForms", false)) };
-    if !headless {
-        command.arg("--watch");
-    }
     if forms {
         command.arg("--allow-forms");
+    }
+    for (name, value) in &project.field_values {
+        command.arg("--field").arg(format!("{name}={value}"));
+    }
+    if subcommand == "export-tests" {
+        return command; // writes files only: no browser
+    }
+    if !headless {
+        command.arg("--watch");
     }
     // Seconds a risky action waits for a person in the app before it counts as refused; 0 refuses it at once, as before
     if let Some(seconds) = options.values.get("askBeforeRisky").and_then(serde_json::Value::as_u64).filter(|s| *s > 0) {
         command.arg("--ask-before-risky").arg(seconds.to_string());
     }
-    for (name, value) in &project.field_values {
-        command.arg("--field").arg(format!("{name}={value}"));
-    }
-    if learner {
-        command.args(["--visits", &options.visits.to_string(), "--actions", &options.actions.to_string()]);
-    } else {
-        if let Some(feature) = options.values.get("feature").and_then(serde_json::Value::as_str).map(str::trim).filter(|f| !f.is_empty()) {
-            command.arg("--feature").arg(feature);
+    match subcommand {
+        "learn" => {
+            command.args(["--visits", &options.visits.to_string(), "--actions", &options.actions.to_string()]);
         }
-        if on("learnFirst", false) {
-            command.arg("--learn-first");
+        "repair-tests" => {
+            if let Some(actions) = options.values.get("actions").and_then(serde_json::Value::as_u64).filter(|a| (1..=500).contains(a)) {
+                command.arg("--actions").arg(actions.to_string());
+            }
         }
-        if !on("confirm", true) {
-            command.arg("--no-confirm");
+        _ => {
+            if let Some(feature) = options.values.get("feature").and_then(serde_json::Value::as_str).map(str::trim).filter(|f| !f.is_empty()) {
+                command.arg("--feature").arg(feature);
+            }
+            if on("learnFirst", false) {
+                command.arg("--learn-first");
+            }
+            if !on("confirm", true) {
+                command.arg("--no-confirm");
+            }
         }
     }
     command

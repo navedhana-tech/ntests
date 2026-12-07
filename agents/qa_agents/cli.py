@@ -344,26 +344,48 @@ def _package(project: Project) -> KnowledgePackage:
     return KnowledgePackage(project.knowledge)
 
 
-def cmd_export_tests(args: argparse.Namespace) -> int:
-    project = need(args.name)
-    out = Path(args.out) if args.out else project.dir / 'playwright'
+def _export_tests(project: Project, out: Path) -> dict:
     done = playwright_export.write(_package(project), project.load()['url'], out)
-    console.print(f"[bold]{len(done['tests'])} Playwright test(s)[/] written to {out / 'tests' / 'learned.spec.ts'}", markup=True)
+    events.say('note', f"{len(done['tests'])} Playwright test(s) written to {out / 'tests' / 'learned.spec.ts'}")
     for goal in done['tests']:
         console.print(f'  - {goal}', markup=False)
     if done['sign_in']:
-        console.print(f"Signs in first with: {done['sign_in']}  (set QA_LOGIN_USERNAME and QA_LOGIN_PASSWORD)", markup=False)
+        events.say('note', f"Signs in first with: {done['sign_in']} (the project's login, or QA_LOGIN_USERNAME and QA_LOGIN_PASSWORD)")
     for why in done['skipped']:
-        console.print(f'  left out: {why}', markup=False)
+        events.say('note', f'  left out: {why}')
+    return done
+
+
+def cmd_export_tests(args: argparse.Namespace) -> int:
+    project = _given_project(args)
+    out = Path(args.out) if args.out else project.dir / 'playwright'
+    done = _export_tests(project, out)
+    events.emit('done', f"{len(done['tests'])} Playwright test(s) written to {out}", report=str(out / 'tests' / 'learned.spec.ts'))
     console.print(f'Run them: cd "{out}"; npm install; npx playwright test')
-    return 0
+    return DONE
+
+
+def _ready_to_run(project: Project, out: Path) -> str:
+    """Writes the tests if there are none yet and installs Playwright beside them, so a repair needs no steps by hand. Gives
+    what is missing, or nothing."""
+    if not (out / 'playwright.config.ts').is_file():
+        _export_tests(project, out)
+    if (out / 'node_modules' / '@playwright' / 'test').is_dir():
+        return ''
+    npm = shutil.which('npm')
+    if npm is None:
+        return 'npm was not found: install Node.js to run the Playwright tests'
+    events.say('note', f'Installing Playwright in {out} (npm install), once')
+    done = subprocess.run([npm, 'install', '--no-audit', '--no-fund'], cwd=out, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    return '' if done.returncode == 0 else f"npm install failed: {(done.stderr or done.stdout).strip()[-400:]}"
 
 
 def cmd_repair_tests(args: argparse.Namespace) -> int:
-    project = need(args.name)
+    project = _given_project(args)
     out = Path(args.out) if args.out else project.dir / 'playwright'
-    if not (out / 'node_modules' / '@playwright' / 'test').is_dir():
-        console.print(f'No Playwright tests to repair in {out}. Write them with: qa export-tests {project.name}; then run npm install there.')
+    if problem := _ready_to_run(project, out):
+        events.emit('fatal', problem)
+        console.print(f'[red]{problem}[/]')
         return COULD_NOT
 
     async def learn_once() -> int:
@@ -372,25 +394,35 @@ def cmd_repair_tests(args: argparse.Namespace) -> int:
     try:
         done = asyncio.run(playwright_repair.repair(project.dir, out, project.load()['url'], lambda: _package(project), learn_once))
     except RuntimeError as e:
+        events.emit('fatal', str(e))
         console.print(f'[red]{e}[/]')
         return COULD_NOT
     if not done['failed']:
-        console.print('Every test passed: nothing to repair.')
+        events.say('done', 'Every Playwright test passed: nothing to repair.')
         return DONE
 
     def show(heading: str, items: list[dict]) -> None:
-        console.print(heading)
+        events.say('note', heading)
         for f in items:
             console.print(f"  - {f['title']}: {f['error']}", markup=False)
 
     if done['needs_login']:
-        show('[yellow]Set QA_LOGIN_USERNAME and QA_LOGIN_PASSWORD, then repair again:[/]', done['needs_login'])
+        show("Set the project's login, then repair again:", done['needs_login'])
     if done['repaired']:
-        show(f"[green]Repaired {len(done['repaired'])} test(s)[/]: the learner found their controls again and they pass now", done['repaired'])
+        show(f"Repaired {len(done['repaired'])} test(s): the learner found their controls again and they pass now", done['repaired'])
     if done['still_failing']:
-        show('[yellow]Still failing[/] (the learner could not find their controls):', done['still_failing'])
+        show('Still failing (the learner could not find their controls):', done['still_failing'])
     if done['likely_bugs']:
-        show('[red]Likely bugs, left as they are[/]: the steps ran but the site answered differently', done['likely_bugs'])
+        show('Likely bugs, left as they are: the steps ran but the site answered differently', done['likely_bugs'])
+    for bug in done['likely_bugs']:
+        events.emit('finding', f"Playwright test fails: {bug['title']}", severity='medium', evidence=bug['error'],
+                    nextStep='The steps still run but the site answers differently. Check it by hand; the test was left as it was.')
+    counts = [f"{len(done[k])} {label}" for k, label in (('repaired', 'repaired'), ('still_failing', 'still failing'),
+                                                         ('likely_bugs', 'likely bugs'), ('needs_login', 'need a login')) if done[k]]
+    events.emit('done', f"{len(done['failed'])} Playwright test(s) failed: {', '.join(counts)}", report=str(out))
+    # As with qa test, a driving program reads likely bugs as findings: finding them is the work done
+    if events.on() and not done['still_failing'] and not done['needs_login']:
+        return DONE
     return BUGS if done['likely_bugs'] else COULD_NOT if done['still_failing'] or done['needs_login'] else DONE
 
 
@@ -782,12 +814,14 @@ def parser() -> argparse.ArgumentParser:
     p = command('export-tests', 'Write the flows that worked as Playwright tests, to rerun without a model', cmd_export_tests)
     p.add_argument('name')
     p.add_argument('--out', help="Where to write the Playwright project (default: the project's playwright folder)")
+    driven(p)
 
     p = command('repair-tests', 'Run the exported Playwright tests and let the learner repair those whose controls moved', cmd_repair_tests)
     p.add_argument('name')
     p.add_argument('--out', help="Where the Playwright project is (default: the project's playwright folder)")
     p.add_argument('--actions', type=int, help=f"Most actions for the learner's visit (default: the project's, {DEFAULT_ACTIONS})")
     watch(p)
+    driven(p)
 
     for name, help, func in [('test', 'Test the site, or one feature of it, from what is known', cmd_test),
                              ('run', 'Learn the site, then test it', cmd_run)]:

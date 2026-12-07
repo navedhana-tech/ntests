@@ -26,7 +26,7 @@ export function useAgentName(): (id: string) => string {
     names ??= api.listAgents(true).then((all) => Object.fromEntries(all.map((a) => [a.id, a.name]))).catch(() => ((names = null), {}));
     names.then(setKnown);
   }, []);
-  return (id: string) => known[id] ?? ({ learning: "Site learner", functional: "Functional tester" }[id] ?? id);
+  return (id: string) => known[id] ?? ({ learning: "Site learner", functional: "Functional tester", playwright: "Playwright tests" }[id] ?? id);
 }
 
 function AgentCard({ agent, onToggle, busy }: { agent: Agent; onToggle: (on: boolean) => void; busy: boolean }) {

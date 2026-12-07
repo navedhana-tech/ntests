@@ -1,5 +1,6 @@
-//! The agents the app can run. Two are built in, the agents of this repository's `agents/` folder, run through their
-//! `qa` command line: the site learner (`qa learn`) and the functional tester (`qa test`). Any other agent describes
+//! The agents the app can run. Three are built in, the agents of this repository's `agents/` folder, run through their
+//! `qa` command line: the site learner (`qa learn`), the functional tester (`qa test`) and the Playwright tests
+//! (`qa export-tests`, `qa repair-tests`). Any other agent describes
 //! itself in an `agent.json` in a folder under `<data folder>/agents`, so adding one means adding a folder, not
 //! changing the app.
 
@@ -12,6 +13,7 @@ use std::path::Path;
 
 pub const LEARNER: &str = "learning";
 pub const TESTER: &str = "functional";
+pub const PLAYWRIGHT: &str = "playwright";
 pub const MANIFEST: &str = "agent.json";
 
 /// One setting a run of the agent takes, shown as a field in the run dialog.
@@ -134,8 +136,24 @@ fn tester() -> Agent {
     )
 }
 
+/// Writes the flows that worked as Playwright tests, or runs them and lets the learner repair those whose controls moved.
+fn playwright() -> Agent {
+    builtin(
+        PLAYWRIGHT,
+        "Playwright tests",
+        "Writes the flows that worked as Playwright tests that run without a model, and repairs them: a test whose control moved is replayed by the learner, a changed result is reported as a likely bug.",
+        "repair-tests",
+        vec![
+            option("repair", "Run and repair", "bool", json!(true), "Run the tests and repair those whose controls moved. Off only writes them"),
+            option("actions", "Actions for the repair visit", "int", json!(40), "Most actions while the learner replays the broken flows"),
+            option("headless", "Hide the browser", "bool", json!(true), ""),
+            AgentOption { needs_consent: true, ..option("allowForms", "Submit forms", "bool", json!(false), "Only for a site you may test") },
+        ],
+    )
+}
+
 pub fn is_builtin(id: &str) -> bool {
-    id == LEARNER || id == TESTER
+    id == LEARNER || id == TESTER || id == PLAYWRIGHT
 }
 
 fn read_manifest(folder: &Path) -> std::result::Result<Agent, String> {
@@ -204,7 +222,7 @@ fn check(agent: &mut Agent, settings: &Settings, model_ok: Option<bool>) {
 /// takes up to 3 seconds when it's down.
 pub fn list(settings: &Settings, look_at_model: bool) -> Result<Vec<Agent>> {
     let folder = health::agent_dir(settings).display().to_string();
-    let mut agents: Vec<Agent> = [learner(), tester()].into_iter().map(|a| Agent { folder: folder.clone(), ..a }).collect();
+    let mut agents: Vec<Agent> = [learner(), tester(), playwright()].into_iter().map(|a| Agent { folder: folder.clone(), ..a }).collect();
 
     let mut added = vec![];
     if let Ok(entries) = std::fs::read_dir(paths::agents_dir()) {
@@ -259,14 +277,14 @@ mod tests {
         let settings = Settings { agent_dir: "Z:/nowhere".into(), disabled_agents: vec!["a11y".into()], ..Settings::default() };
         let agents = list(&settings, false).unwrap();
         let ids: Vec<&str> = agents.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["learning", "functional", "a11y", "bad", "copy"]);
+        assert_eq!(ids, ["learning", "functional", "playwright", "a11y", "bad", "copy"]);
 
         assert!(agents[0].builtin && agents[0].enabled && agents[1].builtin);
         assert_eq!((agents[0].options.len(), agents[1].options.len()), (4, 5));
         assert!(agents[0].folder.ends_with("agents"), "a checkout finds its own agents folder: {}", agents[0].folder);
-        assert!(!agents[2].enabled && agents[2].ready, "an agent that's off still says whether it could run");
-        assert!(agents[3].checks[0].detail.starts_with(MANIFEST));
-        assert!(agents[4].checks[0].detail.contains("built-in"));
+        assert!(!agents[3].enabled && agents[3].ready, "an agent that's off still says whether it could run");
+        assert!(agents[4].checks[0].detail.starts_with(MANIFEST));
+        assert!(agents[5].checks[0].detail.contains("built-in"));
         assert!(!is_enabled(&settings, "a11y") && is_enabled(&settings, LEARNER));
     }
 }

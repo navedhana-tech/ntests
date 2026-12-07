@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import { Download, ExternalLink, FileText, Play, Radio } from "lucide-react";
+import { Download, ExternalLink, FileCode, FileText, Play, Radio, Wrench } from "lucide-react";
 import { api, onRunUpdate } from "../api/client";
 import type { Project as ProjectT, Understanding } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
@@ -138,6 +138,7 @@ export function Project() {
   const understanding = useLoad(() => api.understanding(projectId), [projectId]);
   const [runOpen, setRunOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [testsBusy, setTestsBusy] = useState<"" | "export" | "repair">("");
 
   // What a run learns shows here as soon as it ends
   useEffect(() => onRunUpdate((u) => u.type === "Ended" && u.run.projectId === projectId && understanding.reload()), [projectId, understanding.reload]);
@@ -156,6 +157,19 @@ export function Project() {
       toast((e as Error).message, "fail");
     } finally {
       setExporting(false);
+    }
+  };
+
+  // Both run as the Playwright tests agent, so their log, findings and end show on the run page like any run
+  const playwright = async (repair: boolean) => {
+    setTestsBusy(repair ? "repair" : "export");
+    try {
+      const run = await api.startRun(p.id, { visits: 1, actions: 40, headless: true, allowForms: p.allowForms, vision: false, agent: "playwright", values: { repair, allowForms: p.allowForms } });
+      navigate(`/runs/${run.id}`);
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    } finally {
+      setTestsBusy("");
     }
   };
 
@@ -179,6 +193,16 @@ export function Project() {
         actions={
           <>
             <Button onClick={exportReport} busy={exporting} title="Save a Markdown report to your Downloads folder"><Download size={15} /> Export report</Button>
+            {u && (
+              <>
+                <Button onClick={() => playwright(false)} busy={testsBusy === "export"} disabled={!!testsBusy} title="Write the flows that worked as Playwright tests, in the project's playwright folder">
+                  <FileCode size={15} /> Export tests
+                </Button>
+                <Button onClick={() => playwright(true)} busy={testsBusy === "repair"} disabled={!!testsBusy} title="Run the Playwright tests; the learner replays those whose controls moved, and a changed result is reported as a finding">
+                  <Wrench size={15} /> Repair tests
+                </Button>
+              </>
+            )}
             {running ? (
               <>
                 {/* Another agent can start beside the one running */}
