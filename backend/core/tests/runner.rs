@@ -61,6 +61,24 @@ fn a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process() {
     assert_eq!(reported.iter().map(|f| f.severity.as_str()).collect::<Vec<_>>(), ["high", "low"]);
     assert_eq!(reported[0].page, "/checkout");
 
+    // A finding marked fixed that is seen on a later visit comes back open
+    findings::triage(&store, &project, &reported[0].id, "fixed", "patched").unwrap();
+    assert_eq!(findings::of_project(&store, &project).unwrap().iter().find(|f| f.id == reported[0].id).unwrap().status, "fixed");
+    store.set_triage(&project.id, &reported[0].id, "fixed", "patched", reported[0].last_seen_visit - 1).unwrap();
+    let back = findings::of_project(&store, &project).unwrap().into_iter().find(|f| f.id == reported[0].id).unwrap();
+    assert!(back.status == "open" && back.note.starts_with("Came back"), "{back:?}");
+
+    // A risky action's answer reaches only a question the agent is still asking, by its id
+    let approvals = ntests_core::paths::project_dir(&project.id).join("approvals");
+    std::fs::create_dir_all(&approvals).unwrap();
+    std::fs::write(approvals.join("ab12.json"), r#"{"id": "ab12", "action": "delete"}"#).unwrap();
+    for bad in ["", "../ab12", "ab12/../x", "zz", "cd34"] {
+        assert!(ntests_core::api::answer_approval(project.id.clone(), bad.into(), true).is_err(), "{bad:?} is refused");
+    }
+    assert_eq!(ntests_core::api::pending_approvals(project.id.clone()).unwrap().len(), 1);
+    ntests_core::api::answer_approval(project.id.clone(), "ab12".into(), false).unwrap();
+    assert_eq!(std::fs::read_to_string(approvals.join("ab12.answer")).unwrap(), "no");
+
     // What the learner exported is read back from its knowledge package, never from its database
     let site = ntests_core::knowledge::Site::open(&project).unwrap().expect("the learner exported a package");
     assert_eq!(site.visits().len(), 2);
