@@ -10,7 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 ntests-core = { workspace = true }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 serde_json = { workspace = true }
 ctrlc = "3"
 tiny_http = "0.12"
+getrandom = "0.2"

@@ -9,6 +9,21 @@ import type {
 export const inTauri = "__TAURI_INTERNALS__" in window;
 const SERVE_URL = (import.meta.env.VITE_NTESTS_URL as string | undefined) ?? "http://127.0.0.1:7450";
 
+/** The token `ntests serve` printed: from the link it printed (?ntests_token=), kept for this tab, or VITE_NTESTS_TOKEN. */
+function serveToken(): string {
+  const fromLink = new URLSearchParams(location.search).get("ntests_token");
+  try {
+    if (fromLink) {
+      sessionStorage.setItem("ntests_token", fromLink);
+      history.replaceState(null, "", location.pathname + location.hash); // keep it out of the address bar and history
+    }
+    return fromLink ?? sessionStorage.getItem("ntests_token") ?? (import.meta.env.VITE_NTESTS_TOKEN as string | undefined) ?? "";
+  } catch {
+    return fromLink ?? (import.meta.env.VITE_NTESTS_TOKEN as string | undefined) ?? "";
+  }
+}
+const SERVE_TOKEN = inTauri ? "" : serveToken();
+
 export class BackendError extends Error {
   code: string;
   constructor(e: ApiError) {
@@ -31,10 +46,13 @@ async function call<T>(command: string, args: Record<string, unknown> = {}): Pro
     }
     const response = await fetch(`${SERVE_URL}/api/${command}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Ntests": "1" },
+      headers: { "Content-Type": "application/json", "X-Ntests": SERVE_TOKEN },
       body: JSON.stringify(args),
     });
     const body = await response.json();
+    if (response.status === 401) {
+      throw new BackendError({ code: "unauthorized", message: "The ntests backend needs its token. Open the link ntests serve printed (it ends in ?ntests_token=...)." });
+    }
     if (body.error) throw new BackendError(body.error);
     return body.ok as T;
   } catch (e) {
@@ -61,7 +79,7 @@ export function onRunUpdate(handler: (update: RunUpdate) => void): () => void {
       stop?.();
     };
   }
-  const source = new EventSource(`${SERVE_URL}/api/events`);
+  const source = new EventSource(`${SERVE_URL}/api/events?token=${encodeURIComponent(SERVE_TOKEN)}`);
   source.onmessage = (e) => handler(JSON.parse(e.data));
   return () => source.close();
 }

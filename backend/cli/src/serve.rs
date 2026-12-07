@@ -4,8 +4,9 @@
 //! POST /api/<command> with the arguments as JSON answers `{"ok": value}` or `{"error": {code, message}}`.
 //! GET /api/events streams run updates as server-sent events.
 //!
-//! Only the origins given may call it: a request must carry `X-Ntests: 1`, which a browser can't send from another
-//! origin without asking first, and that preflight is refused unless the origin is allowed.
+//! Every request must carry the token printed at start (`X-Ntests: <token>`, or `?token=<token>` for the event stream,
+//! which a browser's EventSource can't add headers to), so other programs on this machine can't drive it. Browsers
+//! must also come from an allowed origin: the custom header forces a preflight, refused for any other origin.
 
 use ntests_core::api;
 use ntests_core::runner::{Listener, Update};
@@ -67,7 +68,25 @@ fn respond(request: Request, status: u16, body: String, headers: Vec<Header>) {
     let _ = request.respond(response);
 }
 
-fn handle(mut request: Request, allowed: Arc<Vec<String>>, subscribers: Subscribers) {
+/// 32 random hex characters from the operating system.
+fn new_token() -> std::io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Compares without stopping at the first difference, so timing doesn't reveal the token.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+fn carries_token(request: &Request, token: &str) -> bool {
+    let in_header = request.headers().iter().any(|h| h.field.equiv("X-Ntests") && same(h.value.as_str(), token));
+    let in_query = request.url().split_once('?').is_some_and(|(_, q)| q.split('&').any(|kv| kv.strip_prefix("token=").is_some_and(|t| same(t, token))));
+    in_header || in_query
+}
+
+fn handle(mut request: Request, allowed: Arc<Vec<String>>, token: Arc<String>, subscribers: Subscribers) {
     let origin = origin_of(&request);
     let headers = cors(&origin, &allowed);
     if origin.is_some() && headers.is_empty() {
@@ -76,15 +95,17 @@ fn handle(mut request: Request, allowed: Arc<Vec<String>>, subscribers: Subscrib
     if request.method() == &Method::Options {
         return respond(request, 204, String::new(), headers);
     }
+    if !carries_token(&request, &token) {
+        return respond(request, 401, r#"{"error":{"code":"unauthorized","message":"Send the token ntests serve printed, as X-Ntests: <token>"}}"#.into(), headers);
+    }
     let path = request.url().split('?').next().unwrap_or("").to_string();
     if request.method() == &Method::Get && path == "/api/events" {
         let (sender, receiver) = mpsc::channel();
         subscribers.lock().unwrap().push(sender);
         return stream_events(request, headers, receiver);
     }
-    let marked = request.headers().iter().any(|h| h.field.equiv("X-Ntests") && h.value.as_str() == "1");
-    let Some(command) = path.strip_prefix("/api/").filter(|_| request.method() == &Method::Post && marked) else {
-        return respond(request, 404, r#"{"error":{"code":"not_found","message":"POST /api/<command> with X-Ntests: 1"}}"#.into(), headers);
+    let Some(command) = path.strip_prefix("/api/").filter(|_| request.method() == &Method::Post) else {
+        return respond(request, 404, r#"{"error":{"code":"not_found","message":"POST /api/<command>"}}"#.into(), headers);
     };
     let command = command.to_string();
     let mut body = String::new();
@@ -102,10 +123,18 @@ fn handle(mut request: Request, allowed: Arc<Vec<String>>, subscribers: Subscrib
     respond(request, status, out.to_string(), headers);
 }
 
-pub fn serve(port: u16, allowed: Vec<String>) -> std::io::Result<()> {
+pub fn serve(port: u16, allowed: Vec<String>, token: Option<String>) -> std::io::Result<()> {
+    let token = match token.filter(|t| !t.is_empty()) {
+        Some(t) => t,
+        None => new_token()?,
+    };
     let server = Server::http(("127.0.0.1", port)).map_err(std::io::Error::other)?;
     println!("ntests is serving on http://127.0.0.1:{port}/api, for {}", if allowed.is_empty() { "tools without a browser".into() } else { allowed.join(", ") });
-    let allowed = Arc::new(allowed);
+    println!("Token: {token}  (send it as X-Ntests: <token>)");
+    for origin in &allowed {
+        println!("Open {origin}/?ntests_token={token}");
+    }
+    let (allowed, token) = (Arc::new(allowed), Arc::new(token));
     let subscribers: Subscribers = Arc::new(Mutex::new(vec![]));
     // ponytail: the desktop app runs a scheduler too; with both open a plan could start twice in one 30 s window
     let fan_out = subscribers.clone();
@@ -117,8 +146,24 @@ pub fn serve(port: u16, allowed: Vec<String>) -> std::io::Result<()> {
         }),
     );
     for request in server.incoming_requests() {
-        let (allowed, subscribers) = (allowed.clone(), subscribers.clone());
-        std::thread::spawn(move || handle(request, allowed, subscribers));
+        let (allowed, token, subscribers) = (allowed.clone(), token.clone(), subscribers.clone());
+        std::thread::spawn(move || handle(request, allowed, token, subscribers));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_are_random_and_compared_whole() {
+        let (a, b) = (new_token().unwrap(), new_token().unwrap());
+        assert_eq!(a.len(), 32);
+        assert_ne!(a, b);
+        assert!(same(&a, &a.clone()));
+        assert!(!same(&a, &b));
+        assert!(!same(&a, &a[..31]));
+        assert!(!same(&a, ""));
+    }
 }

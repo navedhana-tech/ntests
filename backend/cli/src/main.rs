@@ -108,6 +108,9 @@ enum Command {
         /// A browser origin allowed to call it, like http://localhost:1420. Repeat for more
         #[arg(long)]
         allow_origin: Vec<String>,
+        /// The token callers must send; a random one each start if not given
+        #[arg(long, env = "NTESTS_TOKEN")]
+        token: Option<String>,
     },
     /// Save all projects to a file a teammate can import. Logins are not included
     Export {
@@ -631,7 +634,7 @@ fn main() -> ExitCode {
             }
             Err(e) => fail(e),
         },
-        Command::Serve { port, allow_origin } => match serve::serve(port, allow_origin) {
+        Command::Serve { port, allow_origin, token } => match serve::serve(port, allow_origin, token) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => fail(e),
         },
