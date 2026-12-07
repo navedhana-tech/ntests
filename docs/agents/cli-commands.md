@@ -3,7 +3,7 @@
 Every `qa` command and the local LLM commands, in one place.
 Run them from the repository root, `E:\Research_Proects\ntests`. `qa` below means `.\agents\qa.cmd`.
 
-Runs are headless; add `--watch` to see the browser. Projects live in `workspace\projects\<name>\` (change it with the `QA_WORKSPACE` environment variable).
+Runs are headless; add `--watch` to see the browser. The browser keeps the project's last cookies and storage between runs, so a login carries over; `--fresh-browser` starts signed out. `--ask-before-risky SECONDS` asks you in the terminal before deleting, paying, publishing or changing security settings, instead of never doing them. Projects live in `workspace\projects\<name>\` (change it with the `QA_WORKSPACE` environment variable).
 
 ## Quick start
 
@@ -92,13 +92,13 @@ A hosted model is only checked, never started.
 | Command | What it does |
 |---|---|
 | `qa learn NAME [--visits N] [--actions N] [--watch]` | The learning agent learns the site. About 20 s per action, so 2 × 150 actions is about an hour |
-| `qa knowledge NAME [summary\|features\|pages\|flows\|apis\|gaps\|export] [--limit N] [--out DIR]` | Shows what is known. `summary` is the default. `export` writes the knowledge package to `--out` (passwords masked) |
+| `qa knowledge NAME [summary\|features\|pages\|flows\|operations\|apis\|gaps\|export] [--limit N] [--out DIR]` | Shows what is known. `summary` is the default. `operations` lists each form as a tester names it (create, search, sign-in), its fields (`*` required), its request and where its result shows. `export` writes the knowledge package to `--out` (passwords masked) |
 
 ## Testing: `qa test`, `qa run`
 
 | Command | What it does |
 |---|---|
-| `qa test NAME [--feature "sign in"] [--no-confirm] [--watch]` | Tests the site, or one feature in your words, from what is known. Each bug is re-run in a clean browser to confirm it unless `--no-confirm` |
+| `qa test NAME [--feature "sign in"] [--requirements FILE] [--no-confirm] [--watch]` | Tests the site, or one feature in your words, from what is known. Each bug is re-run in a clean browser to confirm it unless `--no-confirm`. `--requirements` is a JSON file of what fields must hold, checked as well as what the site declares: `{"Add Employee": {"First Name": {"required": true, "maxlength": 30}}}` (keys: required, maxlength, minlength, min, max, pattern) |
 | `qa test NAME --learn-first [--visits N] [--actions N]` | Learns first, then tests |
 | `qa test NAME --no-learning` | Never learns, even when nothing is known |
 | `qa test --all` | Tests every project |

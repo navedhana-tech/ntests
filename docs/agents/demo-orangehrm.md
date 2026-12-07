@@ -1,14 +1,14 @@
 # Demo: learn OrangeHRM, then test one feature, with `qa`
 
-Every command runs in PowerShell, from the repository root (`.\qa` is short for `.\agents\qa.cmd`):
+Every command runs in PowerShell, from the `agents` folder (`.\qa` runs `qa.cmd` there):
 
 ```powershell
-cd E:\Research_Proects\browser-kernal\browser_use
+cd E:\Research_Proects\ntests\agents
 .\qa --help
 ```
 
 A **project** is one website. It keeps the site's address, whether forms are allowed, its test login, everything learned
-and every test run, in `..\qa_workspace\<project>\`. Runs are headless; add `--watch` to show the browser (good for the
+and every test run, in `..\workspace\projects\<project>\`. Runs are headless; add `--watch` to show the browser (good for the
 demo audience).
 
 ## 0. Before the demo
@@ -51,7 +51,7 @@ tries what it finds. The second visit uses far fewer LLM calls: it reuses what t
 .\qa knowledge orangehrm gaps        # what it has not learned yet
 ```
 
-The full package is in `..\qa_workspace\orangehrm\website_knowledge\`, and a plain-words summary in `site_knowledge.md`.
+The full package is in `..\workspace\projects\orangehrm\website_knowledge\`, and a plain-words summary in `site_knowledge.md`.
 
 ## 4. Functional agent: test one feature
 
@@ -79,7 +79,7 @@ Result on 2026-11-06: 39 cases, 36 passed, 3 inconclusive (a tab or page already
 .\qa bugs orangehrm                  # confirmed bugs across runs, with their report files
 ```
 
-Each run's folder (`..\qa_workspace\orangehrm\test_runs\<time>-<feature>\`) holds `test_cases.html`, `report.html`,
+Each run's folder (`..\workspace\projects\orangehrm\test_runs\<time>-<feature>\`) holds `test_cases.html`, `report.html`,
 `bugs\BUG-*.md` (steps, expected, actual, console and network, screenshot), `results.json` and the knowledge it used.
 
 ## 6. Also worth showing

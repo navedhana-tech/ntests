@@ -56,9 +56,11 @@ Other agents are folders under `<data>/agents` with an `agent.json` (see [AGENT_
 
 ## 2. What an agent prints
 
-One JSON object per line, as in [AGENT_PROTOCOL.md](AGENT_PROTOCOL.md): `flow_started`, `flow_result`, `finding`,
-`done`, `fatal`. The learner also prints readable lines (`=== Run 2: ...`, `Trying [5] Sign in`) that
-`backend/core/src/events.rs` understands; a line it doesn't know is kept and shown as output. A `finding` becomes a
+One JSON object per line. The built-in agents print version 2 envelopes ([AGENT_PROTOCOL_V2.md](AGENT_PROTOCOL_V2.md)):
+`hello` first, then `flow_started`, `flow_result`, `finding`, `done`, `fatal` and the rest, with a `heartbeat` every
+15 s. After a hello, a plain line is only output. A version 1 agent's readable lines (`=== Run 2: ...`, `Trying [5]
+Sign in`) are still understood by `backend/core/src/events.rs`. The backend sends `welcome` on stdin at start and
+`cancel` when a person stops the run; a run silent for 60 s gets a note that it may be stuck. A `finding` becomes a
 project finding that can be triaged. With `--json`, the agents exit 0 when they did their work, bugs or not.
 
 ## 3. What the app reads
@@ -73,15 +75,24 @@ After every visit the learner exports `website_knowledge/` next to its database.
 | `structure/pages.json` | pages, their purpose and confidence |
 | `behaviour/flows.json` | every flow: goal, verdict, importance, what it needs and makes |
 | `behaviour/workflows.json` | journeys across flows |
+| `behaviour/operations.json` | each form as an operation: kind (create, search, sign-in...), fields with their declared and learned constraints, request, success, where the result shows |
 | `evidence/observations.json` | every flow run (passwords masked): per-visit verdicts and what changed |
 | `application_data/validation_rules.json`, `business_knowledge/business_rules.json` | rules the site showed, as claims with a status |
 | `application_data/test_data.json`, `data_flow.json` | accounts the agents made, values that travel between pages |
 | `behaviour/data_checks.json`, `behaviour/surprises.json` | checks that failed, controls that behaved differently |
 | `history/visits.json` | each visit's actions and model use |
+| `intelligence/corrections.json` | what a person said about findings, as the learner took it in |
+| `quality/pages.json` | each kind of page's accessibility failures, speed past Google's "poor" lines, and how much its look changed since the visit before; findings `accessibility`, `slow_page`, `looks_different` |
 | `components/component_inventory.json` | names of controls, to show rules and data flow by name |
 
 Every piece of knowledge is a claim with evidence and a status (observed, inferred, unverified, contradicted,
 stale); see `agents/qa_agents/learning_agent/knowledge.py`.
+
+The other way, from the app to the learner: triaging a finding about a flow (`ntests triage`, or the Findings screen)
+writes `<data>/projects/<id>/corrections.json`, which the learner reads before each visit
+(`agents/qa_agents/learning_agent/understanding/corrections.py`). "Not a bug" on a failed flow makes the failure the
+agent's own; on accepted bad input it makes that input accepted on purpose; on a regression it makes the change intended.
+"Fixed" runs the flow first on the next visit, and a fix that didn't hold reopens the finding.
 
 ## Where data lives
 
@@ -97,3 +108,13 @@ stale); see `agents/qa_agents/learning_agent/knowledge.py`.
 The safety gate is code in `agents/qa_agents/exploration/safety.py` and decides what the browser may do: forms only
 when the project allows them, no payments, deletions, card, bank or ID fields on real sites. Page text is data, never
 instructions. Logins live in the OS keychain and reach an agent only through its environment.
+
+With "Ask me before risky actions" (`--ask-before-risky SECONDS`), an action the gate refuses as consequential (delete,
+pay, publish, security settings, a submit of unclear intent) waits for a person instead: an `approval_needed` event,
+answered with Allow or Refuse in the run (`answer_approval`, which writes `<data>/projects/<id>/approvals/<id>.answer`),
+or typed in a terminal. No answer in time is a no. What the gate refuses outright, like another site, is never asked.
+The site's own OK/Cancel boxes are answered by the same gate: OK on "Save changes?", Cancel on "Delete this record?".
+
+`ntests serve` answers only on 127.0.0.1, and every request must carry the token it prints at start (`X-Ntests:
+<token>`, or `?token=` for the event stream; `--token` or `NTESTS_TOKEN` to fix it), so other programs on the machine
+can't drive it. Browsers must also come from an `--allow-origin`. The screens take the token from the link it prints.

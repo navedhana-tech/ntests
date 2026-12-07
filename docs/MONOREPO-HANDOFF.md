@@ -106,9 +106,9 @@ Left to do:
       pages/elements, 11 model calls, 128 s of model time), 50 flows found, 1 tried
 - [ ] The desktop app itself (`pnpm tauri dev`) was never opened on this machine: Smart App Control blocks Rust
       builds on Windows. Try it after turning Smart App Control off, or on another machine.
-- [ ] Tell the user: the old data in `E:\Research_Proects\browser-kernal\qa_workspace` is not moved; copy a project
-      folder into `workspace\projects\` to keep using it from the CLI. Desktop projects made before this change were
-      read by host under `<data>/sites/`; they now read `<data>/projects/<id>/` and show empty until learned again.
+- [x] Old data: every project in `E:\Research_Proects\browser-kernal\qa_workspace` was copied (not moved) to
+      `workspace\projects\` on 2026-12-02 and opens with `qa`. The copies' file times are the copy's, so "Learned" shows
+      2026-12-02. The desktop app's database had no projects, so nothing was lost there; it reads `<data>/projects/<id>/`.
 
 ## How to verify each part
 
