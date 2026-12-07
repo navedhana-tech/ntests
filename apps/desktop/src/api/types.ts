@@ -292,6 +292,8 @@ export interface RunEvent {
   nextStep?: string;
   /** For approval_needed: the question to answer */
   id?: string;
+  /** When a version 2 agent sent it; older agents' lines carry no time */
+  at?: string;
 }
 
 export interface RunDetail {

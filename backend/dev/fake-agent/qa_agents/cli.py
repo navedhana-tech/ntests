@@ -8,6 +8,8 @@ the real thing, and leaves the knowledge package the real agents export, in QA_W
     NTESTS_FAKE_FAIL=1          stops the way a missing model does
     NTESTS_FAKE_BREAK=Register  flows whose goal contains this fail from the second visit on: a regression
     NTESTS_FAKE_JSON=1          the learner also prints two findings as JSON lines, as in docs/AGENT_PROTOCOL.md
+    NTESTS_FAKE_ASK=60          the learner asks once to send a form and waits up to this many seconds for the answer,
+                                the way `--ask-before-risky` does (agents/qa_agents/learning_agent/approvals.py)
 """
 
 import argparse
@@ -24,6 +26,7 @@ from urllib.parse import urlsplit
 
 DELAY = float(os.environ.get('NTESTS_FAKE_DELAY', '0.4'))
 BREAKING = os.environ.get('NTESTS_FAKE_BREAK', '').lower()
+ASK_SECONDS = float(os.environ.get('NTESTS_FAKE_ASK') or 0)
 RECORDED = Path(__file__).resolve().parent.parent / 'recorded_run.txt'
 STOPPED = threading.Event()  # the orchestrator's cancel (docs/AGENT_PROTOCOL_V2.md), which a real agent obeys too
 
@@ -41,6 +44,28 @@ def listen():
 
 def emit(kind, text, **fields):
     print(json.dumps({'type': kind, 'text': text, **fields}), flush=True)
+
+
+def ask(folder: Path, what: str, why: str) -> bool:
+    """Asks for a person's OK as the real agents do: a question file, then its answer file, and no answer in time is a no."""
+    ask_id = hashlib.sha1(f'{what}|{why}|{time.time()}'.encode()).hexdigest()[:12]
+    approvals = folder / 'approvals'
+    approvals.mkdir(parents=True, exist_ok=True)
+    request, answer = approvals / f'{ask_id}.json', approvals / f'{ask_id}.answer'
+    request.write_text(json.dumps({'id': ask_id, 'what': what, 'why': why, 'asked_at': time.time(), 'wait_seconds': ASK_SECONDS}), encoding='utf-8')
+    emit('approval_needed', f'May the agent {what}? ({why})', id=ask_id, what=what, why=why, wait_seconds=ASK_SECONDS)
+    yes, deadline = False, time.monotonic() + ASK_SECONDS
+    try:
+        while time.monotonic() < deadline and not STOPPED.is_set():
+            if answer.is_file():
+                yes = answer.read_text(encoding='utf-8').strip().lower() in {'yes', 'y', 'approve', 'approved', 'ok'}
+                break
+            time.sleep(0.25)
+        emit('approval_answered', f'{"Allowed" if yes else "Not allowed"}: {what}', id=ask_id, allowed=yes)
+        return yes
+    finally:
+        request.unlink(missing_ok=True)
+        answer.unlink(missing_ok=True)
 
 
 class Memory:
@@ -87,7 +112,7 @@ def learn(args, memory: Memory) -> int:
         print(f'\nStopped before opening the browser: The local model at {os.environ.get("LOCAL_LLM_BASE_URL")} does not answer.', flush=True)
         return 2
     first = len(memory.data['visits']) + 1
-    visit, done, page, flow = first - 1, 0, '/', None
+    visit, done, page, flow, asked = first - 1, 0, '/', None, not ASK_SECONDS
     for line in RECORDED.read_text(encoding='utf-8').splitlines():
         text = line.strip()
         if text.startswith('=== Run '):
@@ -122,6 +147,9 @@ def learn(args, memory: Memory) -> int:
         elif text.startswith('Site overview: '):
             memory.data['overview'] = text.removeprefix('Site overview: ')
         print(line, flush=True)
+        if not asked and text.startswith('LLM on'):
+            asked = True
+            ask(memory.folder, 'send the contact form with test data', 'sending a form can reach real people')
         if STOPPED.wait(DELAY * (3 if text.startswith(('LLM on', 'Understood')) else 1)):
             break
     if flow:

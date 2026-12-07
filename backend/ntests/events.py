@@ -35,6 +35,7 @@ class Event:
     evidence: str | None = None  # for a finding: what was seen
     next_step: str | None = None  # for a finding: what a tester should do to confirm it
     id: str | None = None  # for approval_needed: the question's id, to answer it
+    at: str | None = None  # when a version 2 agent sent it (its envelope's `at`); version 1 lines carry no time
 
     def wire(self) -> dict[str, Any]:
         """As the screens get it: fields with no value are left out."""
@@ -76,7 +77,8 @@ def _unwrap_envelope(value: Any) -> Any:
     if not isinstance(version, int) or isinstance(version, bool) or version < 2:
         return value
     data = value.get('data')
-    return {**(data if isinstance(data, dict) else {}), 'type': value.get('type')}
+    at = value.get('at')
+    return {**(data if isinstance(data, dict) else {}), 'type': value.get('type'), **({'at': at} if isinstance(at, str) else {})}
 
 
 def is_hello(line: str) -> bool:

@@ -31,3 +31,6 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 24-team.jpg | Team (phase 1 of the factory redesign): staff by role, status lights, experience per client, open roles |
 | 25-bug-tickets.jpg | A client's bug tickets: number, who filed it, status, evidence and your decision |
 | 26-work-order-dialog.jpg | New work order: who works on it, by role, and the Site analyst's instructions |
+| 27-work-order-ask.jpg | A work order as a conversation (phase 2): the Site analyst asks for your OK, answered inline |
+| 28-work-order-conversation.jpg | A finished work order: flow cards, bug tickets filed in the thread, the brief and progress beside it |
+| 29-job-everyone.jpg | A job's Everyone tab: the Site analyst's and the Functional tester's threads as one conversation |

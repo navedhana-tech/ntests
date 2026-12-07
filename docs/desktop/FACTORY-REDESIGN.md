@@ -204,6 +204,16 @@ agent (`backend/dev/fake-agent`) and a real client, screenshots in `docs/desktop
 2. **The work order.** `say.ts` and the thread, ask cards answered inline, job tabs. *Check:* a fake-agent run and a
    real learner run read as a conversation with no event dropped; an approval answered from the thread reaches the
    agent.
+   *Done*: `screens/workorder/` replaces the run page: `say.ts` (every event kind as a first-person sentence; a kind
+   not known yet shows its own text), `Thread.tsx` (flow cards with their results under them, tickets, ask cards with
+   Allow and Refuse, visit dividers, who is speaking and what they're doing now) and `WorkOrder.tsx` (job tabs with
+   Everyone, the brief and progress beside the thread, raw log). The backend keeps a v2 event's `at`, so a job's
+   threads merge by time; without times they follow one another. The fake agent asks for approval with
+   `NTESTS_FAKE_ASK=<seconds>`, as `--ask-before-risky` does. Checked against `ntests serve`: a two-visit run replaying
+   a real learner's recorded output showed all 84 events (12 flow cards holding 19 lines, 53 other messages);
+   Allow and Refuse from the thread each reached the agent ("Allowed: …", "Not allowed: …"); a job of the Site
+   analyst and the Functional tester read as one conversation. No real run log was on this machine to replay beyond
+   the recorded one. Screenshots 27 to 29.
 3. **Floor and Inbox.** Needs-you list, staff cards with live status from the event stream, today and coming up.
    *Check:* starting, stopping and an approval each update the Floor without reloading.
 4. **Clients, coverage, bug board, lines.** Client page tabs, coverage grid, the board with drag and keys, lines.

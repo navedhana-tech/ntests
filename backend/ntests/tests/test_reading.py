@@ -15,7 +15,7 @@ def test_version_2_envelopes_are_read_and_plain_lines_after_a_hello_are_only_out
     lines = [
         '=== Run 1: https://shop.test/ (up to 5 actions) ===',
         '{"v": 2, "seq": 1, "type": "hello", "data": {"agent": "qa learn", "protocol": {"min": 1, "max": 2}}}',
-        '{"v": 2, "seq": 2, "type": "flow_started", "data": {"text": "Sign in", "importance": 4, "replay": true}}',
+        '{"v": 2, "seq": 2, "type": "flow_started", "at": "2026-12-07T10:00:05+00:00", "data": {"text": "Sign in", "importance": 4, "replay": true}}',
         '  Trying [3] Looks like a flow but is only output now',
         '{"v": 2, "seq": 3, "type": "heartbeat", "data": {}}',
         '{"v": 2, "seq": 4, "type": "welcome", "data": {"run": "r1"}}',
@@ -26,6 +26,7 @@ def test_version_2_envelopes_are_read_and_plain_lines_after_a_hello_are_only_out
     events = parse_all(lines)
     assert [e.kind for e in events] == ['visit', 'flow_started', 'output', 'finding', 'note', 'error']
     assert (events[1].importance, events[1].replay) == (4, True)
+    assert events[1].at == '2026-12-07T10:00:05+00:00' and events[0].at is None, 'v2 messages keep when they were sent'
     assert events[3].next_step == 'Look' and events[4].text == 'Something new'
     assert is_hello(lines[1]) and not is_hello(lines[2])
 
