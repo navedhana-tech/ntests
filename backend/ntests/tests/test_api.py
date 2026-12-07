@@ -1,0 +1,152 @@
+"""The commands the screens call, by name with JSON arguments, and the HTTP server that carries them (ported from the Rust
+tests of api.rs and serve.rs)."""
+
+import http.client
+import json
+import sys
+
+import pytest
+
+from ntests import Error, api, paths
+from ntests.models import Run
+from ntests.runner import Ended
+from ntests.server import Backend, new_token
+from ntests.store import now
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv('NTESTS_HOME', str(tmp_path))
+    return tmp_path
+
+
+def _project(name='Shop'):
+    return api.dispatch('create_project', {'input': {'name': name, 'url': 'https://shop.test/', 'environment': 'staging', 'allowForms': False}})
+
+
+def test_commands_answer_json_and_refuse_what_is_wrong(home):
+    shop = _project()
+    assert shop['name'] == 'Shop' and shop['allowForms'] is False and shop['fieldValues'] == {}
+    summaries = api.dispatch('list_projects', {})
+    assert summaries[0]['project']['id'] == shop['id'] and summaries[0]['overview'] is None and summaries[0]['openFindings'] == 0
+    assert api.dispatch('understanding', {'projectId': shop['id']}) is None
+    assert api.dispatch('list_runs', {}) == [] and api.dispatch('notifications', {}) == []
+    settings = api.dispatch('get_settings', {})
+    settings['defaultVisits'] = 4
+    assert api.dispatch('save_settings', {'settings': settings})['defaultVisits'] == 4
+    assert api.dispatch('about', {})['version'] == '0.1.0'
+    assert [a['id'] for a in api.dispatch('list_agents', {'quick': True})][:3] == ['learning', 'functional', 'playwright']
+    assert 'learning' in api.dispatch('set_agent_enabled', {'id': 'learning', 'enabled': False})[0]['id']
+    assert api.dispatch('get_settings', {})['disabledAgents'] == ['learning']
+
+    with pytest.raises(Error) as e:
+        api.dispatch('no_such_thing', {})
+    assert e.value.code == 'not_found'
+    with pytest.raises(Error, match='Missing input'):
+        api.dispatch('create_project', {})
+    with pytest.raises(Error, match='wrong type'):
+        api.dispatch('get_project', {'id': 5})
+    with pytest.raises(Error, match='wrong type'):
+        api.dispatch('create_project', {'input': {'name': 1, 'url': 'x', 'environment': 'local', 'allowForms': False}})
+    with pytest.raises(Error) as e:
+        api.dispatch('get_project', {'id': 'nope'})
+    assert e.value.code == 'not_found'
+
+    plan = api.dispatch('save_plan', {'plan': {'projectId': shop['id'], 'name': 'Nightly', 'steps': [{'visits': 1, 'actions': 5}]}})
+    assert api.dispatch('list_plans', {'projectId': shop['id']})[0]['id'] == plan['id'] and plan['stopOnFailure'] is True
+    api.dispatch('delete_plan', {'id': plan['id']})
+    shared = api.dispatch('export_projects', {})
+    api.dispatch('delete_project', {'id': shop['id'], 'forgetSite': True})
+    assert api.dispatch('import_projects', {'text': shared}) == 1
+
+
+def test_a_risky_action_is_answered_only_while_the_agent_asks_it_by_its_id(home):
+    shop = _project()
+    approvals = paths.project_dir(shop['id']) / 'approvals'
+    approvals.mkdir(parents=True)
+    (approvals / 'ab12.json').write_text('{"id": "ab12", "action": "delete"}', encoding='utf-8')
+    for bad in ('', '../ab12', 'ab12/../x', 'zz', 'cd34'):
+        with pytest.raises(Error):
+            api.dispatch('answer_approval', {'projectId': shop['id'], 'id': bad, 'allowed': True})
+    assert len(api.dispatch('pending_approvals', {'projectId': shop['id']})) == 1
+    api.dispatch('answer_approval', {'projectId': shop['id'], 'id': 'ab12', 'allowed': False})
+    assert (approvals / 'ab12.answer').read_text() == 'no'
+
+
+def test_a_run_shows_its_lines_events_and_group(home):
+    shop = _project()
+    log = home / 'r1.log'
+    log.write_bytes(b'=== Run 1: https://shop.test/ (up to 5 actions) ===\r\n  Trying [3] Save\n')
+    from ntests.store import Store
+    store = Store(paths.app_db())
+    store.insert_run(Run(id='r1', project_id=shop['id'], group_id='r1', status='completed', visits=1, actions=5, headless=True,
+                         allow_forms=False, vision=False, started_at=now(), log_path=str(log)))
+    store.close()
+    detail = api.dispatch('get_run', {'runId': 'r1'})
+    assert detail['lines'] == ['=== Run 1: https://shop.test/ (up to 5 actions) ===', '  Trying [3] Save']
+    assert [e['kind'] for e in detail['events']] == ['visit', 'flow_started'] and detail['events'][1]['importance'] == 3
+    assert [r['id'] for r in detail['group']] == ['r1'] and detail['plan'] is None
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='uses the Windows Credential Manager')
+def test_a_login_is_kept_in_the_keychain_and_only_its_keyword_in_the_project(home):
+    shop = _project()
+    project = api.dispatch('save_login', {'projectId': shop['id'], 'keyword': ' Password ', 'value': 's3cret'})
+    try:
+        assert project['logins'] == ['password'] and 's3cret' not in json.dumps(project)
+    finally:
+        assert api.dispatch('remove_login', {'projectId': shop['id'], 'keyword': 'password'})['logins'] == []
+
+
+def test_tokens_are_random():
+    assert len(new_token()) == 32 and new_token() != new_token()
+
+
+def _ask(backend, method, path, body=None, headers=None):
+    connection = http.client.HTTPConnection('127.0.0.1', backend.port, timeout=10)
+    connection.request(method, path, body=json.dumps(body) if body is not None else None, headers=headers or {})
+    response = connection.getresponse()
+    data = response.read()
+    connection.close()
+    return response.status, dict(response.getheaders()), data
+
+
+def test_the_server_answers_only_with_its_token_from_an_allowed_origin_and_serves_the_screens(home):
+    screens = home / 'dist'
+    (screens / 'assets').mkdir(parents=True)
+    (screens / 'index.html').write_text('<!doctype html><title>ntests</title>', encoding='utf-8')
+    (screens / 'assets' / 'app.js').write_text('console.log(1)', encoding='utf-8')
+    (home / 'secret.txt').write_text('no', encoding='utf-8')
+    backend = Backend(0, allowed=['http://localhost:1420'], screens=screens)
+    backend.start(scheduler=False)
+    try:
+        token = {'X-Ntests': backend.token}
+        assert _ask(backend, 'POST', '/api/about', {})[0] == 401
+        status, _, body = _ask(backend, 'POST', '/api/about', {}, token)
+        assert status == 200 and json.loads(body)['ok']['version'] == '0.1.0'
+        status, _, body = _ask(backend, 'POST', '/api/get_project', {'id': 'nope'}, token)
+        assert status == 404 and json.loads(body)['error']['code'] == 'not_found'
+        assert _ask(backend, 'POST', '/api/about', {}, {**token, 'Origin': 'https://evil.test'})[0] == 403
+        status, headers, _ = _ask(backend, 'OPTIONS', '/api/about', headers={'Origin': 'http://localhost:1420'})
+        assert status == 204 and headers['Access-Control-Allow-Origin'] == 'http://localhost:1420'
+        assert _ask(backend, 'POST', '/api/about', {}, {**token, 'Origin': backend.url})[0] == 200, 'its own screens may call it'
+
+        status, headers, body = _ask(backend, 'GET', '/assets/app.js')
+        assert status == 200 and headers['Content-Type'] == 'text/javascript' and body == b'console.log(1)'
+        assert b'<title>ntests</title>' in _ask(backend, 'GET', '/projects/p1')[2], "the app's own routes get its page"
+        assert b'no' != _ask(backend, 'GET', '/../secret.txt')[2] and b'<title>' in _ask(backend, 'GET', '/%2e%2e/secret.txt')[2]
+
+        # Run updates reach a page listening on the event stream
+        connection = http.client.HTTPConnection('127.0.0.1', backend.port, timeout=10)
+        connection.request('GET', f'/api/events?token={backend.token}')
+        stream = connection.getresponse()
+        assert stream.status == 200 and stream.getheader('Content-Type') == 'text/event-stream'
+        import time
+        time.sleep(0.2)
+        backend.publish(Ended(Run(id='r9', project_id='p', status='completed', visits=1, actions=1, headless=True,
+                                  allow_forms=False, vision=False, started_at='t', log_path='x')))
+        line = stream.fp.readline().decode()
+        assert line.startswith('data: ') and json.loads(line[6:])['type'] == 'Ended' and json.loads(line[6:])['run']['id'] == 'r9'
+        connection.close()
+    finally:
+        backend.stop()

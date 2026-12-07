@@ -1,28 +1,49 @@
-// One way to reach the backend: Tauri commands in the desktop app, or `ntests serve` over HTTP when the screens run in
-// a browser (pnpm dev). Same command names and arguments either way.
+// The one way to reach the backend: its commands over HTTP. The desktop app (python -m ntests.desktop) serves these
+// screens and the commands from one address and opens its window with a link carrying the token; `ntests serve` does the
+// same for the screens in a browser (pnpm dev). Desktop-only actions go through the window's bridge (`desktop` below).
 
 import type {
   About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate,
   Settings, TriageStatus, Understanding,
 } from "./types";
 
-export const inTauri = "__TAURI_INTERNALS__" in window;
-const SERVE_URL = (import.meta.env.VITE_NTESTS_URL as string | undefined) ?? "http://127.0.0.1:7450";
+/** What the desktop window offers the screens (backend/ntests/desktop.py), as pywebview gives it. */
+interface Bridge {
+  quit(stopRuns: boolean): Promise<void>;
+  hide_to_tray(): Promise<void>;
+  save_text(name: string, text: string): Promise<string | null>;
+  open_json(): Promise<string | null>;
+  open_folder(path: string): Promise<void>;
+  open_url(url: string): Promise<void>;
+}
 
-/** The token `ntests serve` printed: from the link it printed (?ntests_token=), kept for this tab, or VITE_NTESTS_TOKEN. */
-function serveToken(): string {
-  const fromLink = new URLSearchParams(location.search).get("ntests_token");
+/** Whether these screens are in the desktop window, which says so in the link it opens them with. */
+export const inDesktop = fromLink("ntests_desktop", undefined) === "1";
+
+/** The desktop window's bridge, or undefined in a browser. */
+export function bridge(): Bridge | undefined {
+  return (window as unknown as { pywebview?: { api?: Bridge } }).pywebview?.api;
+}
+
+/** A value the link that opened this tab carried (?ntests_token=, ?ntests_url=), kept for this tab, or a build setting. */
+function fromLink(name: string, fallback: string | undefined): string | undefined {
+  const params = new URLSearchParams(location.search);
+  const given = params.get(name);
   try {
-    if (fromLink) {
-      sessionStorage.setItem("ntests_token", fromLink);
-      history.replaceState(null, "", location.pathname + location.hash); // keep it out of the address bar and history
+    if (given) {
+      sessionStorage.setItem(name, given);
+      params.delete(name);
+      const rest = params.toString();
+      history.replaceState(null, "", location.pathname + (rest ? `?${rest}` : "") + location.hash); // out of the address bar and history
     }
-    return fromLink ?? sessionStorage.getItem("ntests_token") ?? (import.meta.env.VITE_NTESTS_TOKEN as string | undefined) ?? "";
+    return given ?? sessionStorage.getItem(name) ?? fallback;
   } catch {
-    return fromLink ?? (import.meta.env.VITE_NTESTS_TOKEN as string | undefined) ?? "";
+    return given ?? fallback;
   }
 }
-const SERVE_TOKEN = inTauri ? "" : serveToken();
+
+const SERVE_URL = fromLink("ntests_url", import.meta.env.VITE_NTESTS_URL as string | undefined) ?? "http://127.0.0.1:7450";
+const SERVE_TOKEN = fromLink("ntests_token", import.meta.env.VITE_NTESTS_TOKEN as string | undefined) ?? "";
 
 export class BackendError extends Error {
   code: string;
@@ -40,10 +61,6 @@ function toError(e: unknown): BackendError {
 
 async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   try {
-    if (inTauri) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<T>(command, args);
-    }
     const response = await fetch(`${SERVE_URL}/api/${command}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Ntests": SERVE_TOKEN },
@@ -65,20 +82,6 @@ async function call<T>(command: string, args: Record<string, unknown> = {}): Pro
 
 /** Hears every run's printed lines and its end. Returns a function that stops listening. */
 export function onRunUpdate(handler: (update: RunUpdate) => void): () => void {
-  if (inTauri) {
-    let stop: (() => void) | undefined;
-    let cancelled = false;
-    import("@tauri-apps/api/event").then(({ listen }) =>
-      listen<RunUpdate>("run-update", (e) => handler(e.payload)).then((unlisten) => {
-        if (cancelled) unlisten();
-        else stop = unlisten;
-      }),
-    );
-    return () => {
-      cancelled = true;
-      stop?.();
-    };
-  }
   const source = new EventSource(`${SERVE_URL}/api/events?token=${encodeURIComponent(SERVE_TOKEN)}`);
   source.onmessage = (e) => handler(JSON.parse(e.data));
   return () => source.close();
@@ -130,23 +133,18 @@ export const api = {
 
 /** The desktop window: quitting, hiding to the tray, and the close button pressed while runs go on. */
 export const desktop = {
-  quit: (stopRuns: boolean) => (inTauri ? call<void>("quit_app", { stopRuns }) : Promise.resolve()),
-  hideToTray: () => (inTauri ? call<void>("hide_to_tray") : Promise.resolve()),
+  quit: (stopRuns: boolean) => bridge()?.quit(stopRuns) ?? Promise.resolve(),
+  hideToTray: () => bridge()?.hide_to_tray() ?? Promise.resolve(),
+  /** The window says so with an event when its close button is pressed while runs go on. */
   onCloseRequested(handler: (running: number) => void): () => void {
-    if (!inTauri) return () => {};
-    let stop: (() => void) | undefined;
-    import("@tauri-apps/api/event").then(({ listen }) => listen<number>("close-requested", (e) => handler(e.payload)).then((u) => (stop = u)));
-    return () => stop?.();
+    const heard = (e: Event) => handler((e as CustomEvent<number>).detail);
+    window.addEventListener("ntests-close-requested", heard);
+    return () => window.removeEventListener("ntests-close-requested", heard);
   },
   /** Saves text where the user picks, or downloads it in a browser. Returns where, or null if cancelled. */
   async saveText(name: string, text: string): Promise<string | null> {
-    if (inTauri) {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const path = await save({ defaultPath: name, filters: [{ name: "File", extensions: [name.split(".").pop() ?? "txt"] }] });
-      if (!path) return null;
-      await call<void>("save_text", { path, text });
-      return path;
-    }
+    const window = bridge();
+    if (window) return window.save_text(name, text);
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     link.download = name;
@@ -156,11 +154,8 @@ export const desktop = {
   },
   /** A JSON file the user picks, as text, or null if cancelled. */
   async openJson(): Promise<string | null> {
-    if (inTauri) {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const path = await open({ multiple: false, filters: [{ name: "ntests projects", extensions: ["json"] }] });
-      return typeof path === "string" ? call<string>("read_text", { path }) : null;
-    }
+    const window = bridge();
+    if (window) return window.open_json();
     return new Promise((resolve) => {
       const input = document.createElement("input");
       input.type = "file";
@@ -170,10 +165,6 @@ export const desktop = {
     });
   },
   async openFolder(path: string) {
-    if (inTauri) {
-      // Revealing is in the opener plugin's default permissions; opening any path is not
-      const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
-      await revealItemInDir(path);
-    }
+    await bridge()?.open_folder(path);
   },
 };

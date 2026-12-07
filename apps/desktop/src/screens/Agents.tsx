@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bot, CheckCircle2, FolderOpen, Plus, RefreshCw, XCircle } from "lucide-react";
-import { api, desktop, inTauri } from "../api/client";
+import { api, desktop, inDesktop } from "../api/client";
 import type { Agent } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
 import { Badge, Button, ErrorBox, Loading, Toggle, useLoad } from "../components/ui";
@@ -66,7 +66,7 @@ function AgentCard({ agent, onToggle, busy }: { agent: Agent; onToggle: (on: boo
           <Toggle checked={agent.enabled} disabled={busy} onChange={onToggle} label={agent.enabled ? "On" : "Off"}
             hint={agent.builtin ? "Runs use this agent. Turned off, runs can't start." : "Turned off, it isn't offered for runs."} />
         )}
-        {inTauri && agent.folder && <Button small kind="ghost" onClick={() => desktop.openFolder(agent.folder)}><FolderOpen size={13} /> Show folder</Button>}
+        {inDesktop && agent.folder && <Button small kind="ghost" onClick={() => desktop.openFolder(agent.folder)}><FolderOpen size={13} /> Show folder</Button>}
       </div>
     </div>
   );
@@ -96,7 +96,7 @@ export function Agents() {
   const openFolder = async () => {
     try {
       const folder = await api.agentsFolder();
-      if (inTauri) await desktop.openFolder(folder);
+      if (inDesktop) await desktop.openFolder(folder);
       else toast(`Agents folder: ${folder}`, "info");
     } catch (e) {
       toast((e as Error).message, "fail");

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { Activity, Bot, Circle, FolderPlus, History, LayoutGrid, Search, Settings as SettingsIcon } from "lucide-react";
-import { api, inTauri, onRunUpdate } from "../api/client";
+import { api, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { NewProjectModal } from "../screens/NewProject";
 import { CloseGuard, NotificationBell, ShortcutsHelp, ThemeButton, useShortcuts, useTheme } from "./Desktop";
@@ -38,81 +38,6 @@ export function Logo({ size = 22 }: { size?: number }) {
       <path d="M9 23V9l7 9" fill="none" stroke="#11140A" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
       <path d="m16 18 7-9v14" fill="none" stroke="#11140A" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
-  );
-}
-
-function WindowButtons() {
-  if (!inTauri) return null;
-  const [maximized, setMaximized] = useState(false);
-
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let mounted = true;
-    (async () => {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        const win = getCurrentWindow();
-        const isMax = await win.isMaximized();
-        if (mounted) setMaximized(isMax);
-        unlisten = await win.onResized(async () => {
-          if (mounted) {
-            setMaximized(await win.isMaximized());
-          }
-        });
-      } catch {
-        // Ignored outside Tauri runtime
-      }
-    })();
-    return () => {
-      mounted = false;
-      if (unlisten) unlisten();
-    };
-  }, []);
-
-  const act = async (what: "minimize" | "toggleMaximize" | "close") => {
-    try {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
-      const win = getCurrentWindow();
-      await win[what]();
-      if (what === "toggleMaximize") {
-        setTimeout(async () => {
-          setMaximized(await win.isMaximized());
-        }, 50);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  return (
-    <div className="window-buttons">
-      <button aria-label="Minimize" onClick={() => act("minimize")} title="Minimize">
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <path d="M 0 5.5 H 10" stroke="currentColor" strokeWidth="1" />
-        </svg>
-      </button>
-      <button
-        aria-label={maximized ? "Restore Down" : "Maximize"}
-        onClick={() => act("toggleMaximize")}
-        title={maximized ? "Restore Down" : "Maximize"}
-      >
-        {maximized ? (
-          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-            <path d="M 2.5 2.5 V 0.5 H 9.5 V 7.5 H 7.5" fill="none" stroke="currentColor" strokeWidth="1" />
-            <rect x="0.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1" />
-          </svg>
-        ) : (
-          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-            <rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="1" />
-          </svg>
-        )}
-      </button>
-      <button aria-label="Close" className="close" onClick={() => act("close")} title="Close">
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <path d="M 0.5 0.5 L 9.5 9.5 M 9.5 0.5 L 0.5 9.5" fill="none" stroke="currentColor" strokeWidth="1" />
-        </svg>
-      </button>
-    </div>
   );
 }
 
@@ -177,16 +102,15 @@ export function Shell() {
   return (
     <Ctx.Provider value={value}>
       <div className="app">
-        <header className="titlebar" data-tauri-drag-region>
+        <header className="titlebar">
           <Logo />
-          <span className="brand" data-tauri-drag-region>ntests</span>
+          <span className="brand">ntests</span>
           <button className="search-trigger" onClick={() => setPaletteOpen(true)}>
             <Search size={14} /> <span className="grow">Go to a project, screen or action</span> <kbd>Ctrl K</kbd>
           </button>
           <div className="titlebar-right">
             <NotificationBell />
             <ThemeButton choice={theme.choice} cycle={theme.cycle} />
-            <WindowButtons />
           </div>
         </header>
         <nav className="sidebar" aria-label="Main">

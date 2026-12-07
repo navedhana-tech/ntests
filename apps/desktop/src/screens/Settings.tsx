@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Copy, Cpu, Download, FileDown, FolderOpen, HardDrive, Info, RefreshCw, Terminal, Trash2, Upload, Users, XCircle } from "lucide-react";
-import { api, desktop, inTauri } from "../api/client";
+import { api, desktop, inDesktop } from "../api/client";
 import type { Settings as SettingsT } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
 import { Button, ErrorBox, Field, Loading, Toggle, useLoad } from "../components/ui";
@@ -167,7 +167,7 @@ function DataCard() {
     <div className="card">
       <div className="card-title-row">
         <h3><HardDrive size={15} /> Data</h3>
-        {inTauri && disk.data && <Button small kind="ghost" onClick={() => desktop.openFolder(disk.data!.dataDir)}><FolderOpen size={13} /> Open folder</Button>}
+        {inDesktop && disk.data && <Button small kind="ghost" onClick={() => desktop.openFolder(disk.data!.dataDir)}><FolderOpen size={13} /> Open folder</Button>}
       </div>
       {disk.error ? <ErrorBox message={disk.error} onRetry={disk.reload} /> : !disk.data ? <Loading /> : (
         <>
