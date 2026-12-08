@@ -4,7 +4,7 @@ read-back only where records are listed."""
 
 from __future__ import annotations
 
-from qa_agents.functional.cases import TestCase, build_cases
+from qa_agents.functional.cases import TestCase, build_cases, key_paths, missing_paths
 from qa_agents.functional.runner import BLOCKED, FAILED, INCONCLUSIVE, PASSED, _against_oracle, emptied
 from qa_agents.knowledge.memory_graph import component_id
 from qa_agents.learning_agent.knowledge import KnowledgePackage, export
@@ -92,6 +92,18 @@ def test_a_form_that_never_worked_still_must_not_break_the_server(tmp_path):
     assert judged(['POST /api/reset 404'])[0] == PASSED, 'refused, but answered: no server error'
     assert judged(['POST /api/reset 500'])[0] == FAILED
     assert judged([])[0] == INCONCLUSIVE, "the browser's own check may have stopped it"
+
+
+def test_an_answer_is_compared_field_by_field_inside_it_too():
+    learned = key_paths({'message': 'string', 'user': {'id': 'number', 'email': 'string'}, 'bookings': [{'id': 'number', 'note': 'string'}]})
+    assert learned == ['bookings', 'bookings[].id', 'bookings[].note', 'message', 'user', 'user.email', 'user.id']
+    assert missing_paths(learned, key_paths({'message': 'Signed in', 'bookings': [{'id': 1, 'note': 'x'}]})) == ['user', 'user.email', 'user.id']
+    assert missing_paths(learned, key_paths({'message': 'ok', 'user': {'id': 1, 'email': 'a@b.c'}, 'bookings': []})) == [], 'an empty list hides nothing'
+    assert missing_paths(key_paths({'bookings': []}), key_paths({'bookings': [{'id': 1}]})) == [], 'learned empty, so nothing inside was known'
+    case = TestCase(kind='api', title='t', flows=['a'], oracle={'endpoint': 'POST /api/login', 'statuses': ['200'], 'keys': key_paths({'message': 's', 'user': {'id': 'n'}})}, expected='')
+    run = {'flow': 'a', 'verdict': 'worked', 'reply': [], 'tone': '', 'typed': {}, 'calls': [], 'went_to': '', 'page': ''}
+    status, actual = _against_oracle(case, [run], run, None, None, {'endpoint_calls': [(200, key_paths({'message': 'Signed in', 'token': 'x'}))]})
+    assert status == FAILED and actual == 'answered 200 without user, user.id', 'the user it signed in is gone from the answer'
 
 
 def test_a_request_body_is_sent_again_with_one_field_empty_and_other_emails_new():

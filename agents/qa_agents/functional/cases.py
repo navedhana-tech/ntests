@@ -188,6 +188,26 @@ def _data(k: _Knowledge) -> list[TestCase]:
     return cases
 
 
+def key_paths(value: Any, prefix: str = '') -> list[str]:
+    """Every field of a JSON answer, nested ones by their path (user.id, bookings[].note), so an object missing from inside
+    the answer shows. A list that came empty is marked by its path and [], as nothing inside it can be read."""
+    paths: list[str] = []
+    for key, inner in (value.items() if isinstance(value, dict) else []):
+        path = f'{prefix}{key}'
+        paths.append(path)
+        if isinstance(inner, dict):
+            paths += key_paths(inner, path + '.')
+        elif isinstance(inner, list):
+            paths += [path + '[]'] if not inner else [p for item in inner for p in key_paths(item, path + '[].')]
+    return sorted(set(paths))
+
+
+def missing_paths(expected: list[str], answered: list[str]) -> list[str]:
+    """What the answer lacks of what was seen before: nothing inside a list that came empty, and no "was empty" marker."""
+    empty = [p for p in answered if p.endswith('[]')]
+    return [p for p in expected if p not in answered and not p.endswith('[]') and not any(p.startswith(e + '.') for e in empty)]
+
+
 def _api(k: _Knowledge) -> list[TestCase]:
     """Each endpoint seen more than once, through a normal flow whose own runs called it and were answered with success: a
     refusal check may never reach it, and a flow merely ending on the same button may never send the request."""
@@ -208,7 +228,7 @@ def _api(k: _Knowledge) -> list[TestCase]:
         background = len(endpoint['called_by']) > MAX_CALLERS_OF_A_FEATURE and not endpoint['response']
         if through is None or endpoint['seen'] < 2 or background:
             continue
-        keys = sorted(endpoint['response']) if isinstance(endpoint['response'], dict) else []
+        keys = key_paths(endpoint['response'])
         cases.append(TestCase(kind=API, title=f'API answers as before: {name}', flows=[*k.setup_for(through), through],
                               oracle={'endpoint': name, 'statuses': sorted(endpoint['statuses']), 'keys': keys},
                               expected=f"{name} answers {', '.join(sorted(endpoint['statuses']))}" + (f" with {', '.join(keys)}" if keys else ''),

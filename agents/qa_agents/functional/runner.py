@@ -21,7 +21,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from pydantic import BaseModel, Field
 
 from qa_agents.functional.bugs import _classify_browser_error
-from qa_agents.functional.cases import REVIEW, TYPED, TestCase
+from qa_agents.functional.cases import REVIEW, TYPED, TestCase, key_paths, missing_paths
 from qa_agents.knowledge.memory_graph import component_id, page_type_of
 from qa_agents.learning_agent.learning_memory import flow_id_of, sign_in_flow
 from qa_agents.learning_agent.understanding.data_checks import in_order
@@ -158,7 +158,7 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         if status is None:
             return INCONCLUSIVE, f"{oracle['endpoint']} was called but its answer never arrived"
         # Fields are compared only on a success: an error's answer is about the error, as when the shape was learned
-        missing = [k for k in oracle['keys'] if keys is not None and k not in keys] if str(status).startswith('2') else []
+        missing = missing_paths(oracle['keys'], keys) if keys is not None and str(status).startswith('2') else []
         if str(status) not in oracle['statuses']:
             return FAILED, f'answered {status}, where it answered {", ".join(oracle["statuses"])} before'
         return (FAILED, f"answered {status} without {', '.join(missing)}") if missing else (PASSED, f'answered {status} with the same fields')
@@ -381,7 +381,7 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
             extra['endpoint_calls'] = []
             for call in matching:
                 body = await browser.response_body(call)
-                extra['endpoint_calls'].append((call.get('status'), sorted(body) if isinstance(body, dict) else None))
+                extra['endpoint_calls'].append((call.get('status'), key_paths(body) if isinstance(body, dict) else None))
         if 'resend_without' in case.oracle:
             extra['resent'] = await _resend_without(case.oracle['resend_without'], browser, seen_calls,
                                                     memory.observations._rows('AND id > ?', (start,)))
