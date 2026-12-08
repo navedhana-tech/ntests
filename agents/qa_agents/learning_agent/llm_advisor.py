@@ -15,7 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from qa_agents.knowledge.memory_graph import component_id, component_name
-from qa_agents.learning_agent.browser_actions_kinds import WRONG_PASSWORD, action_kind, fits
+from qa_agents.learning_agent.browser_actions_kinds import WRONG_PASSWORD, action_kind, fits, is_search_box
 from qa_agents.learning_agent.context_builder import LLM_ACTIONS, ContextBuilder, controls_for_llm
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
@@ -191,6 +191,11 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
                 note('llm_step_dropped')
             steps = [*steps[:filled[0]], {'component': component_id(submit), 'name': component_name(submit), 'value': '', 'action': ''}]
             note('llm_step_added')
+        if answer.intent == 'normal' and re.search(r'\bsearch', answer.goal, re.I) and not any(is_search_box(c) for c in used):
+            # Called a search, but it never uses the search box: on a real shop it ticked category filters, and whoever read
+            # its result took it for a search. A real search check is planned from the box itself (structural_flows)
+            note('llm_flow_misnamed')
+            continue
         if steps and not all(step.get('action') == 'wait' for step in steps):  # only waiting tests nothing
             # A flow meant to provoke an error is breaking something on purpose, whatever the LLM called it: a normal flow means to succeed
             intent = 'negative' if answer.outcome == 'error' else answer.intent

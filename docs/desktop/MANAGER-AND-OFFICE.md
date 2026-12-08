@@ -279,11 +279,21 @@ to low" and "searching shows matching results". The phase 7 search "pass" (sorti
 The real false failure of a search (only tape products came back, marked not working, most likely over an unrelated 401
 error) turned out to be the case/replay mix-up and now reads as unclear. Each later run exposed the next problem above.
 With all of them fixed, the last job, re-judged: sorting passed, credited to the flow that chose "Price (High - Low)" and
-saw the list reorder; search is blocked, rightly, as none of the tester's flows in that job typed a search word. The
-model's sentence for it is off, though: it says a "CO2 rating" was entered, misled by the product text, where the flow
-entered nothing. That last change was checked by re-judging the job's real evidence, not by a sixth full run. Still
-open, in the tester: its planned cases for "search" were category-filter flows, so whether the site's search works
-wasn't tested in these jobs, only judged honestly as not shown.
+saw the list reorder. Search was first blocked: the flow that typed "Drill" and got only drills back shared a single word
+with the requirement ("search"), as did a dozen filter and sort flows, so word matching never brought it to the model.
+Three changes followed:
+
+- **A second look at what worked.** When word matching leaves a requirement blocked, the model also reads the flows that
+  worked and share any word with it, ranked by the words in what they did as well as their name ("entered 'Drill' ... 4
+  products found for 'Drill'" ranks above "entered nothing"), up to four, one at a time. Only a yes counts; a no leaves the
+  requirement as it was (`_from_run`). The last job, re-judged this way: search passed, credited to the Drill search, with
+  "The tester entered a search term and saw results matching that term."
+- **A search box gets a real search.** The Site analyst plans "Search for products matching '<word>'" for a form whose
+  one field is a search box, with a word several linked items on the page share ("Pliers" in "Combination Pliers" and
+  "Slip Joint Pliers"; a word on most links, like "Compare", is the layout's), unless that box was already typed into
+  (`structural_flows`, `search_word`).
+- **A "search" that never uses the search box is dropped.** An LLM-planned flow whose goal says search but whose steps
+  only tick filters is left out, noted as `llm_flow_misnamed` (`llm_advisor.py`).
 
 Phases 6 and 7 touch the backend (`manager.py`, `plans.py`, the store, `api.py`) and the Functional tester.
 Phase 8 is screens only. Each phase can ship alone: after 6 you already hand over requirements and get a plan.

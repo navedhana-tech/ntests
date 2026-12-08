@@ -534,6 +534,30 @@ def test_every_form_gets_a_normal_flow_then_an_empty_one_and_its_button_never_ru
     memory.close()
 
 
+def test_a_search_box_gets_a_search_for_a_word_the_items_share(tmp_path):
+    from qa_agents.learning_agent.learning_agent import search_word
+    link = lambda name, index: {'index': index, 'tag_name': 'a', 'role': 'link', 'ax_name': name, 'attributes': {'href': '/p'}}
+    cards = [link(n, i) for i, n in enumerate(['Combination Pliers Compare', 'Slip Joint Pliers Compare', 'Claw Hammer Compare',
+                                                'Long Nose Pliers Compare', 'Sign in'], start=10)]
+    assert search_word(cards) == 'Pliers', '"Compare" is on every card: the layout, not an item'
+    assert search_word(cards[2:3]) == '', 'nothing repeats'
+    memory = LearningMemory(tmp_path, 'site')
+    box, go = placed(field('Search', 'search'), 1), placed(button('Search', index=2), 1)
+    flows = structural_flows([box, go, *cards], 'http://x/', memory)
+    search = next(f for f in flows if f.goal.startswith('Search for'))
+    assert search.goal == "Search for products matching 'Pliers'" and [(s['name'], s['value']) for s in search.steps] == [('Search', 'Pliers'), ('Search', '')]
+    memory.close()
+
+
+def test_a_flow_called_a_search_that_never_uses_the_search_box_is_dropped():
+    shown = [placed(field('Search', 'search'), 1), placed(button('Search', index=2), 1), {**field('Hand Tools', 'checkbox', index=3)}]
+    notes = []
+    ticks = [FlowAnswer(goal='Confirm that the search functionality filters the catalog', importance=3, steps=[{'control': 3}])]
+    assert _flows_from(ticks, shown, {}, note=notes.append) == [] and 'llm_flow_misnamed' in notes
+    real = [FlowAnswer(goal='Search for a power tool', importance=3, steps=[{'control': 1, 'value': 'Drill'}, {'control': 2}])]
+    assert [s['value'] for s in _flows_from(real, shown, {})[0].steps] == ['Drill', '']
+
+
 def test_a_form_with_no_form_tag_is_still_one_task(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     box, go = placed(field('Code'), None, [5, 100]), placed(button('Find', index=2), None, [5, 100])

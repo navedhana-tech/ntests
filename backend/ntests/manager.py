@@ -540,13 +540,13 @@ def _name(flow: str) -> str:
 CHECK_SECONDS = 60
 DOESNT_SHOW = "What they tried doesn't show it passes"
 SEEMS_TO_PASS = 'Marked as not working, but what the tester saw looks like it passes; check it yourself'
-Check = Callable[[Requirement, list], 'tuple[bool, str] | None']
+Check = Callable[[Requirement, list], 'tuple | None']  # (shows it, why[, the flow that showed it])
 
 
 CHECK_FLOWS = 4  # flows read for one requirement, one at a time: a small model reads one flow far better than six at once
 
 
-def _check(url: str, r: Requirement, tried: list[tuple[str, str, str]]) -> tuple[bool, str] | None:
+def _check(url: str, r: Requirement, tried: list[tuple[str, str, str]]) -> tuple | None:
     """Whether what the tester saw shows the requirement passes, by its "passes when": (shows it, why), or None when the
     model doesn't answer one that holds (then the word match stands). Word matching finds the flows; only this reads them,
     so sorting search results doesn't pass "search shows matching results", and a search that showed only matching
@@ -556,7 +556,7 @@ def _check(url: str, r: Requirement, tried: list[tuple[str, str, str]]) -> tuple
     for flow in list(dict.fromkeys(tried))[:CHECK_FLOWS]:
         answer = _check_one(url, r, flow)
         if answer and answer[0]:
-            return answer
+            return (*answer, flow[0])  # which flow showed it, for the evidence
         first_no = first_no or answer
     return first_no
 
@@ -630,7 +630,27 @@ def _judge(r: Requirement, runs: list, found: dict, check: Check | None = None) 
 
 
 def _from_run(r: Requirement, run, want: set[str], found: dict, check: Check | None = None) -> tuple[str, list[Evidence]] | None:
-    """What one work order says about a requirement: (passed or failed or blocked, evidence), or None when it says nothing."""
+    """What one work order says about a requirement: (passed or failed or blocked, evidence), or None when it says nothing.
+    When the words found nothing that shows it, the model takes a second look at what worked and shares any word with it:
+    "Search for a specific power tool" that typed "Drill" and got four drills is about "searching shows matching
+    products", though they share one word. Only the model's yes counts there, so it can pass a requirement, never fail one."""
+    got = _from_words(r, run, want, found, check)
+    if not check or not r.passing or (got and got[0] != 'blocked') or r.agent not in _ORDER or (r.agent == LEARNER and r.kind in _QUALITY):
+        return got
+    looked = {e.text for e in (got[1] if got else [])}
+    more = [t for t in _flows(events_of(run)) if t[1] == 'worked' and not t[0].startswith('validation:')
+            and want & words(_name(t[0])) and f'Worked: {_name(t[0])}' not in looked]
+    # Ranked by what they did too ("entered 'Drill' ... 4 products found"), as the names alone tie; one at a time
+    # since only a yes counts here
+    more = sorted({t[0]: t for t in more}.values(), key=lambda t: -len(want & words(f'{_name(t[0])} {t[2]}')))[:CHECK_FLOWS]
+    checked = check(r, more) if more else None
+    if checked and checked[0]:
+        shown = checked[2] if len(checked) > 2 else more[0][0]
+        return 'passed', [Evidence(f'Worked: {_name(shown)}', run.id), Evidence(f'Checked against "passes when": {checked[1]}', run.id)]
+    return got
+
+
+def _from_words(r: Requirement, run, want: set[str], found: dict, check: Check | None = None) -> tuple[str, list[Evidence]] | None:
     events = events_of(run)
     if r.agent == LEARNER and r.kind in _QUALITY:
         problems = [f for f in found.values() if f.kind == _QUALITY[r.kind] and f.status == 'open']

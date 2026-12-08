@@ -129,3 +129,16 @@ def action_kind(control: dict[str, Any]) -> str:
     if (tag in ('input', 'textarea') and kind not in FILLABLE_TYPES_EXCLUDED) or str(control.get('role') or '').lower() in ('textbox', 'searchbox'):
         return 'input'
     return 'click'
+
+
+def is_search(attrs: dict[str, Any], description: str) -> bool:
+    """A search box, by its HTML or its name: the word typed is the point of the flow, so the flow's planned word comes first."""
+    return (str(attrs.get('type') or '').lower() == 'search' or str(attrs.get('role') or '').lower() == 'searchbox'
+            or 'search' in description.lower())
+
+
+def is_search_box(control: dict[str, Any]) -> bool:
+    attrs = control.get('attributes') or {}
+    name = ' '.join(str(v) for v in (control.get('ax_name'), control.get('label'), attrs.get('aria-label'), attrs.get('name'), attrs.get('id'),
+                                     attrs.get('placeholder')) if v)
+    return str(control.get('tag_name') or '').lower() in ('input', 'textarea') and is_search(attrs, name)

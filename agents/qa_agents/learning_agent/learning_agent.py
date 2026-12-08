@@ -19,7 +19,7 @@ from qa_agents.learning_agent import hints
 from qa_agents.exploration.views import SiteProfile
 from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
 from qa_agents.learning_agent.browser_actions import CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
-from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_plain_text, value_that_fits
+from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_plain_text, is_search, is_search_box, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.form_checks import WRONG_PASSWORD, form_checks
 from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SHOWS_MESSAGE, SUCCESS, UNCLEAR, WORKED, judge_flow, new_downloads, what_happened
@@ -57,6 +57,25 @@ def _looks_like_a_dropdown(control: dict[str, Any]) -> bool:
             or (_is_placeholder(control) and bool(component_name(control).strip(' -'))))
 
 
+_NOT_ITEM_WORDS = {'home', 'about', 'contact', 'sign', 'login', 'register', 'account', 'cart', 'menu', 'more', 'next', 'previous',
+                   'page', 'search', 'categories', 'category', 'privacy', 'terms', 'help', 'show', 'only', 'with', 'from', 'your', 'this'}
+
+
+def search_word(controls: list[dict[str, Any]]) -> str:
+    """A word that several things linked on the page share, like "Pliers" in "Combination Pliers" and "Slip Joint Pliers":
+    a search for it should find them. Empty when nothing on the page repeats one."""
+    names = [component_name(c) for c in controls if str(c.get('tag_name') or '').lower() == 'a' and len(component_name(c).split()) >= 2]
+    counts: dict[str, tuple[int, str]] = {}
+    for name in names:
+        for word in {w.lower(): w for w in re.findall(r'[A-Za-z]{4,}', name)}.values():
+            if word.lower() not in _NOT_ITEM_WORDS:
+                n, shown = counts.get(word.lower(), (0, word))
+                counts[word.lower()] = (n + 1, shown)
+    # A word on most of the links is the layout's, like "Compare" on every product card, not an item's
+    items = [c for c in counts.values() if c[0] >= 2 and (len(names) < 4 or c[0] <= 0.6 * len(names))]
+    return max(items, default=(0, ''))[1]
+
+
 def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningMemory, has_login: bool = False) -> list[ProposedFlow]:
     """What HTML alone says can be tried: fill a form and submit it, or use a control. Covers what the LLM left out or couldn't answer."""
     step_for = lambda control, value='': {'component': component_id(control), 'name': component_name(control), 'value': value}
@@ -79,6 +98,12 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
         if component_id(button) not in alone:
             # Everything left empty is how a site shows what it requires, on any kind of form
             flows.append(ProposedFlow(f'Use {component_name(button)} with nothing filled in', EMPTY_FORM_IMPORTANCE, [step_for(button)], SHOWS_MESSAGE, 'negative', outcome=ERROR))
+        # A search box gets a real search: a word several items on the page share, so its results can be checked for it.
+        # Typing whatever the box took last ("Test") found nothing on a real shop, and the LLM's "search" flows often only
+        # ticked filters
+        typed_here = {s['component'] for flow in memory.flows() for s in flow.steps if s.get('value')}
+        if len(usable) == 1 and is_search_box(usable[0]) and component_id(usable[0]) not in typed_here and (word := search_word(controls)):
+            flows.append(ProposedFlow(f"Search for products matching '{word}'", DEFAULT_IMPORTANCE, [step_for(usable[0], word), step_for(button)], '', 'normal'))
         # Then the checks a QA engineer runs on every form, so they never depend on the LLM thinking of them
         form = str(component_id(button))
         flows += form_checks(button, fields, lambda field: memory.field_rules.of(str(component_id(field)), form), has_login)
@@ -91,12 +116,6 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
 
 
 SCREENS_KEPT = 200  # the newest page screenshots kept per project; the app shows only the latest
-
-
-def _is_search(attrs: dict[str, Any], description: str) -> bool:
-    """A search box, by its HTML or its name: the word typed is the point of the flow, so the flow's planned word comes first."""
-    return (str(attrs.get('type') or '').lower() == 'search' or str(attrs.get('role') or '').lower() == 'searchbox'
-            or 'search' in description.lower())
 
 
 class LearningAgent:
@@ -1099,7 +1118,7 @@ class LearningAgent:
             form, has_password = self._form_of(control)
             rules = self.memory.field_rules.of(field, form)
             candidates = [self.memory.recall_answer(FIELD_VALUE + field), step.get('value'), value_that_fits(attrs), *PATTERN_CANDIDATES]
-            if _is_search(attrs, description):
+            if is_search(attrs, description):
                 candidates[0], candidates[1] = candidates[1], candidates[0]  # a search is for its word: "Drill", not the last one the box took
             if fmt := date_format(attrs):  # the planned day, written the way the field's hint asks, so a date range keeps its order
                 candidates[1] = step.get('value') and (as_date(step['value'], fmt, planned=True) or step['value'])

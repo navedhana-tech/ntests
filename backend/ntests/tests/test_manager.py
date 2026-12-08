@@ -176,10 +176,35 @@ def test_the_flows_are_read_one_at_a_time_and_one_that_shows_it_is_enough(monkey
     answers = {'junk': (False, 'It searched for Test.'), 'real': (True, 'It chose Price (High - Low).'), 'silent': None}
     asked = []
     monkeypatch.setattr(manager, '_check_one', lambda url, r, flow: asked.append(flow[0]) or answers[flow[0]])
-    assert manager._check('u', r, [('junk', 'worked', ''), ('real', 'worked', ''), ('junk', 'worked', '')]) == answers['real']
+    assert manager._check('u', r, [('junk', 'worked', ''), ('real', 'worked', ''), ('junk', 'worked', '')]) == (*answers['real'], 'real')
     assert asked == ['junk', 'real'], 'stops at the first that shows it'
     assert manager._check('u', r, [('silent', 'worked', ''), ('junk', 'worked', '')]) == answers['junk']
     assert manager._check('u', r, [('silent', 'worked', '')]) is None
+
+
+def test_the_model_takes_a_second_look_at_what_worked_but_shares_one_word(monkeypatch):
+    from types import SimpleNamespace
+    from ntests.events import Event
+    from ntests.models import Requirement
+    r = Requirement('R2', 'When a user enters a search term, the system displays only the products that match it', 'functional', 'functional',
+                    passing='Only matching products are shown')
+    monkeypatch.setattr(manager, 'events_of', lambda run: [
+        Event('flow_started', 'validation: Refuses: Use Search with nothing filled in'), Event('flow_result', 'nothing visible', verdict='worked'),
+        *[e for kind in ('Hand Tools', 'Power Tools', 'Other', 'Price', 'Brand') for e in (  # share only "search", did nothing to it
+            Event('flow_started', f'feature: Works: Filter the search by {kind}'), Event('flow_result', f'used {kind}; entered nothing', verdict='worked'))],
+        Event('flow_started', 'feature: Works: Search for a specific power tool to see if results appear'),
+        Event('flow_result', "used Search; entered 'Drill' | 4 products found for 'Drill'", verdict='worked'),
+        Event('flow_started', 'Open the cart'), Event('flow_result', 'goes to cart', verdict='worked')])
+    monkeypatch.setattr(manager.findings, 'of_events', lambda agent, events: [])
+    run = SimpleNamespace(id='run1', agent_id='functional', status='completed', summary='')
+    asked = []
+    check = lambda r, flows: asked.extend(f for f, _, _ in flows) or (True, 'Only drills came back for Drill.', flows[0][0])
+    assert manager._from_words(r, run, manager.words(r.text), {}, check) is None, 'one shared word: the words alone say nothing'
+    status, evidence = manager._from_run(r, run, manager.words(r.text), {}, check)
+    assert status == 'passed' and evidence[0].text == 'Worked: Search for a specific power tool to see if results appear'
+    assert asked[0] == 'feature: Works: Search for a specific power tool to see if results appear', 'what it did ranks it first, not the filters'
+    assert len(asked) == manager.CHECK_FLOWS and not any('Refuses' in a or 'cart' in a for a in asked), 'not a refusal check, not the cart'
+    assert manager._from_run(r, run, manager.words(r.text), {}, lambda r, flows: (False, 'No.')) is None, "only the model's yes counts"
 
 
 def test_a_testers_case_result_outranks_the_flow_it_replays():
