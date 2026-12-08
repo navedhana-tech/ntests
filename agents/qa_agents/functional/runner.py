@@ -25,7 +25,7 @@ from qa_agents.functional.cases import REVIEW, TYPED, TestCase, key_paths, missi
 from qa_agents.knowledge.memory_graph import component_id, page_type_of
 from qa_agents.learning_agent.learning_memory import flow_id_of, sign_in_flow
 from qa_agents.learning_agent.understanding.data_checks import in_order
-from qa_agents.learning_agent.understanding.site_state import facts_from_storage
+from qa_agents.learning_agent.understanding.site_state import SIGNED_IN, facts_from_storage
 
 # passed: the expected behaviour was seen. failed: what happened contradicts an expectation that can be relied on.
 # blocked: setup, sign-in or the environment (a browser that won't start) failed, so the feature wasn't reached.
@@ -314,6 +314,21 @@ async def _signed_in_for(url: str, agent: Any, browser: Any, memory: Any) -> str
     return landed
 
 
+def _sign_in_first(case: TestCase, memory: Any) -> str:
+    """The sign-in to run before a case one of whose flows the site refused for want of a session (401, 403), where the page
+    itself never asks: an app that only answers its API to a signed-in user. Not for a case meant to start signed out, nor one
+    that signs in itself. A form that makes accounts is never taken for signing in."""
+    if case.fresh_session:
+        return ''
+    flows = memory.flows()
+    ways = [f for page in dict.fromkeys(f.page for f in flows) if (f := sign_in_flow(memory, page)) is not None
+            and not memory.test_data.creates_accounts(str(f.steps[-1].get('component') or ''))]
+    page_of = {f.id: f.page for f in flows}
+    if not ways or any(page_of.get(f) in {w.page for w in ways} for f in case.flows):
+        return ''
+    return ways[0].id if any(SIGNED_IN in memory.state.of(f).requires for f in case.flows) else ''
+
+
 async def _check_page(case: TestCase, agent: Any, browser: Any, close: Any, memory: Any, site: str, out_dir: Path | None, result: Any) -> CaseResult:
     """A page case: open the page, signing in first if it needs it, and read what went wrong loading it."""
     shot = ''
@@ -351,6 +366,8 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         first = next((f for f in memory.flows() if f.id == flows[0]), None)
         if first is not None:
             await _signed_in_for(first.url, agent, browser, memory)  # a case behind a login starts signed in
+        if way := _sign_in_first(case, memory):
+            flows.insert(0, way)
         await agent.run_flows(flows[:-1])  # opens the start page, then runs what the case depends on
         pending = next((p for p in case.plans if p['id'] == flows[-1] and _waits_for_typed(p)), None)
         if pending is not None:
