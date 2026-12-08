@@ -100,6 +100,36 @@ def test_the_models_reading_is_checked_before_it_is_used(model):
     assert manager._ask_model('http://127.0.0.1:9/v1', 'whatever') is None
 
 
+def test_the_model_reads_a_word_match_against_passes_when_before_it_passes(model, monkeypatch):
+    from types import SimpleNamespace
+    from ntests.events import Event
+    from ntests.models import Requirement
+    r = Requirement('R1', 'Searching for a product shows matching results', 'functional', 'functional', passing='The results match the words searched')
+    monkeypatch.setattr(manager, 'events_of', lambda run: [Event('flow_started', 'workflow: Sort the search results by price'),
+                                                           Event('flow_result', 'sorted from high to low', verdict='worked')])
+    monkeypatch.setattr(manager.findings, 'of_events', lambda agent, events: [])
+    run = SimpleNamespace(id='run1', agent_id='functional', status='completed', summary='')
+    judged = lambda: manager._from_run(r, run, manager.words(r.text), {}, lambda r, worked: manager._check(model, r, worked))
+
+    _Model.answer = '{"shows": false, "why": "Sorting the results is not searching"}'
+    r.status, r.evidence = judged()
+    assert r.status == 'blocked' and r.evidence[0].text == "What they tried doesn't show it passes: Sorting the results is not searching."
+    assert r.evidence[1].text == 'Worked: Sort the search results by price' and manager._unreached(r), 'mapped and tried again, like one not reached'
+    _Model.answer = '{"shows": true, "why": "The results were searched and sorted."}'
+    status, evidence = judged()
+    assert status == 'passed' and evidence[-1].text == 'Checked against "passes when": The results were searched and sorted.'
+    _Model.answer = 'no idea'
+    assert judged() == ('passed', [evidence[0]]), "the word match stands when the model can't say"
+
+    monkeypatch.setattr(manager, 'events_of', lambda run: [Event('flow_started', 'workflow: Search for a product by name'),
+                                                           Event('flow_result', 'shows Tape Measure 5m; page errors: HTTP 401', verdict='did_not_work')])
+    _Model.answer = '{"shows": true, "why": "Only tape products came back; the 401 is another request"}'
+    status, evidence = judged()
+    assert status == 'blocked' and evidence[0].text.startswith('Marked as not working, but what the tester saw looks like it passes')
+    _Model.answer = '{"shows": false, "why": "Nothing came back"}'
+    assert judged()[0] == 'failed', 'the tester and the model agree: it failed'
+
+
 def test_a_contractor_hired_under_an_open_role_takes_its_requirements(home):
     store, project = home
     installed = paths.agents_dir() / 'example-checker'

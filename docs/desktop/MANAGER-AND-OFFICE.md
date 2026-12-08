@@ -194,7 +194,7 @@ Clicking a staff member (or Tab to them and press Enter) opens a panel on the ri
    Site analyst to map them with that focus (15 flows in one visit), then the tester tried only those, and both passed
    ("Verify that sorting by price from high to low displays the most expensive items first"); brute force stayed not
    covered. The search pass is weak: it rests on sorting and filtering search results, which shows a search answered,
-   not that what came back matched. Word matching can't tell; a model judging evidence against "passes when" could.
+   not that what came back matched. Word matching can't tell; a model judging evidence against "passes when" could. (Since done: see "Judging against passes when" below.)
    The failed-then-tested-again path was checked with the fake agent. Not built: anything beyond those two follow-ups
    is left to you, with the report saying what is blocked and why; the manager doesn't yet ask in the Inbox.
 8. **The Office.** The Office | List switch, the office drawing from `useLive`, the animations in the table, and the
@@ -238,6 +238,26 @@ Clicking a staff member (or Tab to them and press Enter) opens a panel on the ri
    passed with their re-tests marked; the Contractors room folded two open roles behind "2 more" and the list opened and
    closed from the keyboard; 1024, 1280 and 1920 px each drew correctly. The slide itself was seen only as its CSS
    transition on the cards, not watched frame by frame.
+
+### Judging against "passes when" (after phase 9)
+
+Word matching still finds which flows are about a requirement, but no longer decides on its own. Before a requirement
+counts as passed, the model reads what the tester did and saw in those flows against the requirement's "passes when"
+(temperature 0, so the same evidence gets the same answer). If it doesn't show it, the requirement is blocked with the
+model's reason ("What they tried doesn't show it passes: ...") and gets the follow-up a requirement nobody reached gets:
+the Site analyst maps it with that focus, then the tester tries again. A failure is read the same way: if what the
+tester saw meets "passes when" anyway, it is blocked as "Marked as not working, but what the tester saw looks like it
+passes; check it yourself", for a person to decide instead of chasing a false bug. Either way the model's sentence is
+added to the evidence; when the model doesn't answer, the word match stands as before. In `manager.py` (`_check`).
+
+Checked for real with the local 4B model on the demo shop. Re-judging the phase 7 job: the search "pass" (sorting and
+filtering results) became blocked, "The flow sorted results instead of searching for the entered query", and sorting
+became blocked too, since the tester's own verify flow found "0 products for 'Test'". A new job on both, end to end:
+sorting failed the check, was mapped and tried again, and then passed, "the list displays the most expensive item first".
+Search failed: the tester searched, got only tape products back, but marked it not working, apparently because of an
+unrelated 401 error on the page. The model agreed with the tester, despite being told such errors don't count, and
+the tester's notes don't name the search term it typed, so the evidence is thin either way. A larger model, or the
+tester naming what it typed, would settle cases like that.
 
 Phases 6 and 7 touch the backend (`manager.py`, `plans.py`, the store, `api.py`) and the Functional tester.
 Phase 8 is screens only. Each phase can ship alone: after 6 you already hand over requirements and get a plan.
