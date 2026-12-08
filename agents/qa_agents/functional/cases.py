@@ -450,7 +450,10 @@ def _positive(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
     if op['kind'] not in WRITES or not flow:
         return []
     cases = []
-    seen_shown = [p for place in op['shows_in'] if not place['endpoint'] for p in place['pages']]  # seen holding typed values before
+    # Where records are listed, not where a value merely turned up: a sign-in page shows the email typed into it, and the page
+    # the form went to may only echo it ("Account created for ..."). Neither is a place the record is kept
+    echoes = {o['page'] for o in k.operations if o['kind'] == 'sign-in'} | {op['success']['went_to']}
+    seen_shown = [p for place in op['shows_in'] if not place['endpoint'] for p in place['pages'] if p not in echoes]  # seen holding typed values before
     by_api = [p for place in op['shows_in'] if place['endpoint'] for p in place['pages']]
     pages = [p for p in dict.fromkeys(seen_shown + by_api) if p in k.urls and p != op['page']]
     if pages:

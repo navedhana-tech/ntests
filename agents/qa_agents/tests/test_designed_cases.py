@@ -57,6 +57,7 @@ def _accounts_site(tmp_path, email_refused=True, booking=None):
     _ran(memory, no_name, {EMAIL: 'bo@example.com', PASSWORD: 'secret-pass'}, ['POST /api/register 201'], 'unclear')
     sign_in = _flow(memory, 'http://x/signin', 'Sign in', [SIGN_EMAIL, SIGN_PASSWORD, SIGN])
     _ran(memory, sign_in, {SIGN_EMAIL: 'asha@example.com', SIGN_PASSWORD: 'secret-pass'}, ['POST /api/login 200'])
+    memory.observations.follow_values('/signin', 'Signed in as asha@example.com')  # the email typed there, said back
     package = KnowledgePackage(export(memory, tmp_path / 'knowledge'))
     memory.close()
     return package
@@ -135,6 +136,13 @@ def test_a_page_that_sends_a_visitor_to_sign_in_refused_them():
     case = TestCase(kind='access', title='t', flows=['a'], oracle={'refused': True, 'signed_out': True}, expected='')
     from qa_agents.functional.runner import judge
     assert judge(case, [], None, None, {'sent_away': '/signin'})[0] == PASSED
+
+
+def test_a_sign_in_page_saying_the_email_back_is_no_place_to_read_an_account_back(tmp_path):
+    package = _accounts_site(tmp_path)
+    register = next(op for op in package.read('behaviour/operations.json') if op['name'] == 'Create account')
+    assert '/signin' in [p for place in register['shows_in'] for p in place['pages']], 'the value was seen there'
+    assert not [c for c in build_cases(package) if c.title.startswith('Saved and shown')], 'and no other place lists accounts'
 
 
 def test_a_request_body_is_sent_again_with_one_field_empty_and_other_emails_new():
