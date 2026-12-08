@@ -809,11 +809,11 @@ class LearningAgent:
         """A flow that signed in before, on any page, or else an untried one with a password on a form not known to make accounts,
         one whose goal says sign or log in first."""
         flows = self.memory.flows()
-        known = next((f for page in dict.fromkeys(f.page for f in flows) if (f := sign_in_flow(self.memory, page)) is not None), None)
-        if known is not None:
-            return known
-        untried = [f for f in flows if f.intent == 'normal' and f.status != BLOCKED and self._has_password_step(f)
-                   and not self.memory.test_data.creates_accounts(str(f.steps[-1].get('component') or ''))]
+        makes_accounts = lambda f: self.memory.test_data.creates_accounts(str(f.steps[-1].get('component') or ''))
+        known = [f for page in dict.fromkeys(f.page for f in flows) if (f := sign_in_flow(self.memory, page)) is not None and not makes_accounts(f)]
+        if known:
+            return known[0]
+        untried = [f for f in flows if f.intent == 'normal' and f.status != BLOCKED and self._has_password_step(f) and not makes_accounts(f)]
         return min(untried, key=lambda f: not re.search(r'sign|log', f.goal, re.IGNORECASE), default=None)
 
     def _has_login(self) -> bool:

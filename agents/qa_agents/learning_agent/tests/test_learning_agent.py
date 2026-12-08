@@ -2072,6 +2072,8 @@ def test_a_write_refused_for_want_of_a_session_finds_a_way_to_sign_in_even_one_n
     memory.add_flow('http://x/register', 'Fill in Email, Password and use Create account', 1, steps(email, secret, join), 'structure', 'shows_message', 'normal')
     memory.add_flow('http://x/signin', 'Log in with Email and Password', 1, steps(email, secret, enter), 'structure', 'shows_message', 'normal')
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    register = next(f for f in memory.flows() if f.page == '/register')
+    memory.finish_flow(register, 'done', 'Account created', verdict='worked')
     memory.test_data.mark_creating(component_id(join))
     assert agent._a_way_to_sign_in().goal == 'Log in with Email and Password', 'the form that makes accounts is no way to sign in'
     memory.close()
