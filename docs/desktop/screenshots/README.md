@@ -52,3 +52,4 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 45-staff-panel.jpg | The Staff panel over the Office: what the Site analyst is doing now, for how long, its counts so far, open the work order or Stop (fake agent) |
 | 46-office-job-board.jpg | The job board on the wall (phase 9): two jobs' requirements in To do, Passed and Not passed (² tried twice), and the Contractors room folding two open roles into "2 more" (fake agent) |
 | 47-office-laptop.jpg | The Office at 1024 px: the rooms on two rows and the job board on its own line, drawn at full size |
+| 48-office-stuck-off-cant-work.jpg | The Office's other states: the Site analyst stuck (quiet over a minute, red "!"), the Automation engineer off duty, a contractor that can't work ("Fix me") (fake agent) |

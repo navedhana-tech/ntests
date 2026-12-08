@@ -92,6 +92,13 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
 
 SCREENS_KEPT = 200  # the newest page screenshots kept per project; the app shows only the latest
 
+
+def _is_search(attrs: dict[str, Any], description: str) -> bool:
+    """A search box, by its HTML or its name: the word typed is the point of the flow, so the flow's planned word comes first."""
+    return (str(attrs.get('type') or '').lower() == 'search' or str(attrs.get('role') or '').lower() == 'searchbox'
+            or 'search' in description.lower())
+
+
 class LearningAgent:
     SETTLE_SECONDS = 1.0
     SETTLE_LOOKS = 4
@@ -130,6 +137,8 @@ class LearningAgent:
         self.flow_running: LearnedFlow | None = None
         self.flow_intent = 'normal'
         self.typed_this_flow: dict[str, str] = {}  # field -> what was typed into it in the flow running now
+        self.secret_fields: set[str] = set()  # the fields of typed_this_flow that took a password, never shown in a result
+        self.chosen_this_flow: list[str] = []  # options chosen in menus in the flow running now: shown in its result, not checked as a search word
         self.typed_given_password = False  # the flow running now typed the password of the login the person gave
         self.facts: set[str] = set()  # the state this session is in now, as facts: see understanding/site_state.py
         self.facts_before: set[str] = set()
@@ -473,6 +482,8 @@ class LearningAgent:
         self.browser.flow_intent = self.flow_intent = flow.intent
         self.browser.left_empty = set()
         self.typed_this_flow = {}
+        self.secret_fields = set()
+        self.chosen_this_flow = []
         self.typed_given_password = False
         self.browser.on_check = lambda check: self.memory.record_check(flow.page, flow, check, self._before_normal_flow(flow))
         messages: list[str] = []
@@ -550,6 +561,8 @@ class LearningAgent:
         """A page can answer a moment late, so nothing happening gets one more look before it counts as a failure."""
         effects, tone, said = await self._evidence(flow, start, end, messages)
         verdict = judge_flow(flow.expect, effects, self._outcome(flow), tone)
+        # What it entered first, then a short what happened, so the facts added below (errors, what the site said, a check) fit
+        result_text = ' | '.join(t for t in (self._entered(flow), result_text[:150]) if t)
         if verdict == DID_NOT_WORK and not tone and (self._links_to_page_already_open(flow, start) or self._ends_on_a_field(flow)):
             verdict = UNCLEAR  # going where it already is, or filling a field and stopping, says nothing about the site
         if verdict == DID_NOT_WORK and not tone:
@@ -1047,11 +1060,14 @@ class LearningAgent:
         if action_kind(control) == 'select_dropdown':
             options = [o['text'] for o in control.get('options') or [] if o.get('text')]
             chosen = step.get('value') if step.get('value') in options else (options[-1] if options else '')
+            if chosen:
+                self.chosen_this_flow.append(chosen)
             return chosen  # chosen, not typed: a search word is checked against results, an option isn't
         made = self.memory.dependencies.value_for(self.flow_running.id, str(component_id(control))) if self.flow_running and self.flow_intent == 'normal' else None
         if made and not self.memory.test_data.creates_accounts(self._form_of(control)[0]):  # a sign-up always gets fresh values
             if kind == 'password':
                 self.typed_this_flow[str(component_id(control))] = made
+                self.secret_fields.add(str(component_id(control)))
             return made  # this flow uses what another made, like signing in with the account registering made
         if kind == 'password':
             form, _ = self._form_of(control)
@@ -1064,6 +1080,7 @@ class LearningAgent:
                 value = self.test_password
             if value:
                 self.typed_this_flow[str(component_id(control))] = value  # remembered like any value, so an account keeps its password
+                self.secret_fields.add(str(component_id(control)))
             return value  # with neither, the flow is marked as needing a login and isn't attempted
         # What this site already accepted in this field, or what the LLM proposed after the site refused it, beats a fresh guess,
         # so each attempt keeps the fixes before it. A negative flow keeps its own value, as it's wrong on purpose
@@ -1082,6 +1099,8 @@ class LearningAgent:
             form, has_password = self._form_of(control)
             rules = self.memory.field_rules.of(field, form)
             candidates = [self.memory.recall_answer(FIELD_VALUE + field), step.get('value'), value_that_fits(attrs), *PATTERN_CANDIDATES]
+            if _is_search(attrs, description):
+                candidates[0], candidates[1] = candidates[1], candidates[0]  # a search is for its word: "Drill", not the last one the box took
             if fmt := date_format(attrs):  # the planned day, written the way the field's hint asks, so a date range keeps its order
                 candidates[1] = step.get('value') and (as_date(step['value'], fmt, planned=True) or step['value'])
                 candidates = [as_date(v, fmt) or v for v in candidates if v]
@@ -1227,6 +1246,16 @@ class LearningAgent:
 
     def _lines(self, text: str) -> list[str]:
         return [line.strip() for line in self._without_secrets(text).splitlines() if line.strip()]
+
+    def _entered(self, flow: LearnedFlow | None = None) -> str:
+        """What this flow used and what it typed or chose, for its result: a flow's goal is only what it meant to do, so a
+        "search" that ticked category boxes says so, and a real one names its word. Passwords are left out."""
+        used = [str(s['name'])[:30] for s in (flow.steps if flow else []) if s.get('name')]
+        shown = [self._without_secrets(v)[:30] for f, v in self.typed_this_flow.items() if v and f not in self.secret_fields]
+        shown += [c[:30] for c in self.chosen_this_flow if c not in shown]
+        parts = [f"used {', '.join(used[:4])}{f' and {len(used) - 4} more' if len(used) > 4 else ''}" if used else '',
+                 f"entered {', '.join(repr(v) for v in shown[:3])}" if shown else ('entered nothing' if used else '')]
+        return '; '.join(p for p in parts if p)
 
     def _without_secrets(self, text: str) -> str:
         if self.test_password:

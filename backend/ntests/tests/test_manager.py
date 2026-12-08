@@ -129,6 +129,73 @@ def test_the_model_reads_a_word_match_against_passes_when_before_it_passes(model
     _Model.answer = '{"shows": false, "why": "Nothing came back"}'
     assert judged()[0] == 'failed', 'the tester and the model agree: it failed'
 
+    monkeypatch.setattr(manager, 'events_of', lambda run: [Event('flow_started', 'workflow: Search for a product by name'),
+                                                           Event('flow_result', "entered 'tape' | shows Tape Measure 5m", verdict='unclear')])
+    _Model.answer = '{"shows": true, "why": "Only tape products came back for tape"}'
+    status, evidence = judged()
+    assert status == 'passed' and evidence[0].text.startswith("The tester couldn't tell") and "entered 'tape'" in evidence[1].text
+    _Model.answer = '{"shows": false, "why": "It entered nothing"}'
+    r.status, r.evidence = judged()
+    assert r.status == 'blocked' and manager._unreached(r), 'unclear, and nothing it saw shows it: mapped and tried again'
+    _Model.answer = 'no idea'
+    r.status, r.evidence = judged()
+    assert r.status == 'blocked' and not manager._unreached(r), 'unclear, and nobody could say more'
+
+
+def test_the_model_reads_every_matching_flow_closest_first(monkeypatch):
+    from types import SimpleNamespace
+    from ntests.events import Event
+    from ntests.models import Requirement
+    r = Requirement('R1', 'Products can be sorted by price from high to low', 'functional', 'functional', passing='Most expensive first')
+    monkeypatch.setattr(manager, 'events_of', lambda run: [
+        Event('flow_started', 'Verify that sorting products by price from high to low works'), Event('flow_result', "used sort, Search; entered 'Test'", verdict='worked'),
+        Event('flow_started', 'Sort the tools by price'), Event('flow_result', "used Sort products; entered 'Price (High - Low)'", verdict='worked')])
+    monkeypatch.setattr(manager.findings, 'of_events', lambda agent, events: [])
+    seen = []
+    run = SimpleNamespace(id='run1', agent_id='functional', status='completed', summary='')
+    manager._from_run(r, run, manager.words(r.text), {}, lambda r, worked: seen.extend(f for f, _, _ in worked) or (True, 'Sorted.'))
+    assert seen == ['Verify that sorting products by price from high to low works', 'Sort the tools by price'], \
+        'the one that really sorted scores lower on words, and the model still reads it'
+
+
+def test_a_pass_stands_when_a_later_work_order_only_could_not_show_it(monkeypatch):
+    from types import SimpleNamespace
+    from ntests.models import Evidence, Requirement
+    r = Requirement('R1', 'Products can be sorted by price', 'functional', 'functional')
+    runs = [SimpleNamespace(id=i, agent_id='functional', status='completed', summary='') for i in ('first', 'retest-for-R2')]
+    said = {'first': ('passed', [Evidence('Worked: Sort by price', 'first')]), 'retest-for-R2': ('blocked', [Evidence("doesn't show it", 'retest-for-R2')])}
+    monkeypatch.setattr(manager, '_from_run', lambda r, run, want, found, check=None: said[run.id])
+    assert manager._judge(r, runs, {})[0] == 'passed', 'the follow-up was for another requirement'
+    said['retest-for-R2'] = ('failed', [Evidence("Didn't work: Sort by price", 'retest-for-R2')])
+    assert manager._judge(r, runs, {})[0] == 'failed', 'a later fail still counts'
+
+
+def test_the_flows_are_read_one_at_a_time_and_one_that_shows_it_is_enough(monkeypatch):
+    from ntests.models import Requirement
+    r = Requirement('R1', 'Products can be sorted by price', 'functional', 'functional', passing='Most expensive first')
+    answers = {'junk': (False, 'It searched for Test.'), 'real': (True, 'It chose Price (High - Low).'), 'silent': None}
+    asked = []
+    monkeypatch.setattr(manager, '_check_one', lambda url, r, flow: asked.append(flow[0]) or answers[flow[0]])
+    assert manager._check('u', r, [('junk', 'worked', ''), ('real', 'worked', ''), ('junk', 'worked', '')]) == answers['real']
+    assert asked == ['junk', 'real'], 'stops at the first that shows it'
+    assert manager._check('u', r, [('silent', 'worked', ''), ('junk', 'worked', '')]) == answers['junk']
+    assert manager._check('u', r, [('silent', 'worked', '')]) is None
+
+
+def test_a_testers_case_result_outranks_the_flow_it_replays():
+    from ntests.events import Event
+    events = [Event('flow_started', 'feature: Works: Search for a product'), Event('flow_started', 'Search for a product'),
+              Event('flow_result', "entered 'tape' | reveals Tape Measure 5m", verdict='did_not_work'),
+              Event('flow_result', 'did not work: Chisels (expected only from what the LLM inferred: review, not a bug)', verdict='unclear'),
+              Event('flow_started', 'Open the cart'), Event('flow_result', 'goes to cart', verdict='worked'),
+              Event('flow_started', 'feature: Works: Sort by price'), Event('flow_started', 'Sort by price'),
+              Event('flow_result', 'value entered', verdict='worked')]  # the line ended before the case said its result
+    assert manager._flows(events) == [
+        ('feature: Works: Search for a product', 'unclear', "did not work: Chisels (expected only from what the LLM inferred: review, not a bug) | entered 'tape' | reveals Tape Measure 5m"),
+        ('Open the cart', 'worked', 'goes to cart'),  # a Site analyst's flow, with no case around it
+        ('feature: Works: Sort by price', 'worked', 'value entered')]
+    assert manager._name('feature: Works: Search for a product.') == 'Search for a product'
+
 
 def test_a_contractor_hired_under_an_open_role_takes_its_requirements(home):
     store, project = home

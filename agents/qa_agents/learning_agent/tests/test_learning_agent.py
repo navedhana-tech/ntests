@@ -1336,6 +1336,38 @@ def test_the_agent_fills_a_field_from_its_html_not_with_test_everywhere(tmp_path
     memory.close()
 
 
+def test_a_search_types_its_own_word_not_the_last_one_the_box_took(tmp_path):
+    """A form field keeps what the site accepted; a search that always typed 'Test' found nothing, whatever the flow meant."""
+    from qa_agents.learning_agent.learning_agent import FIELD_VALUE
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    search, city = field('Search', 'search'), field('City')
+    for box in (search, city):
+        memory.remember_answer(FIELD_VALUE + str(component_id(box)), 'Test')
+    assert agent._value_for({'name': 'Search', 'value': 'Drill'}, search) == 'Drill'
+    assert agent._value_for({'name': 'City', 'value': 'Paris'}, city) == 'Test', 'a form field keeps what the site took'
+    memory.close()
+
+
+def test_a_result_names_what_was_entered_but_never_a_password(tmp_path):
+    """So a search's result says its word, and whoever reads it (a person, the Project manager's model) can judge the results."""
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    assert agent._entered() == ''
+    agent._value_for({'name': 'Password', 'value': ''}, field('Password', 'password'))
+    agent.typed_this_flow['search'] = 'tape'
+    assert agent._entered() == "entered 'tape'", 'the password was typed too, and is left out'
+    search = SimpleNamespace(steps=[{'name': 'Search'}, {'name': 'Password'}])
+    assert agent._entered(search) == "used Search, Password; entered 'tape'"
+    agent.typed_this_flow = {}
+    named_search = SimpleNamespace(steps=[{'name': n} for n in ('Sort products', 'Hand Tools', 'Hammer', 'Hand Saw', 'Wrench', 'Pliers')])
+    assert agent._entered(named_search) == 'used Sort products, Hand Tools, Hammer, Hand Saw and 2 more; entered nothing', \
+        'a flow called a search that only ticked category boxes says what it did'
+    agent.chosen_this_flow = ['Price (High - Low)']
+    assert agent._entered(SimpleNamespace(steps=[{'name': 'Sort products'}])) == "used Sort products; entered 'Price (High - Low)'", 'an option chosen counts'
+    memory.close()
+
+
 def test_after_sending_a_form_the_reply_on_the_next_page_is_read():
     """Like a login answered on another page: the lines that page adds are the reply, the layout both share is not."""
     agent = LearningAgent.__new__(LearningAgent)

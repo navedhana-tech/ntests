@@ -216,9 +216,12 @@ Clicking a staff member (or Tab to them and press Enter) opens a panel on the ri
    announced to screen readers; animations pause while the window is hidden. Screenshots 44 and 45.
    Checked against a fake-agent job: working, waiting for you, waiting in line and free each showed for their event,
    both flights fired once, a question was allowed from the Conversation tab and the desk went back to working, and
-   the keyboard path worked. Not exercised: the stuck, off and can't-work states on a desk (same `staffNow` rule the
-   List already shows), and reduced motion under a real system setting; only its CSS (no animation, no flights) and
-   the List default are in place.
+   the keyboard path worked. Later checked too (screenshot 48): stuck (a fake agent quiet for 75 s: a red "!"), off duty
+   (an agent turned off: greyed, lamp off) and can't work (a contractor whose `agent.json` can't be read: a "Fix me"
+   sign), with the List showing the same four states. Reduced motion was simulated in the page, as the browser can't
+   set the system setting: with `matchMedia` answering reduced and the stylesheet's reduced-motion rules applied, the
+   Floor opened on the List, and in the Office no animation ran, the job cards' transition was 0 s, the Staff panel
+   opened without sliding and no flight showed. Not checked with the system's own setting turned on.
 9. **Polish.** The job board on the wall, the Contractors room, sizes from a laptop screen to a wide monitor,
    screenshots and docs.
 
@@ -236,8 +239,8 @@ Clicking a staff member (or Tab to them and press Enter) opens a panel on the ri
    Checked against a fake-agent job on Fake shop with six requirements, beside the real Toolshop job: all six
    started in To do, the manager showed "Following up", and when it reported back R6 went to Passed and R1 to R5 to Not
    passed with their re-tests marked; the Contractors room folded two open roles behind "2 more" and the list opened and
-   closed from the keyboard; 1024, 1280 and 1920 px each drew correctly. The slide itself was seen only as its CSS
-   transition on the cards, not watched frame by frame.
+   closed from the keyboard; 1024, 1280 and 1920 px each drew correctly. The slide, sampled: a card moved 200 px
+   was at 12, 147 and 200 px of the way after 100, 400 and 900 ms.
 
 ### Judging against "passes when" (after phase 9)
 
@@ -250,14 +253,37 @@ tester saw meets "passes when" anyway, it is blocked as "Marked as not working, 
 passes; check it yourself", for a person to decide instead of chasing a false bug. Either way the model's sentence is
 added to the evidence; when the model doesn't answer, the word match stands as before. In `manager.py` (`_check`).
 
-Checked for real with the local 4B model on the demo shop. Re-judging the phase 7 job: the search "pass" (sorting and
-filtering results) became blocked, "The flow sorted results instead of searching for the entered query", and sorting
-became blocked too, since the tester's own verify flow found "0 products for 'Test'". A new job on both, end to end:
-sorting failed the check, was mapped and tried again, and then passed, "the list displays the most expensive item first".
-Search failed: the tester searched, got only tape products back, but marked it not working, apparently because of an
-unrelated 401 error on the page. The model agreed with the tester, despite being told such errors don't count, and
-the tester's notes don't name the search term it typed, so the evidence is thin either way. A larger model, or the
-tester naming what it typed, would settle cases like that.
+How the evidence is read, after real runs showed what went wrong:
+
+- **A case's own result is the tester's final word.** The Functional tester reports each case around the flow it replays
+  (the case, then the replay and its result, then the case's result). The manager used to keep the replay's result and
+  drop the case's, so "did not work" stood where the tester had said "unclear: review, not a bug". Now the case's
+  result decides and the replay's details are kept with it (`_flows`).
+- **What a flow used and entered is in its result.** The tester's result now starts with it, such as "used Sort products;
+  entered 'Price (High - Low)'" or "used Sort products, Hand Tools, Hammer and 4 more; entered nothing" (passwords never),
+  and what happened is cut short so the facts after it (page errors, what the site said, checks) fit
+  (`learning_agent.py`, `_entered`). The model is told a flow's name is only what it meant to do: a flow called "Confirm
+  that the search functionality filters the catalog" that ticked category boxes is not a search.
+- **A search types its own word.** A search box used to get the last value it took ("Test", which finds nothing) instead
+  of the flow's planned word ("Drill"); form fields still keep what the site accepted (`_is_search`).
+- **Every matching flow is read, closest first, one at a time.** The best word match was often the wrong flow ("Verify
+  that sorting..." that never chose an order), and a 4B model reading six flows at once missed the one that showed it.
+  Now up to four are read one by one, and one that shows it is enough (`_check`, `_check_one`).
+- **Unclear is read too.** If what the tester saw meets "passes when", it passes with "The tester couldn't tell; read
+  against passes when: ..."; if not, it is mapped and tried again like a requirement nobody reached.
+- **A pass stands.** A later work order sent for another requirement, that only couldn't show this one, no longer undoes
+  an earlier pass or fail; a later pass or fail still counts.
+
+Checked for real with the local 4B model and a real Chrome on the demo shop, over five jobs on "sorted by price from high
+to low" and "searching shows matching results". The phase 7 search "pass" (sorting and filtering results) is caught.
+The real false failure of a search (only tape products came back, marked not working, most likely over an unrelated 401
+error) turned out to be the case/replay mix-up and now reads as unclear. Each later run exposed the next problem above.
+With all of them fixed, the last job, re-judged: sorting passed, credited to the flow that chose "Price (High - Low)" and
+saw the list reorder; search is blocked, rightly, as none of the tester's flows in that job typed a search word. The
+model's sentence for it is off, though: it says a "CO2 rating" was entered, misled by the product text, where the flow
+entered nothing. That last change was checked by re-judging the job's real evidence, not by a sixth full run. Still
+open, in the tester: its planned cases for "search" were category-filter flows, so whether the site's search works
+wasn't tested in these jobs, only judged honestly as not shown.
 
 Phases 6 and 7 touch the backend (`manager.py`, `plans.py`, the store, `api.py`) and the Functional tester.
 Phase 8 is screens only. Each phase can ship alone: after 6 you already hand over requirements and get a plan.
