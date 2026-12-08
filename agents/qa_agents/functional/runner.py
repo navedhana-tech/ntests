@@ -326,7 +326,10 @@ def _sign_in_first(case: TestCase, memory: Any) -> str:
     page_of = {f.id: f.page for f in flows}
     if not ways or any(page_of.get(f) in {w.page for w in ways} for f in case.flows):
         return ''
-    return ways[0].id if any(SIGNED_IN in memory.state.of(f).requires for f in case.flows) else ''
+    # The learned need, or the refusal itself: test runs revise what a flow needs, so a run that failed for another reason may
+    # have dropped it, but a 401 seen stays seen
+    refused = any(c.endswith((' 401', ' 403')) for f in case.flows for o in memory.observations._rows('AND flow = ?', (f,)) for c in o['calls'])
+    return ways[0].id if refused or any(SIGNED_IN in memory.state.of(f).requires for f in case.flows) else ''
 
 
 async def _check_page(case: TestCase, agent: Any, browser: Any, close: Any, memory: Any, site: str, out_dir: Path | None, result: Any) -> CaseResult:

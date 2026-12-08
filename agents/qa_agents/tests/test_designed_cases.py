@@ -218,6 +218,12 @@ def test_a_case_whose_flow_was_refused_for_want_of_a_session_signs_in_first(tmp_
     assert _sign_in_first(case(flow['Book a seat']), memory) == flow['Sign in'], 'sign-up makes accounts: it is no way in'
     assert _sign_in_first(case(flow['Book a seat'], fresh=True), memory) == '', 'meant to start signed out'
     assert _sign_in_first(case(flow['Sign in'], flow['Book a seat']), memory) == '', 'it signs in itself'
+    memory.state.learn(flow['Book a seat'], 'did_not_work', {'signed_in'}, set())  # failed signed in, for another reason, more than once
+    memory.state.learn(flow['Book a seat'], 'did_not_work', {'signed_in'}, set())
+    assert memory.state.of(flow['Book a seat']).requires == [], 'the learned need is gone'
+    book = next(f for f in memory.flows() if f.id == flow['Book a seat'])
+    memory.observations.record(book, {}, set(), set(), '/book', ['Please sign in first'], 'error', ['POST /api/bookings 401'], 'did_not_work', None)
+    assert _sign_in_first(case(flow['Book a seat']), memory) == flow['Sign in'], 'the 401 it got stays seen'
     memory.close()
 
 
