@@ -74,6 +74,26 @@ def test_a_required_field_gets_a_case_that_sends_the_request_itself(tmp_path):
     assert 'Required: Leave Email empty and use Create account' in cases, 'and through the form, as a person would'
 
 
+def test_a_form_that_never_worked_still_must_not_break_the_server(tmp_path):
+    """A reset only works for an account that exists: no run worked, so no "Works:" case. Sent anyway, a 500 is a bug."""
+    memory = LearningMemory(tmp_path, 'site')
+    reset_form = [{'tag_name': 'input', 'ax_name': 'Email', 'attributes': {'id': 'email', 'type': 'email'}, 'scope': 'reset password'},
+                  {'tag_name': 'button', 'ax_name': 'Reset password', 'attributes': {'id': 'reset', 'type': 'submit'}}]
+    memory.see_page('http://x/reset', 'Forgot your password?', reset_form)
+    reset = _flow(memory, 'http://x/reset', 'Submit a valid email to reset the password', [component_id(c) for c in reset_form])
+    _ran(memory, reset, {component_id(reset_form[0]): 'nobody@example.com'}, ['POST /api/reset 404'], 'did_not_work')
+    cases = build_cases(KnowledgePackage(export(memory, tmp_path / 'knowledge')))
+    memory.close()
+    answers = next(c for c in cases if c.title == 'Answers: Reset password with values that fit')
+    assert answers.oracle == {'answers': True} and answers.flows == [reset.id] and answers.weight == 'confirmable'
+    assert not any(c.title.startswith('Works:') for c in cases)
+    last = {'flow': reset.id, 'verdict': 'did_not_work', 'reply': ['No account'], 'tone': 'error', 'typed': {}, 'went_to': '', 'page': ''}
+    judged = lambda calls: _against_oracle(answers, [{**last, 'calls': calls}], {**last, 'calls': calls}, None, None, {})
+    assert judged(['POST /api/reset 404'])[0] == PASSED, 'refused, but answered: no server error'
+    assert judged(['POST /api/reset 500'])[0] == FAILED
+    assert judged([])[0] == INCONCLUSIVE, "the browser's own check may have stopped it"
+
+
 def test_a_request_body_is_sent_again_with_one_field_empty_and_other_emails_new():
     body, key = emptied('name=Asha&email=asha%2Bt1%40example.com&password=secret-pass', 'application/x-www-form-urlencoded', 'secret-pass', 'ab12')
     assert key == 'password' and body == 'name=Asha&email=asha%2Bab12%40example.com&password=', 'a taken email would be refused for that'

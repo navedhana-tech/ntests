@@ -61,6 +61,7 @@ ORACLES = {
     'page_ok': 'the page loads without an error status, a server error or a JavaScript error',
     'reads_back': 'the flow worked, and a page where its result shows holds the values it sent',
     'resend_without': "the form's own request, sent again with one field empty, is refused (4xx)",
+    'answers': 'the form was sent and answered without a server error',
 }
 TYPED = '{typed}'  # in a plan's step: the longest value the flow before it typed, known only once that flow has run
 
@@ -366,8 +367,20 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
                     value = str(int(field[edge]) + bad)
                     check('boundary', f'Enter {value} in {name} ({edge} {field[edge]}) and use {op["name"]}', [*others(field), step(field, value)],
                           f'Refused: {name} must be {"at least" if edge == "min" else "at most"} {field[edge]}, by {_source(field, edge)}', field)
-        cases += _positive(k, op)
+        cases += _positive(k, op) + _answers(k, op)
     return cases
+
+
+def _answers(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
+    """A form none of whose normal runs worked still has a case: sent with values that fit, as its best run typed them, the
+    server must answer it without a server error. "Worked" may rest on what can't be had (an account to reset), but no form
+    may break the server, so this holds on any site, from the first visit. A form whose run worked has its "Works:" case."""
+    flow = _best_normal(k, op)
+    if not flow or k.flows[flow]['verdict'] == 'worked':
+        return []
+    return [TestCase(kind=FEATURE, technique='positive', title=f"Answers: {op['name']} with values that fit", flows=[*k.setup_for(flow), flow],
+                     oracle={'answers': True}, expected=f"The server answers {op['submit']['request'] or op['name']} without a server error (5xx)",
+                     evidence=[f"operation:{op['id']}"], pages=[op['page']])]
 
 
 def _best_normal(k: _Knowledge, op: dict[str, Any]) -> str:

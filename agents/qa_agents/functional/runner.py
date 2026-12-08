@@ -112,6 +112,12 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         if 400 <= status < 500:
             return PASSED, f"refused: {status} to {request} with {resent['key']} empty"
         return FAILED, f"the server {'broke' if status >= 500 else 'accepted it'}: {status} to {request} with {resent['key']} empty"
+    if oracle.get('answers'):
+        answered = [c.rsplit(' ', 1) for c in last['calls']]
+        broke = [f'{call} {status}' for call, status in answered if status.startswith('5')]
+        if broke:
+            return FAILED, f"a server error: {'; '.join(broke[:2])} ({said})"
+        return (PASSED, f"answered {', '.join(s for _, s in answered)}: {said}") if answered else (INCONCLUSIVE, f'nothing was sent: {said}')
     if oracle.get('reads_back'):
         if last['verdict'] != 'worked':
             return FAILED, f"{last['verdict'].replace('_', ' ')}: {said}"
