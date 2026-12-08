@@ -17,7 +17,7 @@ SEARCH = {'tag_name': 'button', 'ax_name': 'Search', 'attributes': {'id': 'searc
 ID = {c['ax_name']: f"component:{c['tag_name']}:#{c['attributes']['id']}" + (f"@{c['scope']}" if c.get('scope') else '') for c in (NAME, CODE, AGE, SAVE, QUERY, SEARCH)}
 
 
-def _site(tmp_path, read_back_seen=True):
+def _site(tmp_path, read_back_seen=True, answer=None):
     """An admin site: add an employee on /employees/add, the list on /employees shows them and has a search."""
     memory = LearningMemory(tmp_path, 'site')
     memory.see_page('http://x/employees/add', 'Add', [NAME, CODE, AGE, SAVE])
@@ -32,7 +32,7 @@ def _site(tmp_path, read_back_seen=True):
         memory.finish_flow(flow, 'done', 'ok', verdict='worked')
         for _ in range(2):
             memory.observations.record(flow, {ID['Name']: 'Asha Rao 7'} if flow is add else {}, set(), set(), flow.page, ['Saved'], 'success', calls, 'worked', None)
-    memory.api.record('GET', '/api/employees', None, [{'id': 1, 'name': 'Asha Rao 7'}], 200, 'page load: /employees')
+    memory.api.record('GET', '/api/employees', None, answer or [{'id': 1, 'name': 'Asha Rao 7'}], 200, 'page load: /employees')
     memory.field_rules.learn(ID['Code'], ID['Save'], [('max_length', '8')], 'message')
     if read_back_seen:
         memory.observations.follow_values('/employees', 'Asha Rao 7 | Sales')
@@ -76,10 +76,13 @@ def test_cases_are_designed_by_technique_with_expectations_from_what_the_site_de
     assert found.flows[:-1] == [add.id] and found.plans[0]['steps'][0]['value'] == TYPED and found.oracle == {'shows_values_of': add.id}
 
 
-def test_a_result_only_the_api_suggests_shows_somewhere_asks_for_review(tmp_path):
-    package, _, _ = _site(tmp_path, read_back_seen=False)
+def test_a_result_only_a_paged_answer_suggests_shows_somewhere_asks_for_review(tmp_path):
+    package, _, _ = _site(tmp_path / 'paged', read_back_seen=False, answer={'page': 1, 'next': '/api/employees?page=2', 'items': [{'id': 1, 'name': 'A'}]})
     saved = next(c for c in build_cases(package) if c.technique == 'positive')
-    assert saved.weight == REVIEW, 'a list loading these records may not show a new one first'
+    assert saved.weight == REVIEW, 'a paged list may not show a new one first'
+    package, _, _ = _site(tmp_path / 'whole', read_back_seen=False)
+    saved = next(c for c in build_cases(package) if c.technique == 'positive')
+    assert saved.weight == CONFIRMABLE, 'a page loading every such record must show the new one, from the first visit'
 
 
 def test_requirements_add_what_the_site_never_declares(tmp_path):

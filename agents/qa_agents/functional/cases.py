@@ -172,6 +172,7 @@ def _access(k: _Knowledge) -> list[TestCase]:
     return cases
 
 
+PAGING = re.compile(r'(^|[._])(page|pages|next|cursor|offset|limit|has_more|per_page|page_size|total_pages)$', re.IGNORECASE)
 OWNER = re.compile(r'(^|[._\]])(user|owner|account|customer|member|author|(created|updated|modified)_by)(_?id)?$', re.IGNORECASE)
 
 
@@ -462,15 +463,20 @@ def _positive(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
     # the form went to may only echo it ("Account created for ..."). Neither is a place the record is kept
     echoes = {o['page'] for o in k.operations if o['kind'] == 'sign-in'} | {op['success']['went_to']}
     seen_shown = [p for place in op['shows_in'] if not place['endpoint'] for p in place['pages'] if p not in echoes]  # seen holding typed values before
+    answers = {f"{e['method']} {e['route']}": e['response'] for e in k.package.read('application_data/api_catalog.json')}
+    # A page that loads these records from an answer that pages them may not list a new one; an answer with no paging gives them all
+    whole = [p for place in op['shows_in'] if place['endpoint'] and not any(PAGING.search(q) for q in key_paths(answers.get(place['endpoint'])))
+             for p in place['pages']]
     by_api = [p for place in op['shows_in'] if place['endpoint'] for p in place['pages']]
-    pages = [p for p in dict.fromkeys(seen_shown + by_api) if p in k.urls and p != op['page']]
+    pages = [p for p in dict.fromkeys(seen_shown + whole + by_api) if p in k.urls and p != op['page']]
     if pages:
-        # A page that loads these records may still not list a new one first (paging, sorting), so only one seen showing typed
-        # values before can confirm a bug
+        # Only a page seen showing typed values before, or one that loads all such records, can confirm a bug
+        # ponytail: a page that shows only part of a whole answer (the newest 10) would be called wrong; seen_shown covers most sites
+        sure = {*seen_shown, *whole}
         cases.append(TestCase(kind=FEATURE, technique='positive', title=f"Saved and shown: {op['name']} reads back on {pages[0]}",
                               flows=[*k.setup_for(flow), flow], oracle={'reads_back': [k.urls[p] for p in pages[:2]]},
                               expected=f"{op['name']} is accepted and what it sent shows on {pages[0]}", evidence=[f"operation:{op['id']}"],
-                              weight=CONFIRMABLE if seen_shown else REVIEW, pages=[op['page'], *pages[:2]]))
+                              weight=CONFIRMABLE if pages[0] in sure else REVIEW, pages=[op['page'], *pages[:2]]))
     for search in k.operations:
         if search['kind'] != 'search' or search['page'] not in pages or not search['fields']:
             continue
