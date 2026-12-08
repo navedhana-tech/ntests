@@ -19,6 +19,9 @@ def _number(x: float) -> str:
 def markdown(store: Store, project: Project) -> str:
     out = [f'# {project.name}: test report\n\n',
            f'- Site: {project.url}\n- Environment: {project.environment}\n- Report made: {now()}\n\n']
+    plan = store.latest_test_plan(project.id)
+    if plan and plan.report:
+        out.append(plan.report + '\n')  # the Project manager's report by requirement first (manager.report)
     site = Site.open(project)
     if site is None:
         return ''.join(out) + 'The agents have not visited this site yet.\n'

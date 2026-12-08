@@ -141,7 +141,7 @@ export function Thread({ said, role, projectId, answeredIds, onOpenTickets, typi
           previous = "";
           return (
             <li key={n} className="msg msg-you">
-              <div className="msg-body"><span className="msg-you-who">You</span><p className="msg-text selectable">{m.event.text}</p></div>
+              <div className="msg-body"><span className="msg-you-who">{m.event.by ?? "You"}</span><p className="msg-text selectable">{m.event.text}</p></div>
               <time className="msg-time">{time(m.event.at)}</time>
             </li>
           );

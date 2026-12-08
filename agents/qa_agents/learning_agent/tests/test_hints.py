@@ -137,3 +137,16 @@ def test_the_clients_notes_are_read_once_per_visit(tmp_path, monkeypatch, capsys
     assert notes == ["Notes from the client's team: Use the test card 4242.", 'an earlier hint']
     assert capsys.readouterr().out.count('notes') == 1
     memory.close()
+
+
+def test_the_tester_takes_the_cases_its_assignment_names_first(tmp_path, monkeypatch):
+    from qa_agents.cli import _assigned_first
+    case = lambda title, page='/': SimpleNamespace(title=title, pages=[page])
+    cases = [case('Sign in with the test login'), case('Search for products'), case('Open the cart', '/cart')]
+    monkeypatch.delenv('NTESTS_INBOX', raising=False)
+    assert _assigned_first(cases) == cases, 'no assignment: as they are'
+    monkeypatch.setenv('NTESTS_INBOX', str(tmp_path))
+    (tmp_path / 'assignment.md').write_text('# Your part\n\nFocus: A shopper can search for a product; the cart keeps items\n', encoding='utf-8')
+    assert [c.title for c in _assigned_first(cases)] == ['Search for products', 'Open the cart', 'Sign in with the test login']
+    (tmp_path / 'assignment.md').write_text('Focus: search for a product\n\nOnly the focus: yes\n', encoding='utf-8')
+    assert [c.title for c in _assigned_first(cases)] == ['Search for products'], 'a re-test: only what it names'

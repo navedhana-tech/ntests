@@ -30,6 +30,7 @@ from getpass import getpass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from qa_agents.learning_agent import hints
 from qa_agents.learning_agent.run import run_once
 from qa_agents.paths import AGENTS_DIR, DATA_HOME, python_path
 from qa_agents import events
@@ -516,6 +517,18 @@ def _snapshot(project: Project, run_dir: Path) -> KnowledgePackage:
         memory.close()
 
 
+def _assigned_first(cases: list) -> list:
+    """The cases the Project manager's assignment names come first (hints.assignment), in their usual order; for a re-test,
+    only those. Without an assignment, the cases as they are."""
+    focus, only = hints.assignment()
+    if not focus:
+        return cases
+    about = lambda case: len(focus & hints.stems(' '.join([case.title, *case.pages])))
+    named = [c for c in cases if about(c)]
+    events.say('note', f"My assignment names {len(named)} of {len(cases)} test cases: {'only those' if only and named else 'those first'}")
+    return sorted(named, key=about, reverse=True) + ([] if only and named else [c for c in cases if not about(c)])
+
+
 async def test(project: Project, args: argparse.Namespace) -> int:
     _save_given_login(project, args)
     config = project.load()
@@ -551,6 +564,7 @@ async def test(project: Project, args: argparse.Namespace) -> int:
         shutil.rmtree(run_dir, ignore_errors=True)
         return COULD_NOT
 
+    cases = _assigned_first(cases)
     console.print(f"Test cases drafted: {write_report(cases, package, run_dir / 'test_cases.html', url, feature=feature)}")
     memory = LearningMemory(copy_memory(project.dir, run_dir), project.host)
     factory = browser_factory(url, memory, project.dir, run_dir, headless=not args.watch, allow_forms=allow_forms, profile=profile,

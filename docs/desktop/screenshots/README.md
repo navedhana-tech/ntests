@@ -45,3 +45,6 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 38-requirements-plan.jpg | The Project manager (phase 6): requirements read into a test plan, with its two questions before sign off |
 | 39-signed-off-line.jpg | After Sign off: the plan's line starts, Site analyst working, Functional tester and Automation engineer waiting in line |
 | 40-team-project-manager.jpg | Team, with the Project manager first |
+| 41-manager-focus-hint.jpg | Assigning (phase 7): the Project manager's focus at the top of the Site analyst's thread, and the analyst saying it back (fake agent) |
+| 42-requirements-reported-back.jpg | Following up (phase 7): the Project manager reports back; R1 failed, re-tested once without asking, with its work order and ticket (fake agent) |
+| 43-real-job-reported-back.jpg | A real job on the demo shop (local Qwen 4B, real Chrome): sorting and search not reached at first, mapped by the Site analyst, then passed on the second try; security not covered |

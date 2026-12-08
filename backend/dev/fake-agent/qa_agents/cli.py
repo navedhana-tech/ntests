@@ -194,12 +194,27 @@ def learn(args, memory: Memory) -> int:
     return 0
 
 
+def assigned() -> tuple[set, bool]:
+    """The Focus: line of the run's inbox assignment.md, as words, and whether only those cases are wanted (a re-test)."""
+    path = Path(os.environ.get('NTESTS_INBOX', '')) / 'assignment.md'
+    text = path.read_text(encoding='utf-8') if os.environ.get('NTESTS_INBOX') and path.exists() else ''
+    line = next((l for l in text.splitlines() if l.startswith('Focus:')), '')
+    words = {w for w in re.findall(r'[a-z0-9]+', line.lower()) if len(w) > 3} - {'focus', 'with', 'that', 'from', 'they', 'their'}
+    return words, 'Only the focus: yes' in text
+
+
 def test(args, memory: Memory) -> int:
     """One case per flow that worked: it fails when NTESTS_FAKE_BREAK names it, and each failure is a confirmed bug."""
     flows = [f for f in memory.data['flows'].values() if f.get('verdict') == 'worked' and f['intent'] == 'normal']
     if not flows:
         emit('fatal', 'No test cases: nothing known can be tested yet')
         return 2
+    focus, only = assigned()
+    if focus:
+        emit('note', f"My assignment from the Project manager: {'only ' if only else ''}the cases about {', '.join(sorted(focus))} first")
+        about = lambda f: len(focus & set(re.findall(r'[a-z0-9]+', f['goal'].lower())))
+        flows = sorted(flows, key=about, reverse=True)  # what the focus names first, as the real tester does
+        flows = [f for f in flows if about(f)] if only else flows
     failed = 0
     for flow in flows:
         emit('flow_started', f"workflow: {flow['goal']}")

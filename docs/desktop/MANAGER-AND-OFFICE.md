@@ -175,6 +175,28 @@ Clicking a staff member (or Tab to them and press Enter) opens a panel on the ri
    follow-ups inside the plan, questions outside it, and the report by requirement.
    *Check:* in a real run, each requirement ends Passed, Failed or Blocked with a link to its evidence, and a
    failed one is re-tested once without asking.
+
+   *Done*: a plan step has `after` (the steps it starts after; missing means the one before, so old lines run as
+   they did; `[]` starts beside the first). Sign off chains the built-in staff, who share one memory of the site, and
+   starts contractors at once beside them. Each work order gets `brief.md` and `assignment.md` in its inbox and, at
+   start, the manager's focus as a hint shown under "Project manager". The Functional tester runs the cases its
+   assignment names first (`Only the focus: yes` runs only those). When the line ends, the manager judges each
+   requirement from its staff member's work orders: flows matched by shared word stems (two for a requirement of four
+   words or more), tickets linked, the Site analyst's automatic checks for the partly covered kinds, a contractor's
+   findings for what it was hired for, and the reasons when it can't (waiting for a login, the line stopped, nothing
+   tried matches). Then, once per requirement and without asking (neither changes the site): a failed one is tested
+   again, and one the tester had nothing for is first mapped by the Site analyst with it in focus, then tested. The
+   report by requirement opens the client report, and a job that ended while the app was closed is judged when it is
+   next looked at. On screen: a status and its evidence on each requirement, linked to the work order or ticket, and
+   the manager's words when the work is back. Screenshots 41 to 43.
+   Checked for real on the demo shop, with the local 4B model and a real Chrome: sorting by price and search went to
+   the Functional tester, who had no case for either ("My assignment names 0 of 25 test cases"); the manager sent the
+   Site analyst to map them with that focus (15 flows in one visit), then the tester tried only those, and both passed
+   ("Verify that sorting by price from high to low displays the most expensive items first"); brute force stayed not
+   covered. The search pass is weak: it rests on sorting and filtering search results, which shows a search answered,
+   not that what came back matched. Word matching can't tell; a model judging evidence against "passes when" could.
+   The failed-then-tested-again path was checked with the fake agent. Not built: anything beyond those two follow-ups
+   is left to you, with the report saying what is blocked and why; the manager doesn't yet ask in the Inbox.
 8. **The Office.** The Office | List switch, the office drawing from `useLive`, the animations in the table, and the
    Staff panel.
    *Check:* every state in the table shows for the right event against a fake-agent job; a question is answered from

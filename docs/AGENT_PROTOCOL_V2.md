@@ -175,6 +175,14 @@ agent → done       {summary} | fatal {reason}
   (jpg, png, webp, at most 4 MB) inside the client's folder that the run named in an `artifact` event.
 - **`role` and `desk`** in `agent.json` (text, at most 40 characters each): the job title a contractor works under, and
   the kind of work. A contractor whose `role` is an open role's title, like `Accessibility auditor`, fills that role.
+- **The Project manager's assignment** (docs/desktop/MANAGER-AND-OFFICE.md, phase 7): a work order from a signed-off
+  test plan leaves `brief.md` (the whole plan) and `assignment.md` (this staff member's requirements, each with what
+  passing means) in the inbox. `assignment.md` has a `Focus: …` line: the built-in Functional tester runs the cases it
+  names first; `Only the focus: yes` (a re-test of what failed) runs only those. The same focus arrives at start as a
+  `hint` with `from: "Project manager"`, shown in the thread under that name, not as the person's words.
+- **`after`** on a plan step: the steps it starts after, by number. Missing means the step before it, so old plans run as
+  before; `[]` starts it beside the first step. The built-in staff share one memory of the site, so they still run one at
+  a time on a client; a contractor can run beside them.
 
 ## 4. Running agents in a row and side by side
 

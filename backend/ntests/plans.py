@@ -54,6 +54,11 @@ def check(plan: Plan) -> None:
     if not 1 <= len(plan.steps) <= 10:
         raise Error('invalid', 'A plan has 1 to 10 steps.')
     parse_schedule(plan.schedule)
+    if plan.steps[0].after:
+        raise Error('invalid', 'The first step starts the plan: it waits for no other step.')
+    for n, step in enumerate(plan.steps):
+        if step.after is not None and any(not isinstance(a, int) or isinstance(a, bool) or not 0 <= a < n for a in step.after):
+            raise Error('invalid', f'Step {n + 1} can only wait for steps before it.')
 
 
 def save(store: Store, plan: Plan) -> Plan:
@@ -83,9 +88,15 @@ def _step(plan: Plan, n: int, group_id: str) -> RunOptions:
     return replace(plan.steps[n], group_id=group_id, plan_id=plan.id)
 
 
+def waits_for(plan: Plan, n: int) -> list[int]:
+    """The steps a step starts after: the one before it, unless the step names others (or none)."""
+    after = plan.steps[n].after
+    return ([n - 1] if n else []) if after is None else after
+
+
 def start(store: Store, db_path: Path, plan: Plan, listener: Listener) -> Run:
-    """Starts a plan's first step and returns its run; the next steps start one by one as each ends. The listener hears every
-    step's lines and ends, then `PlanEnded`."""
+    """Starts a plan's first step, and every step that waits for nothing, and returns the first step's run; each other step
+    starts once the steps it waits for have ended. The listener hears every step's lines and ends, then `PlanEnded`."""
     check(plan)
     with _lock:
         if plan.id in _running:
@@ -109,28 +120,42 @@ def start(store: Store, db_path: Path, plan: Plan, listener: Listener) -> Run:
     group_id = first.group_id
 
     def go_on() -> None:
-        results, ok, step, current = [], True, 0, first.id
-        while True:
-            run = endings.get()
-            if run.id != current:
-                continue
-            results.append(f'{run.agent_id}: {run.summary or run.status}')
-            step += 1
-            failed = run.status != 'completed'
-            ok = ok and not failed
-            if run.status == 'stopped' or (failed and plan.stop_on_failure) or step == len(plan.steps):
-                break
-            step_store = Store(db_path)
-            try:
-                current = runner.start(step_store, db_path, project, _step(plan, step, group_id), follow).id
-            except Error as e:
-                ok = False
-                results.append(f"step {step + 1} didn't start: {e.message}")
-                break
-            finally:
-                step_store.close()
-        skipped = max(len(plan.steps) - step, 0)
-        summary = '\n'.join(results) + (f'\n{skipped} step(s) not run' if skipped and not ok else '')
+        running = {first.id: 0}  # run id -> its step
+        ended: dict[int, Run] = {}
+        results, ok, halted = [], True, False
+        not_started = set(range(1, len(plan.steps)))
+        step_store = Store(db_path)
+        try:
+            while True:
+                # Start each step whose steps have all ended, unless the plan stops: a person stopped a step, or one failed
+                # in a plan that stops on failure
+                for n in sorted(not_started):
+                    if halted or not all(w in ended for w in waits_for(plan, n)):
+                        continue
+                    not_started.discard(n)
+                    try:
+                        running[runner.start(step_store, db_path, project, _step(plan, n, group_id), follow).id] = n
+                    except Error as e:
+                        ok = False
+                        results.append(f"step {n + 1} didn't start: {e.message}")
+                        halted = halted or plan.stop_on_failure
+                        ended[n] = None  # counted as ended, so a step waiting for it isn't left waiting forever
+                if not running:
+                    break
+                run = endings.get()
+                if run.id not in running:
+                    continue
+                n = running.pop(run.id)
+                ended[n] = run
+                results.append(f'{run.agent_id}: {run.summary or run.status}')
+                failed = run.status != 'completed'
+                ok = ok and not failed
+                halted = halted or run.status == 'stopped' or (failed and plan.stop_on_failure)
+        finally:
+            step_store.close()
+        skipped = len(not_started)
+        summary = '\n'.join(results) + (f'\n{skipped} step(s) not run' if skipped else '')
+        ok = ok and not skipped
         end_store = Store(db_path)
         try:
             end_store.notify('pass' if ok else 'fail', f"{project.name}: plan {plan.name} {'finished' if ok else 'stopped early'}",

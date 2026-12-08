@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -23,6 +24,7 @@ from ntests.models import LEARNER, Project, Run, RunOptions, Settings, _camel, w
 from ntests.store import Store, new_id, now
 
 CANCEL_GRACE = 30  # seconds a protocol 2 agent gets to stop by itself after a cancel, before it is killed
+INBOX_NAME = re.compile(r'[a-z][a-z0-9-]{0,40}\.md')  # an inbox file's name: no folders, nothing hidden
 SILENCE = 60  # seconds of silence after which an agent that sends heartbeats (every 15 s) is presumed stuck
 
 
@@ -327,14 +329,19 @@ def _follow(source, run_id: str, log: _Log, seen: list[Event], listener: Listene
     return thread
 
 
-def _write_inbox(run_id: str, project: Project) -> Path | None:
+def _write_inbox(run_id: str, project: Project, files: dict[str, str]) -> Path | None:
     """The run's inbox (docs/AGENT_PROTOCOL_V2.md): files every agent reads at start, from a terminal too, through
-    NTESTS_INBOX. Today the client's notes for the staff, from its Brief; None when there is nothing to leave."""
-    if not project.notes.strip():
+    NTESTS_INBOX. The client's notes for the staff, from its Brief, as notes.md, and the files its work order leaves, like the
+    Project manager's brief.md and assignment.md; None when there is nothing to leave."""
+    files = {name: text for name, text in files.items() if INBOX_NAME.fullmatch(name) and name != 'notes.md'}
+    if project.notes.strip():
+        files['notes.md'] = project.notes.strip()
+    if not files:
         return None
     inbox = paths.runs_dir() / f'{run_id}.inbox'
     inbox.mkdir(parents=True, exist_ok=True)
-    (inbox / 'notes.md').write_text(project.notes.strip() + '\n', encoding='utf-8')
+    for name, text in files.items():
+        (inbox / name).write_text(text.strip() + '\n', encoding='utf-8')
     return inbox
 
 
@@ -347,7 +354,7 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
     paths.runs_dir().mkdir(parents=True, exist_ok=True)
     paths.projects_dir().mkdir(parents=True, exist_ok=True)
     log_path = paths.runs_dir() / f'{run_id}.log'
-    inbox = _write_inbox(run_id, project)
+    inbox = _write_inbox(run_id, project, options.files)
 
     if agent.builtin:
         command, env = builtin_command(agent, settings, project, options, python)
@@ -389,6 +396,8 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
             _pipes[run_id] = _Pipe(child.stdin, log, listener)
         send(run_id, 'welcome', {'run': run_id, 'project': project.id, 'protocol': agents.PROTOCOL.max, 'dataTag': f'ntests-{run_id}',
                                  **({'paths': {'inbox': str(inbox)}} if inbox is not None else {})})
+        if options.focus.strip():
+            send(run_id, 'hint', {'text': options.focus.strip()[:HINT_LIMIT], 'from': 'Project manager'})
     readers = [_follow(child.stdout, run_id, log, seen, listener, heard), _follow(child.stderr, run_id, log, seen, listener, heard)]
     _watch_silence(run_id, log, seen, listener, heard)
     own_words = agent.id == agents.PLAYWRIGHT

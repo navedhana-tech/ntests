@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router";
-import { Briefcase, CheckCircle2, Plus, Radio, Send, ShieldAlert, Trash2, Undo2 } from "lucide-react";
+import { Link, useNavigate } from "react-router";
+import { Briefcase, CheckCircle2, FileText, Plus, Radio, Send, ShieldAlert, Trash2, Undo2 } from "lucide-react";
 import { api } from "../../api/client";
 import type { Agent, Project, Question, Requirement, RequirementKind, TestPlan } from "../../api/types";
 import { useApp } from "../../components/Shell";
@@ -18,6 +18,12 @@ const KINDS: { id: RequirementKind; label: string }[] = [
   { id: "security", label: "Security" },
   { id: "automation", label: "Automation" },
 ];
+const STATUS: Record<string, [string, string]> = {
+  passed: ["Passed", "pass"],
+  failed: ["Failed", "fail"],
+  blocked: ["Blocked", "warn"],
+  not_covered: ["Not covered", "warn"],
+};
 const EXAMPLE = `- A shopper can search for a product and add it to the cart
 - The contact form sends a message and shows a confirmation
 - Every page meets WCAG AA
@@ -34,6 +40,14 @@ export function Requirements({ project }: { project: Project }) {
   const [text, setText] = useState("");
   const [writing, setWriting] = useState(false);
   const [busy, setBusy] = useState<"" | "plan" | "save" | "sign">("");
+
+  // While the team works, look again now and then: the Project manager reports back when the job ends
+  const working = plan?.status === "signed_off" && !plan.endedAt;
+  useEffect(() => {
+    if (!working) return;
+    const timer = window.setInterval(loaded.reload, 10_000);
+    return () => window.clearInterval(timer);
+  }, [working, loaded.reload]);
 
   useEffect(() => {
     if (loaded.data !== undefined) {
@@ -107,7 +121,7 @@ export function Requirements({ project }: { project: Project }) {
     setDraft({ ...shown, requirements: shown.requirements.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
   const add = () => {
     const n = Math.max(0, ...shown.requirements.map((r) => Number(r.id.replace(/\D/g, "")) || 0)) + 1;
-    setDraft({ ...shown, requirements: [...shown.requirements, { id: `R${n}`, text: "", kind: "functional", agent: "functional", openRole: "", partial: false, passing: "", needs: [], note: "" }] });
+    setDraft({ ...shown, requirements: [...shown.requirements, { id: `R${n}`, text: "", kind: "functional", agent: "functional", openRole: "", partial: false, passing: "", needs: [], note: "", status: "", evidence: [], retested: false }] });
   };
   const open = shown.questions.filter((q) => !q.answer);
   const team = shown.requirements.filter((r) => r.agent);
@@ -120,9 +134,14 @@ export function Requirements({ project }: { project: Project }) {
           <span className="small muted">{plan.status === "signed_off" ? `Signed off ${timeAgo(plan.signedAt)}` : `Draft, ${timeAgo(plan.createdAt)}`}</span>
         </div>
         <p className="selectable">{plan.said}</p>
-        {plan.status === "signed_off" && (
+        {plan.status === "signed_off" && !plan.endedAt && (
           <div className="banner banner-info">
-            <Radio size={15} /> The team is on it, as a line on the Lines tab. <button className="link" onClick={() => navigate(`/runs/${plan.groupId}`)}>Watch the job</button>
+            <Radio size={15} /> The team is on it, as a line on the Lines tab. I'll mark each requirement when their work comes back. <button className="link" onClick={() => navigate(`/runs/${plan.groupId}`)}>Watch the job</button>
+          </div>
+        )}
+        {plan.endedAt && (
+          <div className={`banner ${plan.requirements.some((r) => r.status === "failed") ? "banner-warn" : "banner-info"}`}>
+            <FileText size={15} /> I reported back {timeAgo(plan.endedAt)}: each requirement below shows what it rests on. <Link className="link" to={`/p/${project.id}?tab=report`}>The client report</Link> starts with it. <button className="link" onClick={() => navigate(`/runs/${plan.groupId}`)}>The job</button>
           </div>
         )}
       </div>
@@ -154,7 +173,7 @@ export function Requirements({ project }: { project: Project }) {
         </div>
         <ol className="req-list">
           {shown.requirements.map((r) => (
-            <RequirementRow key={r.id} r={r} agents={agents} editable={editable} onChange={(patch) => change(r.id, patch)}
+            <RequirementRow key={r.id} r={r} agents={agents} editable={editable} projectId={project.id} onChange={(patch) => change(r.id, patch)}
               onRemove={() => setDraft({ ...shown, requirements: shown.requirements.filter((x) => x.id !== r.id) })} />
           ))}
         </ol>
@@ -181,8 +200,9 @@ export function Requirements({ project }: { project: Project }) {
   );
 }
 
-function RequirementRow({ r, agents, editable, onChange, onRemove }: {
+function RequirementRow({ r, agents, editable, projectId, onChange, onRemove }: {
   r: Requirement;
+  projectId: string;
   agents: Agent[];
   editable: boolean;
   onChange: (patch: Partial<Requirement>) => void;
@@ -209,18 +229,31 @@ function RequirementRow({ r, agents, editable, onChange, onRemove }: {
             </>
           ) : (
             <>
+              {r.status && <Badge tone={STATUS[r.status][1]}>{STATUS[r.status][0]}</Badge>}
               <Badge>{KINDS.find((k) => k.id === r.kind)?.label ?? r.kind}</Badge>
               {who ? <RoleBadge role={who} small /> : <Badge tone="warn">Not covered</Badge>}
             </>
           )}
           {r.partial && <Badge tone="info">Partly</Badge>}
+          {r.retested && <Badge tone="muted">Second try</Badge>}
           {!r.agent && r.openRole && <Badge tone="warn">Open role: {r.openRole}</Badge>}
           {r.needs.map((n) => <Badge key={n} tone="muted">Needs {n === "forms" ? "forms sent" : "a login"}</Badge>)}
         </div>
         {editable ? (
           <input className="input input-small" value={r.passing} onChange={(e) => onChange({ passing: e.target.value })} aria-label={`${r.id}: what passing means`} placeholder="Passes when…" />
         ) : <span className="small"><span className="muted">Passes when:</span> {r.passing}</span>}
-        {r.note && <span className="small muted">{r.note}</span>}
+        {r.note && !r.status && <span className="small muted">{r.note}</span>}
+        {r.evidence.length > 0 && (
+          <ul className="req-evidence small">
+            {r.evidence.map((e, n) => (
+              <li key={n} className="selectable">
+                {e.text}
+                {e.findingId ? <> <Link className="link" to={`/p/${projectId}?tab=tickets`}>Ticket</Link></>
+                  : e.runId ? <> <Link className="link" to={`/runs/${e.runId}`}>Work order</Link></> : null}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       {editable && <button className="icon-btn" onClick={onRemove} aria-label={`Remove ${r.id}`}><Trash2 size={14} /></button>}
     </li>

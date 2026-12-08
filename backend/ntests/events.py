@@ -40,6 +40,7 @@ class Event:
     id: str | None = None  # for approval_needed: the question's id, to answer it
     path: str | None = None  # for an artifact: the file the agent saved, like a page's screenshot
     artifact: str | None = None  # for an artifact: what kind of file, like `screenshot`
+    by: str | None = None  # for a hint: who sent it, when not the person watching, like the Project manager
     at: str | None = None  # when a version 2 agent sent it (its envelope's `at`); version 1 lines carry no time
 
     def wire(self) -> dict[str, Any]:
@@ -163,7 +164,8 @@ def sent(line: str) -> Event | None:
     if value.get('type') != 'hint' or not isinstance(data, dict) or not isinstance(data.get('text'), str):
         return None
     at = value.get('at')
-    return Event(kind='hint', text=data['text'], at=at if isinstance(at, str) else None)
+    by = data.get('from')  # who said it, when not the person watching: the Project manager's focus at start
+    return Event(kind='hint', text=data['text'], at=at if isinstance(at, str) else None, by=by if isinstance(by, str) else None)
 
 
 def parse_all(lines: Iterable[str]) -> list[Event]:

@@ -143,7 +143,8 @@ def get_test_plan(project_id='', **_):
     """A client's latest test plan, or None."""
     with _Open() as store:
         store.project(project_id)
-        return store.latest_test_plan(project_id)
+        plan = store.latest_test_plan(project_id)
+        return manager.catch_up(store, plan) if plan else None
 
 
 def update_test_plan(test_plan=None, **_):

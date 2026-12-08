@@ -9,16 +9,20 @@ kind each is and what passing means. When it can't (no model, a bad answer), the
 from __future__ import annotations
 
 import json
+import queue
 import re
+import threading
 import urllib.request
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
-from ntests import Error, agents, plans
+from ntests import Error, agents, findings, plans, runner
+from ntests.events import events_of
 from ntests.knowledge import Site
-from ntests.models import LEARNER, Plan, Project, ProjectInput, Question, Requirement, RunOptions, TestPlan
-from ntests.runner import Listener
+from ntests.models import LEARNER, Evidence, Plan, Project, ProjectInput, Question, Requirement, RunOptions, TestPlan
+from ntests.report import cell
+from ntests.runner import Ended, Listener, PlanEnded, Update
 from ntests.store import Store, new_id, now
 
 KINDS = ('functional', 'journey', 'discovery', 'accessibility', 'speed', 'visual', 'security', 'automation')
@@ -37,8 +41,8 @@ _KIND_WORDS = [
     ('journey', r'end.to.end|journey|whole (flow|process)|from .{3,40} (through|until|to) .{3,40}(complete|order|confirm)'),
 ]
 _NEEDS = {
-    'forms': r'submit|\bsend|checkout|check out|\bregister\b|sign.?up|contact|\border\b|payment|\bpay\b|subscribe|\bform|create (an )?account|reset (the |my )?password|\bbook',
-    'login': r'log.?in|sign.?in|signed in|logged|my account|\baccount\b|profile|dashboard|my orders',
+    'forms': r'submit|\bsend|checkout|check out|\bregister\b|sign.?up|contact|place (an |the |their )?orders?|payment|\bpay\b|subscribe|\bform|create (an )?account|reset (the |my )?password|\bbook',
+    'login': r'log.?in|sign.?in|signed in|logged|my account|account (page|settings|details)|profile|dashboard|my orders',
 }
 
 # Who takes each kind: the built-in staff, or the open role whose contractor would. A kind with a built-in agent and an
@@ -262,21 +266,344 @@ def sign_off(store: Store, db_path: Path, id: str, listener: Listener) -> TestPl
         raise Error('invalid', 'Nothing in this plan can be done by the team now: assign a requirement, or answer the questions differently.')
     if answer.get('forms') == 'yes' and not project.allow_forms:
         project = store.update_project(project.id, ProjectInput(project.name, project.url, project.environment, True, project.field_values, project.notes))
+    for r in plan.requirements:
+        if waiting(r):
+            r.note = 'Waits for a test login.' if 'login' in r.needs and answer.get('login') == 'later' else 'Waits for forms to be allowed.'
     who = {r.agent for r in work}
     site = Site.open(project)
     if who & {'functional', 'playwright'} and LEARNER not in who and not (site and site.overview().pages):
         who.add(LEARNER)  # testing and automation work from the site map: the Site analyst maps it first
     settings = store.settings()
     ordered = [a for a in _ORDER if a in who] + sorted(who - set(_ORDER))
-    steps = [RunOptions(visits=settings.default_visits, actions=settings.default_actions, headless=settings.default_headless,
-                        allow_forms=forms, agent=a) if a == LEARNER else RunOptions(agent=a, values={'allowForms': forms} if forms else {})
-             for a in ordered]
+    steps = []
+    for n, a in enumerate(ordered):
+        mine = [r for r in work if r.agent == a]
+        # The built-in staff share one memory of the site, so they work one after another; contractors start at once, beside them
+        earlier = [k for k, b in enumerate(ordered[:n]) if b in _ORDER]
+        after = earlier[-1:] if a in _ORDER else []
+        if a == LEARNER:
+            step = RunOptions(visits=settings.default_visits, actions=settings.default_actions, headless=settings.default_headless,
+                              allow_forms=forms, agent=a)
+        else:
+            step = RunOptions(agent=a, values={'allowForms': forms} if forms else {})
+        step.after, step.focus, step.files = after, _focus(mine or work, bool(mine)), {
+            'brief.md': brief(project, plan, work), 'assignment.md': assignment(project, a, mine, work)}
+        steps.append(step)
     line = plans.save(store, Plan(project_id=project.id, name=f'Test plan, {datetime.now().strftime("%d %b %H:%M")}', steps=steps,
                                   stop_on_failure=False))
-    first = plans.start(store, db_path, line, listener)
+    first = plans.start(store, db_path, line, _follow_job(db_path, plan.id, listener))
     plan.status, plan.plan_id, plan.group_id, plan.signed_at = 'signed_off', line.id, first.group_id, now()
-    for r in plan.requirements:
-        if waiting(r):
-            r.note = 'Waits for a test login.' if 'login' in r.needs and answer.get('login') == 'later' else 'Waits for forms to be allowed.'
     store.save_test_plan(plan)
     return plan
+
+
+# ------------------------------------------------------------------------------------------------ assigning the work
+
+def _title(agent: str) -> str:
+    return _TITLES.get(agent, agent)
+
+
+def _focus(rs: list[Requirement], own: bool) -> str:
+    """The hint a staff member gets at start: what to look at first. The Site analyst added only to map the site hears what
+    the testers will need."""
+    what = '; '.join(_short(r.text) for r in rs[:8])
+    return f'Focus on: {what}' if own else f'Map the pages and flows the team needs for: {what}'
+
+
+def brief(project: Project, plan: TestPlan, work: list[Requirement]) -> str:
+    """The whole job, as every staff member on it reads it in their inbox (brief.md)."""
+    lines = [f'# Test plan for {project.name}', '', f'Site: {project.url}', '',
+             'The client\'s requirements, as the Project manager planned them with the person running ntests:', '']
+    for r in plan.requirements:
+        who = _title(r.agent) if r in work else 'nobody yet' if not r.agent else f'{_title(r.agent)}, later ({r.note.lower().rstrip(".")})'
+        lines.append(f'- {r.id} ({r.kind}, {who}): {r.text}')
+    return '\n'.join(lines)
+
+
+def assignment(project: Project, agent: str, mine: list[Requirement], work: list[Requirement]) -> str:
+    """One staff member's part of the plan (assignment.md). Its `Focus:` line is what they steer by, as words."""
+    if not mine:
+        return '\n'.join([f'# Your part: {_title(agent)}', '', 'No requirement is yours, but the team needs a map of the site first.',
+                          '', f'Focus: {"; ".join(r.text for r in work)}'])
+    lines = [f'# Your part: {_title(agent)}', '', f'Test these on {project.name} first; the rest of your usual work after.', '',
+             f'Focus: {"; ".join(r.text for r in mine)}', '']
+    for r in mine:
+        lines += [f'- {r.id}: {r.text}', f'  Passes when: {r.passing}']
+    return '\n'.join(lines)
+
+
+# ------------------------------------------------------------------------------------------------ following it up
+
+RETEST_AGENTS = ('functional',)  # whose failed requirement is tried again once, without asking: a re-run changes nothing on the site
+
+
+def _follow_job(db_path: Path, plan_id: str, listener: Listener) -> Listener:
+    """The line's listener, with the Project manager reading the results when its last step ends, before anyone hears it ended."""
+    def follow(update: Update) -> None:
+        if isinstance(update, PlanEnded):
+            threading.Thread(target=_after_job, args=(db_path, plan_id, update, listener), daemon=True).start()
+        else:
+            listener(update)
+    return follow
+
+
+_following: set[str] = set()  # test plans whose job's results the Project manager is reading now, in this process
+
+
+def catch_up(store: Store, plan: TestPlan) -> TestPlan:
+    """A signed-off plan whose job ended while nobody followed it (the app was closed): judged and reported now, without a re-test."""
+    if plan.status != 'signed_off' or plan.ended_at or not plan.group_id or plan.id in _following or plans.is_running(plan.plan_id):
+        return plan
+    if any(r.status == 'running' for r in store.group(plan.group_id)):
+        return plan
+    plan = judge(store, plan)
+    plan.report, plan.ended_at, plan.said = report(store, plan), now(), reported(plan)
+    store.save_test_plan(plan)
+    return plan
+
+
+def _after_job(db_path: Path, plan_id: str, ended: PlanEnded, listener: Listener) -> None:
+    store = Store(db_path)
+    _following.add(plan_id)
+    try:
+        plan = store.test_plan(plan_id)
+        plan.group_id = plan.group_id or ended.group_id
+        plan = _follow_up(store, db_path, judge(store, plan), listener)
+        plan.report, plan.ended_at, plan.said = report(store, plan), now(), reported(plan)
+        store.save_test_plan(plan)
+        project = store.project(plan.project_id)
+        counts = _counts(plan)
+        store.notify('fail' if 'failed' in counts else 'pass', f'{project.name}: the Project manager reported back', _counts_said(counts),
+                     project.id, plan.group_id)
+        listener(replace(ended, summary=f'{ended.summary}\n{_counts_said(counts)}'))
+    except Exception as e:  # noqa: BLE001  the line still ends for the screens, whatever the report did
+        listener(replace(ended, ok=False, summary=f"{ended.summary}\nThe Project manager couldn't write the report: {e}"))
+    finally:
+        _following.discard(plan_id)
+        store.close()
+
+
+def _unreached(r: Requirement) -> bool:
+    return r.status == 'blocked' and any('nothing they tried matches' in e.text for e in r.evidence)
+
+
+def _follow_up(store: Store, db_path: Path, plan: TestPlan, listener: Listener) -> TestPlan:
+    """What the signed-off plan lets the Project manager do without asking, once per requirement: a failed requirement is
+    tested again; one the tester had nothing for is first mapped by the Site analyst, with it in focus, then tested. Neither
+    changes the site. Nothing follows a job a person stopped."""
+    if any(run.status == 'stopped' for run in store.group(plan.group_id)):
+        return plan
+    again = [r for r in plan.requirements if r.agent in RETEST_AGENTS and not r.retested and (r.status == 'failed' or _unreached(r))]
+    if not again:
+        return plan
+    for r in again:
+        r.retested = True
+    store.save_test_plan(plan)
+    project = store.project(plan.project_id)
+    unreached = [r for r in again if _unreached(r)]
+    if unreached:
+        settings = store.settings()
+        _run_and_wait(store, db_path, plan, listener, unreached, RunOptions(
+            visits=1, actions=settings.default_actions, headless=settings.default_headless, allow_forms=project.allow_forms, agent=LEARNER,
+            focus=f'Map the pages and flows for: {"; ".join(_short(r.text) for r in unreached)}',
+            files={'brief.md': brief(project, plan, again), 'assignment.md': assignment(project, LEARNER, [], unreached)}))
+    agent = again[0].agent
+    _run_and_wait(store, db_path, plan, listener, again, RunOptions(
+        agent=agent, values={'allowForms': True} if project.allow_forms else {},
+        focus=f'Test these again: {"; ".join(_short(r.text) for r in again)}',
+        files={'brief.md': brief(project, plan, again),
+               'assignment.md': assignment(project, agent, again, again) + '\n\nOnly the focus: yes (a second try at what failed or was not reached)'}))
+    return judge(store, store.test_plan(plan.id))
+
+
+def _run_and_wait(store: Store, db_path: Path, plan: TestPlan, listener: Listener, about: list[Requirement], options: RunOptions) -> None:
+    """Starts a follow-up work order in the job and waits for it to end. If it can't start, the requirements say why."""
+    ended: queue.Queue = queue.Queue()
+
+    def hear(update: Update) -> None:
+        if isinstance(update, Ended):
+            ended.put(update.run)
+        listener(update)
+
+    options.group_id, options.plan_id = plan.group_id, plan.plan_id
+    try:
+        run = runner.start(store, db_path, store.project(plan.project_id), options, hear)
+    except Error as e:
+        for r in about:
+            r.evidence.append(Evidence(f"The follow-up by the {_title(options.agent)} didn't start: {e.message}"))
+        store.save_test_plan(plan)
+        return
+    while ended.get().id != run.id:
+        pass
+
+
+def reported(plan: TestPlan) -> str:
+    """What the Project manager says once the work is back."""
+    counts = _counts(plan)
+    failed = [r for r in plan.requirements if r.status == 'failed']
+    if failed:
+        lead = f'{_count(failed)} failed: start with {failed[0].id}, "{_short(failed[0].text)}".'
+    else:
+        lead = 'Nothing failed.' if counts.get('passed') else 'Nothing could be shown to pass.'
+    return f'The work is back. {lead} {_counts_said(counts)}.'
+
+
+def _counts(plan: TestPlan) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for r in plan.requirements:
+        counts[r.status or 'planned'] = counts.get(r.status or 'planned', 0) + 1
+    return counts
+
+
+_STATUS_WORDS = {'failed': 'failed', 'blocked': 'blocked', 'passed': 'passed', 'not_covered': 'not covered by the team', 'planned': 'not reported'}
+
+
+def _counts_said(counts: dict[str, int]) -> str:
+    return 'Requirements: ' + ', '.join(f'{n} {_STATUS_WORDS[s]}' for s, n in sorted(counts.items(), key=lambda x: list(_STATUS_WORDS).index(x[0])))
+
+
+# What a requirement is matched to the work by. ponytail: shared words between the requirement and a flow's name; the model
+# could match meaning when word overlap misses ("The cart keeps items" vs "Add to cart")
+_STOP = set('''a an and are as at be but by can could do does for from have if in into is it its of on or our should so that the
+their them then there these they this to too was were will with would you your user users shopper shoppers visitor visitors customer
+customers people person must able every all any each page pages site website when while also only see shows show new using use test successfully correctly properly
+works work'''.split())
+_QUALITY = {'accessibility': 'accessibility', 'speed': 'slow_page', 'visual': 'looks_different'}
+
+
+def _stem(word: str) -> str:
+    """A word's stem, crudely: no ending, at most 6 letters, so sorted is sort, and registration and register are one."""
+    for ending in ('ing', 'ed', 'es', 's'):
+        if word.endswith(ending) and len(word) - len(ending) >= 3:
+            word = word[:-len(ending)]
+            break
+    return word[:6]
+
+
+def _about(want: set[str], text: str) -> int:
+    """How much a flow or ticket is about a requirement: the stems they share, or 0 when too few do. A requirement of four
+    words or more needs two in common, so one shared word ("sign in successfully") doesn't pass "create an account"."""
+    shared = len(want & words(text))
+    return shared if shared >= (2 if len(want) >= 4 else 1) else 0
+
+
+def words(text: str) -> set[str]:
+    return {_stem(w) for w in re.findall(r'[a-z0-9]+', text.lower()) if len(w) >= 3 and w not in _STOP}
+
+
+def _flows(events: list) -> list[tuple[str, str, str]]:
+    """What a run tried: (flow, verdict, what happened), from its flow_started and flow_result pairs."""
+    tried, current = [], None
+    for e in events:
+        if e.kind == 'flow_started':
+            current = e.text
+        elif e.kind == 'flow_result' and current is not None:
+            tried.append((current, e.verdict or 'unclear', e.text))
+            current = None
+    return tried
+
+
+def _name(flow: str) -> str:
+    """A tester's case without its kind: "workflow: Search for products" is "Search for products"."""
+    head, sep, rest = flow.partition(': ')
+    return (rest if sep and ' ' not in head else flow).rstrip(' .')
+
+
+def judge(store: Store, plan: TestPlan) -> TestPlan:
+    """Each requirement's status after the work, with the evidence: what the staff member who took it tried or found, in the
+    job's work orders. Saved, and returned."""
+    project = store.project(plan.project_id)
+    runs = [r for r in store.group(plan.group_id) if r.status != 'running']
+    found = {f.id: f for f in findings.of_project(store, project)}
+    for r in plan.requirements:
+        r.status, r.evidence = _judge(r, runs, found)
+    store.save_test_plan(plan)
+    return plan
+
+
+def _judge(r: Requirement, runs: list, found: dict) -> tuple[str, list[Evidence]]:
+    if not r.agent:
+        return 'not_covered', [Evidence(f'Nobody on the team covers {r.kind} testing: {_a(r.open_role or "contractor")} would.')]
+    if r.note.startswith('Waits for'):
+        return 'blocked', [Evidence(r.note)]
+    mine = [run for run in runs if run.agent_id == r.agent]
+    if not mine:
+        return 'blocked', [Evidence(f"The {_title(r.agent)} didn't get to it: the line stopped before their turn.")]
+    want = words(r.text)
+    verdicts, quiet = [], []
+    for run in mine:  # in the order they ran, so a re-test's result stands
+        if run.status != 'completed':
+            quiet.append(Evidence(f"The {_title(r.agent)}'s work order {run.status}: {run.summary}", run.id))
+            continue
+        got = _from_run(r, run, want, found)
+        if got is None:
+            quiet.append(Evidence(f'The {_title(r.agent)} worked, but nothing they tried matches this requirement.', run.id))
+        else:
+            verdicts.append(got)
+    if not verdicts:
+        return 'blocked', list({e.text: e for e in quiet}.values())[-3:]  # the same words from a re-test once, its latest
+    status, evidence = verdicts[-1]
+    if len(verdicts) > 1 and verdicts[-2][0] == 'failed':
+        evidence = [Evidence('It failed the first time and passed when tried again: it may be flaky.' if status == 'passed'
+                             else 'It failed again when tried a second time.')] + evidence
+    return status, list({e.text: e for e in evidence}.values())[:8]  # a flow tried twice is said once
+
+
+def _from_run(r: Requirement, run, want: set[str], found: dict) -> tuple[str, list[Evidence]] | None:
+    """What one work order says about a requirement: (passed or failed or blocked, evidence), or None when it says nothing."""
+    events = events_of(run)
+    if r.agent == LEARNER and r.kind in _QUALITY:
+        problems = [f for f in found.values() if f.kind == _QUALITY[r.kind] and f.status == 'open']
+        read = sum(e.kind == 'page_understood' for e in events)
+        if problems:
+            return 'failed', [Evidence(f.title, run.id, f.id) for f in problems[:6]]
+        if read:
+            return 'passed', [Evidence(f'No {r.kind} problems in the automatic checks on the {read} page{"s" if read != 1 else ""} read. '
+                                       f'Partly: {_a(r.open_role or "specialist")} would go deeper.', run.id)]
+        return None
+    tickets = [f for f in findings.of_events(r.agent, events) if found.get(f.id, f).status == 'open']  # not triaged away
+    if r.agent not in _ORDER:  # a contractor: what it reported is about what it was hired for
+        if tickets:
+            return 'failed', [Evidence(t.title, run.id, t.id) for t in tickets[:6]]
+        return 'passed', [Evidence(f'The {_title(r.agent)} found no problems. {run.summary}'.strip(), run.id)]
+    tried = [(f, v, said) for f, v, said in _flows(events) if _about(want, _name(f))]
+    if tried:
+        best = max(_about(want, _name(f)) for f, _, _ in tried)
+        tried = [t for t in tried if _about(want, _name(t[0])) == best]
+        failed = [t for t in tried if t[1] == 'did_not_work']
+        related = [t for t in tickets if _about(want, t.title)]
+        if failed:
+            return 'failed', [Evidence(f"Didn't work: {_name(f)}. {said}"[:300], run.id) for f, _, said in failed[:4]] + \
+                             [Evidence(t.title, run.id, t.id) for t in related[:3]]
+        worked = [t for t in tried if t[1] == 'worked']
+        if worked:
+            return 'passed', [Evidence(f'Worked: {_name(f)}', run.id) for f, _, _ in worked[:4]]
+        return 'blocked', [Evidence(f'Tried, but the result was unclear: {_name(f)}', run.id) for f, _, _ in tried[:3]]
+    related = [t for t in tickets if _about(want, t.title)]
+    if related:
+        return 'failed', [Evidence(t.title, run.id, t.id) for t in related[:6]]
+    if r.kind == 'discovery' and r.agent == LEARNER:
+        read = sum(e.kind == 'page_understood' for e in events)
+        if read:
+            return 'passed', [Evidence(f'Read {read} page{"s" if read != 1 else ""} of the site.', run.id)]
+    return None
+
+
+def report(store: Store, plan: TestPlan) -> str:
+    """The client report by requirement, in Markdown: what passed, what failed with its tickets, what was blocked and why, and
+    what nobody on the team covers."""
+    project = store.project(plan.project_id)
+    out = [f'## Requirements ({_counts_said(_counts(plan)).removeprefix("Requirements: ")})', '',
+           f'From the test plan signed off {plan.signed_at[:10]}, as the Project manager read the work that came back.', '']
+    for status, heading in (('failed', 'Failed'), ('blocked', 'Blocked'), ('passed', 'Passed'), ('not_covered', 'Not covered by the team'),
+                            ('', 'Not reported')):
+        rs = [r for r in plan.requirements if r.status == status]
+        if not rs:
+            continue
+        out += [f'### {heading}', '']
+        for r in rs:
+            who = _title(r.agent) if r.agent else (r.open_role or 'nobody')
+            out.append(f'- **{r.id}** {cell(r.text)} ({who}{", partly" if r.partial else ""}{", tried twice" if r.retested else ""})')
+            out += [f'  - {cell(e.text)}' for e in r.evidence]
+        out.append('')
+    return '\n'.join(out) + f'\nThe rest of this report is about {project.name} as a whole.\n'

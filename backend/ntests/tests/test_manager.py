@@ -34,7 +34,8 @@ def test_the_rules_read_requirements_one_per_line():
     assert manager.needs_of('The contact form sends a message') == ['forms']
     assert manager.needs_of('Users can log in and see their orders') == ['login'], 'seeing orders sends nothing'
     assert manager.needs_of('A shopper can place an order') == ['forms']
-    assert manager.needs_of('Registered users see invoices') == [] and manager.needs_of('A visitor can register') == ['forms']
+    assert manager.needs_of('Products can be sorted in descending order') == [], 'an order of things is no order placed'
+    assert manager.needs_of('Registered users see invoices') == [] and manager.needs_of('A visitor can register a new account') == ['forms']
     listed = 'Release 2.4 acceptance criteria\n- Search finds products\n- The cart keeps items\nThanks, the client team'
     assert manager.split(listed) == ['Search finds products', 'The cart keeps items'], 'a list: the lines around it are not requirements'
 
@@ -130,9 +131,13 @@ def test_a_person_edits_the_draft_and_answers(home):
         manager.update(store, edited)
 
 
-def test_sign_off_starts_the_staff_in_order_after_the_questions(home):
+def test_sign_off_starts_the_staff_in_order_after_the_questions(home, monkeypatch):
     store, project = home
-    plan = manager.plan_tests(store, project, REQUIREMENTS)
+    settings = store.settings()
+    settings.default_visits = 1  # the fake learner breaks a flow from its second visit on; here only the tester does
+    store.save_settings(settings)
+    monkeypatch.setenv('NTESTS_FAKE_BREAK', 'register')
+    plan = manager.plan_tests(store, project, REQUIREMENTS.replace('The contact form sends a message', 'A visitor can register a new account'))
     with pytest.raises(Exception, match='questions first'):
         manager.sign_off(store, paths.app_db(), plan.id, lambda u: None)
     for q in plan.questions:
@@ -141,11 +146,64 @@ def test_sign_off_starts_the_staff_in_order_after_the_questions(home):
     updates = queue.Queue()
     signed = manager.sign_off(store, paths.app_db(), plan.id, updates.put)
     assert signed.status == 'signed_off' and signed.group_id and store.project(project.id).allow_forms, 'yes to forms turned them on'
-    assert [s.agent for s in store.plan(signed.plan_id).steps] == ['learning', 'functional'], 'the analyst maps the site, then the tester'
+    steps = store.plan(signed.plan_id).steps
+    assert [s.agent for s in steps] == ['learning', 'functional'], 'the analyst maps the site, then the tester'
+    assert [s.after for s in steps] == [[], [0]], 'the built-in staff share a memory of the site: one after another'
+    assert steps[1].focus.startswith('Focus on: A shopper can add a product') and 'register a new account' in steps[1].focus
+    assert 'Passes when:' in steps[1].files['assignment.md'] and 'R5 (security, nobody yet)' in steps[1].files['brief.md']
     assert next(r for r in signed.requirements if 'log in' in r.text).note == 'Waits for a test login.'
-    while not isinstance(update := updates.get(timeout=120), PlanEnded):
-        pass
-    assert update.ok, update.summary
-    assert [r.agent_id for r in store.group(signed.group_id)] == ['learning', 'functional']
     with pytest.raises(Exception, match='signed off already'):
         manager.sign_off(store, paths.app_db(), plan.id, lambda u: None)
+
+    heard = []
+    while not isinstance(update := updates.get(timeout=180), PlanEnded):
+        heard.append(update)
+    assert 'Requirements: ' in update.summary, 'the line ends once the Project manager has reported back'
+    runs = store.group(signed.group_id)
+    assert [r.agent_id for r in runs] == ['learning', 'functional', 'learning', 'functional'], \
+        'the analyst mapped what the tester had nothing for, then both were tried again, once'
+    hints = [u.event for u in heard if getattr(u, 'event', None) and u.event.kind == 'hint']
+    assert hints and all(h.by == 'Project manager' for h in hints), 'each staff member heard their focus from the manager'
+    assert (paths.runs_dir() / f'{runs[1].id}.inbox' / 'assignment.md').exists()
+    done = store.test_plan(plan.id)
+    status = {r.text.split()[1]: r for r in done.requirements}
+    assert status['visitor'].status == 'failed' and status['visitor'].retested
+    assert status['visitor'].evidence[0].text == 'It failed again when tried a second time.'
+    assert any(e.finding_id for e in status['visitor'].evidence), 'a failure links its ticket'
+    assert status['shopper'].status == 'blocked' and 'nothing they tried matches' in status['shopper'].evidence[0].text and status['shopper'].retested
+    assert status['page'].status == 'passed' and 'Partly' in status['page'].evidence[0].text  # Every page meets WCAG AA
+    assert status['can'].status == 'blocked' and status['can'].evidence[0].text == 'Waits for a test login.'  # Users can log in
+    assert status['is'].status == 'not_covered'  # Login is not open to brute force
+    assert done.ended_at and done.report.startswith('## Requirements (1 failed, 2 blocked, 1 passed, 1 not covered by the team)')
+    assert '### Failed' in done.report and done.report.index('### Failed') < done.report.index('### Passed')
+    from ntests import report
+    assert report.markdown(store, store.project(project.id)).count('## Requirements') == 1, 'the export starts with it'
+
+
+def test_a_job_that_ended_while_the_app_was_closed_is_judged_when_looked_at(home):
+    store, project = home
+    plan = manager.plan_tests(store, project, 'Every page meets WCAG AA')
+    plan.status, plan.group_id, plan.signed_at = 'signed_off', 'g-gone', '2026-12-08'
+    store.save_test_plan(plan)
+    got = manager.catch_up(store, plan)
+    assert got.requirements[0].status == 'blocked' and "didn't get to it" in got.requirements[0].evidence[0].text
+    assert got.ended_at and manager.catch_up(store, got) is got
+
+
+def test_steps_start_when_the_steps_they_wait_for_end(home):
+    store, project = home
+    from ntests import plans
+    from ntests.models import Plan, RunOptions
+    with pytest.raises(Exception, match='only wait for steps before it'):
+        plans.check(Plan(project.id, 'x', [RunOptions(agent='learning'), RunOptions(agent='functional', after=[1])]))
+    with pytest.raises(Exception, match='waits for no other step'):
+        plans.check(Plan(project.id, 'x', [RunOptions(agent='learning', after=[0])]))
+    line = Plan(project.id, 'x', [RunOptions(agent='a'), RunOptions(agent='b', after=[]), RunOptions(agent='c', after=[0, 1]), RunOptions(agent='d')])
+    assert [plans.waits_for(line, n) for n in range(4)] == [[], [], [0, 1], [2]], 'no after: the step just before'
+
+
+def test_a_flow_counts_for_a_requirement_only_when_it_is_about_it():
+    want = manager.words('A visitor can successfully create a new account using the registration form.')
+    assert manager._about(want, 'Sign in successfully using the test credentials') == 0, 'one shared word is not enough'
+    assert manager._about(want, 'Register a new account with all required fields') == 2, 'registration and register are one'
+    assert manager._about(manager.words('Products can be sorted by price'), 'Sort the products by Price (High - Low)') == 3

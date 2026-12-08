@@ -75,6 +75,11 @@ class RunOptions:
     values: dict[str, Any] = field(default_factory=dict)  # another agent's run options, by name, from its agent.json
     group_id: str = ''  # runs started together share it; empty starts a new group
     plan_id: str = ''  # the plan that started it, if any
+    # The steps of its plan this one starts after (by number, earlier steps only); None: the step just before it, so a plan
+    # runs one step after another unless it says otherwise; []: at the start, beside the first step
+    after: list[int] | None = None
+    focus: str = ''  # what to work on, sent as a hint at start (a staff member steers by its words)
+    files: dict[str, str] = field(default_factory=dict)  # files left in the run's inbox, by name, like assignment.md
 
 
 @dataclass
@@ -161,6 +166,14 @@ class Notification:
 
 
 @dataclass
+class Evidence:
+    """What a requirement's status rests on: a sentence, and the work order or ticket it came from."""
+    text: str
+    run_id: str = ''
+    finding_id: str = ''
+
+
+@dataclass
 class Requirement:
     """One thing the client wants tested, as the Project manager planned it (manager.py)."""
     id: str
@@ -172,6 +185,10 @@ class Requirement:
     passing: str = ''  # what passing means
     needs: list[str] = field(default_factory=list)  # what it needs from you: forms, login
     note: str = ''  # why it was planned so, in the Project manager's words
+    # After the work: passed, failed, blocked (couldn't be tested, and why) or not_covered; empty until the team reports back
+    status: str = ''
+    evidence: list[Evidence] = field(default_factory=list)
+    retested: bool = False  # failed or not reached, and tried a second time without asking, as the signed-off plan allows
 
 
 @dataclass
@@ -198,10 +215,14 @@ class TestPlan:
     group_id: str = ''  # the job it started
     created_at: str = ''
     signed_at: str = ''
+    report: str = ''  # the client report by requirement, in Markdown, once the job is over (manager.report)
+    ended_at: str = ''
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> TestPlan:
         plan = from_wire(TestPlan, data)
         plan.requirements = [from_wire(Requirement, r) for r in plan.requirements if isinstance(r, dict)]
+        for r in plan.requirements:
+            r.evidence = [from_wire(Evidence, e) for e in r.evidence if isinstance(e, dict)] if isinstance(r.evidence, list) else []
         plan.questions = [from_wire(Question, q) for q in plan.questions if isinstance(q, dict)]
         return plan

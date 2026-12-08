@@ -37,6 +37,12 @@ export interface RunOptions {
   groupId?: string;
   /** The plan that starts it */
   planId?: string;
+  /** The steps of its line it starts after; missing: the step before it; empty: at the start */
+  after?: number[] | null;
+  /** What to work on, sent to the staff member as a hint at start */
+  focus?: string;
+  /** Files left in the work order's inbox, by name, like assignment.md */
+  files?: Record<string, string>;
 }
 
 /** Agents run one after another on a project, by hand, from the CLI or on a schedule. */
@@ -105,6 +111,18 @@ export interface Requirement {
   /** What it needs from you: forms, login */
   needs: string[];
   note: string;
+  /** After the work: passed, failed, blocked or not_covered; empty until the team reports back */
+  status: "" | "passed" | "failed" | "blocked" | "not_covered";
+  evidence: Evidence[];
+  /** Failed once and was tried again, without asking */
+  retested: boolean;
+}
+
+/** What a requirement's status rests on: a sentence, and the work order or ticket it came from */
+export interface Evidence {
+  text: string;
+  runId: string;
+  findingId: string;
 }
 
 export interface Question {
@@ -128,6 +146,9 @@ export interface TestPlan {
   groupId: string;
   createdAt: string;
   signedAt: string;
+  /** The client report by requirement, in Markdown, once the job is over */
+  report: string;
+  endedAt: string;
 }
 
 export interface Check {
@@ -355,6 +376,8 @@ export interface RunEvent {
   id?: string;
   /** When a version 2 agent sent it; older agents' lines carry no time */
   at?: string;
+  /** For a hint: who sent it, when not you, like the Project manager */
+  by?: string;
   /** For an artifact: the file the agent saved, and what kind (`screenshot`) */
   path?: string;
   artifact?: string;

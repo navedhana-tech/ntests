@@ -59,6 +59,23 @@ def inbox_notes() -> str:
         return ''
 
 
+def stems(text: str) -> set[str]:
+    """The words of a text that name something, plurals made singular: "products" and "product" are the same thing."""
+    return {w[:-1] if w.endswith('s') and len(w) > 4 else w for w in words_of(text)}
+
+
+def assignment() -> tuple[set[str], bool]:
+    """What the Project manager assigned this run (assignment.md in the run's inbox): the words of its `Focus:` line, and
+    whether only what it names is wanted, as in a re-test of what failed. No words when there is no assignment."""
+    inbox = os.environ.get('NTESTS_INBOX')
+    try:
+        text = (Path(inbox) / 'assignment.md').read_text(encoding='utf-8') if inbox else ''
+    except OSError:
+        return set(), False
+    line = next((line for line in text.splitlines() if line.startswith('Focus:')), '')
+    return stems(line.removeprefix('Focus:')), 'Only the focus: yes' in text
+
+
 def forget() -> None:
     """For tests: a new process."""
     _said.clear()
