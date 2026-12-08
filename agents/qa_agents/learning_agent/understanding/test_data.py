@@ -81,11 +81,12 @@ class TestData:
         return field == 'password' or ((self.memory.node(field) or {}).get('props') or {}).get('type') == 'password'
 
     def _accounts(self) -> list[tuple[str, str]]:
-        """(email, password) of each live record a creating form made, newest first."""
+        """(email, password) of each live record a creating form with a password made, newest first: a form that adds a person
+        by email alone makes no account to sign in with."""
         accounts = []
         for record in self._records('AND form IN (SELECT form FROM creating_forms WHERE website = ?)', (self.website,)):
             email = next((v for v in record['vals'].values() if '@' in str(v)), None)
-            if email:
+            if email and any(self._is_password(f) for f in record['vals']):
                 accounts.append((email, next((v for f, v in record['vals'].items() if self._is_password(f)), '') or ''))
         return accounts
 

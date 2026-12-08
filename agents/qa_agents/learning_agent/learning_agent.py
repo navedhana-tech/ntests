@@ -1178,16 +1178,17 @@ class LearningAgent:
         account's email once one exists: it is about that account, and an email the site doesn't know only shows the refusal."""
         if '@' not in value and str(attrs.get('type')).lower() != 'email':
             return value
+        fresh = lambda: value if any(rule == 'unique' for rule, _ in rules) else             build_value(value if '@' in value else 'learning.agent@example.com', [('unique', '')], self.memory.test_data.fresh_suffix())
         if not has_password:
-            # A spare account first: such a form may change what signs in, and the account in use must keep working
             data = self.memory.test_data
-            return (None if data.creates_accounts(form) else data.spare_email() or data.latest_email()) or value
+            if data.creates_accounts(form):
+                return fresh()  # it makes records that must not exist already, as its 409 said, like adding a person by email
+            # A spare account first: such a form may change what signs in, and the account in use must keep working
+            return data.spare_email() or data.latest_email() or value
         # A form known to make accounts, or any form before an account exists: with nothing to sign in to, a fresh email costs
         # nothing, and a sign-up form isn't refused for an email that an earlier start already used
         if self.memory.test_data.creates_accounts(form) or self.memory.test_data.latest_account() is None:
-            if any(rule == 'unique' for rule, _ in rules):
-                return value  # already made fresh
-            return build_value(value if '@' in value else 'learning.agent@example.com', [('unique', '')], self.memory.test_data.fresh_suffix())
+            return fresh()
         return self.memory.test_data.latest_email() or value
 
     def _form_of(self, control: dict[str, Any]) -> tuple[str, bool]:

@@ -2077,3 +2077,16 @@ def test_a_write_refused_for_want_of_a_session_finds_a_way_to_sign_in_even_one_n
     memory.test_data.mark_creating(component_id(join))
     assert agent._a_way_to_sign_in().goal == 'Log in with Email and Password', 'the form that makes accounts is no way to sign in'
     memory.close()
+
+
+def test_a_form_that_adds_a_person_by_email_gets_a_fresh_email_and_makes_no_account(tmp_path):
+    """"Add staff member" answered 409 for an email it had: what it adds must be new each time, and a person added is not an
+    account to sign in with."""
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    add = 'component:button:add staff member'
+    memory.test_data.mark_creating(add)
+    memory.test_data.made('', add, {'component:input:#email': 'alice@example.com'})
+    typed = agent._account_email('alice@example.com', {'type': 'email'}, [], add, False)
+    assert typed != 'alice@example.com' and typed.startswith('alice+') and memory.test_data.latest_account() is None
+    memory.close()
