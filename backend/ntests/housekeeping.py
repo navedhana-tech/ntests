@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shutil
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -53,6 +54,7 @@ def delete_old_logs(store: Store, older_than_days: int) -> int:
         except ValueError:
             ended = None
         if run.status != 'running' and ended and ended.tzinfo and ended < cutoff:
+            shutil.rmtree(paths.runs_dir() / f'{run.id}.inbox', ignore_errors=True)  # the notes left for it (runner._write_inbox)
             try:
                 os.remove(run.log_path)
                 deleted += 1

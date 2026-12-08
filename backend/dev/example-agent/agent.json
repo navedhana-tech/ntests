@@ -1,6 +1,8 @@
 {
   "id": "example-checker",
   "name": "Example checker",
+  "role": "Accessibility auditor",
+  "desk": "Accessibility",
   "description": "A stand-in agent for developing ntests: reports made-up accessibility findings, opens no browser and reaches no site.",
   "version": "0.1.0",
   "command": ["{python}", "-u", "check.py", "{url}", "--out", "{workspace}"],

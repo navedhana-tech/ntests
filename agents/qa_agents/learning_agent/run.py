@@ -107,7 +107,9 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
             browser.approvals = Approvals(site_dir, wait_seconds=args.ask_before_risky)
         await browser.guard_page_loads()
         await browser.capture_calls_and_errors()
-        await LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities(), can_see_images=args.vision, has_login=has_profile_login or args.allow_test_passwords, given_login=has_profile_login, library=[] if args.no_prompt_library else load_library()), args.url, profile, test_password=made_up_password_for(site_dir) if args.allow_test_passwords else '').run(args.actions)
+        agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities(), can_see_images=args.vision, has_login=has_profile_login or args.allow_test_passwords, given_login=has_profile_login, library=[] if args.no_prompt_library else load_library()), args.url, profile, test_password=made_up_password_for(site_dir) if args.allow_test_passwords else '')
+        agent.screens_dir = Path(site_dir) / 'screens'
+        await agent.run(args.actions)
     finally:
         memory.finish_run()  # what was learned so far is kept, even if the run stopped early
         await session.kill()

@@ -15,7 +15,10 @@ from ntests.models import _camel
 # The kinds of event, which are also the `type`s an agent may print
 KINDS = ('visit', 'page_opened', 'page_understood', 'flow_started', 'flow_result', 'understood', 'refused', 'surprise', 'experiment',
          'journey', 'overview', 'model', 'error', 'fatal', 'note', 'summary', 'done', 'output', 'finding',
-         'approval_needed', 'approval_answered')
+         'approval_needed', 'approval_answered', 'artifact')
+# What the app sent an agent is kept in the run's log after this mark (runner.send). A line an agent prints that starts with it
+# is logged with a space in front, so only the app's own messages carry it, and an agent can't put words in a person's mouth.
+SENT = '>>> '
 # Messages of the protocol itself, which are not something that happened in the run
 PROTOCOL_TYPES = ('hello', 'heartbeat', 'welcome', 'cancel')
 VERDICTS = ('worked', 'did_not_work', 'unclear')
@@ -35,6 +38,8 @@ class Event:
     evidence: str | None = None  # for a finding: what was seen
     next_step: str | None = None  # for a finding: what a tester should do to confirm it
     id: str | None = None  # for approval_needed: the question's id, to answer it
+    path: str | None = None  # for an artifact: the file the agent saved, like a page's screenshot
+    artifact: str | None = None  # for an artifact: what kind of file, like `screenshot`
     at: str | None = None  # when a version 2 agent sent it (its envelope's `at`); version 1 lines carry no time
 
     def wire(self) -> dict[str, Any]:
@@ -145,10 +150,31 @@ def parse_v2(raw: str) -> Event | None:
     return Event('error' if text.startswith('Traceback') else 'output', text)
 
 
+def sent(line: str) -> Event | None:
+    """A message the app sent the agent, as kept in the log: a person's hint is an event (`hint`, shown as theirs), the rest,
+    like welcome and cancel, are the protocol's own."""
+    if not line.startswith(SENT):
+        return None
+    try:
+        value = json.loads(line[len(SENT):])
+    except ValueError:
+        return None
+    data = value.get('data') if isinstance(value, dict) else None
+    if value.get('type') != 'hint' or not isinstance(data, dict) or not isinstance(data.get('text'), str):
+        return None
+    at = value.get('at')
+    return Event(kind='hint', text=data['text'], at=at if isinstance(at, str) else None)
+
+
 def parse_all(lines: Iterable[str]) -> list[Event]:
     """Every line of a run, read as version 2 once the agent said its hello, and as version 1 before."""
     v2, events = False, []
     for line in lines:
+        if line.startswith(SENT):
+            event = sent(line)
+            if event is not None:
+                events.append(event)
+            continue
         v2 = v2 or is_hello(line)
         event = parse_v2(line) if v2 else parse(line)
         if event is not None:

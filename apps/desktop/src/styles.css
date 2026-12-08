@@ -434,6 +434,16 @@ kbd { font: 11px "Geist Mono Variable", ui-monospace, monospace; background: var
 .ask-actions { display: flex; gap: 8px; }
 .msg-typing .msg-text { display: flex; align-items: center; gap: 8px; }
 .status-live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; flex-shrink: 0; display: inline-block; }
+/* Your words in the thread, on the right like a chat, and the box to write them */
+.msg-you { grid-template-columns: minmax(0, 1fr) 64px; margin-top: 8px; }
+.msg-you .msg-body { align-items: flex-end; }
+.msg-you .msg-text { background: var(--accent-soft, var(--hover)); border: 1px solid var(--line); border-radius: 12px 12px 3px 12px; padding: 6px 11px; max-width: 72%; white-space: pre-wrap; }
+.msg-you-who { font-size: 11.5px; font-weight: 600; color: var(--faint); }
+.composer { display: flex; gap: 8px; align-items: flex-end; }
+.composer textarea { flex: 1; resize: vertical; min-height: 40px; max-height: 160px; font: inherit; }
+.agent-screen img { width: 100%; border-radius: 7px; border: 1px solid var(--line); display: block; }
+.agent-screen h3 svg { vertical-align: -2px; }
+.agent-screen-empty { aspect-ratio: 16 / 10; display: grid; place-items: center; border: 1px dashed var(--line); border-radius: 7px; }
 @container (max-width: 620px) { .msg { grid-template-columns: minmax(0, 1fr) 56px; } .msg-who { grid-column: 1 / -1; } .msg-who:empty { display: none; } }
 
 /* The Floor and the Inbox: what needs you first, then the staff at work */

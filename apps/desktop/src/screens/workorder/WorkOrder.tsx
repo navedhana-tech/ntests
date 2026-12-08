@@ -9,8 +9,9 @@ import { Button, ErrorBox, Loading, RunStatusBadge, Stat, Tabs, duration } from 
 import { useRole } from "../../components/staff";
 import { nowDoing, thread } from "./say";
 import { Thread, together, type Said } from "./Thread";
+import { AgentScreen, Composer } from "./Talk";
 
-const QUIET = ["output", "summary"];
+const QUIET = ["output", "summary", "artifact", "hint"];
 
 /**
  * A work order: one staff member's job on a client, read as their conversation with you. A job of several (started
@@ -184,9 +185,11 @@ export function WorkOrder() {
               <pre className="raw selectable">{detail.lines.join("\n")}</pre>
             )}
           </div>
+          {running && !everyone && tab === "thread" && <Composer runId={run.id} title={me.title} onError={(m) => toast(m, "fail")} onSent={() => (follow.current = true)} />}
         </section>
         <aside className="wo-side">
           {!running && <div className={`banner banner-${run.status === "completed" ? "pass" : run.status === "failed" ? "fail" : "info"} selectable`}>{run.summary || run.status}</div>}
+          <AgentScreen runId={run.id} events={events} running={running} />
           <div className="card wo-brief">
             <h3>The brief</h3>
             <dl>

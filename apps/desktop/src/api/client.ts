@@ -101,6 +101,10 @@ export const api = {
   removeLogin: (projectId: string, keyword: string) => call<Project>("remove_login", { projectId, keyword }),
   startRun: (projectId: string, options: RunOptions) => call<Run>("start_run", { projectId, options }),
   stopRun: (runId: string) => call<Run>("stop_run", { runId }),
+  /** Your words to the staff member doing a work order, read from their next step */
+  sendHint: (runId: string, text: string) => call<void>("send_hint", { runId, text }),
+  /** A picture the run's agent saved, like its latest page, as a data URL */
+  artifact: (runId: string, path: string) => call<string>("artifact", { runId, path }),
   listRuns: (projectId?: string, limit = 100) => call<Run[]>("list_runs", { projectId, limit }),
   getRun: (runId: string) => call<RunDetail>("get_run", { runId }),
   understanding: (projectId: string) => call<Understanding | null>("understanding", { projectId }),

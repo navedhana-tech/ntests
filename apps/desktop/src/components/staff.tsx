@@ -59,7 +59,7 @@ export function useRole(): (id: string) => Role {
   const [known, setKnown] = useState<Record<string, Role>>({});
   useEffect(() => {
     roles ??= api.listAgents(true)
-      .then((all) => Object.fromEntries(all.map((a) => [a.id, roleOf(a.id, a.name, a.description)])))
+      .then((all) => Object.fromEntries(all.map((a) => [a.id, roleOf(a)])))
       .catch(() => ((roles = null), {}));
     roles.then(setKnown);
   }, []);

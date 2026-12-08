@@ -248,6 +248,27 @@ agent (`backend/dev/fake-agent`) and a real client, screenshots in `docs/desktop
      shows the latest one.
    *Check:* a hint changes what the learner tries next, in a real run; the agents' tests cover hint reading.
 
+   *Done*: `runner.hint` and `api.send_hint` send a hint to a running agent; the run's log keeps what the app sent after
+   the mark `>>> ` (`events.SENT`), and a line an agent prints with that mark gets a space in front, so only your words
+   show as "You". The learner (`learning_agent/hints.py`) says each hint back as `Noted: …`, puts it in its prompts as
+   the person's words, outside the site data and below the safety rules, and steers its next step by it: a known flow
+   or an unopened page whose words match comes first; when nothing matches, the page is asked about again with the hint
+   in front. The client's notes go to `<run>.inbox/notes.md` (`NTESTS_INBOX`, and `paths.inbox` in `welcome`).
+   The learner saves a 640-wide JPEG of each page it reads as an `artifact` event; `api.artifact` gives the screens an
+   image only if the run named it and it is in the client's folder. `agent.json` takes `role` and `desk`, and a
+   contractor whose role is an open role's title fills it on Team. The work order has a composer while the staff
+   member works, and "On their screen" in the side panel. The fake agent answers hints, reads the inbox and saves a
+   picture per visit, for trying the screens without a model.
+   Checked in a real run on the demo shop (practicesoftwaretesting.com, local 4B model): after
+   "Look at the privacy policy page" the analyst said it back and its very next step was "See what Privacy Policy
+   does", with /privacy on its screen. Getting there fixed why the browser never started on this machine: the agent's
+   stdin listener left a read waiting on the pipe, and on Windows that blocks a DLL being loaded on another thread
+   (numpy's, inside browser-use's start), so the learner froze before Chrome opened. It now peeks before reading
+   (`events._pipe_lines`). Three fixes in the vendored browser-use, marked `ntests patch`: a Chrome whose start timed
+   out is ended instead of left running, the start may take 60 s, and the throwaway `profile_*` folder of each browser
+   is deleted with it. Not done: the Coverage page still names an open role even when a contractor fills it.
+   Screenshots 36 and 37.
+
 Phases 1 to 4 are frontend only and can ship one by one. Phase 5 touches `backend/ntests` (`api.py`, `runner.py`)
 and `agents/qa_agents` (reading hints, screenshots).
 

@@ -40,3 +40,5 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 33-bug-board.jpg | The bug board: New, Not a bug and Fixed, every client's tickets, moved by dragging or by pressing 1, 2, 3 |
 | 34-coverage.jpg | A client's Coverage: each kind of testing, what's done, and who could do what's missing |
 | 35-clients-coverage.jpg | Clients, each with a coverage strip: discovery, functional, automation |
+| 36-workorder-hint.jpg | Talking back (phase 5): your hint in the thread as "You", the agent's "Noted", the composer, and "On their screen" (fake agent) |
+| 37-real-run-hint-and-screen.jpg | A real run on the demo shop: "Look at the privacy policy page", and the analyst's next step is the privacy page, shown on their screen |

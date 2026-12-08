@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from qa_agents.events import cancelled, say
+from qa_agents.events import cancelled, emit, on as json_events_on, say
+from qa_agents.learning_agent import hints
 from qa_agents.exploration.views import SiteProfile
 from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
 from qa_agents.learning_agent.browser_actions import CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
@@ -89,6 +90,8 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
     return flows
 
 
+SCREENS_KEPT = 200  # the newest page screenshots kept per project; the app shows only the latest
+
 class LearningAgent:
     SETTLE_SECONDS = 1.0
     SETTLE_LOOKS = 4
@@ -142,6 +145,8 @@ class LearningAgent:
         self.loops = ActionLoopDetector()  # browser-use's: flows repeated and pages left unchanged in this visit
         self.last_observation: int | None = None  # the observation before the next one in this visit, so each has its trail
         self.shown_from: list[str] = []  # pages whose typed values the page now open shows
+        self.screens_dir: Path | None = None  # where a small screenshot of each page read is kept, for the app to show
+        self.screens_taken = 0
 
     async def run_flows(self, flow_ids: list[str], open_start: bool = True, max_actions: int = 80) -> None:
         """Runs known flows in this order and nothing else: no exploring, no experiments, no retries. What another agent, like
@@ -167,6 +172,7 @@ class LearningAgent:
         await self.browser.open_url(self.start_url)
         self.facts = await self._current_facts()
         self.experiment_queue = self._plan_experiments()
+        self._take_notes()
         failed_steps = 0
         while self.actions_left > 0 and failed_steps < self.MAX_FAILED_STEPS and not cancelled():
             try:
@@ -212,9 +218,53 @@ class LearningAgent:
             say('note', f'  Leaving {len(self.experiment_queue) - len(kept)} experiments for the next visit, so this one has room to learn something new')
             self.experiment_queue = kept
 
+    def _take_notes(self) -> None:
+        """The client's notes for the staff, and hints from an earlier visit of this run, go in front of the LLM."""
+        notes = hints.inbox_notes()
+        person = self.advisor.context.person_notes
+        if notes and not any(n.startswith('Notes from the client') for n in person):
+            person.append(f"Notes from the client's team: {notes}")
+            say('note', "  Read the client's notes for the staff", text="I read the notes your team left for me.")
+        person.extend(h for h in hints.said() if h not in person)
+
+    def _hear_hints(self, page: PageView) -> None:
+        """A person's hint, sent mid-run: said back, put in front of the LLM, and it steers what is tried next. When nothing known
+        matches it, the page at hand is asked about again with the hint in the prompt."""
+        new = hints.take_new()
+        for text in new:
+            say('note', f'  Noted: {text}', text=f'Noted: {text}')
+            self.advisor.context.person_notes.append(text)
+        if not new:
+            return
+        focus = hints.focus()
+        known = any(hints.matches(f'{f.goal} {f.page}', focus) for f in self.memory.flows() if f.last_run < self.memory.run)
+        pages = any(hints.matches(g['url'], focus) for g in self.memory.gaps()['unopened_pages'] if g['url'] and g['url'] not in self.urls_tried)
+        if not known and not pages and self.advisor.available:
+            self.memory.rethink_page(page.url)
+            self.pages_asked_this_run.discard(page_type_of(page.url))
+
+    async def _keep_screen(self, route: str) -> None:
+        """A small screenshot of a page as first read in this visit, kept for the app, which shows the latest one."""
+        if self.screens_dir is None or not json_events_on():
+            return
+        try:
+            shot = await self.browser.small_screenshot()
+        except Exception:
+            return  # a screenshot is a nicety: a page that can't be captured is still read
+        if not shot:
+            return
+        self.screens_dir.mkdir(parents=True, exist_ok=True)
+        self.screens_taken += 1
+        path = self.screens_dir / f'{self.memory.run}-{self.screens_taken:03d}.jpg'
+        path.write_bytes(shot)
+        emit('artifact', route, path=str(path), artifact='screenshot')
+        for old in sorted(self.screens_dir.glob('*.jpg'), key=lambda f: f.stat().st_mtime)[:-SCREENS_KEPT]:
+            old.unlink(missing_ok=True)
+
     async def _take_one_step(self) -> bool:
         """Returns whether there is more to do."""
         page = await self._read_and_record_page()
+        self._hear_hints(page)
         self._leave_checks_over_budget()
         if self.experiment_queue:
             kind, flow = self.experiment_queue.pop(0)
@@ -235,7 +285,7 @@ class LearningAgent:
             if kind not in (JOURNEY, 'setup'):
                 self.memory.experiments.record(kind, flow, verdict)
             return True
-        step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts, self.loops)
+        step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts, self.loops, hints.focus())
         if step.kind == FINISHED:
             retry = self._retry_due()
             if retry is None:
@@ -272,6 +322,7 @@ class LearningAgent:
             await self.browser.show_status(f'Reading the page {route}')
             await self.browser.load_whole_page()
             await self.memory.quality.check(self.browser, await self.browser.current_url())
+            await self._keep_screen(route)
         page = await self.browser.read_page()
         if not page.controls and route not in self.pages_reloaded_empty:
             # A page with nothing to use is almost always one still loading, as on a slow first load. Believing it once ended a whole

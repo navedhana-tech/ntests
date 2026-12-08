@@ -117,6 +117,10 @@ export interface Agent {
   enabled: boolean;
   checks: Check[];
   ready: boolean;
+  /** The job title the contractor's agent.json gives it, like "Accessibility auditor"; an open role of that title is filled */
+  role: string;
+  /** The kind of work it does, which groups the roster */
+  desk: string;
 }
 
 export interface Health {
@@ -308,6 +312,9 @@ export interface RunEvent {
   id?: string;
   /** When a version 2 agent sent it; older agents' lines carry no time */
   at?: string;
+  /** For an artifact: the file the agent saved, and what kind (`screenshot`) */
+  path?: string;
+  artifact?: string;
 }
 
 export interface RunDetail {

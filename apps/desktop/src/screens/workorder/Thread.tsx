@@ -109,7 +109,7 @@ function Body({ m, projectId, answeredIds, onOpenTickets }: { m: Message; projec
     case "ask": return <AskCard e={m.event} projectId={projectId} answered={answeredIds.has(m.event.id ?? "")} />;
     case "answered": return <p className="msg-text muted"><ShieldCheck size={13} /> {m.event.text}</p>;
     case "end": return <p className={`msg-text msg-end tone-${m.tone}`}>{m.tone === "pass" ? <CheckCircle2 size={14} /> : <XCircle size={14} />} {m.text}</p>;
-    case "visit": return null;
+    case "visit": case "you": return null;
     case "say": return (
       <>
         <p className={`msg-text selectable${m.quiet ? " muted" : ""}${m.tone ? ` tone-${m.tone}` : ""}`}>{m.text}</p>
@@ -136,6 +136,15 @@ export function Thread({ said, role, projectId, answeredIds, onOpenTickets, typi
         if (m.type === "visit") {
           previous = "";
           return <li key={n} className="thread-divider"><span>{said.some((s) => s.agent !== agent) ? `${role(agent).title}: ` : ""}{m.text}</span></li>;
+        }
+        if (m.type === "you") {
+          previous = "";
+          return (
+            <li key={n} className="msg msg-you">
+              <div className="msg-body"><span className="msg-you-who">You</span><p className="msg-text selectable">{m.event.text}</p></div>
+              <time className="msg-time">{time(m.event.at)}</time>
+            </li>
+          );
         }
         const first = agent !== previous;
         previous = agent;

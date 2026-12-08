@@ -5,11 +5,13 @@ import type { Agent, Run } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
 import { RoleBadge, StaffCard } from "../components/staff";
 import { Badge, Button, ErrorBox, Loading, Toggle, timeAgo, useLoad } from "../components/ui";
-import { OPEN_ROLES, roleOf, type StaffState } from "../words";
+import { OPEN_ROLES, openRoleFor, roleOf, type StaffState } from "../words";
 
 const EXAMPLE = `{
   "id": "accessibility",
-  "name": "Accessibility auditor",
+  "name": "Axe checker",
+  "role": "Accessibility auditor",
+  "desk": "Accessibility",
   "description": "Checks every page for WCAG problems",
   "version": "0.1.0",
   "command": ["node", "check.js", "{url}", "--out", "{workspace}"],
@@ -47,7 +49,7 @@ function Experience({ runs, clientName }: { runs: Run[]; clientName: (id: string
 }
 
 function Staff({ agent, runs, clientName, busy, onToggle }: { agent: Agent; runs: Run[]; clientName: (id: string) => string; busy: boolean; onToggle: (on: boolean) => void }) {
-  const role = roleOf(agent.id, agent.name, agent.description);
+  const role = roleOf(agent);
   const broken = agent.command.length === 0;
   const working = runs.find((r) => r.status === "running");
   const state = stateOf(agent, working);
@@ -102,6 +104,8 @@ export function Team() {
   const [agents, setAgents] = useState<Agent[]>();
   const [busy, setBusy] = useState("");
   const shown = agents ?? data;
+  // A contractor hired under an open role's title fills it
+  const filled = new Set((shown ?? []).filter((a) => !a.builtin).map((a) => openRoleFor(a.role || a.name)?.title));
   const clientName = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "A removed client";
 
   // Who is working changes as work orders start and end
@@ -117,7 +121,7 @@ export function Team() {
       const updated = await api.setAgentEnabled(agent.id, on);
       setAgents(updated.map((a) => ({ ...a, checks: shown?.find((s) => s.id === a.id)?.checks ?? a.checks })));
       reloadHealth();
-      toast(`${roleOf(agent.id, agent.name).title} is ${on ? "on duty" : "off duty"}`, "pass");
+      toast(`${roleOf(agent).title} is ${on ? "on duty" : "off duty"}`, "pass");
     } catch (e) {
       toast((e as Error).message, "fail");
     } finally {
@@ -157,7 +161,7 @@ export function Team() {
 
       <h2 className="section-title">Open roles</h2>
       <div className="staff-grid">
-        {OPEN_ROLES.map((r) => (
+        {OPEN_ROLES.filter((r) => !filled.has(r.title)).map((r) => (
           <div key={r.title} className="card open-role">
             <div className="staff-head">
               <RoleBadge role={{ ...r, does: r.would }} />
@@ -176,7 +180,7 @@ export function Team() {
         </div>
         <p>
           Any agent that speaks the ntests protocol can join: put it in its own folder inside the contractors' folder, with an <code>agent.json</code> that
-          says what it is and how to start it. It shows here after <strong>Check again</strong>. <code>{"{url}"}</code> is the client's site,
+          says what it is and how to start it. Its <code>role</code> is the job title it works under: an open role's title fills that role. It shows here after <strong>Check again</strong>. <code>{"{url}"}</code> is the client's site,
           <code>{"{workspace}"}</code> the folder it may write to, and <code>{"{python}"}</code> the Python set in Settings.
         </p>
         <pre className="evidence selectable">{EXAMPLE}</pre>

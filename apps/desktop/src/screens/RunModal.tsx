@@ -57,7 +57,7 @@ export function StepFields({ agent, step, onChange, project }: { agent?: Agent; 
       </>
     );
   }
-  if (!agent.options.length) return <p className="muted small">{roleOf(agent.id, agent.name).title} needs no instructions.</p>;
+  if (!agent.options.length) return <p className="muted small">{roleOf(agent).title} needs no instructions.</p>;
   return (
     <>
       {agent.options.map((o) => (
@@ -140,7 +140,7 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
             <span className="field-label">Who works on it</span>
             {agents.map((a) => {
               const why = busyAgents.includes(a.id) ? "Already working on this client." : a.ready ? "" : "Can't work yet. See the Team page.";
-              const role = roleOf(a.id, a.name, a.description);
+              const role = roleOf(a);
               const Icon = role.icon;
               return (
                 <label key={a.id} className={`agent-pick${chosen.includes(a.id) ? " on" : ""}${why ? " disabled" : ""}`}>
@@ -168,7 +168,7 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
         )}
         {agents.filter((a) => a.id !== LEARNER && chosen.includes(a.id) && a.options.length > 0).map((a) => (
           <div key={a.id} className="form">
-            <h3 className="form-section">{roleOf(a.id, a.name).title}</h3>
+            <h3 className="form-section">{roleOf(a).title}</h3>
             <StepFields agent={a} step={{ ...options, values: values[a.id] }} project={project}
               onChange={(patch) => setValues((all) => ({ ...all, [a.id]: patch.values ?? all[a.id] }))} />
           </div>

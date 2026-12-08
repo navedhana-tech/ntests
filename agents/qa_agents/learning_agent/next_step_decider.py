@@ -12,6 +12,7 @@ from typing import Any
 
 from browser_use.agent.views import ActionLoopDetector, compute_action_hash
 from qa_agents.knowledge.memory_graph import page_type_of
+from qa_agents.learning_agent.hints import matches
 from qa_agents.learning_agent.learning_memory import DONE, TODO, LearnedFlow, LearningMemory
 
 MAIN_FEATURE = 5  # the LLM's importance for what a site mainly exists for
@@ -137,7 +138,9 @@ class NextStep:
 
 
 def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, Any]], urls_tried: set[str], pages_asked_this_run: set[str], facts: set[str] | None = None,
-                     loops: ActionLoopDetector | None = None) -> NextStep:
+                     loops: ActionLoopDetector | None = None, focus: set[str] | None = None) -> NextStep:
+    """`focus` is the words of what a person hinted mid-run (hints.py): flows and pages naming them come right after what a
+    person asked through triage."""
     new_controls = memory.controls_not_understood(controls)
     here = page_type_of(url)
     if memory.page_meaning(url) is None or (memory.needs_rethinking(url) and here not in pages_asked_this_run):
@@ -155,8 +158,19 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     repair = getattr(memory, 'repair_first', ())
     if broken := [f for f in memory.flows() if f.id in repair and f.last_run < memory.run and f.status in (DONE, TODO)]:
         return NextStep(RUN_FLOW, flow=_needs_first(broken[0], memory.flows(), memory, facts))
-    # The whole site comes first: a page nobody has seen could matter more than anything on this one
     unopened = [g for g in memory.gaps()['unopened_pages'] if g['url'] and g['url'] not in urls_tried]
+    # What a person hinted at: a flow it names, not yet run this visit, then a page it names, not yet opened
+    if focus:
+        all_flows = memory.flows()
+        hinted = [f for f in all_flows if f.last_run < memory.run and f.status in (DONE, TODO) and matches(f'{f.goal} {f.page}', focus)
+                  and _negative_may_run(f, all_flows, memory.run)]
+        hinted.sort(key=lambda f: (-matches(f'{f.goal} {f.page}', focus), f.intent != 'normal', -f.importance, f.page != here))
+        if hinted:
+            return NextStep(RUN_FLOW, flow=_needs_first(hinted[0], all_flows, memory, facts))
+        pages = sorted((g for g in unopened if matches(g['url'], focus)), key=lambda g: -matches(g['url'], focus))
+        if pages:
+            return NextStep(OPEN_PAGE, url=pages[0]['url'])
+    # The whole site comes first: a page nobody has seen could matter more than anything on this one
     # Probably another copy of a template already understood, like the 5th category page: opened only when nothing else is left
     unopened.sort(key=lambda g: memory.templates.likely_known(g['url']))
     if unopened:

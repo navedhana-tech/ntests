@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import json
 import time
 from dataclasses import dataclass, field
@@ -669,6 +670,28 @@ class BrowserActions:
         await self._draw_status('')  # the LLM should see the site, not our status line
         shot = await page.screenshot()
         await self._draw_status(self.status)
+        return shot
+
+    async def small_screenshot(self, width: int = 640) -> bytes | None:
+        """The page as a small JPEG, for a person watching in the app: a fraction of a full screenshot's size."""
+        page = await self.session.get_current_page()
+        if page is None:
+            return None
+        await self._draw_status('')
+        try:
+            shot = base64.b64decode(await page.screenshot(format='jpeg', quality=55))
+        finally:
+            await self._draw_status(self.status)
+        try:
+            from PIL import Image
+            image = Image.open(io.BytesIO(shot))
+            if image.width > width:
+                image = image.convert('RGB').resize((width, round(image.height * width / image.width)))
+                out = io.BytesIO()
+                image.save(out, 'JPEG', quality=60)
+                return out.getvalue()
+        except Exception:
+            pass  # without Pillow, or for an image it can't read, the full-size JPEG is still small enough
         return shot
 
     async def _live_state(self, control: dict[str, Any], script: str = _LIVE_STATE_JS) -> Any:

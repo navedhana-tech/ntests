@@ -56,10 +56,28 @@ export const ROLES: Record<string, Role> = {
   },
 };
 
-/** An agent added from a folder works as a contractor, under its own name. */
-export function roleOf(id: string, name?: string, description?: string): Role {
-  return ROLES[id] ?? { title: name || id, desk: "Contractor", icon: HardHat, does: description || "" };
+/** What roleOf needs of an agent: its id, and what its agent.json says about it. */
+export interface Hired {
+  id: string;
+  name?: string;
+  description?: string;
+  role?: string;
+  desk?: string;
 }
+
+/**
+ * An agent added from a folder works as a contractor, under the title its agent.json gives it (`role`, else its name).
+ * One whose title is an open role's fills it, with that role's desk and icon.
+ */
+export function roleOf(agent: string | Hired): Role {
+  const a = typeof agent === "string" ? { id: agent } : agent;
+  if (ROLES[a.id]) return ROLES[a.id];
+  const title = a.role?.trim() || a.name || a.id;
+  const open = openRoleFor(title);
+  return { title, desk: a.desk?.trim() || open?.desk || "Contractor", icon: open?.icon ?? HardHat, does: a.description || open?.would || "" };
+}
+
+export const openRoleFor = (title: string | undefined) => OPEN_ROLES.find((r) => r.title.toLowerCase() === title?.trim().toLowerCase());
 
 export interface OpenRole {
   title: string;

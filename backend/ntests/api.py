@@ -121,6 +121,18 @@ def stop_run(run_id='', **_):
         return runner.stop(store, run_id)
 
 
+def send_hint(run_id='', text='', **_):
+    """A person's words to the staff member doing a work order, read from their next step."""
+    with _Open() as store:
+        runner.hint(store, run_id, text)
+
+
+def artifact(run_id='', path='', **_):
+    """A picture the run's agent saved, like its latest page, as a data URL."""
+    with _Open() as store:
+        return runner.artifact(store, run_id, path)
+
+
 def list_runs(project_id='', project_id_filter=None, limit=None, **_):
     with _Open() as store:
         runner.recover(store)
@@ -318,7 +330,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     'health': health_check, 'start_model': start_model, 'get_settings': get_settings, 'save_settings': save_settings,
     'list_projects': list_projects, 'get_project': get_project, 'create_project': create_project, 'update_project': update_project,
     'delete_project': delete_project, 'save_login': save_login, 'remove_login': remove_login, 'start_run': start_run,
-    'stop_run': stop_run, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
+    'stop_run': stop_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
     'list_findings': list_findings, 'triage_finding': triage_finding, 'pending_approvals': pending_approvals,
     'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown,
     'export_report': export_report, 'data_folder': data_folder, 'notifications': notifications,
@@ -329,7 +341,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
 }
 
 # The arguments a command may take, by their camelCase name, with the type each must have (None: any JSON)
-_TEXT = ('text', 'id', 'projectId', 'runId', 'findingId', 'keyword', 'value', 'status', 'note')
+_TEXT = ('text', 'path', 'id', 'projectId', 'runId', 'findingId', 'keyword', 'value', 'status', 'note')
 _FLAGS = ('vision', 'forgetSite', 'enabled', 'allowed', 'quick')
 _COUNTS = ('days', 'limit', 'offset')
 _SHAPES = {'input': ProjectInput, 'options': RunOptions, 'settings': Settings}

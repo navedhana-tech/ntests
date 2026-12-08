@@ -91,7 +91,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
               <span className="plan-step-no">{n + 1}</span>
               <select className="input grow" value={step.agent || LEARNER} aria-label={`Agent for step ${n + 1}`}
                 onChange={(e) => setSteps((all) => all.map((s, i) => (i === n ? newStep(agents.find((a) => a.id === e.target.value), base) : s)))}>
-                {agents.map((a) => <option key={a.id} value={a.id}>{roleOf(a.id, a.name).title}{a.enabled ? "" : " (off duty)"}</option>)}
+                {agents.map((a) => <option key={a.id} value={a.id}>{roleOf(a).title}{a.enabled ? "" : " (off duty)"}</option>)}
               </select>
               <button className="icon-btn" title="Earlier" aria-label="Move earlier" disabled={n === 0} onClick={() => move(n, -1)}><ArrowUp size={15} /></button>
               <button className="icon-btn" title="Later" aria-label="Move later" disabled={n === steps.length - 1} onClick={() => move(n, 1)}><ArrowDown size={15} /></button>

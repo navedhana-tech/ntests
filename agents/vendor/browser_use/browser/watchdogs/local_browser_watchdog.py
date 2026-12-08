@@ -20,6 +20,7 @@ from browser_use.browser.events import (
 	BrowserStopEvent,
 )
 from browser_use.browser.watchdog_base import BaseWatchdog
+from browser_use.config import CONFIG
 from browser_use.observability import observe_debug
 
 if TYPE_CHECKING:
@@ -74,6 +75,12 @@ class LocalBrowserWatchdog(BaseWatchdog):
 		for temp_dir in self._temp_dirs_to_cleanup:
 			self._cleanup_temp_dir(temp_dir)
 		self._temp_dirs_to_cleanup.clear()
+
+		# ntests patch: a profile made up for this one browser (profile.py, user_data_dir=None) is never used again, so it
+		# goes with it; they used to pile up by the hundred, gigabytes of them
+		made_up = Path(str(self.browser_session.browser_profile.user_data_dir or ''))
+		if made_up.name.startswith('profile_') and made_up.parent.resolve() == (CONFIG.DATA_DIR / 'browser' / 'user_data').resolve():
+			shutil.rmtree(made_up, ignore_errors=True)
 
 		# Restore original user_data_dir if it was modified
 		if self._original_user_data_dir is not None:
@@ -155,9 +162,17 @@ class LocalBrowserWatchdog(BaseWatchdog):
 
 				# Convert to psutil.Process
 				process = psutil.Process(subprocess.pid)
+				# ntests patch: known at once, so a kill after a start that timed out ends this Chrome too, instead of
+				# leaving it running (each failed start used to leak one)
+				self._subprocess = process
 
 				# Wait for CDP to be ready and get the URL
-				cdp_url = await self._wait_for_cdp_url(debug_port)
+				try:
+					cdp_url = await self._wait_for_cdp_url(debug_port)
+				except BaseException:
+					await self._cleanup_process(process)
+					self._subprocess = None
+					raise
 
 				# Success! Clean up only the temp dirs we created but didn't use
 				currently_used_dir = str(profile.user_data_dir)
@@ -405,7 +420,7 @@ class LocalBrowserWatchdog(BaseWatchdog):
 		return port
 
 	@staticmethod
-	async def _wait_for_cdp_url(port: int, timeout: float = 30) -> str:
+	async def _wait_for_cdp_url(port: int, timeout: float = 60) -> str:  # ntests patch: 30 s was short with a local model busy on the CPU
 		"""Wait for the browser to start and return the CDP URL."""
 		import aiohttp
 

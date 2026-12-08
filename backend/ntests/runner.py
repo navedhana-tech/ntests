@@ -5,6 +5,7 @@ the log. The contract is in docs/ARCHITECTURE.md."""
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -89,10 +90,11 @@ def kill_tree(pid: int) -> None:
 
 
 class _Pipe:
-    """The way to a running protocol 2 agent: its stdin, and the run's log, where what is sent to it is kept too."""
+    """The way to a running protocol 2 agent: its stdin, and the run's log, where what is sent to it is kept too. The listener
+    hears what is sent that a person said, so a hint shows in the work order at once."""
 
-    def __init__(self, stdin, log: _Log):
-        self.stdin, self.log, self.seq = stdin, log, 0
+    def __init__(self, stdin, log: _Log, listener: Listener | None = None):
+        self.stdin, self.log, self.seq, self.listener = stdin, log, 0, listener
 
 
 class _Log:
@@ -128,8 +130,51 @@ def send(run_id: str, kind: str, data: dict) -> bool:
         except (OSError, ValueError):
             del _pipes[run_id]
             return False
-    pipe.log.write(message)
+    line = events.SENT + message
+    pipe.log.write(line)
+    said = events.sent(line)
+    if said is not None and pipe.listener is not None:
+        pipe.listener(Line(run_id, line, said))
     return True
+
+
+HINT_LIMIT = 2000
+
+
+def hint(store: Store, run_id: str, text: str) -> None:
+    """A person's words to a staff member at work (docs/AGENT_PROTOCOL_V2.md `hint`): context they use from their next step."""
+    text = text.strip()
+    if not text:
+        raise Error('invalid', 'Write something to tell them first.')
+    if len(text) > HINT_LIMIT:
+        raise Error('invalid', f'Keep it under {HINT_LIMIT} characters.')
+    if store.run(run_id).status != 'running':
+        raise Error('invalid', 'That work order has ended, so nobody is there to hear it.')
+    if not send(run_id, 'hint', {'text': text}):
+        raise Error('not_ready', "This staff member can't take messages while they work: only agents that speak protocol 2 can.")
+
+
+ARTIFACT_TYPES = {'.jpg', '.jpeg', '.png', '.webp'}
+ARTIFACT_MAX_BYTES = 4 * 1024 * 1024
+
+
+def artifact(store: Store, run_id: str, path: str) -> str:
+    """A picture a run's agent saved and named in an `artifact` event, as a data URL for the screens. Only a file the run named,
+    inside its client's folder, of an image type."""
+    run = store.run(run_id)
+    named = {e.path for e in events.events_of(run) if e.kind == 'artifact' and e.path}
+    file = Path(path)
+    folder = paths.project_dir(run.project_id).resolve()
+    try:
+        real = file.resolve()
+    except OSError:
+        raise Error('not_found', 'No such picture') from None
+    if path not in named or not real.is_relative_to(folder) or real.suffix.lower() not in ARTIFACT_TYPES or not real.is_file():
+        raise Error('not_found', 'No such picture')
+    if real.stat().st_size > ARTIFACT_MAX_BYTES:
+        raise Error('invalid', 'That picture is too big to show')
+    kind = 'jpeg' if real.suffix.lower() in ('.jpg', '.jpeg') else real.suffix.lower().lstrip('.')
+    return f'data:image/{kind};base64,' + base64.b64encode(real.read_bytes()).decode('ascii')
 
 
 def _talking(run_id: str) -> bool:
@@ -267,6 +312,8 @@ def _follow(source, run_id: str, log: _Log, seen: list[Event], listener: Listene
     def read() -> None:
         for raw in iter(source.readline, b''):
             line = raw.decode('utf-8', errors='replace').rstrip('\r\n')
+            if line.startswith(events.SENT):
+                line = ' ' + line  # only the app's own messages carry the mark (events.SENT)
             log.write(line)
             heard.last = time.monotonic()
             heard.v2 = heard.v2 or events.is_hello(line)
@@ -280,6 +327,17 @@ def _follow(source, run_id: str, log: _Log, seen: list[Event], listener: Listene
     return thread
 
 
+def _write_inbox(run_id: str, project: Project) -> Path | None:
+    """The run's inbox (docs/AGENT_PROTOCOL_V2.md): files every agent reads at start, from a terminal too, through
+    NTESTS_INBOX. Today the client's notes for the staff, from its Brief; None when there is nothing to leave."""
+    if not project.notes.strip():
+        return None
+    inbox = paths.runs_dir() / f'{run_id}.inbox'
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / 'notes.md').write_text(project.notes.strip() + '\n', encoding='utf-8')
+    return inbox
+
+
 def start(store: Store, db_path: Path, project: Project, options: RunOptions, listener: Listener) -> Run:
     """Starts a run and returns at once. The listener hears every line, then the end."""
     agent = check_can_start(store, project, options)
@@ -289,6 +347,7 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
     paths.runs_dir().mkdir(parents=True, exist_ok=True)
     paths.projects_dir().mkdir(parents=True, exist_ok=True)
     log_path = paths.runs_dir() / f'{run_id}.log'
+    inbox = _write_inbox(run_id, project)
 
     if agent.builtin:
         command, env = builtin_command(agent, settings, project, options, python)
@@ -305,6 +364,8 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
             if value is not None:
                 env[secrets.env_name(n)] = value
     env.update(PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8', LOCAL_LLM_BASE_URL=settings.llm_url)
+    if inbox is not None:
+        env['NTESTS_INBOX'] = str(inbox)
     try:
         # stdin stays open only for an agent that reads the orchestrator's messages: a version 1 agent reading it would wait forever
         child = subprocess.Popen(command, cwd=folder, env={**os.environ, **env}, creationflags=health.QUIET,
@@ -325,8 +386,9 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
     log, seen, heard = _Log(log_path), [], _Heard()
     if child.stdin is not None:
         with _lock:
-            _pipes[run_id] = _Pipe(child.stdin, log)
-        send(run_id, 'welcome', {'run': run_id, 'project': project.id, 'protocol': agents.PROTOCOL.max, 'dataTag': f'ntests-{run_id}'})
+            _pipes[run_id] = _Pipe(child.stdin, log, listener)
+        send(run_id, 'welcome', {'run': run_id, 'project': project.id, 'protocol': agents.PROTOCOL.max, 'dataTag': f'ntests-{run_id}',
+                                 **({'paths': {'inbox': str(inbox)}} if inbox is not None else {})})
     readers = [_follow(child.stdout, run_id, log, seen, listener, heard), _follow(child.stderr, run_id, log, seen, listener, heard)]
     _watch_silence(run_id, log, seen, listener, heard)
     own_words = agent.id == agents.PLAYWRIGHT

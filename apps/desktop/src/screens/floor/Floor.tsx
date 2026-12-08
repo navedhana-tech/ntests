@@ -48,7 +48,7 @@ function waitingIn(agent: Agent, watched: Watched[]): { w: Watched; before: stri
 function Staff({ agent, live, now }: { agent: Agent; live: Live; now: number }) {
   const { projects } = useApp();
   const navigate = useNavigate();
-  const role = roleOf(agent.id, agent.name, agent.description);
+  const role = roleOf(agent);
   const client = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed client";
   const all = Object.values(live.watched);
   const jobs = all.filter((w) => w.detail.run.agentId === agent.id);

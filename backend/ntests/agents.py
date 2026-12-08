@@ -53,6 +53,8 @@ class Agent:
     enabled: bool = False
     checks: list[Check] = field(default_factory=list)
     ready: bool = False
+    role: str = ''  # the job title it works under in the app, like `Accessibility auditor`; its name when empty
+    desk: str = ''  # the kind of work it does, which groups the roster
 
 
 def _option(name, label, kind, default, help='', needs_consent=False) -> AgentOption:
@@ -107,9 +109,12 @@ def _read_manifest(folder: Path) -> Agent:
     texts = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)
     if not isinstance(data.get('id'), str) or not isinstance(data.get('name'), str) or not texts(data.get('command')):
         raise ValueError('id, name and command (a list of words) are required')
-    for key in ('description', 'version'):
+    for key in ('description', 'version', 'role', 'desk'):
         if not isinstance(data.get(key, ''), str):
             raise ValueError(f'{key} must be text')
+    for key in ('role', 'desk'):
+        if len(data.get(key, '')) > 40:
+            raise ValueError(f'{key} must be at most 40 characters')
     if not texts(data.get('needs', [])):
         raise ValueError('needs must be a list of words')
     options = []
@@ -121,7 +126,8 @@ def _read_manifest(folder: Path) -> Agent:
     if not isinstance(protocol, dict) or not all(isinstance(protocol.get(k), int) and protocol[k] >= 0 for k in ('min', 'max')):
         raise ValueError('protocol needs a min and a max version')
     agent = Agent(data['id'], data['name'], data['command'], data.get('description', ''), data.get('version', ''), options,
-                  data.get('needs', []), Protocol(protocol['min'], protocol['max']))
+                  data.get('needs', []), Protocol(protocol['min'], protocol['max']),
+                  role=data.get('role', '').strip(), desk=data.get('desk', '').strip())
     if not re.fullmatch(r'[A-Za-z0-9_-]+', agent.id):
         raise ValueError('id must be letters, digits, - or _')
     if not agent.name.strip() or not agent.command:

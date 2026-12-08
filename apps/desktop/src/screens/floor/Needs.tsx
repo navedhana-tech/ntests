@@ -68,7 +68,7 @@ export function NeedRow({ need }: { need: Need }) {
     case "cant_work": {
       const check = need.agent.checks.find((c) => !c.ok);
       return row(<Wrench size={16} className="tone-fail" />,
-        <>The {roleOf(need.agent.id, need.agent.name).title} can't work{check ? <>: {check.name.toLowerCase()} <span className="muted">{check.fix || check.detail}</span></> : need.agent.command.length === 0 ? ": their agent.json can't be read" : ""}</>,
+        <>The {roleOf(need.agent).title} can't work{check ? <>: {check.name.toLowerCase()} <span className="muted">{check.fix || check.detail}</span></> : need.agent.command.length === 0 ? ": their agent.json can't be read" : ""}</>,
         "See Team", "/team", "fail");
     }
   }

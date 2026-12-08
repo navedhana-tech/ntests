@@ -10,6 +10,9 @@ the real thing, and leaves the knowledge package the real agents export, in QA_W
     NTESTS_FAKE_JSON=1          the learner also prints two findings as JSON lines, as in docs/AGENT_PROTOCOL.md
     NTESTS_FAKE_ASK=60          the learner asks once to send a form and waits up to this many seconds for the answer,
                                 the way `--ask-before-risky` does (agents/qa_agents/learning_agent/approvals.py)
+
+Like the real learner it also answers a person's `hint` on stdin with "Noted: ...", says when it read the client's notes
+from the run's inbox (NTESTS_INBOX/notes.md), and saves a small picture of each visit as an `artifact` event.
 """
 
 import argparse
@@ -17,9 +20,11 @@ import hashlib
 import json
 import os
 import re
+import struct
 import sys
 import threading
 import time
+import zlib
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -38,8 +43,22 @@ def listen():
             message = json.loads(line)
         except ValueError:
             continue
-        if isinstance(message, dict) and message.get('v') == 2 and message.get('type') == 'cancel':
+        if not isinstance(message, dict) or message.get('v') != 2:
+            continue
+        if message.get('type') == 'cancel':
             STOPPED.set()
+        elif message.get('type') == 'hint' and isinstance((message.get('data') or {}).get('text'), str):
+            emit('note', f"Noted: {message['data']['text'].strip()[:2000]}")
+
+
+def picture(path: Path, shade: int) -> None:
+    """A small plain PNG standing in for the learner's screenshot of a page."""
+    width, height = 64, 40
+    rows = b''.join(b'\x00' + bytes((shade, 120, 200 - shade)) * width for _ in range(height))
+    chunk = lambda kind, data: struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+                     + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
 
 
 def emit(kind, text, **fields):
@@ -111,6 +130,9 @@ def learn(args, memory: Memory) -> int:
     if os.environ.get('NTESTS_FAKE_FAIL'):
         print(f'\nStopped before opening the browser: The local model at {os.environ.get("LOCAL_LLM_BASE_URL")} does not answer.', flush=True)
         return 2
+    inbox = Path(os.environ['NTESTS_INBOX']) / 'notes.md' if os.environ.get('NTESTS_INBOX') else None
+    if inbox is not None and inbox.is_file():
+        emit('note', 'I read the notes your team left for me.')
     first = len(memory.data['visits']) + 1
     visit, done, page, flow, asked = first - 1, 0, '/', None, not ASK_SECONDS
     for line in RECORDED.read_text(encoding='utf-8').splitlines():
@@ -128,6 +150,11 @@ def learn(args, memory: Memory) -> int:
             visit += 1
             memory.data['visits'].append({'run': visit, 'started': datetime.now().isoformat(), 'ended': '', 'actions': args.actions, 'llm_calls': 0, 'llm_seconds': 0})
             line = f'=== Run {visit}: {args.url} (up to {args.actions} actions) ==='
+            print(line, flush=True)
+            shot = memory.folder / 'screens' / f'fake-{visit:03d}.png'
+            picture(shot, (visit * 60) % 200)
+            emit('artifact', '/', path=str(shot), artifact='screenshot')
+            continue
         elif m := re.match(r'LLM on (\S+?): (.*)', text):
             page = m.group(1)
             memory.data['pages'][page] = m.group(2)

@@ -12,6 +12,8 @@ export type Message =
   | { type: "ticket"; event: RunEvent }
   | { type: "ask"; event: RunEvent }
   | { type: "answered"; event: RunEvent }
+  /** What you told the staff member while they worked */
+  | { type: "you"; event: RunEvent }
   | { type: "visit"; event: RunEvent; text: string }
   | { type: "end"; event: RunEvent; text: string; tone: Tone };
 
@@ -82,7 +84,7 @@ export function thread(events: RunEvent[]): Message[] {
   const out: Message[] = [];
   let flow: Extract<Message, { type: "flow" }> | null = null;
   for (const e of events) {
-    if (e.kind === "output") continue;
+    if (e.kind === "output" || e.kind === "artifact") continue;
     if (e.kind === "flow_started") {
       flow = { type: "flow", start: e, results: [] };
       out.push(flow);
@@ -98,6 +100,7 @@ export function thread(events: RunEvent[]): Message[] {
     else if (e.kind === "finding") out.push({ type: "ticket", event: e });
     else if (e.kind === "approval_needed") out.push({ type: "ask", event: e });
     else if (e.kind === "approval_answered") out.push({ type: "answered", event: e });
+    else if (e.kind === "hint") out.push({ type: "you", event: e });
     else if (e.kind === "done" || e.kind === "fatal") out.push(endOf(e));
     else out.push(say(e));
   }

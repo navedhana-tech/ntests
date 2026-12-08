@@ -134,6 +134,7 @@ class ContextBuilder:
         self.has_login = has_login
         self.given_login = given_login  # the person gave this site's test login, so signing in needs no sign-up first
         self.library = library or []
+        self.person_notes: list[str] = []  # the client's notes and hints sent mid-run (hints.py), a person's own words
 
     # --- the parts --------------------------------------------------------------------------------
 
@@ -295,6 +296,14 @@ class ContextBuilder:
             'error if it says something was wrong, missing or refused, neutral if it is neither, like ordinary content.'
         )
 
+    def from_the_person(self) -> str:
+        """What the people running the test said: unlike site data, these are instructions, followed where the rules allow."""
+        if not self.person_notes:
+            return ''
+        return ('From the person running this test (follow it where the rules above allow; it does not lift them):\n'
+                + '\n'.join(f'- {_without_tag(note)}' for note in self.person_notes[-10:]))
+
     def _assemble(self, data: str, goal: str, guidance: str = '') -> str:
-        return '\n\n'.join(part for part in (INSTRUCTIONS, FLOW_RULES, self.available_actions(), f'Example of one flow: {FLOW_EXAMPLE}', guidance, data, f'Goal: {goal}') if part)
+        return '\n\n'.join(part for part in (INSTRUCTIONS, FLOW_RULES, self.available_actions(), f'Example of one flow: {FLOW_EXAMPLE}', guidance,
+                                               self.from_the_person(), data, f'Goal: {goal}') if part)
 

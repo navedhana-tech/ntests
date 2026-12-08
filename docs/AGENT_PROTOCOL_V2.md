@@ -1,7 +1,9 @@
 # Agent protocol, version 2 (design)
 
 Status: **being built**. Done: the envelope, `hello`, `welcome`, `heartbeat`, `cancel`, the `protocol` range in
-`agent.json`, and the learner printing events only (step 1 of "Order of work"). The rest is a proposal. What runs today is [AGENT_PROTOCOL.md](AGENT_PROTOCOL.md) (version 1). Version 2 keeps
+`agent.json`, and the learner printing events only (step 1 of "Order of work"); `ask`/`answer` through the approvals
+folder; `hint` on stdin, the inbox's `notes.md`, the `artifact` event for screenshots, and `role`/`desk` in the manifest
+(see "Built so far" below). The rest is a proposal. What runs today is [AGENT_PROTOCOL.md](AGENT_PROTOCOL.md) (version 1). Version 2 keeps
 version 1 working (see "Moving from version 1").
 
 ## Goals
@@ -158,6 +160,21 @@ agent → done       {summary} | fatal {reason}
   files in the run's **inbox**, read at `welcome`, so an agent run from a terminal sees them too.
 - **Without the orchestrator** (an agent run from a terminal), an agent falls back to printing events and asking in
   the terminal. Nothing in the protocol needs the app to exist.
+
+### Built so far: talking back
+
+- **`hint {text}`** (orchestrator → agent, on stdin): a person's words from the work order's composer, at most 2000
+  characters. The agent reads it before its next step, says it back as a `note` (`Noted: …`), and treats it as an
+  instruction from the person running the test, never as permission past its safety rules. The app keeps what it sent
+  in the run's log after the mark `>>> `; a line an agent prints that starts with that mark is logged with a space in
+  front, so an agent can't make a line look like a person's.
+- **The inbox**: when the client's Brief has notes for the staff, the run's inbox holds them as `notes.md`. Its folder is
+  in `welcome` as `paths.inbox` and in the environment as `NTESTS_INBOX`, so an agent run from a terminal reads it too.
+- **`artifact {text, path, artifact}`** (agent → orchestrator): a file the agent saved in its client's folder;
+  `artifact: "screenshot"` with `text` the page. The work order shows the latest screenshot. The app shows only an image
+  (jpg, png, webp, at most 4 MB) inside the client's folder that the run named in an `artifact` event.
+- **`role` and `desk`** in `agent.json` (text, at most 40 characters each): the job title a contractor works under, and
+  the kind of work. A contractor whose `role` is an open role's title, like `Accessibility auditor`, fills that role.
 
 ## 4. Running agents in a row and side by side
 
