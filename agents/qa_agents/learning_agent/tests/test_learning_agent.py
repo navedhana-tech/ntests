@@ -2059,3 +2059,19 @@ def test_a_form_that_may_change_what_signs_in_gets_a_spare_account_not_the_one_i
     memory.test_data.made('', 'component:button:sign up', {'email': 'second@example.com', 'password': 'two-2'})
     assert reset() == 'first@example.com' and memory.test_data.latest_email() == 'second@example.com', 'the account in use is kept'
     memory.close()
+
+
+def test_a_write_refused_for_want_of_a_session_finds_a_way_to_sign_in_even_one_never_tried(tmp_path):
+    """Booking refused 401 before the agent ever signed in: without signing in next, a visit could end with it only ever refused."""
+    memory = LearningMemory(tmp_path, 'site')
+    email, secret = field('Email', 'email', index=1), field('Password', 'password', index=2)
+    join, enter = button('Create account', index=3), button('Sign in now', index=4)
+    steps = lambda *controls: [{'component': component_id(c), 'name': component_name(c)} for c in controls]
+    memory.see_page('http://x/register', 'Join', [email, secret, join])
+    memory.see_page('http://x/signin', 'Sign in', [email, secret, enter])
+    memory.add_flow('http://x/register', 'Fill in Email, Password and use Create account', 1, steps(email, secret, join), 'structure', 'shows_message', 'normal')
+    memory.add_flow('http://x/signin', 'Log in with Email and Password', 1, steps(email, secret, enter), 'structure', 'shows_message', 'normal')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    memory.test_data.mark_creating(component_id(join))
+    assert agent._a_way_to_sign_in().goal == 'Log in with Email and Password', 'the form that makes accounts is no way to sign in'
+    memory.close()

@@ -164,6 +164,7 @@ class LearningAgent:
         self.facts_before: set[str] = set()
         self.signed_in = False
         self.retried_after_conflict: set[str] = set()
+        self.retried_after_sign_in: set[str] = set()
         self.submitted: tuple[str, bool] | None = None  # the form the running flow sent, if any: its button, and whether it has a password
         self.experiment_queue: list[tuple[str, LearnedFlow]] = []  # (kind, flow) to run first in this visit: see understanding/experiments.py
         self.journey: Journey | None = None  # the journey run end to end in this visit: see understanding/journeys.py
@@ -792,11 +793,28 @@ class LearningAgent:
                 self.memory.test_data.forget(email)  # it worked before, so the site dropped it; the next sign-up makes another
         self._forget_account_a_form_may_change(flow, has_password, writes)
         unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
+        if unauthorised and not self.signed_in and flow.intent == 'normal' and flow.id not in self.retried_after_sign_in:
+            # Refused for want of a session: signing in comes next, then this again, or the visit may end with it only ever refused
+            sign_in = self._a_way_to_sign_in()
+            if sign_in is not None:
+                self.retried_after_sign_in.add(flow.id)
+                self.experiment_queue[:0] = [('setup', sign_in), ('setup', flow)]
         self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
         if self.submitted is not None:
             self.memory.state.note_touched(flow.id, {page_type_of(urlsplit(str(c.get('url'))).path) for c in new_calls if str(c.get('method')).upper() in WRITE_METHODS})
         self.facts = after
         return after != self.facts_before  # whether it changed the state of the session
+
+    def _a_way_to_sign_in(self) -> LearnedFlow | None:
+        """A flow that signed in before, on any page, or else an untried one with a password on a form not known to make accounts,
+        one whose goal says sign or log in first."""
+        flows = self.memory.flows()
+        known = next((f for page in dict.fromkeys(f.page for f in flows) if (f := sign_in_flow(self.memory, page)) is not None), None)
+        if known is not None:
+            return known
+        untried = [f for f in flows if f.intent == 'normal' and f.status != BLOCKED and self._has_password_step(f)
+                   and not self.memory.test_data.creates_accounts(str(f.steps[-1].get('component') or ''))]
+        return min(untried, key=lambda f: not re.search(r'sign|log', f.goal, re.IGNORECASE), default=None)
 
     def _has_login(self) -> bool:
         return bool(self.test_password) or bool(self.site_profile and self.site_profile.credentials)
