@@ -35,7 +35,7 @@ BOOK = [{'tag_name': 'input', 'ax_name': 'Note', 'attributes': {'id': 'note', 't
         {'tag_name': 'button', 'ax_name': 'Book seat', 'attributes': {'id': 'book', 'type': 'submit'}}]
 
 
-def _accounts_site(tmp_path, email_refused=True, booking=None, met_itself=False):
+def _accounts_site(tmp_path, email_refused=True, booking=None, met_itself=False, bookings_shown=''):
     """Sign up and sign in. Only the server says what sign-up needs: no field is marked required in the HTML. With booking,
     a seat booked signed in (facts before it), its answer as given."""
     memory = LearningMemory(tmp_path, 'site')
@@ -46,6 +46,14 @@ def _accounts_site(tmp_path, email_refused=True, booking=None, met_itself=False)
         memory.observations.record(book, {component_id(BOOK[0]): 'Window seat'}, {'cookie:session', 'signed_in'}, set(), '/book', ['Seat booked'],
                                    'success', ['POST /api/bookings 201'], 'worked', None)
         memory.api.record('POST', '/api/bookings', {'note': 'x'}, booking, 201, component_id(BOOK[1]))
+        if bookings_shown:  # 'on load' or 'on demand', in reply to the page's own button
+            show = {'tag_name': 'button', 'ax_name': 'Show my bookings', 'attributes': {'id': 'show'}}
+            memory.see_page('http://x/bookings', 'My bookings', [show])
+            if bookings_shown == 'on demand':
+                memory.finish_flow(_flow(memory, 'http://x/bookings', 'Show my bookings', [component_id(show)]), 'done', 'ok', verdict='worked')
+                memory.observations.record(next(f for f in memory.flows() if f.goal == 'Show my bookings'), {}, set(), set(), '/bookings',
+                                           ['Your bookings: Window seat'], 'success', [], 'worked', None)
+            memory.observations.follow_values('/bookings', 'Your bookings: Window seat')
     memory.see_page('http://x/register', 'Create an account', REGISTER)
     memory.see_page('http://x/signin', 'Sign in', SIGN_IN)
     memory.test_data.mark_creating(CREATE)
@@ -211,3 +219,9 @@ def test_a_case_whose_flow_was_refused_for_want_of_a_session_signs_in_first(tmp_
     assert _sign_in_first(case(flow['Book a seat'], fresh=True), memory) == '', 'meant to start signed out'
     assert _sign_in_first(case(flow['Sign in'], flow['Book a seat']), memory) == '', 'it signs in itself'
     memory.close()
+
+
+def test_a_page_showing_a_record_only_in_reply_to_its_own_button_is_no_place_to_read_it_back_on_load(tmp_path):
+    shown = lambda how: [c.title for c in build_cases(_accounts_site(tmp_path / how.replace(' ', '_'), booking={'message': 'Seat booked'}, bookings_shown=how))]
+    assert 'Saved and shown: Book seat reads back on /bookings' in shown('on load')
+    assert not [t for t in shown('on demand') if t.startswith('Saved and shown: Book seat')], 'the page shows it after its button only'

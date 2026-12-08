@@ -464,7 +464,12 @@ def _positive(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
     # Where records are listed, not where a value merely turned up: a sign-in page shows the email typed into it, and the page
     # the form went to may only echo it ("Account created for ..."). Neither is a place the record is kept
     echoes = {o['page'] for o in k.operations if o['kind'] == 'sign-in'} | {op['success']['went_to']}
-    seen_shown = [p for place in op['shows_in'] if not place['endpoint'] for p in place['pages'] if p not in echoes]  # seen holding typed values before
+    # A page that showed them only in reply to one of its controls ("Show my bookings") shows nothing on load: a data case runs
+    # that control after the form instead
+    observations = k.package.read('evidence/observations.json')
+    sent = {str(v) for o in observations if o['flow'] in op['flows']['normal'] for v in o['typed'].values() if len(str(v)) >= 6}
+    on_demand = {k.flows[o['flow']]['page'] for o in observations if o['flow'] in k.flows and any(v in ' '.join(o['reply']) for v in sent)}
+    seen_shown = [p for place in op['shows_in'] if not place['endpoint'] for p in place['pages'] if p not in echoes | on_demand]  # seen holding typed values before
     answers = {f"{e['method']} {e['route']}": e['response'] for e in k.package.read('application_data/api_catalog.json')}
     # A page that loads these records from an answer that pages them may not list a new one; an answer with no paging gives them all
     whole = [p for place in op['shows_in'] if place['endpoint'] and not any(PAGING.search(q) for q in key_paths(answers.get(place['endpoint'])))
