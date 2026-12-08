@@ -88,6 +88,8 @@ class _Knowledge:
         self.urls = {r['route']: r['url'] for r in package.read('structure/routes.json') if r.get('url')}
         # A package exported before operations were modelled has none: its cases are the replayed ones only
         self.operations = package.read('behaviour/operations.json') if 'behaviour/operations.json' in package.manifest.get('files', []) else []
+        # A form that worked once and then met what it made before (409 for the same email) still works: its last verdict says less
+        self.worked = {o['flow'] for o in package.read('evidence/observations.json') if o['verdict'] == 'worked'}
 
     def setup_for(self, flow_id: str) -> list[str]:
         """What a flow needs run before it: the steps before it in the shortest journey holding it."""
@@ -394,7 +396,7 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
             if field['required']:
                 check('required', f'Leave {name} empty and use {op["name"]}', others(field),
                       f'Refused: {name} is required, by {_source(field, "required")}', field)
-            if field['required'] and op['submit']['request'] and (k.flows.get(sent) or {}).get('verdict') == 'worked':
+            if field['required'] and op['submit']['request'] and sent in k.worked:
                 # The same request the form sends, sent again with this field empty: the browser's own checks, like a required
                 # attribute, can stop the form, but never a request, so only this shows whether the server checks it too
                 request = op['submit']['request']
@@ -439,7 +441,7 @@ def _answers(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
     server must answer it without a server error. "Worked" may rest on what can't be had (an account to reset), but no form
     may break the server, so this holds on any site, from the first visit. A form whose run worked has its "Works:" case."""
     flow = _best_normal(k, op)
-    if not flow or k.flows[flow]['verdict'] == 'worked':
+    if not flow or flow in k.worked:
         return []
     return [TestCase(kind=FEATURE, technique='positive', title=f"Answers: {op['name']} with values that fit", flows=[*k.setup_for(flow), flow],
                      oracle={'answers': True}, expected=f"The server answers {op['submit']['request'] or op['name']} without a server error (5xx)",
@@ -448,7 +450,7 @@ def _answers(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
 
 def _best_normal(k: _Knowledge, op: dict[str, Any]) -> str:
     normal = [k.flows[f] for f in op['flows']['normal'] if f in k.flows]
-    best = max(normal, key=lambda f: (f['verdict'] == 'worked', f['times_done']), default=None)
+    best = max(normal, key=lambda f: (f['id'] in k.worked, f['verdict'] == 'worked', f['times_done']), default=None)
     return best['id'] if best else ''
 
 

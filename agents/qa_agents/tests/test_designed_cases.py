@@ -35,7 +35,7 @@ BOOK = [{'tag_name': 'input', 'ax_name': 'Note', 'attributes': {'id': 'note', 't
         {'tag_name': 'button', 'ax_name': 'Book seat', 'attributes': {'id': 'book', 'type': 'submit'}}]
 
 
-def _accounts_site(tmp_path, email_refused=True, booking=None):
+def _accounts_site(tmp_path, email_refused=True, booking=None, met_itself=False):
     """Sign up and sign in. Only the server says what sign-up needs: no field is marked required in the HTML. With booking,
     a seat booked signed in (facts before it), its answer as given."""
     memory = LearningMemory(tmp_path, 'site')
@@ -51,6 +51,8 @@ def _accounts_site(tmp_path, email_refused=True, booking=None):
     memory.test_data.mark_creating(CREATE)
     register = _flow(memory, 'http://x/register', 'Register a new account', [NAME, EMAIL, PASSWORD, CREATE])
     _ran(memory, register, {NAME: 'Asha Rao', EMAIL: 'asha@example.com', PASSWORD: 'secret-pass'}, ['POST /api/register 201'])
+    if met_itself:  # sent the same email again later: 409, so its last verdict is a failure
+        _ran(memory, register, {NAME: 'Asha Rao', EMAIL: 'asha@example.com', PASSWORD: 'secret-pass'}, ['POST /api/register 409'], 'did_not_work')
     no_email = _flow(memory, 'http://x/register', 'Register without the email', [NAME, PASSWORD, CREATE], 'negative')
     _ran(memory, no_email, {NAME: 'Asha Rao', PASSWORD: 'secret-pass'}, ['POST /api/register 422' if email_refused else 'POST /api/register 201'], 'unclear')
     no_name = _flow(memory, 'http://x/register', 'Register without the name', [EMAIL, PASSWORD, CREATE], 'negative')
@@ -85,6 +87,12 @@ def test_a_required_field_gets_a_case_that_sends_the_request_itself(tmp_path):
     assert 'refusing the form without it' in server.expected
     assert 'Required on the server: Create account sent with Full name empty' not in cases, 'the site took it without a name'
     assert 'Required: Leave Email empty and use Create account' in cases, 'and through the form, as a person would'
+
+
+def test_a_form_that_worked_once_keeps_its_cases_after_meeting_what_it_made(tmp_path):
+    titles = [c.title for c in build_cases(_accounts_site(tmp_path, met_itself=True))]
+    assert 'Required on the server: Create account sent with Email empty' in titles
+    assert not [t for t in titles if t.startswith('Answers: Create account')], 'it worked, so it has its Works case'
 
 
 def test_a_form_that_never_worked_still_must_not_break_the_server(tmp_path):
@@ -188,3 +196,18 @@ def test_the_server_must_refuse_the_request_with_the_field_empty():
     assert judged({'why': 'the form did not send it'})[0] == INCONCLUSIVE
     assert judged({'status': 0, 'key': 'email'})[0] == INCONCLUSIVE, 'a redirect may lead to success or back to the form'
     assert judged({'status': 201, 'key': 'email'}, {**last, 'verdict': 'did_not_work'})[0] == BLOCKED, 'no request to send again'
+
+
+def test_a_case_whose_flow_was_refused_for_want_of_a_session_signs_in_first(tmp_path):
+    """An app whose pages open for anyone but whose API answers 401 until signed in: no page sends the browser to sign in."""
+    from qa_agents.functional.runner import _sign_in_first
+    _accounts_site(tmp_path, booking={'message': 'Seat booked'})
+    memory = LearningMemory(tmp_path, 'site')
+    flow = {f.goal: f.id for f in memory.flows()}
+    case = lambda *flows, fresh=False: TestCase(kind='feature', title='t', flows=list(flows), oracle={}, expected='', fresh_session=fresh)
+    assert _sign_in_first(case(flow['Book a seat']), memory) == '', 'never refused for want of a session'
+    memory.state.learn(flow['Book a seat'], 'did_not_work', set(), set(), refused_unauthorised=True)
+    assert _sign_in_first(case(flow['Book a seat']), memory) == flow['Sign in'], 'sign-up makes accounts: it is no way in'
+    assert _sign_in_first(case(flow['Book a seat'], fresh=True), memory) == '', 'meant to start signed out'
+    assert _sign_in_first(case(flow['Sign in'], flow['Book a seat']), memory) == '', 'it signs in itself'
+    memory.close()
