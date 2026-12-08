@@ -1,0 +1,1 @@
+{"api": {"POST /api/login": {"has": ["user.id", "user.email"]}}}

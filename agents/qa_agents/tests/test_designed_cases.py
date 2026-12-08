@@ -145,6 +145,25 @@ def test_a_sign_in_page_saying_the_email_back_is_no_place_to_read_an_account_bac
     assert not [c for c in build_cases(package) if c.title.startswith('Saved and shown')], 'and no other place lists accounts'
 
 
+def test_a_requirement_says_what_an_answer_must_hold_when_the_site_never_sent_it(tmp_path):
+    """Learned with the bug already there: sign-in never answered with the user, so "as before" can't miss it. A person can say it must."""
+    memory = LearningMemory(tmp_path, 'site')
+    memory.see_page('http://x/signin', 'Sign in', SIGN_IN)
+    sign_in = _flow(memory, 'http://x/signin', 'Sign in', [SIGN_EMAIL, SIGN_PASSWORD, SIGN])
+    for _ in range(2):
+        _ran(memory, sign_in, {SIGN_EMAIL: 'asha@example.com', SIGN_PASSWORD: 'secret-pass'}, ['POST /api/login 200'])
+        memory.api.record('POST', '/api/login', {'email': 'x'}, {'message': 'Signed in'}, 200, SIGN)
+    package = KnowledgePackage(export(memory, tmp_path / 'knowledge'))
+    memory.close()
+    plain = next(c for c in build_cases(package) if c.kind == 'api')
+    assert plain.oracle['keys'] == ['message']
+    stated = next(c for c in build_cases(package, requirements={'api': {'POST /api/login': {'has': ['user.id', 'user.email']}}}) if c.kind == 'api')
+    assert stated.oracle['keys'] == ['message', 'user.email', 'user.id'] and 'by the requirements' in stated.expected
+    run = {'flow': sign_in.id, 'verdict': 'worked', 'reply': [], 'tone': '', 'typed': {}, 'calls': [], 'went_to': '', 'page': ''}
+    status, actual = _against_oracle(stated, [run], run, None, None, {'endpoint_calls': [(200, key_paths({'message': 'Signed in'}))]})
+    assert status == FAILED and actual == 'answered 200 without user.email, user.id'
+
+
 def test_a_request_body_is_sent_again_with_one_field_empty_and_other_emails_new():
     body, key = emptied('name=Asha&email=asha%2Bt1%40example.com&password=secret-pass', 'application/x-www-form-urlencoded', 'secret-pass', 'ab12')
     assert key == 'password' and body == 'name=Asha&email=asha%2Bab12%40example.com&password=', 'a taken email would be refused for that'

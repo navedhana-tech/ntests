@@ -242,9 +242,11 @@ def missing_paths(expected: list[str], answered: list[str]) -> list[str]:
     return [p for p in expected if p not in answered and not p.endswith('[]') and not any(p.startswith(e + '.') for e in empty)]
 
 
-def _api(k: _Knowledge) -> list[TestCase]:
+def _api(k: _Knowledge, stated: dict[str, Any] | None = None) -> list[TestCase]:
     """Each endpoint seen more than once, through a normal flow whose own runs called it and were answered with success: a
-    refusal check may never reach it, and a flow merely ending on the same button may never send the request."""
+    refusal check may never reach it, and a flow merely ending on the same button may never send the request. stated: what
+    a person says an answer must hold, by endpoint ({"POST /api/login": {"has": ["user.id"]}}), checked with what was seen, so a
+    field the site never sent, even from the first visit, fails."""
     called: dict[str, list[str]] = {}
     for observation in k.package.read('evidence/observations.json'):
         flow = k.flows.get(observation['flow']) or {}
@@ -262,10 +264,12 @@ def _api(k: _Knowledge) -> list[TestCase]:
         background = len(endpoint['called_by']) > MAX_CALLERS_OF_A_FEATURE and not endpoint['response']
         if through is None or endpoint['seen'] < 2 or background:
             continue
-        keys = key_paths(endpoint['response'])
+        must = [str(p) for p in ((stated or {}).get(name) or {}).get('has', [])]
+        keys = sorted(set(key_paths(endpoint['response'])) | set(must))
         cases.append(TestCase(kind=API, title=f'API answers as before: {name}', flows=[*k.setup_for(through), through],
                               oracle={'endpoint': name, 'statuses': sorted(endpoint['statuses']), 'keys': keys},
-                              expected=f"{name} answers {', '.join(sorted(endpoint['statuses']))}" + (f" with {', '.join(keys)}" if keys else ''),
+                              expected=f"{name} answers {', '.join(sorted(endpoint['statuses']))}" + (f" with {', '.join(keys)}" if keys else '')
+                              + (f" ({', '.join(must)} by the requirements)" if must else ''),
                               evidence=[f'api:{name}'], weight=CONFIRMABLE, pages=[k.page(through)]))
     return cases
 
@@ -327,10 +331,12 @@ def apply_requirements(operations: list[dict[str, Any]], requirements: dict[str,
     from the site alone, like a limit it never declares. Shape, by operation name and field name (any case, part of the name):
 
         {"Add Employee": {"First Name": {"required": true, "maxlength": 30}, "Age": {"min": 18, "max": 99}}}
+
+    Under "api", what an endpoint's answer must hold, checked by its API case: {"api": {"POST /api/login": {"has": ["user.id"]}}}
     """
     for op in operations:
         for op_name, fields in requirements.items():
-            if op_name.lower() not in f"{op['name']} {op['id']}".lower():
+            if op_name == 'api' or op_name.lower() not in f"{op['name']} {op['id']}".lower():
                 continue
             for field in op['fields']:
                 for field_name, wanted in fields.items():
@@ -502,7 +508,7 @@ def build_cases(package: KnowledgePackage, feature: str | None = None, requireme
     validation = _validation(k)
     covered = {c.flows[-1] for c in validation}
     access = _access(k)
-    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *access, *_signed_out(k, access), *_data(k), *_api(k), *_components(k), *_behaviour(k), *_pages(k)]
+    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *access, *_signed_out(k, access), *_data(k), *_api(k, (requirements or {}).get('api')), *_components(k), *_behaviour(k), *_pages(k)]
     words = [w for w in re.findall(r'\w+', (feature or '').lower()) if len(w) > 2]
     if words:
         cases = [c for c in cases if _mentions(c, k, words)]
