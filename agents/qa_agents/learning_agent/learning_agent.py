@@ -34,6 +34,7 @@ from qa_agents.learning_agent.understanding.experiments import COLD, CONFIRM, RE
 from qa_agents.learning_agent.understanding.widgets import widget_flows
 from qa_agents.learning_agent.understanding.journeys import Journey
 from qa_agents.learning_agent.understanding.field_rules import build_value, satisfies
+from qa_agents.learning_agent.understanding.test_data import shown_credentials
 from qa_agents.learning_agent.understanding.site_state import SIGNED_IN, WRITE_METHODS, accepted_write_facts, facts_from_storage
 
 NEEDS_TEST_LOGIN = 'NEEDS_TEST_LOGIN'
@@ -169,6 +170,7 @@ class LearningAgent:
         self.journey_verdicts: list[str] = []
         self.journey_also: dict[str, str] = {}  # journey steps that are also a planned experiment, by flow: the experiment's kind
         self.actions_left = 0
+        self.page_text = ''  # the page last read, for a login it offers
         self.checking_budget = self.checking_spent = 0  # actions experiments and retries may use in this visit, and have used
         self.loops = ActionLoopDetector()  # browser-use's: flows repeated and pages left unchanged in this visit
         self.last_observation: int | None = None  # the observation before the next one in this visit, so each has its trail
@@ -362,6 +364,7 @@ class LearningAgent:
                 await self.browser.open_url(page.url)
                 await self.browser.settle()
                 page = await self.browser.read_page()
+        self.page_text = page.text  # read before secrets are hidden: a login the page offers is typed from it, never stored
         page.texts = [{**item, 'text': self._without_secrets(item['text'])} for item in page.texts]
         self.memory.see_texts(page.url, page.texts)
         self.memory.templates.see(page.url, page.structure)
@@ -679,7 +682,7 @@ class LearningAgent:
         ponytail: judged by the form's shape, not its effect; a newsletter form given that email also retires it, costing one sign-up."""
         typed = [v for v in self.typed_this_flow.values() if v]
         made_here = self.submitted is not None and self.memory.test_data.creates_accounts(self.submitted[0])
-        if flow.intent == 'normal' and not has_password and writes and not made_here and typed == [self.memory.test_data.latest_email()]:
+        if flow.intent == 'normal' and not has_password and writes and not made_here and len(typed) == 1 and self.memory.test_data.is_account_email(typed[0]):
             self.memory.test_data.forget(typed[0])
 
     def _journey_step_done(self, verdict: str) -> None:
@@ -1082,6 +1085,8 @@ class LearningAgent:
             if chosen:
                 self.chosen_this_flow.append(chosen)
             return chosen  # chosen, not typed: a search word is checked against results, an option isn't
+        if (offered := self._offered_login(step, control, kind)) is not None:
+            return offered
         made = self.memory.dependencies.value_for(self.flow_running.id, str(component_id(control))) if self.flow_running and self.flow_intent == 'normal' else None
         if made and not self.memory.test_data.creates_accounts(self._form_of(control)[0]):  # a sign-up always gets fresh values
             if kind == 'password':
@@ -1130,6 +1135,24 @@ class LearningAgent:
         self.typed_this_flow[field] = value
         return value
 
+    def _offered_login(self, step: dict[str, Any], control: dict[str, Any], kind: str) -> str | None:
+        """A login the page itself offers for its sign-in form, like "Try the demo account: demo@x.test with password Demo-1":
+        typed into that form when the flow plans that very login, or when the agent has no account of its own that still works.
+        Its own account stays first otherwise, as a flow may mean to sign in with what it just made."""
+        form, has_password = self._form_of(control)
+        if self.flow_intent != 'normal' or not has_password or self.memory.test_data.creates_accounts(form) or kind in ('checkbox', 'radio'):
+            return None
+        login = shown_credentials(self.page_text)
+        planned = bool(self.flow_running) and any(s.get('value') == login[0] for s in self.flow_running.steps) if login else False
+        if login is None or (self.memory.test_data.latest_account() is not None and not planned):
+            return None
+        field = str(component_id(control))
+        value = login[1] if kind == 'password' else login[0]
+        if kind == 'password':
+            self.secret_fields.add(field)
+        self.typed_this_flow[field] = value
+        return value
+
     def _account_email(self, value: str, attrs: dict[str, Any], rules: list[tuple[str, str]], form: str, has_password: bool) -> str:
         """An email in a form with a password: a fresh one where accounts are made, so "already exists" can't block it, and
         the account the agent made everywhere else, like signing in. A form without a password, like "forgot password", gets the
@@ -1137,7 +1160,9 @@ class LearningAgent:
         if '@' not in value and str(attrs.get('type')).lower() != 'email':
             return value
         if not has_password:
-            return (None if self.memory.test_data.creates_accounts(form) else self.memory.test_data.latest_email()) or value
+            # A spare account first: such a form may change what signs in, and the account in use must keep working
+            data = self.memory.test_data
+            return (None if data.creates_accounts(form) else data.spare_email() or data.latest_email()) or value
         # A form known to make accounts, or any form before an account exists: with nothing to sign in to, a fresh email costs
         # nothing, and a sign-up form isn't refused for an email that an earlier start already used
         if self.memory.test_data.creates_accounts(form) or self.memory.test_data.latest_account() is None:

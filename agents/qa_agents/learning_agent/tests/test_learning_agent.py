@@ -2025,3 +2025,37 @@ def test_a_known_check_is_not_rechecked_while_its_form_was_never_used_properly(t
     memory = LearningMemory(tmp_path, 'site')  # the next visit
     assert decide_next_step(memory, 'http://x/', [], set(), set()).kind == 'finished'
     memory.close()
+
+
+def test_a_login_the_page_offers_signs_in_when_the_agent_has_no_account_that_works(tmp_path):
+    """"Try the demo account: demo@x.test with password Demo-1" beside a sign-in form: typed as shown, not made fresh, and the
+    password is the one shown, not the agent's own. Once it has an account of its own, that comes first unless the flow plans
+    the offered login."""
+    from qa_agents.learning_agent.understanding.test_data import shown_credentials
+    assert shown_credentials('Just looking? Try the demo account: demo@x.test with password Demo-1.') == ('demo@x.test', 'Demo-1')
+    assert shown_credentials('Demo login: admin / admin123') == ('admin', 'admin123')
+    assert shown_credentials('Write to help@shop.com for a demo') is None, 'an email on a page is not an account'
+    memory = LearningMemory(tmp_path, 'site')
+    email, secret = {**field('Email', 'email', index=1), 'form_id': 7}, {**field('Password', 'password', index=2), 'form_id': 7}
+    sign_in = button('Sign in', index=3, form_id=7)
+    agent = LearningAgent(FakeBrowser([email, secret, sign_in]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    agent.page_text = 'Sign in. Just looking? Try the demo account: demo@x.test with password Demo-1'
+    agent.flow_intent = 'normal'
+    assert agent._value_for({'name': 'Email', 'value': ''}, email) == 'demo@x.test'
+    assert agent._value_for({'name': 'Password', 'value': ''}, secret) == 'Demo-1'
+    memory.test_data.mark_creating('component:button:sign up')
+    memory.test_data.made('', 'component:button:sign up', {'email': 'me@example.com', 'password': 'mine-1'})
+    assert agent._value_for({'name': 'Password', 'value': ''}, secret) != 'Demo-1', 'its own account comes first now'
+    memory.close()
+
+
+def test_a_form_that_may_change_what_signs_in_gets_a_spare_account_not_the_one_in_use(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    reset = lambda: agent._account_email('someone@example.com', {'type': 'email'}, [], 'component:button:reset', False)
+    memory.test_data.mark_creating('component:button:sign up')
+    memory.test_data.made('', 'component:button:sign up', {'email': 'first@example.com', 'password': 'one-1'})
+    assert reset() == 'first@example.com', 'with one account, that one: it is retired after, and a new one made'
+    memory.test_data.made('', 'component:button:sign up', {'email': 'second@example.com', 'password': 'two-2'})
+    assert reset() == 'first@example.com' and memory.test_data.latest_email() == 'second@example.com', 'the account in use is kept'
+    memory.close()

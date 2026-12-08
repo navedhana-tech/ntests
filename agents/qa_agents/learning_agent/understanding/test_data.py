@@ -12,8 +12,23 @@ ponytail: kept in plain text in the local memory; protecting it is planned for t
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
+
+# A login a page offers to anyone: "Try the demo account: demo@x.test with password Demo-1", "Demo login: admin / admin123".
+# Only where a word like demo or test says it is offered, so an email printed on a page is never taken for an account
+_OFFERED = r'\b(?:demo|test|sample|guest|trial)\b[^\n]{0,80}?'
+_LOGIN = re.compile(_OFFERED + r'([\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b[\w.-]{3,}\b)\s*(?:/|,?\s*(?:with\s+)?(?:the\s+)?password\s*(?:is\s*)?:?)\s*(\S+)', re.IGNORECASE)
+
+
+def shown_credentials(text: str) -> tuple[str, str] | None:
+    """(login, password) a page offers, or None."""
+    for found in _LOGIN.finditer(text or ''):
+        login, password = found.group(1), found.group(2).rstrip('.,;)"\'')
+        if login.lower() not in ('account', 'login', 'user', 'username', 'email', 'credentials', 'with') and password:
+            return login, password
+    return None
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS test_data (
@@ -112,6 +127,15 @@ class TestData:
         """The email and password of the account made last, to sign in with."""
         accounts = self._accounts()
         return accounts[0] if accounts else None
+
+    def spare_email(self) -> str | None:
+        """The email of an account other than the one signed in with, the oldest, for a form that may change what signs in, like
+        a password reset: the account in use keeps working. None with one account or none."""
+        accounts = self._accounts()
+        return accounts[-1][0] if len(accounts) > 1 else None
+
+    def is_account_email(self, value: str) -> bool:
+        return any(value == email for email, _ in self._accounts())
 
     def latest_email(self) -> str | None:
         account = self.latest_account()
