@@ -543,7 +543,20 @@ kbd { font: 11px "Geist Mono Variable", ui-monospace, monospace; background: var
 /* The Office (screens/floor/Office.tsx): the Floor drawn as a room, every movement a real event */
 .section-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .office-wrap { position: relative; }
-.office { width: 100%; height: auto; display: block; user-select: none; }
+.office { width: 100%; height: auto; display: block; max-width: 1280px; margin: 0 auto; user-select: none; }
+.office-jobs > rect:first-child { fill: var(--raised); stroke: var(--line-strong, var(--line)); }
+.office-jobs.has-jobs { cursor: pointer; }
+.office-jobs:focus-visible > rect:first-child { outline: none; stroke: var(--accent); stroke-width: 2; }
+.job-card { transition: transform 0.8s cubic-bezier(.4, .1, .3, 1); }
+.job-card rect { fill: var(--surface); stroke: var(--line); }
+.job-card text { fill: var(--text); font-size: 9.5px; font-weight: 600; }
+.job-card.tone-pass rect { fill: var(--pass-soft); stroke: var(--pass); }
+.job-card.tone-fail rect { fill: var(--fail-soft); stroke: var(--fail); }
+.job-card.tone-warn rect { fill: var(--warn-soft); stroke: var(--warn); }
+.job-card.tone-muted text { fill: var(--muted); }
+.desk-more.asking .desk-top { stroke: var(--warn); }
+.room-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 8px; background: var(--raised); border: 1px solid var(--line); color: var(--text); text-align: left; cursor: pointer; }
+.room-row:hover, .room-row:focus-visible { border-color: var(--accent); }
 .office-floor { fill: var(--surface); stroke: var(--line); }
 .office-room { fill: var(--raised); stroke: var(--line); }
 .office-room-name { fill: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
@@ -608,7 +621,7 @@ kbd { font: 11px "Geist Mono Variable", ui-monospace, monospace; background: var
 .office-flight-paper { fill: var(--text); }
 @keyframes fly { to { transform: translate(var(--dx), var(--dy)); opacity: 0.2; } }
 .office.paused * { animation-play-state: paused !important; }
-@media (prefers-reduced-motion: reduce) { .office *, .bubble { animation: none !important; } .office-flight { display: none; } }
+@media (prefers-reduced-motion: reduce) { .office *, .bubble { animation: none !important; } .office-flight { display: none; } .job-card { transition: none; } }
 .staff-panel { display: flex; flex-direction: column; gap: 10px; position: fixed; top: 64px; right: 16px; bottom: 16px; width: min(400px, calc(100vw - 32px));
   z-index: 30; box-shadow: 0 12px 40px rgb(0 0 0 / 0.35); animation: panel-in 0.18s ease-out; }
 @keyframes panel-in { from { transform: translateX(24px); opacity: 0; } }

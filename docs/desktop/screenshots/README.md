@@ -50,3 +50,5 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 43-real-job-reported-back.jpg | A real job on the demo shop (local Qwen 4B, real Chrome): sorting and search not reached at first, mapped by the Site analyst, then passed on the second try; security not covered |
 | 44-office.jpg | The Office (phase 8): five rooms, the Site analyst raising a hand for your OK with its question in a bubble, open desks in Contractors, the bug board (fake agent) |
 | 45-staff-panel.jpg | The Staff panel over the Office: what the Site analyst is doing now, for how long, its counts so far, open the work order or Stop (fake agent) |
+| 46-office-job-board.jpg | The job board on the wall (phase 9): two jobs' requirements in To do, Passed and Not passed (² tried twice), and the Contractors room folding two open roles into "2 more" (fake agent) |
+| 47-office-laptop.jpg | The Office at 1024 px: the rooms on two rows and the job board on its own line, drawn at full size |

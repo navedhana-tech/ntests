@@ -222,6 +222,23 @@ Clicking a staff member (or Tab to them and press Enter) opens a panel on the ri
 9. **Polish.** The job board on the wall, the Contractors room, sizes from a laptop screen to a wide monitor,
    screenshots and docs.
 
+   *Done*: the **job board** on the wall shows each client job signed off in the last day, while it runs and after:
+   one card per requirement in To do, Passed or Not passed (failed red, blocked amber, not covered grey, ² when tried
+   twice; the full requirement on hover). A card keeps its place in the drawing when it changes column, so it slides
+   across when the Project manager reports back (it doesn't with reduced motion). It asks again every 10 s while a
+   job is open; Enter or a click opens the first job's requirements. A **full room** (four places) shows three desks
+   and "N more" in the last place, with the folded staff's badges and whether one works or waits for you; opening it
+   lists them beside the Office, each opening its own Staff panel (or Team for an open role), and Escape gives focus
+   back to that place. **Sizes**: below 860 px of floor the rooms go on two rows (three and two) and the job board
+   takes its own line, so a laptop draws everything at full size or larger; on a wide monitor the Office follows the
+   page's width, up to 1280 px. Also fixed: a job signed off or started outside the Floor now shows at once (a work
+   order nobody has seen reloads the lines too), not up to a minute later. Screenshots 46 and 47.
+   Checked against a fake-agent job on Fake shop with six requirements, beside the real Toolshop job: all six
+   started in To do, the manager showed "Following up", and when it reported back R6 went to Passed and R1 to R5 to Not
+   passed with their re-tests marked; the Contractors room folded two open roles behind "2 more" and the list opened and
+   closed from the keyboard; 1024, 1280 and 1920 px each drew correctly. The slide itself was seen only as its CSS
+   transition on the cards, not watched frame by frame.
+
 Phases 6 and 7 touch the backend (`manager.py`, `plans.py`, the store, `api.py`) and the Functional tester.
 Phase 8 is screens only. Each phase can ship alone: after 6 you already hand over requirements and get a plan.
 

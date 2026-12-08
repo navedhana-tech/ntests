@@ -81,6 +81,7 @@ export function useLive(projects: ProjectSummary[]): Live {
         const known = runsRef.current?.some((r) => r.id === u.runId && r.status === "running");
         if (!known && !asked) {
           asked = true;
+          loadPlans(); // a new work order may belong to a line started elsewhere (signed off, scheduled)
           loadRuns().finally(() => (asked = false));
         }
         if (pending.current[u.runId]) {

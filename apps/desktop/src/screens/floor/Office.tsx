@@ -7,24 +7,40 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
+import { X } from "lucide-react";
 import { api } from "../../api/client";
-import type { Agent, RunEvent } from "../../api/types";
+import type { Agent, Requirement, RunEvent, TestPlan } from "../../api/types";
 import { useApp } from "../../components/Shell";
 import { MANAGER, OPEN_ROLES, roleOf, STAFF_STATES, type Role, type StaffState } from "../../words";
 import { nowDoing, say } from "../workorder/say";
 import { staffNow, type Live, type StaffNow, type Watched } from "./live";
 import { StaffPanel } from "./StaffPanel";
 
-const W = 1000;
 const ROOM_W = 188;
-const ROOM_TOP = 96;
 const SLOT_H = 130;
 const ROWS = 4;
-const H = ROOM_TOP + 24 + ROWS * SLOT_H;
 const ROOMS = ["Management", "Discovery", "Testing", "Automation", "Contractors"] as const;
 const DESK_OF: Record<string, (typeof ROOMS)[number]> = { learning: "Discovery", functional: "Testing", playwright: "Automation" };
-const BOARD = { x: 770, y: 14, w: 214, h: 62 };
+/** Below this width (CSS px) the rooms go on two rows, so nothing is drawn smaller than about 0.86 of its size */
+const NARROW_PX = 860;
 const SAYING_MS = 5000;
+const DAY = 24 * 3600 * 1000;
+
+interface Box { x: number; y: number; w: number; h: number }
+
+/** The floor plan: five rooms in a row on a wide screen, three and two on a narrow one; the wall above them. */
+function geometry(narrow: boolean) {
+  const cols = narrow ? 3 : 5;
+  const W = 12 + cols * (ROOM_W + 8) + 4;
+  const top = narrow ? 158 : 96;
+  const roomH = 30 + ROWS * SLOT_H;
+  const H = top + Math.ceil(ROOMS.length / cols) * (roomH + 8) + 4;
+  const board: Box = { x: W - 230, y: 14, w: 214, h: 62 };
+  const jobs: Box = narrow ? { x: 12, y: 88, w: W - 28, h: 60 } : { x: 236, y: 14, w: board.x - 252, h: 62 };
+  const room = (i: number) => ({ x: 12 + (i % cols) * (ROOM_W + 8), y: top + Math.floor(i / cols) * (roomH + 8) });
+  return { W, H, roomH, board, jobs, room };
+}
+type Geo = ReturnType<typeof geometry>;
 const QUIET = ["output", "summary", "artifact", "heartbeat"];
 export const MANAGER_ID = "manager";
 
@@ -38,9 +54,12 @@ interface Desk {
   y: number;
   agent?: Agent;
   open?: boolean;
+  /** The last place in a full room: everyone who doesn't fit, behind one desk you open */
+  more?: Desk[];
 }
 
-function layout(agents: Agent[]): Desk[] {
+/** Every desk, and where the ones on the floor go. A room holds four; a fifth and more fold into the last place. */
+function layout(agents: Agent[], geo: Geo): { desks: Desk[]; everyone: Desk[] } {
   const byRoom: Record<string, Desk[]> = Object.fromEntries(ROOMS.map((r) => [r, []]));
   byRoom.Management.push({ id: MANAGER_ID, role: MANAGER, x: 0, y: 0 });
   for (const a of agents) byRoom[DESK_OF[a.id] ?? "Contractors"].push({ id: a.id, role: roleOf(a), agent: a, x: 0, y: 0 });
@@ -48,8 +67,36 @@ function layout(agents: Agent[]): Desk[] {
   for (const r of OPEN_ROLES) {
     if (!filled.has(r.title.toLowerCase())) byRoom.Contractors.push({ id: `open:${r.title}`, role: { title: r.title, desk: r.desk, icon: r.icon, does: r.would }, x: 0, y: 0, open: true });
   }
-  // ponytail: one column of up to 4 desks per room; more contractors than that are listed past the floor (phase 9 folds them into a room you open)
-  return ROOMS.flatMap((room, i) => byRoom[room].slice(0, room === "Management" ? 1 : ROWS).map((d, j) => ({ ...d, x: 12 + i * (ROOM_W + 8) + 19, y: ROOM_TOP + 30 + j * SLOT_H })));
+  const desks = ROOMS.flatMap((room, i) => {
+    const all = byRoom[room];
+    const shown: Desk[] = all.length > ROWS ? [...all.slice(0, ROWS - 1), { id: `more:${room}`, role: MANAGER, x: 0, y: 0, more: all.slice(ROWS - 1) }] : all;
+    const at = geo.room(i);
+    return shown.map((d, j) => ({ ...d, x: at.x + 19, y: at.y + 30 + j * SLOT_H }));
+  });
+  return { desks, everyone: ROOMS.flatMap((r) => byRoom[r]) };
+}
+
+/** The client jobs on the job board: each signed-off test plan whose line ran in the last day, while it runs and after. */
+function useJobs(plans: Live["plans"]): TestPlan[] {
+  const lines = plans.filter((p) => p.name.startsWith("Test plan") && p.lastStartedAt && Date.now() - Date.parse(p.lastStartedAt) < DAY);
+  const clients = [...new Set(lines.map((p) => p.projectId))].sort().join(",");
+  const running = lines.filter((p) => p.running).map((p) => p.id).join(",");
+  const [jobs, setJobs] = useState<TestPlan[]>([]);
+  const busy = jobs.some((j) => !j.endedAt);
+  useEffect(() => {
+    if (!clients) return setJobs([]);
+    let alive = true;
+    const load = () => Promise.all(clients.split(",").map((id) => api.getTestPlan(id).catch(() => null)))
+      .then((all) => alive && setJobs(all.filter((t): t is TestPlan => !!t && t.status === "signed_off" && !!t.planId)));
+    load();
+    // The requirements change when the manager reports back (and the line ends) or after a re-test; ask again meanwhile
+    const timer = busy || running ? window.setInterval(load, 10_000) : undefined;
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [clients, running, busy]);
+  return jobs;
 }
 
 /** A staff member's sentence for a bubble, in the words the work order uses. */
@@ -93,7 +140,19 @@ export function Office({ live, now }: { live: Live; now: number }) {
   const { projects } = useApp();
   const navigate = useNavigate();
   const agents = useMemo(() => (live.agents ?? []).slice().sort((a, b) => Number(b.enabled) - Number(a.enabled)), [live.agents]);
-  const desks = useMemo(() => layout(agents), [agents]);
+  const wrap = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const fit = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < NARROW_PX));
+    fit.observe(el);
+    return () => fit.disconnect();
+  }, []);
+  const geo = useMemo(() => geometry(narrow), [narrow]);
+  const { W, H, board: BOARD } = geo;
+  const { desks, everyone } = useMemo(() => layout(agents, geo), [agents, geo]);
+  const jobs = useJobs(live.plans);
   const [selected, setSelected] = useState<string>();
   const [flights, setFlights] = useState<Flight[]>([]);
   const [hidden, setHidden] = useState(typeof document !== "undefined" && document.hidden);
@@ -111,7 +170,7 @@ export function Office({ live, now }: { live: Live; now: number }) {
 
   // New events that move something across the room: the manager's assignment, a ticket to the board
   useEffect(() => {
-    const centre = (id: string) => desks.find((d) => d.id === id);
+    const centre = (id: string) => desks.find((d) => d.id === id || d.more?.some((m) => m.id === id));
     const added: Flight[] = [];
     for (const w of Object.values(live.watched)) {
       const { run } = w.detail;
@@ -135,22 +194,33 @@ export function Office({ live, now }: { live: Live; now: number }) {
       const keys = new Set(added.map((a) => a.key));
       window.setTimeout(() => setFlights((f) => f.filter((x) => !keys.has(x.key))), 1400);
     }
-  }, [live.watched, desks, now]);
+  }, [live.watched, desks, now, BOARD]);
 
   const states = new Map<string, StaffNow>(agents.map((a) => [a.id, staffNow(a, live, now)]));
   const tickets = projects.reduce((n, p) => n + p.openFindings, 0);
   const asking = agents.filter((a) => states.get(a.id)?.state === "waiting_you");
   const open = (d: Desk) => (d.open ? navigate("/team") : setSelected(d.id));
+  const stateText = (d: Desk) => {
+    if (d.open) return "Nobody yet";
+    const s = states.get(d.id);
+    return s ? STAFF_STATES[s.state].label : "";
+  };
   const onKey = (d: Desk) => (e: KeyboardEvent) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       open(d);
     }
   };
-  const chosen = desks.find((d) => d.id === selected);
+  const chosen = everyone.find((d) => d.id === selected);
+  const room = desks.find((d) => d.id === selected && d.more);
+  // Focus goes back to the desk the panel came from: its own, or the folded room's
+  const refocus = (id: string) => {
+    const at = desks.find((d) => d.id === id || d.more?.some((m) => m.id === id));
+    if (at) (document.querySelector(`g.desk[data-id="${CSS.escape(at.id)}"]`) as SVGGElement | null)?.focus();
+  };
 
   return (
-    <div className={`office-wrap${chosen ? " with-panel" : ""}`}>
+    <div ref={wrap} className={`office-wrap${chosen || room ? " with-panel" : ""}`}>
       <svg className={`office${hidden ? " paused" : ""}`} viewBox={`0 0 ${W} ${H}`} role="group" aria-label="The office: one desk per staff member">
         <rect className="office-floor" x={0} y={0} width={W} height={H} rx={14} />
         {/* The wall: the bug board */}
@@ -164,20 +234,25 @@ export function Office({ live, now }: { live: Live; now: number }) {
           ))}
         </g>
         <text x={24} y={50} className="office-title">{live.runs?.some((r) => r.status === "running") ? "The team at work" : "The office"}</text>
-        {ROOMS.map((room, i) => (
-          <g key={room}>
-            <rect className="office-room" x={12 + i * (ROOM_W + 8)} y={ROOM_TOP} width={ROOM_W} height={H - ROOM_TOP - 12} rx={10} />
-            <text className="office-room-name" x={24 + i * (ROOM_W + 8)} y={ROOM_TOP + 20}>{room}</text>
-          </g>
-        ))}
+        <JobBoard box={geo.jobs} jobs={jobs} client={client} onOpen={(id) => navigate(`/p/${id}?tab=requirements`)} />
+        {ROOMS.map((name, i) => {
+          const at = geo.room(i);
+          return (
+            <g key={name}>
+              <rect className="office-room" x={at.x} y={at.y} width={ROOM_W} height={geo.roomH} rx={10} />
+              <text className="office-room-name" x={at.x + 12} y={at.y + 20}>{name}</text>
+            </g>
+          );
+        })}
         {/* The Project manager's meeting table, where requirements are handed over */}
-        <g className="office-table" aria-hidden="true">
-          <rect x={12 + 40} y={ROOM_TOP + 30 + SLOT_H + 20} width={110} height={56} rx={28} />
-          {[0, 1, 2].map((n) => <circle key={n} cx={12 + 62 + n * 33} cy={ROOM_TOP + 30 + SLOT_H + 12} r={7} />)}
-          {[0, 1, 2].map((n) => <circle key={n} cx={12 + 62 + n * 33} cy={ROOM_TOP + 30 + SLOT_H + 84} r={7} />)}
-          <text x={12 + 56} y={ROOM_TOP + 30 + SLOT_H + 120} className="office-small">Requirements</text>
+        <g className="office-table" aria-hidden="true" transform={`translate(${geo.room(0).x} ${geo.room(0).y})`}>
+          <rect x={40} y={30 + SLOT_H + 20} width={110} height={56} rx={28} />
+          {[0, 1, 2].map((n) => <circle key={n} cx={62 + n * 33} cy={30 + SLOT_H + 12} r={7} />)}
+          {[0, 1, 2].map((n) => <circle key={n} cx={62 + n * 33} cy={30 + SLOT_H + 84} r={7} />)}
+          <text x={56} y={30 + SLOT_H + 120} className="office-small">Requirements</text>
         </g>
         {desks.map((d) => {
+          if (d.more) return <MoreDesk key={d.id} d={d} states={states} selected={selected === d.id} onOpen={() => setSelected(d.id)} onKey={onKey(d)} />;
           if (d.open) return <OpenDesk key={d.id} d={d} onOpen={() => open(d)} onKey={onKey(d)} />;
           if (d.id === MANAGER_ID) {
             return <DeskView key={d.id} d={d} state={managerBusy ? "working" : "free"} label={`Project manager, ${managerBusy ? "following up a test plan" : "free: hand over requirements on a client's Requirements tab"}`}
@@ -204,7 +279,12 @@ export function Office({ live, now }: { live: Live; now: number }) {
       {chosen && <StaffPanel key={chosen.id} role={chosen.role} agent={chosen.agent} manager={chosen.id === MANAGER_ID}
         staff={chosen.agent ? states.get(chosen.id) : undefined} live={live} onClose={() => {
           setSelected(undefined);
-          (document.querySelector(`g.desk[data-id="${CSS.escape(chosen.id)}"]`) as SVGGElement | null)?.focus();
+          refocus(chosen.id);
+        }} />}
+      {room?.more && <RoomPanel key={room.id} name={room.id.slice("more:".length)} desks={room.more} stateText={stateText} onOpen={open}
+        onClose={() => {
+          setSelected(undefined);
+          refocus(room.id);
         }} />}
     </div>
   );
@@ -287,5 +367,117 @@ function OpenDesk({ d, onOpen, onKey }: { d: Desk; onOpen: () => void; onKey: (e
       <text className="desk-name" x={75} y={110} textAnchor="middle">{short(d.role.title, 22)}</text>
       <text className="desk-state" x={75} y={123} textAnchor="middle">Nobody yet</text>
     </g>
+  );
+}
+
+const COLUMNS: [string, string][] = [["todo", "To do"], ["passed", "Passed"], ["not", "Not passed"]];
+const columnOf = (r: Requirement) => (!r.status ? "todo" : r.status === "passed" ? "passed" : "not");
+const CARD_TONE: Record<Requirement["status"], string> = { "": "todo", passed: "pass", failed: "fail", blocked: "warn", not_covered: "muted" };
+const CARD_W = 38;
+
+/** The job board on the wall: each running job's requirements as cards, moving from To do to Passed or Not passed when the
+ * Project manager reports back. A card keeps its element when it moves, so it slides across (unless motion is reduced). */
+function JobBoard({ box, jobs, client, onOpen }: { box: Box; jobs: TestPlan[]; client: (id: string) => string; onOpen: (projectId: string) => void }) {
+  const colW = (box.w - 16) / COLUMNS.length;
+  const perRow = Math.max(1, Math.floor((colW - 12) / (CARD_W + 4)));
+  const fits = perRow * 2;
+  const cards = jobs.flatMap((job) => job.requirements.map((r) => ({ job, r, col: columnOf(r) })));
+  const inCol = (col: string) => cards.filter((c) => c.col === col);
+  const said = jobs.map((j) => {
+    const n = (col: string) => j.requirements.filter((r) => columnOf(r) === col).length;
+    return `${client(j.projectId)}: ${n("todo")} to do, ${n("passed")} passed, ${n("not")} not passed`;
+  }).join("; ");
+  const go = () => jobs[0] && onOpen(jobs[0].projectId);
+  return (
+    <g className={`office-jobs${jobs.length ? " has-jobs" : ""}`} role={jobs.length ? "button" : undefined} tabIndex={jobs.length ? 0 : undefined}
+      aria-label={jobs.length ? `Job board. ${said}. Open the requirements.` : "Job board: no job on it"}
+      onClick={go} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), go())}>
+      <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={6} />
+      {jobs.length === 0 && (
+        <>
+          <text x={box.x + 12} y={box.y + 22} className="office-label">Job board</text>
+          <text x={box.x + 12} y={box.y + 42} className="office-small">No job yet. Hand a client's requirements to the Project manager.</text>
+        </>
+      )}
+      {jobs.length > 0 && COLUMNS.map(([col, name], i) => {
+        const extra = inCol(col).length - fits;
+        return (
+          <g key={col}>
+            <text x={box.x + 10 + i * colW} y={box.y + 16} className="office-small">{name}{i === 0 ? ` · ${jobs.map((j) => short(client(j.projectId), 14)).join(", ")}` : ""}</text>
+            {extra > 0 && <text x={box.x + 10 + i * colW + perRow * (CARD_W + 4)} y={box.y + 52} className="office-small" textAnchor="end">+{extra + 1}</text>}
+          </g>
+        );
+      })}
+      {cards.map(({ job, r, col }) => {
+        const i = COLUMNS.findIndex(([c]) => c === col);
+        const n = inCol(col).findIndex((c) => c.r === r && c.job === job);
+        const over = inCol(col).length > fits;
+        if (over ? n >= fits - 1 : n >= fits) return null;
+        const x = box.x + 10 + i * colW + (n % perRow) * (CARD_W + 4);
+        const y = box.y + 24 + Math.floor(n / perRow) * 18;
+        return (
+          <g key={`${job.id}:${r.id}`} className={`job-card tone-${CARD_TONE[r.status]}`} style={{ transform: `translate(${x}px, ${y}px)` }}>
+            <title>{`${client(job.projectId)}, ${r.id}: ${r.text}${r.status ? ` (${r.status.replace("_", " ")})` : ""}${r.retested ? ", tried twice" : ""}`}</title>
+            <rect width={CARD_W} height={14} rx={2} />
+            <text x={CARD_W / 2} y={10.5} textAnchor="middle">{r.id}{r.retested ? "²" : ""}</text>
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+/** The last place in a full room: the people who don't fit, as small badges; opening it lists them. */
+function MoreDesk({ d, states, selected, onOpen, onKey }: { d: Desk; states: Map<string, StaffNow>; selected: boolean; onOpen: () => void; onKey: (e: KeyboardEvent) => void }) {
+  const folded = d.more ?? [];
+  const working = folded.filter((m) => states.get(m.id)?.state === "working").length;
+  const asking = folded.some((m) => states.get(m.id)?.state === "waiting_you");
+  const sub = asking ? "One waits for your OK" : working ? `${working} working` : `${folded.filter((m) => m.open).length} open roles`;
+  return (
+    <g data-id={d.id} className={`desk desk-more${selected ? " desk-selected" : ""}${asking ? " asking" : ""}`} transform={`translate(${d.x} ${d.y})`} role="button" tabIndex={0}
+      aria-label={`${folded.length} more here: ${folded.map((m) => m.role.title).join(", ")}. ${sub}.`} aria-pressed={selected} onClick={onOpen} onKeyDown={onKey}>
+      <rect className="desk-hit" x={-8} y={-10} width={166} height={SLOT_H - 6} rx={10} />
+      <rect className="desk-top" x={10} y={34} width={130} height={30} rx={5} />
+      {folded.slice(0, 4).map((m, n) => {
+        const Icon = m.role.icon;
+        const s = states.get(m.id);
+        return (
+          <g key={m.id} className={`desk-badge tone-${s ? STAFF_STATES[s.state].tone : "muted"}`}>
+            <circle cx={36 + n * 26} cy={49} r={10} />
+            <Icon x={30 + n * 26} y={43} width={12} height={12} aria-hidden="true" />
+          </g>
+        );
+      })}
+      <text className="desk-name" x={75} y={110} textAnchor="middle">{folded.length} more</text>
+      <text className={`desk-state${asking ? " tone-warn" : ""}`} x={75} y={123} textAnchor="middle">{short(sub, 30)}</text>
+    </g>
+  );
+}
+
+/** Everyone in a folded room, beside the Office like the Staff panel; each opens their own panel. */
+function RoomPanel({ name, desks, stateText, onOpen, onClose }: { name: string; desks: Desk[]; stateText: (d: Desk) => string; onOpen: (d: Desk) => void; onClose: () => void }) {
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => box.current?.focus(), []);
+  useEffect(() => {
+    const close = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [onClose]);
+  return (
+    <aside ref={box} tabIndex={-1} className="staff-panel card" aria-label={`${name}: everyone`}>
+      <div className="staff-panel-head"><strong>{name}</strong><span className="grow" /><button className="icon-btn" onClick={onClose} aria-label="Close"><X size={16} /></button></div>
+      <ul className="staff-panel-list">
+        {desks.map((d) => {
+          const Icon = d.role.icon;
+          return (
+            <li key={d.id}>
+              <button className="room-row" onClick={() => onOpen(d)}>
+                <Icon size={16} aria-hidden="true" /><span className="grow">{d.role.title}</span><span className="muted small">{stateText(d)}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </aside>
   );
 }
