@@ -793,7 +793,8 @@ class LearningAgent:
                 self.memory.test_data.forget(email)  # it worked before, so the site dropped it; the next sign-up makes another
         self._forget_account_a_form_may_change(flow, has_password, writes)
         unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
-        if unauthorised and not self.signed_in and flow.intent == 'normal' and flow.id not in self.retried_after_sign_in:
+        refused_session = not has_password and any(c.get('status') in (401, 403) for c in new_calls)  # a read it asked for too, like "Show my bookings"
+        if refused_session and not self.signed_in and flow.intent == 'normal' and flow.id not in self.retried_after_sign_in:
             # Refused for want of a session: signing in comes next, then this again, or the visit may end with it only ever refused
             sign_in = self._a_way_to_sign_in()
             if sign_in is not None:
