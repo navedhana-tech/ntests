@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, onRunUpdate } from "../../api/client";
 import type { Agent, AppNotification, Finding, Plan, ProjectSummary, Run, RunDetail, RunEvent } from "../../api/types";
+import type { StaffState } from "../../words";
 
 /** A running work order being followed: its detail when first seen, then every event since. */
 export interface Watched {
@@ -218,4 +219,42 @@ export function nextStart(plan: Plan, now = new Date()): Date | null {
     return at;
   }
   return null;
+}
+
+export const STUCK_SECONDS = 60;
+
+/** What a staff member is doing now, the one reading both the List and the Office show, so neither says what the other doesn't. */
+export interface StaffNow {
+  state: StaffState;
+  /** The work orders they are on now */
+  jobs: Watched[];
+  /** Work orders of theirs waiting for your OK */
+  asking: Set<string>;
+  /** The running line whose earlier station they wait for */
+  line?: { w: Watched; before: string };
+  /** Their latest work order that ended */
+  last?: Run;
+}
+
+export function staffNow(agent: Agent, live: Live, now: number): StaffNow {
+  const all = Object.values(live.watched);
+  const jobs = all.filter((w) => w.detail.run.agentId === agent.id);
+  const asking = new Set(live.needs.flatMap((n) => (n.kind === "ask" && n.run.agentId === agent.id ? [n.run.id] : [])));
+  const stuck = asking.size === 0 && jobs.length > 0 && jobs.every((w) => now - w.lastAt > STUCK_SECONDS * 1000);
+  const line = jobs.length ? undefined : waitingIn(agent, all);
+  const state: StaffState = agent.command.length === 0 ? "cant_work" : !agent.enabled ? "off" : asking.size ? "waiting_you" : stuck ? "stuck"
+    : jobs.length ? "working" : line ? "waiting_line" : agent.ready ? "free" : "cant_work";
+  const last = (live.runs ?? []).find((r) => r.agentId === agent.id && r.status !== "running");
+  return { state, jobs, asking, line, last };
+}
+
+/** The station before this one on a running line, whose end starts this staff member. */
+function waitingIn(agent: Agent, watched: Watched[]): { w: Watched; before: string } | undefined {
+  for (const w of watched) {
+    const { plan, group } = w.detail;
+    if (!plan) continue;
+    const later = plan.steps.slice(group.length).map((s) => s.agent || "learning");
+    if (later.includes(agent.id)) return { w, before: w.detail.run.agentId };
+  }
+  return undefined;
 }

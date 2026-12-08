@@ -201,6 +201,24 @@ Clicking a staff member (or Tab to them and press Enter) opens a panel on the ri
    Staff panel.
    *Check:* every state in the table shows for the right event against a fake-agent job; a question is answered from
    the Staff panel; keyboard only and reduced motion both work.
+
+   *Done*: `screens/floor/Office.tsx` and `StaffPanel.tsx`; the state of each staff member comes from `staffNow` in
+   `live.ts`, the same rule the List uses, so the two views can't disagree. Five rooms (Management, Discovery,
+   Testing, Automation, Contractors), a desk per staff member and an open desk per role nobody fills yet (it links to
+   Team). A desk shows the latest picture from the work order on its monitor, the client's folder, and a figure that
+   types while working, leans back when free and raises a hand when it needs your OK, with its words in a bubble for a
+   few seconds. A ticket card flies from the desk to the bug board when one is filed, and a paper from the Project
+   manager to the desk when the manager's focus arrives; each flight is keyed by its event, so it flies once. The
+   Staff panel opens over the right of the floor: Now (what it's doing, for how long, the counts so far, open the
+   work order, Stop), Conversation (answer its questions here), Screen, Log (refreshed while running), Tickets and
+   History. Office or List is remembered; List is the default when the system asks for reduced motion. Desks are
+   buttons (Tab, Enter or Space); Escape closes the panel and puts focus back on the desk; who waits for you is
+   announced to screen readers; animations pause while the window is hidden. Screenshots 44 and 45.
+   Checked against a fake-agent job: working, waiting for you, waiting in line and free each showed for their event,
+   both flights fired once, a question was allowed from the Conversation tab and the desk went back to working, and
+   the keyboard path worked. Not exercised: the stuck, off and can't-work states on a desk (same `staffNow` rule the
+   List already shows), and reduced motion under a real system setting; only its CSS (no animation, no flights) and
+   the List default are in place.
 9. **Polish.** The job board on the wall, the Contractors room, sizes from a laptop screen to a wide monitor,
    screenshots and docs.
 

@@ -48,3 +48,5 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 41-manager-focus-hint.jpg | Assigning (phase 7): the Project manager's focus at the top of the Site analyst's thread, and the analyst saying it back (fake agent) |
 | 42-requirements-reported-back.jpg | Following up (phase 7): the Project manager reports back; R1 failed, re-tested once without asking, with its work order and ticket (fake agent) |
 | 43-real-job-reported-back.jpg | A real job on the demo shop (local Qwen 4B, real Chrome): sorting and search not reached at first, mapped by the Site analyst, then passed on the second try; security not covered |
+| 44-office.jpg | The Office (phase 8): five rooms, the Site analyst raising a hand for your OK with its question in a bubble, open desks in Contractors, the bug board (fake agent) |
+| 45-staff-panel.jpg | The Staff panel over the Office: what the Site analyst is doing now, for how long, its counts so far, open the work order or Stop (fake agent) |

@@ -1,17 +1,22 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { CalendarClock, Plus } from "lucide-react";
+import { CalendarClock, LayoutGrid, List, Plus } from "lucide-react";
 import type { Agent, Plan, Run } from "../../api/types";
 import { PageHeader, useApp } from "../../components/Shell";
 import { StaffCard } from "../../components/staff";
 import { Button, duration, timeAgo } from "../../components/ui";
-import { roleOf, type StaffState } from "../../words";
+import { roleOf } from "../../words";
 import { SetupCard } from "../Home";
 import { nowDoing } from "../workorder/say";
-import { atAGlance, nextStart, type Live, type Watched } from "./live";
+import { atAGlance, nextStart, staffNow, STUCK_SECONDS, type Live, type Watched } from "./live";
 import { NeedsList } from "./Needs";
+import { Office } from "./Office";
 
-const STUCK_SECONDS = 60;
+type View = "office" | "list";
+const VIEW_KEY = "ntests.floor.view";
+/** The Floor's view, remembered on this computer; the List for anyone who asked for less motion, until they choose. */
+const firstView = (): View => (localStorage.getItem(VIEW_KEY) as View | null) ?? (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "list" : "office");
+
 const QUIET = ["output", "summary"];
 
 /** One work order a staff member is on now: the client, their latest sentence, and how far along. */
@@ -34,32 +39,13 @@ function OnJob({ w, client, asking }: { w: Watched; client: string; asking: bool
   );
 }
 
-/** The station before this one on a running line, whose end starts this staff member. */
-function waitingIn(agent: Agent, watched: Watched[]): { w: Watched; before: string } | undefined {
-  for (const w of watched) {
-    const { plan, group } = w.detail;
-    if (!plan) continue;
-    const later = plan.steps.slice(group.length).map((s) => s.agent || "learning");
-    if (later.includes(agent.id)) return { w, before: w.detail.run.agentId };
-  }
-  return undefined;
-}
-
 function Staff({ agent, live, now }: { agent: Agent; live: Live; now: number }) {
   const { projects } = useApp();
   const navigate = useNavigate();
   const role = roleOf(agent);
   const client = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed client";
-  const all = Object.values(live.watched);
-  const jobs = all.filter((w) => w.detail.run.agentId === agent.id);
-  const askingRuns = new Set(live.needs.flatMap((n) => (n.kind === "ask" ? [n.run.id] : [])));
-  const asking = jobs.some((w) => askingRuns.has(w.detail.run.id));
-  const stuck = !asking && jobs.length > 0 && jobs.every((w) => now - w.lastAt > STUCK_SECONDS * 1000);
-  const line = jobs.length ? undefined : waitingIn(agent, all);
+  const { state, jobs, asking: askingRuns, line, last } = staffNow(agent, live, now);
   const broken = agent.command.length === 0;
-  const state: StaffState = broken ? "cant_work" : !agent.enabled ? "off" : asking ? "waiting_you" : stuck ? "stuck" : jobs.length ? "working"
-    : line ? "waiting_line" : agent.ready ? "free" : "cant_work";
-  const last: Run | undefined = (live.runs ?? []).find((r) => r.agentId === agent.id && r.status !== "running");
   const failing = agent.checks.find((c) => !c.ok);
   return (
     <StaffCard role={role} state={state} dim={state === "off"}>
@@ -110,6 +96,11 @@ function ComingUp({ plans, runs }: { plans: Plan[]; runs: Run[] }) {
 export function Floor() {
   const { live, projects, openNewProject } = useApp();
   const [now, setNow] = useState(Date.now());
+  const [view, setViewState] = useState<View>(firstView);
+  const setView = (v: View) => {
+    localStorage.setItem(VIEW_KEY, v);
+    setViewState(v);
+  };
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -132,8 +123,14 @@ export function Floor() {
         <NeedsList needs={needs} empty="Nothing needs you right now." />
       </section>
       <section aria-labelledby="on-the-floor">
-        <h2 className="section-title" id="on-the-floor">On the floor</h2>
-        {!live.agents ? <p className="muted">Calling the team…</p> : (
+        <div className="section-title-row">
+          <h2 className="section-title" id="on-the-floor">On the floor</h2>
+          <div className="segmented" role="tablist" aria-label="How to see the floor">
+            <button role="tab" aria-selected={view === "office"} className={view === "office" ? "active" : ""} onClick={() => setView("office")}><LayoutGrid size={13} /> Office</button>
+            <button role="tab" aria-selected={view === "list"} className={view === "list" ? "active" : ""} onClick={() => setView("list")}><List size={13} /> List</button>
+          </div>
+        </div>
+        {!live.agents ? <p className="muted">Calling the team…</p> : view === "office" ? <Office live={live} now={now} /> : (
           <div className="staff-grid">{staff.map((a) => <Staff key={a.folder + a.id} agent={a} live={live} now={now} />)}</div>
         )}
       </section>
