@@ -171,6 +171,40 @@ def _access(k: _Knowledge) -> list[TestCase]:
     return cases
 
 
+OWNER = re.compile(r'(^|[._\]])(user|owner|account|customer|member|author)(_?id)?$', re.IGNORECASE)
+
+
+def _signed_out(k: _Knowledge, drafted: list[TestCase]) -> list[TestCase]:
+    """A write a site with sign-in has only seen done signed in, or whose records name their owner (user_id), tried by a
+    visitor who never signed in: it must be refused or sent to sign in. An owner's field is the site's own word that such a
+    record belongs to someone; seen only signed in is a guess, so that alone asks for review. A form with a password field
+    makes accounts, which visitors do, so it gets none."""
+    # ponytail: a site that lets guests check out and still names an owner field would be called wrong here; a requirement can say so
+    if not any(op['kind'] == 'sign-in' for op in k.operations):
+        return []
+    answers = {f"{e['method']} {e['route']}": e['response'] for e in k.package.read('application_data/api_catalog.json')}
+    runs_of: dict[str, list[dict[str, Any]]] = {}
+    for observation in k.package.read('evidence/observations.json'):
+        runs_of.setdefault(observation['flow'], []).append(observation)
+    tried = {c.flows[-1] for c in drafted if c.kind == ACCESS}
+    cases = []
+    for op in k.operations:
+        flow = _best_normal(k, op)
+        request = op['submit']['request']
+        if op['kind'] not in WRITES or not request or not flow or flow in tried or any(f['type'] == 'password' for f in op['fields']):
+            continue
+        worked = [o for f in op['flows']['normal'] for o in runs_of.get(f, []) if o['verdict'] == 'worked']
+        only_signed_in = bool(worked) and all(any(fact.startswith(SESSION_FACTS) for fact in o['facts_before']) for o in worked)
+        owner = next((p for p in key_paths(answers.get(request)) if OWNER.search(p)), '')
+        if owner or only_signed_in:
+            why = f'its records name their owner ({owner})' if owner else 'it was only ever done signed in'
+            cases.append(TestCase(kind=ACCESS, title=f"Signed out: {op['name']} without signing in", flows=[flow],
+                                  oracle={'refused': True, 'signed_out': True}, fresh_session=True,
+                                  expected=f'A visitor who never signed in is refused or sent to sign in: {why}',
+                                  evidence=[f"operation:{op['id']}", f'api:{request}'], weight=CONFIRMABLE if owner else REVIEW, pages=[op['page']]))
+    return cases
+
+
 def _data(k: _Knowledge) -> list[TestCase]:
     """A page found to show what another flow sent, run after that flow: it must show it again. A link learned from values
     typed in both is a workflow already; only shown-back links, with no field map, are about what a page displays."""
@@ -464,7 +498,8 @@ def build_cases(package: KnowledgePackage, feature: str | None = None, requireme
     apply_requirements(k.operations, requirements or {})
     validation = _validation(k)
     covered = {c.flows[-1] for c in validation}
-    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *_access(k), *_data(k), *_api(k), *_components(k), *_behaviour(k), *_pages(k)]
+    access = _access(k)
+    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *access, *_signed_out(k, access), *_data(k), *_api(k), *_components(k), *_behaviour(k), *_pages(k)]
     words = [w for w in re.findall(r'\w+', (feature or '').lower()) if len(w) > 2]
     if words:
         cases = [c for c in cases if _mentions(c, k, words)]

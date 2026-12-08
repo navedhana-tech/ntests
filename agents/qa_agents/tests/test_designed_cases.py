@@ -31,9 +31,21 @@ def _ran(memory, flow, typed, calls, verdict='worked'):
     memory.observations.record(flow, typed, set(), set(), flow.page, [], '', calls, verdict, None)
 
 
-def _accounts_site(tmp_path, email_refused=True):
-    """Sign up and sign in. Only the server says what sign-up needs: no field is marked required in the HTML."""
+BOOK = [{'tag_name': 'input', 'ax_name': 'Note', 'attributes': {'id': 'note', 'type': 'text'}, 'scope': 'book seat'},
+        {'tag_name': 'button', 'ax_name': 'Book seat', 'attributes': {'id': 'book', 'type': 'submit'}}]
+
+
+def _accounts_site(tmp_path, email_refused=True, booking=None):
+    """Sign up and sign in. Only the server says what sign-up needs: no field is marked required in the HTML. With booking,
+    a seat booked signed in (facts before it), its answer as given."""
     memory = LearningMemory(tmp_path, 'site')
+    if booking is not None:
+        memory.see_page('http://x/book', 'Book a seat', BOOK)
+        book = _flow(memory, 'http://x/book', 'Book a seat', [component_id(c) for c in BOOK])
+        memory.finish_flow(book, 'done', 'ok', verdict='worked')
+        memory.observations.record(book, {component_id(BOOK[0]): 'Window seat'}, {'cookie:session', 'signed_in'}, set(), '/book', ['Seat booked'],
+                                   'success', ['POST /api/bookings 201'], 'worked', None)
+        memory.api.record('POST', '/api/bookings', {'note': 'x'}, booking, 201, component_id(BOOK[1]))
     memory.see_page('http://x/register', 'Create an account', REGISTER)
     memory.see_page('http://x/signin', 'Sign in', SIGN_IN)
     memory.test_data.mark_creating(CREATE)
@@ -104,6 +116,25 @@ def test_an_answer_is_compared_field_by_field_inside_it_too():
     run = {'flow': 'a', 'verdict': 'worked', 'reply': [], 'tone': '', 'typed': {}, 'calls': [], 'went_to': '', 'page': ''}
     status, actual = _against_oracle(case, [run], run, None, None, {'endpoint_calls': [(200, key_paths({'message': 'Signed in', 'token': 'x'}))]})
     assert status == FAILED and actual == 'answered 200 without user, user.id', 'the user it signed in is gone from the answer'
+
+
+def test_a_write_whose_records_name_their_owner_is_tried_signed_out(tmp_path):
+    cases = build_cases(_accounts_site(tmp_path, booking={'message': 'Seat booked', 'bookings': [{'id': 1, 'note': 'x', 'user_id': 1}]}))
+    signed_out = [c for c in cases if c.title.startswith('Signed out:')]
+    assert [c.title for c in signed_out] == ['Signed out: Book seat without signing in'], 'signing up is for visitors: it has a password field'
+    assert signed_out[0].oracle == {'refused': True, 'signed_out': True} and signed_out[0].weight == 'confirmable'
+    assert 'bookings[].user_id' in signed_out[0].expected and len(signed_out[0].flows) == 1, 'no sign-in run before it'
+
+
+def test_a_write_only_ever_done_signed_in_asks_for_review_when_nothing_names_an_owner(tmp_path):
+    case = next(c for c in build_cases(_accounts_site(tmp_path, booking={'message': 'Seat booked'})) if c.title.startswith('Signed out:'))
+    assert case.weight == 'review' and 'only ever done signed in' in case.expected
+
+
+def test_a_page_that_sends_a_visitor_to_sign_in_refused_them():
+    case = TestCase(kind='access', title='t', flows=['a'], oracle={'refused': True, 'signed_out': True}, expected='')
+    from qa_agents.functional.runner import judge
+    assert judge(case, [], None, None, {'sent_away': '/signin'})[0] == PASSED
 
 
 def test_a_request_body_is_sent_again_with_one_field_empty_and_other_emails_new():

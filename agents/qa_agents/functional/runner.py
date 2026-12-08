@@ -87,6 +87,8 @@ def _took_write(observation: dict[str, Any]) -> bool:
 def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, extra: dict[str, Any]) -> tuple[str, str]:
     """(status, what actually happened) for one case, from the observations its flows left, in order, the page just before and
     just after its last flow, and what the runner checked itself (endpoint answers, a reload)."""
+    if extra.get('sent_away'):
+        return PASSED, f"refused: it sent the browser to {extra['sent_away']}, so signing in comes first"
     if len(runs) < len(case.flows):
         return NOT_RUN, f'{len(runs)} of {len(case.flows)} steps could be run'
     setup, last = runs[:-1], runs[-1]
@@ -328,7 +330,10 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
             _add_plan(memory, plan, plan['steps'])
     try:
         first = next((f for f in memory.flows() if f.id == flows[0]), None)
-        if first is not None:
+        signed_out = bool(case.oracle.get('signed_out'))
+        if signed_out:
+            await browser.sign_out()  # a browser kept signed in, as the app may give, would test nothing
+        elif first is not None:
             await _signed_in_for(first.url, agent, browser, memory)  # a case behind a login starts signed in
         await agent.run_flows(flows[:-1])  # opens the start page, then runs what the case depends on
         pending = next((p for p in case.plans if p['id'] == flows[-1] and _waits_for_typed(p)), None)
@@ -354,7 +359,11 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         if state and not state['enabled']:
             extra['switched_off'] = last.steps[0].get('name')
         seen_calls = {c.get('id') for c in browser.calls}  # by id: the browser keeps only its last 100 calls, so positions shift
-        await agent.run_flows(flows[-1:], open_start=False)
+        landed = page_type_of(await browser.current_url())
+        if signed_out and last is not None and landed not in _shown_for(memory, last.url):
+            extra['sent_away'] = landed  # the page itself wants a sign-in: refused before anything could be sent
+        else:
+            await agent.run_flows(flows[-1:], open_start=False)
         after = await browser.read_page()
         if case.oracle.get('reads_back'):
             extra['read_back'] = {}
