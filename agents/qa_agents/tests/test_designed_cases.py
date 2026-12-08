@@ -1,0 +1,94 @@
+"""Cases designed from the operation model, so a bug the site had from the first visit still fails: the server's own checks
+reached past the browser's, a form sent with values that fit, an answer's nested fields, a write tried signed out, and a
+read-back only where records are listed."""
+
+from __future__ import annotations
+
+from qa_agents.functional.cases import TestCase, build_cases
+from qa_agents.functional.runner import BLOCKED, FAILED, INCONCLUSIVE, PASSED, _against_oracle, emptied
+from qa_agents.knowledge.memory_graph import component_id
+from qa_agents.learning_agent.knowledge import KnowledgePackage, export
+from qa_agents.learning_agent.learning_memory import LearningMemory
+
+REGISTER = [{'tag_name': 'input', 'ax_name': 'Full name', 'attributes': {'id': 'name', 'type': 'text'}, 'scope': 'create account'},
+            {'tag_name': 'input', 'ax_name': 'Email', 'attributes': {'id': 'email', 'type': 'email'}, 'scope': 'create account'},
+            {'tag_name': 'input', 'ax_name': 'Password', 'attributes': {'id': 'password', 'type': 'password'}, 'scope': 'create account'},
+            {'tag_name': 'button', 'ax_name': 'Create account', 'attributes': {'id': 'create', 'type': 'submit'}}]
+SIGN_IN = [{'tag_name': 'input', 'ax_name': 'Email', 'attributes': {'id': 'email', 'type': 'email'}, 'scope': 'sign in'},
+           {'tag_name': 'input', 'ax_name': 'Password', 'attributes': {'id': 'password', 'type': 'password'}, 'scope': 'sign in'},
+           {'tag_name': 'button', 'ax_name': 'Sign in', 'attributes': {'id': 'signin', 'type': 'submit'}}]
+NAME, EMAIL, PASSWORD, CREATE = (component_id(c) for c in REGISTER)
+SIGN_EMAIL, SIGN_PASSWORD, SIGN = (component_id(c) for c in SIGN_IN)
+
+
+def _flow(memory, url, goal, ids, intent='normal'):
+    memory.add_flow(url, goal, 4, [{'component': c, 'name': c.split(':')[-1], 'value': ''} for c in ids], 'llm', '', intent)
+    return next(f for f in memory.flows() if f.goal == goal)
+
+
+def _ran(memory, flow, typed, calls, verdict='worked'):
+    memory.finish_flow(flow, 'done', 'ok', verdict=verdict)
+    memory.observations.record(flow, typed, set(), set(), flow.page, [], '', calls, verdict, None)
+
+
+def _accounts_site(tmp_path, email_refused=True):
+    """Sign up and sign in. Only the server says what sign-up needs: no field is marked required in the HTML."""
+    memory = LearningMemory(tmp_path, 'site')
+    memory.see_page('http://x/register', 'Create an account', REGISTER)
+    memory.see_page('http://x/signin', 'Sign in', SIGN_IN)
+    memory.test_data.mark_creating(CREATE)
+    register = _flow(memory, 'http://x/register', 'Register a new account', [NAME, EMAIL, PASSWORD, CREATE])
+    _ran(memory, register, {NAME: 'Asha Rao', EMAIL: 'asha@example.com', PASSWORD: 'secret-pass'}, ['POST /api/register 201'])
+    no_email = _flow(memory, 'http://x/register', 'Register without the email', [NAME, PASSWORD, CREATE], 'negative')
+    _ran(memory, no_email, {NAME: 'Asha Rao', PASSWORD: 'secret-pass'}, ['POST /api/register 422' if email_refused else 'POST /api/register 201'], 'unclear')
+    no_name = _flow(memory, 'http://x/register', 'Register without the name', [EMAIL, PASSWORD, CREATE], 'negative')
+    _ran(memory, no_name, {EMAIL: 'bo@example.com', PASSWORD: 'secret-pass'}, ['POST /api/register 201'], 'unclear')
+    sign_in = _flow(memory, 'http://x/signin', 'Sign in', [SIGN_EMAIL, SIGN_PASSWORD, SIGN])
+    _ran(memory, sign_in, {SIGN_EMAIL: 'asha@example.com', SIGN_PASSWORD: 'secret-pass'}, ['POST /api/login 200'])
+    package = KnowledgePackage(export(memory, tmp_path / 'knowledge'))
+    memory.close()
+    return package
+
+
+def test_a_field_the_server_refused_the_form_without_is_required(tmp_path):
+    register = next(op for op in _accounts_site(tmp_path).read('behaviour/operations.json') if op['name'] == 'Create account')
+    fields = {f['name']: f for f in register['fields']}
+    assert fields['Email']['required'] and fields['Email']['from']['refused'] == ['required'], 'left out alone, answered 422'
+    assert fields['Password']['required'] and 'sign_in' in fields['Password']['from'], 'the sign-in form asks for it'
+    assert not fields['Full name']['required'], 'left out alone, and the account was still made'
+
+
+def test_what_sign_in_asks_for_is_required_even_when_the_site_took_it_empty(tmp_path):
+    """Learned with the bug already there: the site made an account with no email. Signing in still asks for one."""
+    register = next(op for op in _accounts_site(tmp_path, email_refused=False).read('behaviour/operations.json') if op['name'] == 'Create account')
+    email = next(f for f in register['fields'] if f['name'] == 'Email')
+    assert email['required'] and email['from'].get('sign_in') == ['required'] and 'refused' not in email['from']
+
+
+def test_a_required_field_gets_a_case_that_sends_the_request_itself(tmp_path):
+    cases = {c.title: c for c in build_cases(_accounts_site(tmp_path))}
+    server = cases['Required on the server: Create account sent with Email empty']
+    assert server.kind == 'validation' and server.oracle == {'resend_without': {'request': 'POST /api/register', 'field': EMAIL}}
+    assert 'refusing the form without it' in server.expected
+    assert 'Required on the server: Create account sent with Full name empty' not in cases, 'the site took it without a name'
+    assert 'Required: Leave Email empty and use Create account' in cases, 'and through the form, as a person would'
+
+
+def test_a_request_body_is_sent_again_with_one_field_empty_and_other_emails_new():
+    body, key = emptied('name=Asha&email=asha%2Bt1%40example.com&password=secret-pass', 'application/x-www-form-urlencoded', 'secret-pass', 'ab12')
+    assert key == 'password' and body == 'name=Asha&email=asha%2Bab12%40example.com&password=', 'a taken email would be refused for that'
+    body, key = emptied('{"email": "asha@example.com", "age": 30}', 'application/json', 'asha@example.com', 'ab12')
+    assert key == 'email' and body == '{"email": "", "age": 30}'
+    assert emptied('email=a%40b.c', '', 'nobody', 'ab12') is None, 'no field held what was typed'
+
+
+def test_the_server_must_refuse_the_request_with_the_field_empty():
+    case = TestCase(kind='validation', title='t', flows=['a'], oracle={'resend_without': {'request': 'POST /api/register', 'field': EMAIL}}, expected='')
+    last = {'flow': 'a', 'verdict': 'worked', 'reply': ['Account created'], 'tone': 'success', 'typed': {}, 'calls': [], 'went_to': '', 'page': ''}
+    judged = lambda resent, run=last: _against_oracle(case, [run], run, None, None, {'resent': resent})
+    assert judged({'status': 422, 'key': 'email'})[0] == PASSED
+    status, actual = judged({'status': 201, 'key': 'email'})
+    assert status == FAILED and 'accepted it: 201' in actual and 'email empty' in actual
+    assert judged({'status': 500, 'key': 'email'})[0] == FAILED
+    assert judged({'why': 'the form did not send it'})[0] == INCONCLUSIVE
+    assert judged({'status': 201, 'key': 'email'}, {**last, 'verdict': 'did_not_work'})[0] == BLOCKED, 'no request to send again'

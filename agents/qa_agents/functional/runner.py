@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import re
+import secrets
 import shutil
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -100,6 +102,16 @@ def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, e
 def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, Any], before: Any, after: Any, extra: dict[str, Any]) -> tuple[str, str]:
     said = '; '.join(last['reply'][:2]) or 'nothing'
     oracle = case.oracle
+    if 'resend_without' in oracle:
+        if last['verdict'] != 'worked':
+            return BLOCKED, f'the form itself did not work, so it sent no request to send again: {said}'
+        resent = extra.get('resent') or {}
+        status, request = resent.get('status'), oracle['resend_without']['request']
+        if status is None:
+            return INCONCLUSIVE, resent.get('why') or f'{request} was sent again but not answered'
+        if 400 <= status < 500:
+            return PASSED, f"refused: {status} to {request} with {resent['key']} empty"
+        return FAILED, f"the server {'broke' if status >= 500 else 'accepted it'}: {status} to {request} with {resent['key']} empty"
     if oracle.get('reads_back'):
         if last['verdict'] != 'worked':
             return FAILED, f"{last['verdict'].replace('_', ' ')}: {said}"
@@ -192,6 +204,24 @@ def _ordered_column(items: list[str]) -> str:
         if len(set(column)) > 1 and in_order(column):
             return 'the last number of each item' if position == 1 else f'number {position} from the end of each item'
     return 'their text' if in_order([item.lower() for item in items]) else ''
+
+
+def emptied(body: str, sent_as: str, value: str, fresh: str) -> tuple[str, str] | None:
+    """(the request body with the field that held value emptied, that field's name), or None when no field held it. Every
+    other email is made new, user+fresh@host, so a site refusing it as already taken can't pass for one refusing the empty field.
+    A JSON body or a form's, as the content type says."""
+    # ponytail: other unique values (a username) still repeat, so such a site refuses as a duplicate and the case passes unearned
+    renew = lambda v: re.sub(r'^([^@\s+]+)(\+[^@]*)?@', rf'\1+{fresh}@', v) if isinstance(v, str) and re.fullmatch(r'[^@\s]+@[^@\s]+', v) else v
+    if 'json' in sent_as.lower():
+        try:
+            fields = json.loads(body)
+        except ValueError:
+            return None
+        key = next((k for k, v in fields.items() if str(v) == value), None) if isinstance(fields, dict) else None
+        return (json.dumps({k: '' if k == key else renew(v) for k, v in fields.items()}), key) if key is not None else None
+    pairs = parse_qsl(body, keep_blank_values=True)
+    key = next((k for k, v in pairs if v == value), None)
+    return (urlencode([(k, '' if k == key else renew(v)) for k, v in pairs]), key) if key is not None else None
 
 
 def _waits_for_typed(plan: dict[str, Any]) -> bool:
@@ -346,6 +376,9 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
             for call in matching:
                 body = await browser.response_body(call)
                 extra['endpoint_calls'].append((call.get('status'), sorted(body) if isinstance(body, dict) else None))
+        if 'resend_without' in case.oracle:
+            extra['resent'] = await _resend_without(case.oracle['resend_without'], browser, seen_calls,
+                                                    memory.observations._rows('AND id > ?', (start,)))
         if case.oracle.get('reload_keeps'):
             kept = {f for f in facts_from_storage(await browser.storage_state() or {}) if f.startswith(('cookie:', 'local:', 'session:'))}
             await browser.open_url(after.url)
@@ -366,6 +399,20 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
     done.steps, done.observations = _steps(memory, runs), [o['id'] for o in runs]
     done.network, done.console, done.screenshot = [c for o in runs for c in o['calls']][:10], after.errors[:10], shot
     return done
+
+
+async def _resend_without(wanted: dict[str, str], browser: Any, seen_calls: set[Any], runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """The last flow's request, sent again with one field empty: {'status', 'key'} or {'why'} it could not be."""
+    method, route = wanted['request'].split(' ', 1)
+    call = next((c for c in reversed(browser.calls) if c.get('id') not in seen_calls and c.get('method') == method and c.get('body')
+                 and page_type_of(urlsplit(str(c.get('url'))).path) == route), None)
+    value = str((runs[-1]['typed'] if runs else {}).get(wanted['field'], ''))
+    if call is None:
+        return {'why': f"the form did not send {wanted['request']} with a body"}
+    changed = emptied(call['body'], call.get('sent_as') or '', value, secrets.token_hex(4)) if value else None
+    if changed is None:
+        return {'why': 'the value typed in the field was not found in the request'}
+    return {'status': await browser.send_again(call, changed[0]), 'key': changed[1]}
 
 
 async def _screenshot(browser: Any, path: Path) -> str:

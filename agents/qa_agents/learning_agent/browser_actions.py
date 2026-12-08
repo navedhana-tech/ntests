@@ -951,7 +951,8 @@ class BrowserActions:
             return
         # The body stays in this session only: the API catalog keeps its shape, never its values
         call = {'method': method, 'url': request.get('url'), 'fields': _field_names(request.get('postData')), 'status': None,
-                'id': request_id, 'at': time.time(), 'body': request.get('postData'), 'session': session_id}
+                'id': request_id, 'at': time.time(), 'body': request.get('postData'), 'session': session_id,
+                'sent_as': next((str(v) for k, v in (request.get('headers') or {}).items() if k.lower() == 'content-type'), '')}
         self.calls = [*self.calls[-99:], call]
         self._call_by_request[request_id] = call
 
@@ -972,6 +973,24 @@ class BrowserActions:
             return json.loads(base64.b64decode(body) if answer.get('base64Encoded') else body)
         except Exception:
             return None  # gone from the browser's buffer, or not JSON after all
+
+    async def send_again(self, call: dict[str, Any], body: str) -> int | None:
+        """A write the page itself sent, sent again from the page with another body: same method, address, content type and
+        cookies. Only a write the gate already let through, to an address a link could open, and never a delete. Gives the
+        status, or None when it was not sent or not answered."""
+        method, url = str(call.get('method') or ''), str(call.get('url') or '')
+        if method not in ('POST', 'PUT', 'PATCH') or self._judge_as_link(url, url).decision != SafetyDecisionStatus.ALLOWED:
+            return None
+        page = await self.session.get_current_page()
+        if page is None:
+            return None
+        script = ("(m, u, b, t) => fetch(u, {method: m, body: b, headers: t ? {'Content-Type': t} : {}, credentials: 'same-origin'})"
+                  ".then(r => String(r.status)).catch(() => '')")
+        try:
+            answer = await page.evaluate(script, method, url, body, call.get('sent_as') or '')
+        except Exception:
+            return None
+        return int(answer) if str(answer).isdigit() else None
 
     async def guard_page_loads(self) -> None:
         """Stops a page load that isn't allowed before it happens, whatever started it: a script, a redirect, or a new tab."""

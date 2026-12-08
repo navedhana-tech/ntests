@@ -60,6 +60,7 @@ ORACLES = {
     'repeat_answers': 'doing it twice gives the same second answer as before',
     'page_ok': 'the page loads without an error status, a server error or a JavaScript error',
     'reads_back': 'the flow worked, and a page where its result shows holds the values it sent',
+    'resend_without': "the form's own request, sent again with one field empty, is refused (4xx)",
 }
 TYPED = '{typed}'  # in a plan's step: the longest value the flow before it typed, known only once that flow has run
 
@@ -291,6 +292,10 @@ def _source(field: dict[str, Any], constraint: str) -> str:
         return 'the requirements'
     if constraint in origin.get('html', []) or constraint == 'type':
         return "the field's HTML"
+    if constraint in origin.get('refused', []):
+        return 'the server refusing the form without it before'
+    if constraint in origin.get('sign_in', []):
+        return 'the sign-in form, which asks for it'
     return 'what the site said before'
 
 
@@ -319,11 +324,20 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
                                   evidence=[f"operation:{op['id']}", f"field:{field['component']}"], weight=weight, pages=[op['page']], plans=[designed]))
 
         others = lambda field: [step(f) for f in fields if f is not field]
+        sent = _best_normal(k, op)
         for field in fields:
             name = field['name']
             if field['required']:
                 check('required', f'Leave {name} empty and use {op["name"]}', others(field),
                       f'Refused: {name} is required, by {_source(field, "required")}', field)
+            if field['required'] and op['submit']['request'] and (k.flows.get(sent) or {}).get('verdict') == 'worked':
+                # The same request the form sends, sent again with this field empty: the browser's own checks, like a required
+                # attribute, can stop the form, but never a request, so only this shows whether the server checks it too
+                request = op['submit']['request']
+                cases.append(TestCase(kind=VALIDATION, technique='server', title=f"Required on the server: {op['name']} sent with {name} empty",
+                                      flows=[*k.setup_for(sent), sent], oracle={'resend_without': {'request': request, 'field': field['component']}},
+                                      expected=f'The server refuses {request} with {name} empty (4xx), by {_source(field, "required")}',
+                                      evidence=[f"operation:{op['id']}", f"field:{field['component']}", f'api:{request}'], pages=[op['page']]))
             attrs = {'type': field['type'], 'pattern': field.get('pattern'), 'minlength': field.get('minlength')}
             wrong = _wrong_value({'attributes': {k: v for k, v in attrs.items() if v}}, [tuple(r) for r in field['rules']])
             if wrong and field['type'] != 'password':
