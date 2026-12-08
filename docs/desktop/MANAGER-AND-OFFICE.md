@@ -1,0 +1,193 @@
+# Plan: a Project manager who takes the brief, and the Office
+
+Follows [FACTORY-REDESIGN.md](FACTORY-REDESIGN.md) (phases 1 to 5, done). Same rules: honest AI staff, words before
+numbers, nothing in the backend before a screen needs it.
+
+## The idea
+
+Today you are the one who decides which staff member works on what: you start each work order, or build a line.
+In a real testing company you hand the **requirements** to one person, who plans the testing, splits it among the
+team, follows it up and comes back with a report. That person is a new staff member, the **Project manager**.
+
+And today the work shows as text. A company also has a place you can walk through and see who is busy, who has a
+question, who is waiting. That is a new way to look at the Floor, the **Office**, beside today's text view, the **List**.
+
+## Names
+
+| Asked for | Name | Why |
+| :--- | :--- | :--- |
+| The agent that takes requirements and assigns work | **Project manager** (desk: Management) | The title a client talks to in a testing company. |
+| What it writes from the requirements | **Test plan** | The QA word for what is tested, by whom, in what order, and what "done" means. |
+| One requirement in it | **Requirement**, each with a status | Covered, Passed, Failed, Not covered (open role), Blocked. |
+| Sending the plan off | **Sign off** | You approve the plan before anyone starts. |
+| The animated view | **Office** | Desks, staff at work, the bug board on the wall. |
+| The text view (today's) | **List** | Rows of staff, needs, and threads, as now. |
+| What opens when you click a staff member | **Staff panel** | Their now, progress, conversation, screen, log and tickets. |
+
+The Floor gets a switch, **Office | List**, remembered per person. Both show the same live data (`useLive`), so
+neither can say something the other doesn't.
+
+## 1. The Project manager
+
+### What it does, start to end
+
+```
+You ──requirements──▶ Project manager ──questions?──▶ You
+                           │
+                           ▼
+                      Test plan  ──you edit, then Sign off──▶  Job
+                                                                │
+           ┌──────────────┬───────────────┬─────────────────────┤
+           ▼              ▼               ▼                     ▼
+      Site analyst   Functional tester  Automation engineer   Contractors (by role)
+           │              │               │                     │
+           └──── results, tickets, screenshots ─────────────────┘
+                           │
+                           ▼
+         Project manager: follow-ups (re-test, next station), then the client report, requirement by requirement
+```
+
+1. **Intake.** On a client's new **Requirements** tab you paste or write what the client wants tested (a user story
+   list, acceptance criteria, release notes, a Markdown file). The Project manager reads it and may ask up to three
+   questions in the thread ("Do you want checkout tested with a real payment form? I'll need forms allowed.").
+2. **Test plan.** It turns the text into requirements, each with: the words of the requirement, its kind
+   (functional, journey, accessibility, speed, visual, security, automation), the staff member who takes it, the
+   order (after what), what passing means, and what it needs from you (forms allowed, a login).
+3. **Sign off.** You see the plan as a checklist you can edit: reassign, remove, reorder, change what passing means.
+   Nothing runs before you sign off. A requirement whose kind nobody covers stays in the plan as **Not covered:
+   open role** (honest, and it shows on Team as the reason to hire).
+4. **Assigning.** Signing off starts a **Job**: each staff member gets a work order with their part of the plan.
+   Their focus reaches them the way phase 5 built: the requirements as `brief.md` and their own assignment as
+   `assignment.md` in the run's inbox, plus a `hint` at start ("Focus on: checkout with a saved address").
+   Work runs in parallel where it can (different agents), in order where it must (the Functional tester after the
+   Site analyst has mapped the pages it needs).
+5. **Following up.** When a work order ends, the Project manager reads what came back (flows, tickets, quality
+   checks) against each requirement it covers, and marks it Passed, Failed or Blocked, with the evidence. It may
+   start a follow-up inside the signed-off plan (re-test a failed flow once, run the next station). Anything outside
+   the plan, or anything risky, it **asks** first, in the Inbox like any staff question.
+6. **Report.** At the end it writes the client report by requirement: what passed, what failed (linked tickets),
+   what was blocked and why, what nobody covers. The current report export stays, with this as its first section.
+
+### How it is built (honest about a small local model)
+
+The local model is small (Qwen 4B today), so the Project manager is **rules first, the model to read and write**:
+
+- **The model** does what needs language: split the requirements text into items, tag each with a kind, suggest
+  focus words and what passing means, write the questions and the report's sentences. Its answers are JSON checked
+  against a schema; a bad answer is retried once, then the item is left for you to fill in.
+- **Rules** do what must be right: which role takes which kind (a fixed table, contractors matched by their
+  manifest `role`), the order (discovery before testing before automation), consent (anything needing forms or a
+  login is flagged for you), limits (follow-ups per requirement, work orders per job).
+- **Where it runs:** in the backend (`backend/ntests/manager.py`), not as an agent process, because it starts work
+  orders and reads every result; it still shows on Team and in threads as a staff member, labelled an AI agent.
+  Its thread is the job's own conversation (the "Everyone" lane, with the Project manager speaking first).
+- **A better model, when there is one:** Settings gets an optional model address just for the Project manager.
+
+### Backend
+
+- `manager.py`: `read_requirements(text)`, `plan(project, requirements)` → `TestPlan`, `sign_off(plan)` → Job,
+  `on_ended(run)` → status updates and follow-ups, `report(job)`.
+- Store: `requirements` (per client, versioned), `test_plans` (with each requirement's status and evidence), a job
+  links to its plan.
+- Running a job: today's plans run steps one after another; a test plan needs steps with **after** (a small
+  dependency graph) and parallel steps, within today's limits (one work order per agent per client).
+- API: `save_requirements`, `plan_tests`, `get_test_plan`, `update_test_plan`, `sign_off`, `job_report`.
+- Agents: nothing new in the protocol. Phase 5's inbox and `hint` carry the focus. The learner already steers by
+  hint words; the Functional tester gets the same (run the cases matching the focus first).
+
+## 2. The Office
+
+### What you see
+
+A top-down office drawn in SVG, one room per kind of work, filling the Floor:
+
+- **Desks** for every staff member that exists: the Project manager's desk by the door with a meeting table (the
+  intake), then Discovery, Testing, Automation, Contractors. Each **open role** is an empty desk with an "Open role"
+  card, clickable to Team.
+- **Staff** are drawn as simple figures with their role icon on a badge, never a face or a human name.
+- **The wall**: a small **bug board** (new tickets drop onto it) and a **job board** showing each running job's
+  requirements as cards moving from To do to Passed or Failed.
+- **The client** each staff member works on is a folder on their desk with the client's name.
+
+### What moves (each animation is a real event, nothing decorative)
+
+| Live state or event | In the Office |
+| :--- | :--- |
+| Working | Typing; their monitor shows their latest screenshot (phase 5 `artifact`) |
+| Says something | A speech bubble with the sentence from `say.ts`, for a few seconds |
+| Waiting for you (`approval_needed`) | Hand raised, an amber bubble; a click answers it in the Staff panel |
+| Waiting in line | Seated, a small "next" chip with who they wait for |
+| Stuck (quiet over 60 s) | A red "!" over the desk |
+| Free / off duty / can't work | Leaning back / desk lamp off / a wrench sign with the reason |
+| Project manager assigns work | A paper flies from the manager's desk to the staff member's |
+| Ticket filed | A card flies from the desk to the bug board |
+| Work order ends | The folder closes; the job board card moves |
+
+### The Staff panel
+
+Clicking a staff member (or Tab to them and press Enter) opens a panel on the right, without leaving the Office:
+
+- **Now**: client, what they're doing (`nowDoing`), for how long; Stop.
+- **Progress**: the work order's numbers (visits, pages read, flows tried, worked, didn't, held back, tickets).
+- **Conversation**: the thread and the composer from the work order, answered questions included.
+- **Screen**: their latest screenshots, newest first.
+- **Log**: the raw log, live.
+- **Tickets**: what they filed on this job.
+- **History**: their past work orders.
+- "Open the work order" goes to today's full page.
+
+### Rules it keeps
+
+- **The List is never worse.** Everything in the Office is reachable in the List, and it stays the default for
+  anyone with reduced motion set.
+- **Reduced motion:** no flying cards or typing; states shown as still icons.
+- **Accessible:** every desk is a button with a label like "Functional tester, working on Toolshop: Trying sign in".
+  The live region announces only what needs you.
+- **Cheap:** SVG and CSS transforms, no game engine, nothing new to install; animations pause when the window
+  is hidden; screenshots load once per change.
+- **Scales:** up to about 12 desks on one floor; more contractors fold into a "Contractors" room you can open.
+
+## Phases
+
+6. **Requirements and the test plan.** The Requirements tab, `manager.py` reading requirements into a test plan
+   (model plus rules), the questions in the thread, the plan editor and Sign off (which, in this phase, starts the
+   job as today's line would). The Project manager on Team.
+   *Check:* a real requirements list for the demo shop becomes a plan that names the right staff, flags what needs
+   forms, and marks the uncovered kinds as open roles; a bad model answer leaves an item for you, never a wrong run.
+
+   *Done*: `backend/ntests/manager.py`, the `test_plans` table, and the commands `plan_tests`, `get_test_plan`,
+   `update_test_plan` and `sign_off`. The model reads the text (thinking turned off, as the agents ask it; its JSON
+   is checked, and a requirement with a kind it made up gets the rules' kind); when it can't answer, the rules split
+   the text by bullet or line and say so. Rules decide who takes each kind, what needs forms or a login, and the
+   questions (forms not allowed for this client; a login it hasn't got). Yes to forms turns on "Submit forms" for
+   the client; Later to the login leaves those requirements out, marked as waiting. Sign off saves the plan as a line
+   (Site analyst, Functional tester, Automation engineer, then contractors; the analyst is added first when testing
+   needs a site map that isn't there) and starts it. On screen: the client's **Requirements** tab (hand over, the
+   manager's words, the questions, the plan editor, Sign off and start), the Project manager first on Team, and the
+   manager's own model address in Settings.
+   Checked with the local 4B model on eight acceptance criteria for the demo shop: read in 11 seconds, each with its
+   own "passes when", search and cart to the Functional tester, WCAG and load time partly to the Site analyst, brute
+   force as not covered (Security reviewer), Playwright tests to the Automation engineer, and the two questions;
+   signing off started the three stations. Before thinking was turned off, the model spent its whole token budget
+   thinking and the rules took over. Screenshots 38 to 40.
+7. **Assigning and following up.** Steps with `after` and in parallel, `brief.md` and `assignment.md` in the inbox,
+   the focus hint at start, the Functional tester steering by focus, status per requirement with evidence,
+   follow-ups inside the plan, questions outside it, and the report by requirement.
+   *Check:* in a real run, each requirement ends Passed, Failed or Blocked with a link to its evidence, and a
+   failed one is re-tested once without asking.
+8. **The Office.** The Office | List switch, the office drawing from `useLive`, the animations in the table, and the
+   Staff panel.
+   *Check:* every state in the table shows for the right event against a fake-agent job; a question is answered from
+   the Staff panel; keyboard only and reduced motion both work.
+9. **Polish.** The job board on the wall, the Contractors room, sizes from a laptop screen to a wide monitor,
+   screenshots and docs.
+
+Phases 6 and 7 touch the backend (`manager.py`, `plans.py`, the store, `api.py`) and the Functional tester.
+Phase 8 is screens only. Each phase can ship alone: after 6 you already hand over requirements and get a plan.
+
+## Not in this plan
+
+- Reading Word or PDF requirement files (paste their text; a reader can come later).
+- The Project manager talking to the real client, or sending anything outside the app.
+- Estimating time or cost per requirement.
+- A 3D or game-engine office.

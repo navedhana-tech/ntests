@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ntests import Error, paths
-from ntests.models import Notification, Plan, Project, ProjectInput, Run, Settings, from_wire, wire
+from ntests.models import Notification, Plan, Project, ProjectInput, Run, Settings, TestPlan, from_wire, wire
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS triage (
     project_id TEXT, finding TEXT, status TEXT, note TEXT DEFAULT '', updated_at TEXT, PRIMARY KEY (project_id, finding)
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS test_plans (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, tone TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
     project_id TEXT, run_id TEXT, read INTEGER NOT NULL DEFAULT 0
@@ -162,7 +163,7 @@ class Store:
         self.db.execute('UPDATE projects SET logins = ? WHERE id = ?', (_dumps(logins), id))
 
     def delete_project(self, id: str) -> None:
-        for table, column in (('runs', 'project_id'), ('plans', 'project_id'), ('triage', 'project_id'), ('projects', 'id')):
+        for table, column in (('runs', 'project_id'), ('plans', 'project_id'), ('test_plans', 'project_id'), ('triage', 'project_id'), ('projects', 'id')):
             self.db.execute(f'DELETE FROM {table} WHERE {column} = ?', (id,))
 
     # --- runs -------------------------------------------------------------------------------------------------------
@@ -212,6 +213,21 @@ class Store:
             'ON CONFLICT DO UPDATE SET name = excluded.name, steps = excluded.steps, schedule = excluded.schedule, '
             'stop_on_failure = excluded.stop_on_failure',
             (plan.id, plan.project_id, plan.name, _dumps(wire(plan.steps)), plan.schedule, int(plan.stop_on_failure), plan.created_at))
+
+    # --- test plans (manager.py) -------------------------------------------------------------------------------------
+
+    def save_test_plan(self, plan: TestPlan) -> None:
+        self.db.execute('INSERT INTO test_plans VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET data = excluded.data',
+                        (plan.id, plan.project_id, _dumps(wire(plan)), plan.created_at))
+
+    def test_plan(self, id: str) -> TestPlan:
+        return self._one('SELECT data FROM test_plans WHERE id = ?', (id,), lambda r: TestPlan.from_wire(_json(r['data'], {})),
+                         f'No test plan {id}')
+
+    def latest_test_plan(self, project_id: str) -> TestPlan | None:
+        row = self.db.execute('SELECT data FROM test_plans WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
+                              (project_id,)).fetchone()
+        return TestPlan.from_wire(_json(row['data'], {})) if row else None
 
     def delete_plan(self, id: str) -> None:
         self.db.execute('DELETE FROM plans WHERE id = ?', (id,))

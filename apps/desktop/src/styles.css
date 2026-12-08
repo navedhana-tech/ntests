@@ -526,3 +526,14 @@ kbd { font: 11px "Geist Mono Variable", ui-monospace, monospace; background: var
 .station-on .station-body { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .station-no { font-size: 11px; font-weight: 700; color: var(--faint); letter-spacing: 0.06em; }
 .station-no::before { content: "STATION "; }
+
+/* The Project manager's test plan (phase 6) */
+.requirements-intake textarea { font: inherit; resize: vertical; min-height: 160px; }
+.manager-says p { margin: 6px 0 0; line-height: 1.5; }
+.req-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; }
+.req { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 10px; padding: 10px 2px; border-top: 1px solid var(--line); align-items: start; }
+.req:first-child { border-top: 0; }
+.req-id { padding-top: 7px; }
+.req-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.req-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.req-nobody .req-body > strong, .req-nobody .req-body > input:first-child { color: var(--muted); }

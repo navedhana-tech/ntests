@@ -11,10 +11,10 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Any, Callable
 
-from ntests import Error, agents, findings, health, housekeeping, paths, plans, report, runner, secrets
+from ntests import Error, agents, findings, health, housekeeping, manager, paths, plans, report, runner, secrets
 from ntests.events import parse_all
 from ntests.knowledge import Site
-from ntests.models import Plan, ProjectInput, RunOptions, Settings, from_wire, wire
+from ntests.models import Plan, ProjectInput, RunOptions, Settings, TestPlan, from_wire, wire
 from ntests.runner import Listener
 from ntests.store import Store, now
 
@@ -131,6 +131,30 @@ def artifact(run_id='', path='', **_):
     """A picture the run's agent saved, like its latest page, as a data URL."""
     with _Open() as store:
         return runner.artifact(store, run_id, path)
+
+
+def plan_tests(project_id='', text='', **_):
+    """The Project manager's draft test plan from a client's requirements (manager.py). Asks the model, so it can take a minute."""
+    with _Open() as store:
+        return manager.plan_tests(store, store.project(project_id), text)
+
+
+def get_test_plan(project_id='', **_):
+    """A client's latest test plan, or None."""
+    with _Open() as store:
+        store.project(project_id)
+        return store.latest_test_plan(project_id)
+
+
+def update_test_plan(test_plan=None, **_):
+    with _Open() as store:
+        return manager.update(store, test_plan)
+
+
+def sign_off(id='', listener: Listener = lambda u: None, **_):
+    """A person's go on a test plan: its staff start, in order, as a line."""
+    with _Open() as store:
+        return manager.sign_off(store, paths.app_db(), id, listener)
 
 
 def list_runs(project_id='', project_id_filter=None, limit=None, **_):
@@ -330,6 +354,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     'health': health_check, 'start_model': start_model, 'get_settings': get_settings, 'save_settings': save_settings,
     'list_projects': list_projects, 'get_project': get_project, 'create_project': create_project, 'update_project': update_project,
     'delete_project': delete_project, 'save_login': save_login, 'remove_login': remove_login, 'start_run': start_run,
+    'plan_tests': plan_tests, 'get_test_plan': get_test_plan, 'update_test_plan': update_test_plan, 'sign_off': sign_off,
     'stop_run': stop_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
     'list_findings': list_findings, 'triage_finding': triage_finding, 'pending_approvals': pending_approvals,
     'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown,
@@ -387,6 +412,18 @@ def _arguments(args: Any) -> dict[str, Any]:
             if value is not None:
                 value = _typed(Plan, value, key)
                 value.steps = [_typed(RunOptions, s, 'plan.steps') for s in value.steps]
+            ok = True
+        elif key == 'testPlan':
+            if value is not None:
+                if not isinstance(value, dict) or not all(isinstance(value.get(k, []), list) for k in ('requirements', 'questions')):
+                    raise Error('invalid', 'Arguments: testPlan must be an object')
+                value = TestPlan.from_wire(value)
+                for r in value.requirements:
+                    if not all(isinstance(getattr(r, k), str) for k in ('id', 'text', 'kind', 'agent', 'passing')):
+                        raise Error('invalid', 'Arguments: testPlan.requirements has the wrong type')
+                for q in value.questions:
+                    if not all(isinstance(getattr(q, k), str) for k in ('id', 'answer')):
+                        raise Error('invalid', 'Arguments: testPlan.questions has the wrong type')
             ok = True
         elif key == 'projectIdFilter':
             ok = value is None or isinstance(value, str)

@@ -11,6 +11,7 @@ import { PlansTab } from "./Plans";
 import { FlowsTab, JourneysTab, LearnedTab, PagesTab } from "./Knowledge";
 import { FindingsTab } from "./Findings";
 import { ProjectSettings } from "./ProjectSettings";
+import { Requirements } from "./clients/Requirements";
 import { Coverage } from "./clients/Coverage";
 import { openExternal } from "./util";
 
@@ -125,14 +126,14 @@ function RunsTab({ project }: { project: ProjectT }) {
   );
 }
 
-type Tab = "brief" | "coverage" | "tickets" | "sitemap" | "history" | "lines" | "report";
+type Tab = "brief" | "requirements" | "coverage" | "tickets" | "sitemap" | "history" | "lines" | "report";
 type SiteView = "flows" | "pages" | "journeys" | "learned";
 /** Tabs before the client page was regrouped, so old links (notifications, bookmarks) still land well */
 const OLD: Record<string, [Tab, SiteView?]> = {
   overview: ["brief"], settings: ["brief"], findings: ["tickets"], runs: ["history"], plans: ["lines"],
   flows: ["sitemap", "flows"], pages: ["sitemap", "pages"], journeys: ["sitemap", "journeys"], learned: ["sitemap", "learned"],
 };
-const TABS: Tab[] = ["brief", "coverage", "tickets", "sitemap", "history", "lines", "report"];
+const TABS: Tab[] = ["brief", "requirements", "coverage", "tickets", "sitemap", "history", "lines", "report"];
 
 /** How the site's results changed between visits: what broke and what was fixed, newest visit first. */
 function Changes({ u }: { u: Understanding }) {
@@ -225,6 +226,7 @@ export function Project() {
 
   const tabs: { id: Tab; label: string; count?: number }[] = [
     { id: "brief", label: "Brief" },
+    { id: "requirements", label: "Requirements" },
     { id: "coverage", label: "Coverage" },
     { id: "tickets", label: "Bug tickets", count: summary?.openFindings },
     { id: "sitemap", label: "Site map", count: u?.pages.length },
@@ -266,7 +268,7 @@ export function Project() {
           <h2 className="section-title">What you told the team</h2>
           <ProjectSettings project={p} onSaved={project.reload} />
         </div>
-      ) : tab === "coverage" ? (
+      ) : tab === "requirements" ? <Requirements project={p} /> : tab === "coverage" ? (
         <Coverage u={u} runs={(live.runs ?? []).filter((r) => r.projectId === p.id)} tickets={tickets.data ?? []}
           onStart={() => setRunOpen(true)} onTests={playwright} testsBusy={testsBusy} />
       ) : tab === "tickets" ? <FindingsTab project={p} /> :

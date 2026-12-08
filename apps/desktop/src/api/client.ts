@@ -5,6 +5,7 @@
 import type {
   About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate,
   Settings, TriageStatus, Understanding,
+  TestPlan,
 } from "./types";
 
 /** What the desktop window offers the screens (backend/ntests/desktop.py), as pywebview gives it. */
@@ -101,6 +102,12 @@ export const api = {
   removeLogin: (projectId: string, keyword: string) => call<Project>("remove_login", { projectId, keyword }),
   startRun: (projectId: string, options: RunOptions) => call<Run>("start_run", { projectId, options }),
   stopRun: (runId: string) => call<Run>("stop_run", { runId }),
+  /** The Project manager's draft test plan from a client's requirements; asks the model, so it can take a minute */
+  planTests: (projectId: string, text: string) => call<TestPlan>("plan_tests", { projectId, text }),
+  getTestPlan: (projectId: string) => call<TestPlan | null>("get_test_plan", { projectId }),
+  updateTestPlan: (testPlan: TestPlan) => call<TestPlan>("update_test_plan", { testPlan }),
+  /** Your go: the plan's staff start, in order, as a line */
+  signOff: (id: string) => call<TestPlan>("sign_off", { id }),
   /** Your words to the staff member doing a work order, read from their next step */
   sendHint: (runId: string, text: string) => call<void>("send_hint", { runId, text }),
   /** A picture the run's agent saved, like its latest page, as a data URL */

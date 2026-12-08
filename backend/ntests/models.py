@@ -128,6 +128,7 @@ class Settings:
     default_headless: bool = False
     theme: str = 'system'  # light, dark or system
     disabled_agents: list[str] = field(default_factory=list)  # agents turned off on the Agents page
+    manager_llm_url: str = ''  # a stronger model just for the Project manager (manager.py); empty uses llm_url
 
 
 @dataclass
@@ -157,3 +158,50 @@ class Notification:
     project_id: str | None
     run_id: str | None
     read: bool
+
+
+@dataclass
+class Requirement:
+    """One thing the client wants tested, as the Project manager planned it (manager.py)."""
+    id: str
+    text: str
+    kind: str  # functional, journey, discovery, accessibility, speed, visual, security or automation
+    agent: str = ''  # the staff member who takes it; empty: nobody on the team covers it (open_role says who would)
+    open_role: str = ''  # the open role that would cover it, when nobody does, or does only part of it
+    partial: bool = False  # the agent covers only part of it, like the Site analyst's automatic accessibility checks
+    passing: str = ''  # what passing means
+    needs: list[str] = field(default_factory=list)  # what it needs from you: forms, login
+    note: str = ''  # why it was planned so, in the Project manager's words
+
+
+@dataclass
+class Question:
+    """Something the Project manager asks before the plan can be signed off."""
+    id: str
+    about: str  # forms or login
+    text: str
+    answer: str = ''  # forms: yes or no; login: added or later; empty until answered
+
+
+@dataclass
+class TestPlan:
+    """The Project manager's plan from a client's requirements: who tests what, signed off by a person before anything runs."""
+    project_id: str
+    text: str  # the requirements as the person gave them
+    requirements: list[Requirement] = field(default_factory=list)
+    questions: list[Question] = field(default_factory=list)
+    said: str = ''  # what the Project manager says about it
+    source: str = 'rules'  # model: the model read the requirements; rules: it could not, so the rules did
+    status: str = 'draft'  # draft or signed_off
+    id: str = ''
+    plan_id: str = ''  # the line it became, once signed off
+    group_id: str = ''  # the job it started
+    created_at: str = ''
+    signed_at: str = ''
+
+    @staticmethod
+    def from_wire(data: dict[str, Any]) -> TestPlan:
+        plan = from_wire(TestPlan, data)
+        plan.requirements = [from_wire(Requirement, r) for r in plan.requirements if isinstance(r, dict)]
+        plan.questions = [from_wire(Question, q) for q in plan.questions if isinstance(q, dict)]
+        return plan

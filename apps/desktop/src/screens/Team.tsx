@@ -5,7 +5,7 @@ import type { Agent, Run } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
 import { RoleBadge, StaffCard } from "../components/staff";
 import { Badge, Button, ErrorBox, Loading, Toggle, timeAgo, useLoad } from "../components/ui";
-import { OPEN_ROLES, openRoleFor, roleOf, type StaffState } from "../words";
+import { MANAGER, OPEN_ROLES, openRoleFor, roleOf, type StaffState } from "../words";
 
 const EXAMPLE = `{
   "id": "accessibility",
@@ -152,6 +152,10 @@ export function Team() {
       />
       {error ? <ErrorBox message={error} onRetry={refresh} /> : !shown ? <Loading /> : (
         <div className="staff-grid">
+          <StaffCard role={MANAGER} state="free" stateLabel="Ready for requirements" tags={<span>Built in</span>}>
+            <p className="selectable staff-says">{MANAGER.does}</p>
+            <p className="small muted">Give them a client's requirements on that client's Requirements tab.</p>
+          </StaffCard>
           {shown.map((a) => (
             <Staff key={a.folder + a.id} agent={a} runs={(runs.data ?? []).filter((r) => r.agentId === a.id)} clientName={clientName}
               busy={busy === a.id} onToggle={(on) => toggle(a, on)} />

@@ -85,6 +85,49 @@ export interface Settings {
   defaultHeadless: boolean;
   theme: "light" | "dark" | "system";
   disabledAgents: string[];
+  /** A stronger model just for the Project manager; empty uses llmUrl */
+  managerLlmUrl: string;
+}
+
+export type RequirementKind = "functional" | "journey" | "discovery" | "accessibility" | "speed" | "visual" | "security" | "automation";
+
+/** One thing the client wants tested, as the Project manager planned it */
+export interface Requirement {
+  id: string;
+  text: string;
+  kind: RequirementKind;
+  /** The staff member who takes it; empty: nobody covers it */
+  agent: string;
+  /** The open role that would cover it, when nobody does, or does only part of it */
+  openRole: string;
+  partial: boolean;
+  passing: string;
+  /** What it needs from you: forms, login */
+  needs: string[];
+  note: string;
+}
+
+export interface Question {
+  id: string;
+  about: "forms" | "login";
+  text: string;
+  /** forms: yes or no; login: added or later */
+  answer: string;
+}
+
+export interface TestPlan {
+  id: string;
+  projectId: string;
+  text: string;
+  requirements: Requirement[];
+  questions: Question[];
+  said: string;
+  source: "model" | "rules";
+  status: "draft" | "signed_off";
+  planId: string;
+  groupId: string;
+  createdAt: string;
+  signedAt: string;
 }
 
 export interface Check {

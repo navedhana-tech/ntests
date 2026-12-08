@@ -77,6 +77,9 @@ export function Settings() {
               <Field label="Model address" hint="An OpenAI-style endpoint. A local llama-server is started by a work order when it's down.">
                 <input className="input mono" value={settings.llmUrl} onChange={(e) => set({ llmUrl: e.target.value })} spellCheck={false} />
               </Field>
+              <Field label="Project manager's model (optional)" hint="A stronger model for reading requirements into a test plan. Empty uses the model above.">
+                <input className="input mono" value={settings.managerLlmUrl ?? ""} placeholder={settings.llmUrl} onChange={(e) => set({ managerLlmUrl: e.target.value })} spellCheck={false} />
+              </Field>
               <h3>Work order defaults</h3>
               <div className="form-row">
                 <Field label="Visits"><input className="input" type="number" min={1} max={10} value={settings.defaultVisits} onChange={(e) => set({ defaultVisits: Number(e.target.value) })} /></Field>

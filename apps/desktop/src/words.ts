@@ -2,7 +2,7 @@
  * The testing company's words, in one place (docs/desktop/FACTORY-REDESIGN.md): sites are clients, agents are staff
  * with a role, runs are work orders, plans are lines, findings are bug tickets. The API keeps its own names.
  */
-import { ClipboardCheck, Code2, Compass, Eye, Gauge, HardHat, Accessibility, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Briefcase, ClipboardCheck, Code2, Compass, Eye, Gauge, HardHat, Accessibility, ShieldCheck, type LucideIcon } from "lucide-react";
 
 export const WORDS = {
   client: "client",
@@ -34,8 +34,17 @@ export interface Role {
   does: string;
 }
 
+/** The Project manager plans the work from a client's requirements (backend manager.py); not an agent you start. */
+export const MANAGER: Role = {
+  title: "Project manager",
+  desk: "Management",
+  icon: Briefcase,
+  does: "I take the client's requirements, plan who tests what, ask what I need to know, and start the work once you sign the plan off.",
+};
+
 /** The staff built into ntests, by agent id. */
 export const ROLES: Record<string, Role> = {
+  manager: MANAGER,
   learning: {
     title: "Site analyst",
     desk: "Discovery",

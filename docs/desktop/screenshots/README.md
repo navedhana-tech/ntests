@@ -42,3 +42,6 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 35-clients-coverage.jpg | Clients, each with a coverage strip: discovery, functional, automation |
 | 36-workorder-hint.jpg | Talking back (phase 5): your hint in the thread as "You", the agent's "Noted", the composer, and "On their screen" (fake agent) |
 | 37-real-run-hint-and-screen.jpg | A real run on the demo shop: "Look at the privacy policy page", and the analyst's next step is the privacy page, shown on their screen |
+| 38-requirements-plan.jpg | The Project manager (phase 6): requirements read into a test plan, with its two questions before sign off |
+| 39-signed-off-line.jpg | After Sign off: the plan's line starts, Site analyst working, Functional tester and Automation engineer waiting in line |
+| 40-team-project-manager.jpg | Team, with the Project manager first |
