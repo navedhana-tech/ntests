@@ -161,5 +161,8 @@ def test_the_server_must_refuse_the_request_with_the_field_empty():
     status, actual = judged({'status': 201, 'key': 'email'})
     assert status == FAILED and 'accepted it: 201' in actual and 'email empty' in actual
     assert judged({'status': 500, 'key': 'email'})[0] == FAILED
+    taken = judged({'status': 409, 'key': 'email', 'answer': '{"message": "That email is already registered"}'})
+    assert taken[0] == FAILED and 'took email empty before' in taken[1], 'an empty email is taken: an account was made with none'
+    assert judged({'status': 409, 'key': 'email', 'answer': '{"message": "That username is taken"}'})[0] == INCONCLUSIVE
     assert judged({'why': 'the form did not send it'})[0] == INCONCLUSIVE
     assert judged({'status': 201, 'key': 'email'}, {**last, 'verdict': 'did_not_work'})[0] == BLOCKED, 'no request to send again'

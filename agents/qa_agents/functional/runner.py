@@ -111,9 +111,16 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         status, request = resent.get('status'), oracle['resend_without']['request']
         if status is None:
             return INCONCLUSIVE, resent.get('why') or f'{request} was sent again but not answered'
+        key = resent['key']
+        if status == 409:
+            # "Already taken" about the very field left empty: a record with it empty exists, so the server took one before.
+            # About another field, it says nothing of this one
+            if re.search(rf'\b{re.escape(key)}', resent.get('answer') or '', re.IGNORECASE):
+                return FAILED, f"the server took {key} empty before: 409 to {request} with {key} empty says one exists ({(resent.get('answer') or '')[:80]})"
+            return INCONCLUSIVE, f'409 to {request} with {key} empty: refused as a duplicate of something else, not for the empty field'
         if 400 <= status < 500:
-            return PASSED, f"refused: {status} to {request} with {resent['key']} empty"
-        return FAILED, f"the server {'broke' if status >= 500 else 'accepted it'}: {status} to {request} with {resent['key']} empty"
+            return PASSED, f"refused: {status} to {request} with {key} empty"
+        return FAILED, f"the server {'broke' if status >= 500 else 'accepted it'}: {status} to {request} with {key} empty"
     if oracle.get('answers'):
         answered = [c.rsplit(' ', 1) for c in last['calls']]
         broke = [f'{call} {status}' for call, status in answered if status.startswith('5')]
@@ -427,7 +434,8 @@ async def _resend_without(wanted: dict[str, str], browser: Any, seen_calls: set[
     changed = emptied(call['body'], call.get('sent_as') or '', value, secrets.token_hex(4)) if value else None
     if changed is None:
         return {'why': 'the value typed in the field was not found in the request'}
-    return {'status': await browser.send_again(call, changed[0]), 'key': changed[1]}
+    status, answer = await browser.send_again(call, changed[0])
+    return {'status': status, 'key': changed[1], 'answer': answer}
 
 
 async def _screenshot(browser: Any, path: Path) -> str:

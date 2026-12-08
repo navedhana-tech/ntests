@@ -974,23 +974,24 @@ class BrowserActions:
         except Exception:
             return None  # gone from the browser's buffer, or not JSON after all
 
-    async def send_again(self, call: dict[str, Any], body: str) -> int | None:
+    async def send_again(self, call: dict[str, Any], body: str) -> tuple[int | None, str]:
         """A write the page itself sent, sent again from the page with another body: same method, address, content type and
         cookies. Only a write the gate already let through, to an address a link could open, and never a delete. Gives the
-        status, or None when it was not sent or not answered."""
+        status and the start of the answer, or (None, '') when it was not sent or not answered."""
         method, url = str(call.get('method') or ''), str(call.get('url') or '')
         if method not in ('POST', 'PUT', 'PATCH') or self._judge_as_link(url, url).decision != SafetyDecisionStatus.ALLOWED:
-            return None
+            return None, ''
         page = await self.session.get_current_page()
         if page is None:
-            return None
+            return None, ''
         script = ("(m, u, b, t) => fetch(u, {method: m, body: b, headers: t ? {'Content-Type': t} : {}, credentials: 'same-origin'})"
-                  ".then(r => String(r.status)).catch(() => '')")
+                  ".then(async r => r.status + ' ' + (await r.text()).slice(0, 300)).catch(() => '')")
         try:
-            answer = await page.evaluate(script, method, url, body, call.get('sent_as') or '')
+            answer = str(await page.evaluate(script, method, url, body, call.get('sent_as') or ''))
         except Exception:
-            return None
-        return int(answer) if str(answer).isdigit() else None
+            return None, ''
+        status, _, text = answer.partition(' ')
+        return (int(status), text) if status.isdigit() else (None, '')
 
     async def guard_page_loads(self) -> None:
         """Stops a page load that isn't allowed before it happens, whatever started it: a script, a redirect, or a new tab."""
