@@ -294,6 +294,9 @@ Three changes followed:
   (`structural_flows`, `search_word`).
 - **A "search" that never uses the search box is dropped.** An LLM-planned flow whose goal says search but whose steps
   only tick filters is left out, noted as `llm_flow_misnamed` (`llm_advisor.py`).
+- **A real search ranks with the main features.** A flow that types a word into a search box is planned at importance 5,
+  whoever planned it. At 4 it lost to sign-up, filter and form flows, and two 25-action visits never ran one. Now a fresh
+  visit to the demo shop (forms allowed, as the project has) ran it second: "Hammer" found 6 products, all hammers.
 
 Phases 6 and 7 touch the backend (`manager.py`, `plans.py`, the store, `api.py`) and the Functional tester.
 Phase 8 is screens only. Each phase can ship alone: after 6 you already hand over requirements and get a plan.

@@ -27,7 +27,7 @@ from qa_agents.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN,
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.agent.views import ActionLoopDetector
-from qa_agents.learning_agent.next_step_decider import ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, normal_ran_first, times_done, MAX_SAME_CHECKS_PER_VISIT
+from qa_agents.learning_agent.next_step_decider import MAIN_FEATURE, ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, normal_ran_first, times_done, MAX_SAME_CHECKS_PER_VISIT
 from qa_agents.learning_agent.understanding.api_catalog import body_of
 from qa_agents.learning_agent.understanding.data_checks import REFUSES, RELOAD, REORDER, RESULTS, check_reorder, check_results
 from qa_agents.learning_agent.understanding.experiments import COLD, CONFIRM, REPEAT
@@ -103,7 +103,7 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
         # ticked filters
         typed_here = {s['component'] for flow in memory.flows() for s in flow.steps if s.get('value')}
         if len(usable) == 1 and is_search_box(usable[0]) and component_id(usable[0]) not in typed_here and (word := search_word(controls)):
-            flows.append(ProposedFlow(f"Search for products matching '{word}'", DEFAULT_IMPORTANCE, [step_for(usable[0], word), step_for(button)], '', 'normal'))
+            flows.append(ProposedFlow(f"Search for products matching '{word}'", MAIN_FEATURE, [step_for(usable[0], word), step_for(button)], '', 'normal'))
         # Then the checks a QA engineer runs on every form, so they never depend on the LLM thinking of them
         form = str(component_id(button))
         flows += form_checks(button, fields, lambda field: memory.field_rules.of(str(component_id(field)), form), has_login)

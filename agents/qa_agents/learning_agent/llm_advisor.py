@@ -18,6 +18,7 @@ from qa_agents.knowledge.memory_graph import component_id, component_name
 from qa_agents.learning_agent.browser_actions_kinds import WRONG_PASSWORD, action_kind, fits, is_search_box
 from qa_agents.learning_agent.context_builder import LLM_ACTIONS, ContextBuilder, controls_for_llm
 from qa_agents.learning_agent.learning_memory import LearningMemory
+from qa_agents.learning_agent.next_step_decider import MAIN_FEATURE
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from browser_use.llm.messages import ContentPartImageParam, ContentPartTextParam, ImageURL, UserMessage
 
@@ -199,7 +200,11 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
         if steps and not all(step.get('action') == 'wait' for step in steps):  # only waiting tests nothing
             # A flow meant to provoke an error is breaking something on purpose, whatever the LLM called it: a normal flow means to succeed
             intent = 'negative' if answer.outcome == 'error' else answer.intent
-            flows.append(ProposedFlow(answer.goal, answer.importance, steps, expect, intent, needs_login and intent == 'normal', answer.outcome))
+            # A search that types a word is what a catalog is used for: ranked with the main features, or a short visit
+            # spends itself on filters and forms first and the search is never run
+            searches = intent == 'normal' and any(s.get('value') and s['component'] in {component_id(c) for c in used if is_search_box(c)} for s in steps)
+            importance = max(answer.importance, MAIN_FEATURE) if searches else answer.importance
+            flows.append(ProposedFlow(answer.goal, importance, steps, expect, intent, needs_login and intent == 'normal', answer.outcome))
     return flows
 
 

@@ -545,7 +545,7 @@ def test_a_search_box_gets_a_search_for_a_word_the_items_share(tmp_path):
     box, go = placed(field('Search', 'search'), 1), placed(button('Search', index=2), 1)
     flows = structural_flows([box, go, *cards], 'http://x/', memory)
     search = next(f for f in flows if f.goal.startswith('Search for'))
-    assert search.goal == "Search for products matching 'Pliers'" and [(s['name'], s['value']) for s in search.steps] == [('Search', 'Pliers'), ('Search', '')]
+    assert search.goal == "Search for products matching 'Pliers'" and search.importance == 5 and [(s['name'], s['value']) for s in search.steps] == [('Search', 'Pliers'), ('Search', '')]
     memory.close()
 
 
@@ -555,7 +555,10 @@ def test_a_flow_called_a_search_that_never_uses_the_search_box_is_dropped():
     ticks = [FlowAnswer(goal='Confirm that the search functionality filters the catalog', importance=3, steps=[{'control': 3}])]
     assert _flows_from(ticks, shown, {}, note=notes.append) == [] and 'llm_flow_misnamed' in notes
     real = [FlowAnswer(goal='Search for a power tool', importance=3, steps=[{'control': 1, 'value': 'Drill'}, {'control': 2}])]
-    assert [s['value'] for s in _flows_from(real, shown, {})[0].steps] == ['Drill', '']
+    planned = _flows_from(real, shown, {})[0]
+    assert [s['value'] for s in planned.steps] == ['Drill', ''] and planned.importance == 5, 'a real search ranks with the main features'
+    ticks = [FlowAnswer(goal='Show only hand tools', importance=3, steps=[{'control': 3}])]
+    assert _flows_from(ticks, shown, {})[0].importance == 3, 'other flows keep their rank'
 
 
 def test_a_form_with_no_form_tag_is_still_one_task(tmp_path):
