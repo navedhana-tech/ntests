@@ -56,10 +56,10 @@ export function NeedRow({ need }: { need: Need }) {
     case "ask": return <AskRow need={need} />;
     case "regression": return row(<XCircle size={16} className="tone-fail" />,
       <>Regression on <strong>{client(need.projectId)}</strong>: <span className="selectable">"{need.finding.title.replace(/^Worked before, broken now:\s*/i, "")}"</span> broke{need.finding.agent && <span className="muted"> · found by the {role(need.finding.agent).title}</span>}</>,
-      "Open ticket", `/p/${need.projectId}?tab=findings`, "fail");
+      "Open ticket", `/p/${need.projectId}?tab=tickets`, "fail");
     case "tickets": return row(<Bug size={16} className="tone-info" />,
       <>{need.count} new bug ticket{need.count === 1 ? "" : "s"} on <strong>{client(need.projectId)}</strong></>,
-      "Review", `/p/${need.projectId}?tab=findings`);
+      "Review", `/p/${need.projectId}?tab=tickets`);
     case "all_tickets": return row(<Bug size={16} className="tone-info" />,
       <>{need.count} new bug ticket{need.count === 1 ? "" : "s"} on {need.clients} clients</>, "See which", "/inbox");
     case "failed": return row(<XCircle size={16} className="tone-fail" />,

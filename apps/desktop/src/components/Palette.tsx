@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { Bot, Factory, FolderPlus, Globe, History, Inbox, Keyboard, LayoutGrid, Play, Search, Settings, Sun } from "lucide-react";
+import { Bot, Bug, Factory, FolderPlus, Globe, History, Inbox, Keyboard, LayoutGrid, ListOrdered, Play, Search, Settings, Sun } from "lucide-react";
 import type { ProjectSummary } from "../api/types";
 
 export interface Command {
@@ -22,14 +22,16 @@ export function Palette({ projects, onClose, actions }: { projects: ProjectSumma
   const commands = useMemo<Command[]>(() => [
     ...projects.flatMap((p) => [
       { id: `open-${p.project.id}`, label: p.project.name, hint: p.project.url, icon: <Globe size={15} />, run: go(`/p/${p.project.id}`) },
-      { id: `findings-${p.project.id}`, label: `${p.project.name}: bug tickets`, hint: `${p.openFindings} new`, icon: <Search size={15} />, run: go(`/p/${p.project.id}?tab=findings`) },
-      { id: `flows-${p.project.id}`, label: `${p.project.name}: flows`, icon: <Search size={15} />, run: go(`/p/${p.project.id}?tab=flows`) },
+      { id: `findings-${p.project.id}`, label: `${p.project.name}: bug tickets`, hint: `${p.openFindings} new`, icon: <Search size={15} />, run: go(`/p/${p.project.id}?tab=tickets`) },
+      { id: `flows-${p.project.id}`, label: `${p.project.name}: flows`, icon: <Search size={15} />, run: go(`/p/${p.project.id}?tab=sitemap&view=flows`) },
       ...(p.running ? [{ id: `watch-${p.project.id}`, label: `${p.project.name}: watch the work order`, icon: <Play size={15} />, run: go(`/runs/${p.running.id}`) }] : []),
     ]),
     { id: "new", label: "New client", hint: "Ctrl+N", icon: <FolderPlus size={15} />, run: actions.newProject },
     { id: "floor", label: "Floor", hint: "Who is working on what, and what needs you", icon: <Factory size={15} />, run: go("/") },
     { id: "inbox", label: "Inbox", hint: "Approvals, regressions, new tickets", icon: <Inbox size={15} />, run: go("/inbox") },
     { id: "projects", label: "Clients", icon: <LayoutGrid size={15} />, run: go("/clients") },
+    { id: "tickets", label: "Bug board", hint: "Every client's tickets: New, Not a bug, Fixed", icon: <Bug size={15} />, run: go("/tickets") },
+    { id: "lines", label: "Lines", hint: "Staff in order, by hand or on a schedule", icon: <ListOrdered size={15} />, run: go("/lines") },
     { id: "runs", label: "Work orders", icon: <History size={15} />, run: go("/runs") },
     { id: "team", label: "Team", hint: "Your testing staff: on or off duty, hire a contractor", icon: <Bot size={15} />, run: go("/team") },
     { id: "settings", label: "Settings", hint: "Ctrl+,", icon: <Settings size={15} />, run: go("/settings") },

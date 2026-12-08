@@ -3,6 +3,7 @@ import { ArrowRight, CheckCircle2, Globe, Play, Plus, Settings2, XCircle } from 
 import { PageHeader, useApp } from "../components/Shell";
 import { Badge, Button, RunStatusBadge, timeAgo } from "../components/ui";
 import type { ProjectSummary } from "../api/types";
+import { CoverageStrip } from "./clients/Coverage";
 
 export function SetupCard() {
   const { health } = useApp();
@@ -55,6 +56,7 @@ function Welcome() {
 
 function ProjectCard({ summary }: { summary: ProjectSummary }) {
   const navigate = useNavigate();
+  const { live } = useApp();
   const { project, overview, lastRun, running, openFindings } = summary;
   return (
     <button className="card project-card" onClick={() => navigate(`/p/${project.id}`)}>
@@ -76,6 +78,7 @@ function ProjectCard({ summary }: { summary: ProjectSummary }) {
       ) : (
         <p className="muted small">Nobody has visited yet. Give the team a work order to learn it.</p>
       )}
+      <CoverageStrip summary={summary} runs={live.runs ?? []} />
       <div className="card-foot">
         {running ? <RunStatusBadge status="running" /> : lastRun ? <><RunStatusBadge status={lastRun.status} /><span className="muted small">{timeAgo(lastRun.endedAt ?? lastRun.startedAt)}</span></> : <span className="muted small">No work orders yet</span>}
         <span className="grow" />

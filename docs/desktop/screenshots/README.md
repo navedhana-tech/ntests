@@ -36,3 +36,7 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 29-job-everyone.jpg | A job's Everyone tab: the Site analyst's and the Functional tester's threads as one conversation |
 | 30-floor.jpg | The Floor (phase 3), the new home: what needs you first, with an approval answered right there; the staff's lights and latest words; today and coming up |
 | 31-inbox.jpg | The Inbox: everything waiting on you by client, then what happened lately (the bell's old list) |
+| 32-lines.jpg | Lines (phase 4): a running line drawn as stations, the Site analyst working and the Functional tester waiting in line |
+| 33-bug-board.jpg | The bug board: New, Not a bug and Fixed, every client's tickets, moved by dragging or by pressing 1, 2, 3 |
+| 34-coverage.jpg | A client's Coverage: each kind of testing, what's done, and who could do what's missing |
+| 35-clients-coverage.jpg | Clients, each with a coverage strip: discovery, functional, automation |

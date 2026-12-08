@@ -151,7 +151,7 @@ def understanding(project_id='', **_):
         return None
     return {'overview': site.overview(), 'pages': site.pages(), 'flows': site.flows(), 'journeys': site.journeys(),
             'fieldRules': site.field_rules(), 'testAccounts': site.test_accounts(), 'dataFlow': site.data_flow(),
-            'visits': site.visits(), 'dataChecks': site.data_checks(), 'changes': site.changes()}
+            'visits': site.visits(), 'dataChecks': site.data_checks(), 'changes': site.changes(), 'quality': site.page_quality()}
 
 
 def observations(project_id='', limit=None, offset=None, **_):

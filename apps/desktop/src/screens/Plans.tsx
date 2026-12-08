@@ -1,21 +1,17 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { ArrowDown, ArrowUp, CalendarClock, ListOrdered, Pencil, Play, Plus, Radio, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ListOrdered, Plus, X } from "lucide-react";
 import { api } from "../api/client";
 import type { Agent, Plan, Project, RunOptions } from "../api/types";
 import { useApp } from "../components/Shell";
-import { Badge, Button, Empty, ErrorBox, Field, Loading, Modal, Toggle, timeAgo, useLoad } from "../components/ui";
-import { useRole } from "../components/staff";
+import { Button, Empty, ErrorBox, Field, Loading, Modal, Toggle, useLoad } from "../components/ui";
 import { StepFields } from "./RunModal";
 import { roleOf } from "../words";
+import { LineCard } from "./lines/LineCard";
 
 const LEARNER = "learning";
 
-/** "daily 02:00" as people say it. */
-export function describeSchedule(schedule: string): string {
-  const [kind, time] = schedule.split(" ");
-  return kind === "hourly" ? "Every hour" : kind === "daily" ? `Every day at ${time}` : kind === "weekdays" ? `Weekdays at ${time}` : "Started by hand";
-}
+export { describeSchedule } from "./lines/LineCard";
 
 function newStep(agent: Agent | undefined, base: RunOptions): RunOptions {
   const id = agent?.id ?? LEARNER;
@@ -132,7 +128,6 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
 export function PlansTab({ project }: { project: Project }) {
   const navigate = useNavigate();
   const { toast, reloadProjects } = useApp();
-  const role = useRole();
   const { data, error, loading, reload } = useLoad(() => api.listPlans(project.id), [project.id]);
   const [editing, setEditing] = useState<Plan | "new" | null>(null);
   const [busy, setBusy] = useState("");
@@ -170,24 +165,8 @@ export function PlansTab({ project }: { project: Project }) {
       {!data?.length ? (
         <Empty icon={<ListOrdered size={28} />} title="No lines yet">Save the staff you put on a job together, in order, and start them with one click or every night.</Empty>
       ) : data.map((plan) => (
-        <div key={plan.id} className="card">
-          <div className="card-title-row">
-            <h3>{plan.name} {plan.running && <Badge tone="info"><Radio size={11} className="pulse" /> Working</Badge>}</h3>
-            <span className="badges">
-              <Button small kind="ghost" onClick={() => setEditing(plan)}><Pencil size={13} /> Edit</Button>
-              <Button small kind={confirm === plan.id ? "danger" : "ghost"} onClick={() => remove(plan)}><Trash2 size={13} /> {confirm === plan.id ? "Delete?" : "Delete"}</Button>
-              <Button small kind="primary" onClick={() => run(plan)} busy={busy === plan.id} disabled={plan.running}><Play size={13} /> Start now</Button>
-            </span>
-          </div>
-          <ol className="plan-steps">
-            {plan.steps.map((s, n) => <li key={n}>{role(s.agent || LEARNER).title}{(s.agent || LEARNER) === LEARNER && <span className="muted small"> {s.visits} x {s.actions}</span>}</li>)}
-          </ol>
-          <p className="small muted">
-            <CalendarClock size={13} /> {describeSchedule(plan.schedule)}
-            {" · "}{plan.lastStartedAt ? `last started ${timeAgo(plan.lastStartedAt)}` : "not started yet"}
-            {plan.stopOnFailure ? " · stops when a station fails" : " · every station works"}
-          </p>
-        </div>
+        <LineCard key={plan.id} plan={plan} busy={busy === plan.id} confirmDelete={confirm === plan.id}
+          onRun={() => run(plan)} onEdit={() => setEditing(plan)} onDelete={() => remove(plan)} />
       ))}
       {editing && <PlanEditor project={project} plan={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSaved={reload} />}
     </div>

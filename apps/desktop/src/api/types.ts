@@ -241,6 +241,20 @@ export interface Understanding {
   visits: VisitStats[];
   dataChecks: DataCheck[];
   changes: Change[];
+  /** Each kind of page as the Site analyst last checked it: accessibility, speed and look */
+  quality: PageQuality[];
+}
+
+export interface PageQuality {
+  page: string;
+  /** The visit that checked it */
+  run: number;
+  /** Accessibility rules it fails */
+  issues: { rule: string; severity: string; example: string; count: number }[];
+  /** Speed measures past Google's "poor" lines */
+  slow: string[];
+  /** How much its look changed since the visit before, 0 to 1; null when not compared */
+  looksChanged: number | null;
 }
 
 export interface Observation {

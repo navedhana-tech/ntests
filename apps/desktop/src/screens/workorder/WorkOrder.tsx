@@ -135,7 +135,7 @@ export function WorkOrder() {
       setStopping(false);
     }
   };
-  const openTickets = () => navigate(`/p/${project.id}?tab=findings`);
+  const openTickets = () => navigate(`/p/${project.id}?tab=tickets`);
   const typing = running && !everyone ? {
     agent: run.agentId,
     text: asking ? "Waiting for your OK above" : nowDoing(last),

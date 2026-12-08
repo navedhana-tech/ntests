@@ -3,6 +3,8 @@ import { Shell } from "./components/Shell";
 import { Floor } from "./screens/floor/Floor";
 import { Home } from "./screens/Home";
 import { Inbox } from "./screens/inbox/Inbox";
+import { Lines } from "./screens/lines/Lines";
+import { Tickets } from "./screens/tickets/Tickets";
 import { Project } from "./screens/Project";
 import { WorkOrder } from "./screens/workorder/WorkOrder";
 import { Runs } from "./screens/Runs";
@@ -17,6 +19,8 @@ export default function App() {
           <Route index element={<Floor />} />
           <Route path="clients" element={<Home />} />
           <Route path="inbox" element={<Inbox />} />
+          <Route path="tickets" element={<Tickets />} />
+          <Route path="lines" element={<Lines />} />
           <Route path="runs" element={<Runs />} />
           <Route path="runs/:runId" element={<WorkOrder />} />
           <Route path="team" element={<Team />} />

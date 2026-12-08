@@ -214,9 +214,6 @@ code, .mono { font-family: "Geist Mono Variable", ui-monospace, monospace; font-
 .agent-pick.disabled { opacity: 0.55; cursor: not-allowed; }
 .plan-step { gap: 12px; }
 .plan-step-no { width: 24px; height: 24px; border-radius: 50%; background: var(--raised); display: grid; place-items: center; font-size: 12px; font-weight: 600; flex-shrink: 0; }
-.plan-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; counter-reset: step; }
-.plan-steps li { counter-increment: step; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; }
-.plan-steps li::before { content: counter(step) ". "; color: var(--muted); }
 .lane.waiting { opacity: 0.6; cursor: default; }
 .lanes { display: flex; gap: 6px; flex-wrap: wrap; }
 .lane { display: flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
@@ -466,3 +463,56 @@ kbd { font: 11px "Geist Mono Variable", ui-monospace, monospace; background: var
 .inbox-list .bell-item { background: var(--surface); border-top: 1px solid var(--line); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .inbox-list .bell-item.unread { background: var(--raised); }
 @media (max-width: 720px) { .need { flex-wrap: wrap; } .need-actions { margin-left: 28px; } }
+
+/* Phase 4: coverage, the bug board and lines */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.page-wide { max-width: 1480px; }
+
+.coverage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: stretch; }
+.coverage-cell { display: flex; flex-direction: column; gap: 9px; border-top: 3px solid var(--line); }
+.coverage-good { border-top-color: var(--pass); }
+.coverage-some { border-top-color: var(--info); }
+.coverage-problems { border-top-color: var(--fail); }
+.coverage-none { border-style: dashed; border-top-style: solid; }
+.coverage-who { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.coverage-body { display: flex; flex-direction: column; gap: 4px; }
+.coverage-body p { margin: 0; }
+.coverage-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.strip-part { display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
+.strip-bar { height: 5px; border-radius: 3px; background: var(--line); }
+.strip-pass .strip-bar { background: var(--pass); }
+.strip-info .strip-bar { background: var(--info); }
+.strip-fail .strip-bar { background: var(--fail); }
+.report-preview { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12.5px/1.6 "Geist Mono Variable", ui-monospace, monospace; max-height: 70vh; overflow: auto; }
+
+.board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.board-col { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; min-height: 200px; transition: border-color 0.12s, background 0.12s; }
+.board-over { border-color: var(--accent); background: var(--raised); }
+.board-head { display: flex; align-items: center; gap: 8px; padding: 2px 4px; }
+.board-key { margin-left: auto; }
+.board-hint { margin: 0 4px 4px; }
+.board-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 68vh; overflow: auto; }
+.board-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--raised); border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: 9px; cursor: grab; }
+.board-card:hover { border-color: var(--line-strong); }
+.board-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.board-card.sev-high { border-left-color: var(--fail); }
+.board-card.sev-medium { border-left-color: var(--warn); }
+.board-card-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.board-title { font-size: 13px; line-height: 1.4; }
+.board-evidence { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "Geist Mono Variable", ui-monospace, monospace; }
+.board-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.board-empty { border: 1px dashed var(--line-strong); border-radius: 9px; padding: 14px; text-align: center; }
+@media (max-width: 900px) { .board { grid-template-columns: 1fr; } }
+
+.line-card { display: flex; flex-direction: column; gap: 10px; }
+.line-card h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.line-going { border-color: var(--info); }
+.line-when { margin: 0; }
+.stations { list-style: none; margin: 0; padding: 0; display: flex; align-items: stretch; gap: 6px; flex-wrap: wrap; }
+.station-arrow { display: grid; place-items: center; color: var(--faint); }
+.station-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 190px; height: 100%; padding: 10px 12px; text-align: left; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; color: var(--text); font: inherit; cursor: pointer; }
+.station-body:disabled { cursor: default; }
+.station-body:not(:disabled):hover { border-color: var(--line-strong); }
+.station-on .station-body { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.station-no { font-size: 11px; font-weight: 700; color: var(--faint); letter-spacing: 0.06em; }
+.station-no::before { content: "STATION "; }

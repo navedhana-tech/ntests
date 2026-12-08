@@ -96,7 +96,7 @@ function ComingUp({ plans, runs }: { plans: Plan[]; runs: Run[] }) {
     <ul className="coming-up">
       {next.map(({ p, at }) => (
         <li key={p.id}>
-          <button className="link-btn" onClick={() => navigate(`/p/${p.projectId}?tab=plans`)}>
+          <button className="link-btn" onClick={() => navigate(`/p/${p.projectId}?tab=lines`)}>
             {p.name} on {projects.find((x) => x.project.id === p.projectId)?.project.name ?? "a client"}
           </button>
           <span className="muted"> {dayWord(at, now)}</span>

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
-import { Activity, Circle, ClipboardList, Factory, FolderPlus, Inbox as InboxIcon, LayoutGrid, Search, Settings as SettingsIcon, Users } from "lucide-react";
+import { Activity, Bug, Circle, ClipboardList, Factory, FolderPlus, Inbox as InboxIcon, LayoutGrid, ListOrdered, Search, Settings as SettingsIcon, Users } from "lucide-react";
 import { api, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { atAGlance, useLive, type Live } from "../screens/floor/live";
@@ -125,8 +125,10 @@ export function Shell() {
             {waiting > 0 && <span className="nav-count" aria-label={`${waiting} waiting on you`}>{waiting}</span>}
           </NavLink>
           <NavLink to="/clients" className="nav-item"><LayoutGrid size={16} /> Clients</NavLink>
-          <NavLink to="/runs" className="nav-item"><ClipboardList size={16} /> Work orders</NavLink>
+          <NavLink to="/tickets" className="nav-item"><Bug size={16} /> Bug board</NavLink>
           <NavLink to="/team" className="nav-item"><Users size={16} /> Team</NavLink>
+          <NavLink to="/lines" className="nav-item"><ListOrdered size={16} /> Lines</NavLink>
+          <NavLink to="/runs" className="nav-item"><ClipboardList size={16} /> Work orders</NavLink>
           <div className="nav-section">
             <span>Clients</span>
             <button className="icon-btn" title="New client" aria-label="New client" onClick={() => setNewProject(true)}><FolderPlus size={15} /></button>

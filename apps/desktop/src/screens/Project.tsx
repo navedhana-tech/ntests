@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import { Download, ExternalLink, FileCode, FileText, Play, Radio, Wrench } from "lucide-react";
+import { Download, ExternalLink, FileText, Play, Radio } from "lucide-react";
 import { api, onRunUpdate } from "../api/client";
 import type { Project as ProjectT, Understanding } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
@@ -11,11 +11,10 @@ import { PlansTab } from "./Plans";
 import { FlowsTab, JourneysTab, LearnedTab, PagesTab } from "./Knowledge";
 import { FindingsTab } from "./Findings";
 import { ProjectSettings } from "./ProjectSettings";
+import { Coverage } from "./clients/Coverage";
 import { openExternal } from "./util";
 
-type Tab = "overview" | "findings" | "flows" | "pages" | "journeys" | "learned" | "runs" | "plans" | "settings";
-
-function Overview({ u, onTab }: { u: Understanding; onTab: (t: Tab) => void }) {
+function Overview({ u, onTab }: { u: Understanding; onTab: (t: string) => void }) {
   const o = u.overview;
   const rules = o.rules;
   const broken = u.flows.filter((f) => f.verdict === "did_not_work" && f.intent === "normal").slice(0, 5);
@@ -126,18 +125,76 @@ function RunsTab({ project }: { project: ProjectT }) {
   );
 }
 
+type Tab = "brief" | "coverage" | "tickets" | "sitemap" | "history" | "lines" | "report";
+type SiteView = "flows" | "pages" | "journeys" | "learned";
+/** Tabs before the client page was regrouped, so old links (notifications, bookmarks) still land well */
+const OLD: Record<string, [Tab, SiteView?]> = {
+  overview: ["brief"], settings: ["brief"], findings: ["tickets"], runs: ["history"], plans: ["lines"],
+  flows: ["sitemap", "flows"], pages: ["sitemap", "pages"], journeys: ["sitemap", "journeys"], learned: ["sitemap", "learned"],
+};
+const TABS: Tab[] = ["brief", "coverage", "tickets", "sitemap", "history", "lines", "report"];
+
+/** How the site's results changed between visits: what broke and what was fixed, newest visit first. */
+function Changes({ u }: { u: Understanding }) {
+  if (u.changes.length === 0) return <p className="muted">No flow changed its result between visits yet.</p>;
+  const visits = [...new Set(u.changes.map((c) => c.afterVisit))].sort((a, b) => b - a);
+  return (
+    <div className="stack">
+      {visits.map((v) => (
+        <div key={v} className="card">
+          <h3>Visit {v}</h3>
+          <ul className="list">
+            {u.changes.filter((c) => c.afterVisit === v).map((c) => (
+              <li key={c.flowId} className="selectable">
+                {c.kind === "broke" ? <Badge tone="fail">Broke</Badge> : <Badge tone="pass">Fixed</Badge>} {c.goal} <span className="mono muted small">{c.page}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Report({ project }: { project: ProjectT }) {
+  const { toast } = useApp();
+  const { data, error, loading, reload } = useLoad(() => api.reportMarkdown(project.id), [project.id]);
+  const [exporting, setExporting] = useState(false);
+  const exportReport = async () => {
+    setExporting(true);
+    try {
+      toast(`Client report saved to ${await api.exportReport(project.id)}`, "pass");
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    } finally {
+      setExporting(false);
+    }
+  };
+  return (
+    <div className="stack">
+      <div className="toolbar">
+        <p className="muted grow">The report to hand over: what the site is, what was tested, the tickets you decided are bugs, and what's still open. Saved as Markdown in your Downloads folder.</p>
+        <Button kind="primary" onClick={exportReport} busy={exporting}><Download size={15} /> Save the report</Button>
+      </div>
+      {error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Loading /> : <pre className="card report-preview selectable">{data}</pre>}
+    </div>
+  );
+}
+
 export function Project() {
   const { projectId = "" } = useParams();
   const [params, setParams] = useSearchParams();
-  const tab = (params.get("tab") as Tab) ?? "overview";
-  const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
+  const asked = params.get("tab") ?? "brief";
+  const [tab, oldView] = OLD[asked] ?? [TABS.includes(asked as Tab) ? (asked as Tab) : "brief"];
+  const view = (params.get("view") as SiteView) ?? oldView ?? "flows";
+  const setTab = (t: Tab, v?: SiteView) => setParams(v ? { tab: t, view: v } : { tab: t }, { replace: true });
   const navigate = useNavigate();
-  const { projects, toast } = useApp();
+  const { projects, toast, live } = useApp();
   const summary = projects.find((p) => p.project.id === projectId);
   const project = useLoad(() => api.getProject(projectId), [projectId]);
   const understanding = useLoad(() => api.understanding(projectId), [projectId]);
+  const tickets = useLoad(() => api.listFindings(projectId), [projectId, summary?.openFindings]);
   const [runOpen, setRunOpen] = useState(false);
-  const [exporting, setExporting] = useState(false);
   const [testsBusy, setTestsBusy] = useState<"" | "export" | "repair">("");
 
   // What a run learns shows here as soon as it ends
@@ -149,18 +206,7 @@ export function Project() {
   const u = understanding.data;
   const running = summary?.running;
 
-  const exportReport = async () => {
-    setExporting(true);
-    try {
-      toast(`Client report saved to ${await api.exportReport(p.id)}`, "pass");
-    } catch (e) {
-      toast((e as Error).message, "fail");
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  // Both run as the Playwright tests agent, so their log, findings and end show on the run page like any run
+  // Both run as the Automation engineer, so their log, tickets and end show on the work order like any other
   const playwright = async (repair: boolean) => {
     setTestsBusy(repair ? "repair" : "export");
     try {
@@ -172,71 +218,76 @@ export function Project() {
       setTestsBusy("");
     }
   };
+  const onOverviewTab = (t: string) => {
+    const [to, v] = OLD[t] ?? ["brief"];
+    setTab(to, v);
+  };
 
   const tabs: { id: Tab; label: string; count?: number }[] = [
-    { id: "overview", label: "Overview" },
-    { id: "findings", label: "Bug tickets", count: summary?.openFindings },
-    { id: "flows", label: "Flows", count: u?.flows.filter((f) => f.timesDone > 0).length },
-    { id: "pages", label: "Pages", count: u?.pages.length },
-    { id: "journeys", label: "Journeys", count: u?.journeys.length },
-    { id: "learned", label: "What the analyst learned" },
-    { id: "runs", label: "Work orders" },
-    { id: "plans", label: "Lines" },
-    { id: "settings", label: "Settings" },
+    { id: "brief", label: "Brief" },
+    { id: "coverage", label: "Coverage" },
+    { id: "tickets", label: "Bug tickets", count: summary?.openFindings },
+    { id: "sitemap", label: "Site map", count: u?.pages.length },
+    { id: "history", label: "History" },
+    { id: "lines", label: "Lines" },
+    { id: "report", label: "Report" },
   ];
+  const nothingYet = (
+    <Empty icon={<FileText size={28} />} title="Nothing learned yet" action={!running && <Button kind="primary" onClick={() => setRunOpen(true)}><Play size={15} /> Give the first work order</Button>}>
+      Nobody on the team has visited {p.url} yet. A first work order for the Site analyst reads the site, tries what each page offers, and writes down what they understood.
+    </Empty>
+  );
+  const needsU = (show: (u: Understanding) => ReactNode) =>
+    understanding.error ? <ErrorBox message={understanding.error} onRetry={understanding.reload} /> : !u ? (understanding.loading ? <Loading /> : nothingYet) : show(u);
 
   return (
-    <div className="page">
+    <div className={`page${tab === "tickets" ? " page-wide" : ""}`}>
       <PageHeader
         title={<>{p.name} <Badge tone={p.environment === "production" ? "warn" : "muted"}>{p.environment}</Badge></>}
         subtitle={<button className="link mono" onClick={() => openExternal(p.url)}>{p.url} <ExternalLink size={12} /></button>}
-        actions={
+        actions={running ? (
           <>
-            <Button onClick={exportReport} busy={exporting} title="Save a Markdown report for the client to your Downloads folder"><Download size={15} /> Client report</Button>
-            {u && (
-              <>
-                <Button onClick={() => playwright(false)} busy={testsBusy === "export"} disabled={!!testsBusy} title="The Automation engineer writes the flows that worked as Playwright tests, in the client's playwright folder">
-                  <FileCode size={15} /> Export tests
-                </Button>
-                <Button onClick={() => playwright(true)} busy={testsBusy === "repair"} disabled={!!testsBusy} title="The Automation engineer runs the Playwright tests and repairs those whose controls moved; a changed result becomes a bug ticket">
-                  <Wrench size={15} /> Repair tests
-                </Button>
-              </>
-            )}
-            {running ? (
-              <>
-                {/* Another staff member can start beside the one working */}
-                <Button onClick={() => setRunOpen(true)}><Play size={15} /> New work order</Button>
-                <Button kind="primary" onClick={() => navigate(`/runs/${running.id}`)}><Radio size={15} className="pulse" /> Watch the work</Button>
-              </>
-            ) : (
-              <Button kind="primary" onClick={() => setRunOpen(true)}><Play size={15} /> New work order</Button>
-            )}
+            {/* Another staff member can start beside the one working */}
+            <Button onClick={() => setRunOpen(true)}><Play size={15} /> New work order</Button>
+            <Button kind="primary" onClick={() => navigate(`/runs/${running.id}`)}><Radio size={15} className="pulse" /> Watch the work</Button>
           </>
-        }
+        ) : <Button kind="primary" onClick={() => setRunOpen(true)}><Play size={15} /> New work order</Button>}
       >
-        <Tabs tabs={tabs} value={tab} onChange={setTab} />
+        <Tabs tabs={tabs} value={tab} onChange={(t) => setTab(t)} />
       </PageHeader>
-      {running && tab !== "runs" && (
+      {running && tab !== "history" && (
         <div className="banner banner-info">
           <Radio size={15} className="pulse" /> A work order started {timeAgo(running.startedAt)} is going on. <button className="link" onClick={() => navigate(`/runs/${running.id}`)}>Watch it live</button>
         </div>
       )}
-      {tab === "settings" ? <ProjectSettings project={p} onSaved={project.reload} /> :
-        tab === "runs" ? <RunsTab project={p} /> :
-        tab === "plans" ? <PlansTab project={p} /> :
-        tab === "findings" ? <FindingsTab project={p} /> :
-        understanding.error ? <ErrorBox message={understanding.error} onRetry={understanding.reload} /> :
-        !u ? (understanding.loading ? <Loading /> : (
-          <Empty icon={<FileText size={28} />} title="Nothing learned yet" action={!running && <Button kind="primary" onClick={() => setRunOpen(true)}><Play size={15} /> Give the first work order</Button>}>
-            Nobody on the team has visited {p.url} yet. A first work order for the Site analyst reads the site, tries what each page offers, and writes down what they understood.
-          </Empty>
-        )) :
-        tab === "overview" ? <Overview u={u} onTab={setTab} /> :
-        tab === "flows" ? <FlowsTab u={u} /> :
-        tab === "pages" ? <PagesTab u={u} /> :
-        tab === "journeys" ? <JourneysTab u={u} /> :
-        <LearnedTab project={p} u={u} />}
+      {tab === "brief" ? (
+        <div className="stack">
+          {needsU((u) => <Overview u={u} onTab={onOverviewTab} />)}
+          <h2 className="section-title">What you told the team</h2>
+          <ProjectSettings project={p} onSaved={project.reload} />
+        </div>
+      ) : tab === "coverage" ? (
+        <Coverage u={u} runs={(live.runs ?? []).filter((r) => r.projectId === p.id)} tickets={tickets.data ?? []}
+          onStart={() => setRunOpen(true)} onTests={playwright} testsBusy={testsBusy} />
+      ) : tab === "tickets" ? <FindingsTab project={p} /> :
+        tab === "lines" ? <PlansTab project={p} /> :
+        tab === "report" ? <Report project={p} /> :
+        tab === "history" ? (
+          <div className="stack">
+            <RunsTab project={p} />
+            <h2 className="section-title">What changed between visits</h2>
+            {needsU((u) => <Changes u={u} />)}
+          </div>
+        ) : needsU((u) => (
+          <div className="stack">
+            <div className="segmented" role="tablist" aria-label="Site map">
+              {([["flows", "Flows"], ["pages", "Pages"], ["journeys", "Journeys"], ["learned", "What the analyst learned"]] as [SiteView, string][]).map(([id, label]) => (
+                <button key={id} role="tab" aria-selected={view === id} className={view === id ? "active" : ""} onClick={() => setTab("sitemap", id)}>{label}</button>
+              ))}
+            </div>
+            {view === "pages" ? <PagesTab u={u} /> : view === "journeys" ? <JourneysTab u={u} /> : view === "learned" ? <LearnedTab project={p} u={u} /> : <FlowsTab u={u} />}
+          </div>
+        ))}
       {runOpen && <RunModal project={p} onClose={() => setRunOpen(false)} />}
     </div>
   );

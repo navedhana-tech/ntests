@@ -226,6 +226,17 @@ agent (`backend/dev/fake-agent`) and a real client, screenshots in `docs/desktop
    showed "Waiting in line", then Working when its station started. Screenshots 30 and 31.
 4. **Clients, coverage, bug board, lines.** Client page tabs, coverage grid, the board with drag and keys, lines.
    *Check:* triage from the board matches `ntests findings`; a line runs and lights its stations.
+   *Done*: the client page's tabs are Brief (what the site is, then what you told the team), Coverage, Bug tickets,
+   Site map (flows, pages, journeys, what the analyst learned), History (work orders, what changed between visits),
+   Lines and Report (preview and save); old `?tab=` links still land on the right tab. `screens/clients/Coverage.tsx`
+   draws six kinds of testing from `understanding` (which now carries the analyst's page checks, `quality`), the
+   client's tickets and runs; a client card has a strip of the first three. `screens/tickets/Board.tsx` is the board,
+   on its own screen at `/#/tickets` for every client and on each client's tab. `screens/lines/LineCard.tsx` draws a
+   line as stations lit by its latest job, on each client's Lines tab and at `/#/lines` for every client. Checked
+   against `ntests serve`: the Nightly line, started by the scheduler, lit Working, Waiting in line, then Done for each
+   station without reloading; a ticket moved with the 2 key and one dragged to Fixed read `not_a_bug` and `fixed` in
+   `ntests findings`, and the keyboard focus followed the moved ticket. Not done: a "reopened" mark (the backend keeps
+   no status history), and log lines in a ticket (a finding doesn't point at them). Screenshots 32 to 35.
 5. **Talking back (backend and agents).**
    - **Hints**: the composer sends `hint {text}` on stdin (protocol v2 already defines it; `runner.send` carries it,
      and `api.py` gets a `send_hint` command). The learner reads hints between actions and adds them to its next
