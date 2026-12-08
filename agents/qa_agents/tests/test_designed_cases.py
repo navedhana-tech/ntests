@@ -123,8 +123,8 @@ def test_a_write_whose_records_name_their_owner_is_tried_signed_out(tmp_path):
     cases = build_cases(_accounts_site(tmp_path, booking={'message': 'Seat booked', 'bookings': [{'id': 1, 'note': 'x', 'user_id': 1}]}))
     signed_out = [c for c in cases if c.title.startswith('Signed out:')]
     assert [c.title for c in signed_out] == ['Signed out: Book seat without signing in'], 'signing up is for visitors: it has a password field'
-    assert signed_out[0].oracle == {'refused': True, 'signed_out': True} and signed_out[0].weight == 'confirmable'
-    assert 'bookings[].user_id' in signed_out[0].expected and len(signed_out[0].flows) == 1, 'no sign-in run before it'
+    assert signed_out[0].oracle == {'resend_signed_out': {'request': 'POST /api/bookings'}} and signed_out[0].weight == 'confirmable'
+    assert 'bookings[].user_id' in signed_out[0].expected and len(signed_out[0].flows) >= 1
 
 
 def test_a_write_only_ever_done_signed_in_asks_for_review_when_nothing_names_an_owner(tmp_path):
@@ -132,10 +132,12 @@ def test_a_write_only_ever_done_signed_in_asks_for_review_when_nothing_names_an_
     assert case.weight == 'review' and 'only ever done signed in' in case.expected
 
 
-def test_a_page_that_sends_a_visitor_to_sign_in_refused_them():
-    case = TestCase(kind='access', title='t', flows=['a'], oracle={'refused': True, 'signed_out': True}, expected='')
-    from qa_agents.functional.runner import judge
-    assert judge(case, [], None, None, {'sent_away': '/signin'})[0] == PASSED
+def test_a_write_sent_again_with_no_session_must_be_refused():
+    case = TestCase(kind='access', title='t', flows=['a'], oracle={'resend_signed_out': {'request': 'POST /api/bookings'}}, expected='')
+    run = {'flow': 'a', 'verdict': 'worked', 'reply': [], 'tone': '', 'typed': {}, 'calls': [], 'went_to': '', 'page': ''}
+    verdict = lambda status: _against_oracle(case, [run], run, None, None, {'resent': {'status': status, 'answer': ''}})[0]
+    assert [verdict(s) for s in (401, 403, 0, 201, 500, None)] == [PASSED, PASSED, PASSED, FAILED, FAILED, INCONCLUSIVE]
+    assert _against_oracle(case, [run], {**run, 'verdict': 'did not work'}, None, None, {})[0] == BLOCKED
 
 
 def test_a_sign_in_page_saying_the_email_back_is_no_place_to_read_an_account_back(tmp_path):
@@ -184,4 +186,5 @@ def test_the_server_must_refuse_the_request_with_the_field_empty():
     assert taken[0] == FAILED and 'took email empty before' in taken[1], 'an empty email is taken: an account was made with none'
     assert judged({'status': 409, 'key': 'email', 'answer': '{"message": "That username is taken"}'})[0] == INCONCLUSIVE
     assert judged({'why': 'the form did not send it'})[0] == INCONCLUSIVE
+    assert judged({'status': 0, 'key': 'email'})[0] == INCONCLUSIVE, 'a redirect may lead to success or back to the form'
     assert judged({'status': 201, 'key': 'email'}, {**last, 'verdict': 'did_not_work'})[0] == BLOCKED, 'no request to send again'

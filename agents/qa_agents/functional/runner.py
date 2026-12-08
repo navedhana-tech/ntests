@@ -87,8 +87,6 @@ def _took_write(observation: dict[str, Any]) -> bool:
 def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, extra: dict[str, Any]) -> tuple[str, str]:
     """(status, what actually happened) for one case, from the observations its flows left, in order, the page just before and
     just after its last flow, and what the runner checked itself (endpoint answers, a reload)."""
-    if extra.get('sent_away'):
-        return PASSED, f"refused: it sent the browser to {extra['sent_away']}, so signing in comes first"
     if len(runs) < len(case.flows):
         return NOT_RUN, f'{len(runs)} of {len(case.flows)} steps could be run'
     setup, last = runs[:-1], runs[-1]
@@ -111,6 +109,8 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         status, request = resent.get('status'), oracle['resend_without']['request']
         if status is None:
             return INCONCLUSIVE, resent.get('why') or f'{request} was sent again but not answered'
+        if status == 0:
+            return INCONCLUSIVE, f'{request} answered with a redirect, which could be to a success page or to the form again'
         key = resent['key']
         if status == 409:
             # "Already taken" about the very field left empty: a record with it empty exists, so the server took one before.
@@ -121,6 +121,18 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         if 400 <= status < 500:
             return PASSED, f"refused: {status} to {request} with {key} empty"
         return FAILED, f"the server {'broke' if status >= 500 else 'accepted it'}: {status} to {request} with {key} empty"
+    if 'resend_signed_out' in oracle:
+        if last['verdict'] != 'worked':
+            return BLOCKED, f'the form itself did not work, so it sent no request to send again: {said}'
+        resent = extra.get('resent') or {}
+        status, request = resent.get('status'), oracle['resend_signed_out']['request']
+        if status is None:
+            return INCONCLUSIVE, resent.get('why') or f'{request} was sent again but not answered'
+        if status == 0:
+            return PASSED, f'refused: {request} with no session answered with a redirect, as to sign in'
+        if 400 <= status < 500:
+            return PASSED, f'refused: {status} to {request} with no session'
+        return FAILED, f"the server {'broke' if status >= 500 else 'accepted it'}: {status} to {request} with no session, as from a visitor who never signed in"
     if oracle.get('answers'):
         answered = [c.rsplit(' ', 1) for c in last['calls']]
         broke = [f'{call} {status}' for call, status in answered if status.startswith('5')]
@@ -337,10 +349,7 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
             _add_plan(memory, plan, plan['steps'])
     try:
         first = next((f for f in memory.flows() if f.id == flows[0]), None)
-        signed_out = bool(case.oracle.get('signed_out'))
-        if signed_out:
-            await browser.sign_out()  # a browser kept signed in, as the app may give, would test nothing
-        elif first is not None:
+        if first is not None:
             await _signed_in_for(first.url, agent, browser, memory)  # a case behind a login starts signed in
         await agent.run_flows(flows[:-1])  # opens the start page, then runs what the case depends on
         pending = next((p for p in case.plans if p['id'] == flows[-1] and _waits_for_typed(p)), None)
@@ -366,11 +375,7 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         if state and not state['enabled']:
             extra['switched_off'] = last.steps[0].get('name')
         seen_calls = {c.get('id') for c in browser.calls}  # by id: the browser keeps only its last 100 calls, so positions shift
-        landed = page_type_of(await browser.current_url())
-        if signed_out and last is not None and landed not in _shown_for(memory, last.url):
-            extra['sent_away'] = landed  # the page itself wants a sign-in: refused before anything could be sent
-        else:
-            await agent.run_flows(flows[-1:], open_start=False)
+        await agent.run_flows(flows[-1:], open_start=False)
         after = await browser.read_page()
         if case.oracle.get('reads_back'):
             extra['read_back'] = {}
@@ -401,6 +406,14 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         if 'resend_without' in case.oracle:
             extra['resent'] = await _resend_without(case.oracle['resend_without'], browser, seen_calls,
                                                     memory.observations._rows('AND id > ?', (start,)))
+        if 'resend_signed_out' in case.oracle:
+            request = case.oracle['resend_signed_out']['request']
+            call = _sent(request, browser, seen_calls)
+            if call is None:
+                extra['resent'] = {'why': f'the form did not send {request} with a body'}
+            else:
+                status, answer = await browser.send_again(call, call['body'], signed_out=True)
+                extra['resent'] = {'status': status, 'answer': answer}
         if case.oracle.get('reload_keeps'):
             kept = {f for f in facts_from_storage(await browser.storage_state() or {}) if f.startswith(('cookie:', 'local:', 'session:'))}
             await browser.open_url(after.url)
@@ -423,11 +436,16 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
     return done
 
 
+def _sent(request: str, browser: Any, seen_calls: set[Any]) -> dict[str, Any] | None:
+    """The newest call with a body the last flow made to this request ("POST /api/x")."""
+    method, route = request.split(' ', 1)
+    return next((c for c in reversed(browser.calls) if c.get('id') not in seen_calls and c.get('method') == method and c.get('body')
+                 and page_type_of(urlsplit(str(c.get('url'))).path) == route), None)
+
+
 async def _resend_without(wanted: dict[str, str], browser: Any, seen_calls: set[Any], runs: list[dict[str, Any]]) -> dict[str, Any]:
     """The last flow's request, sent again with one field empty: {'status', 'key'} or {'why'} it could not be."""
-    method, route = wanted['request'].split(' ', 1)
-    call = next((c for c in reversed(browser.calls) if c.get('id') not in seen_calls and c.get('method') == method and c.get('body')
-                 and page_type_of(urlsplit(str(c.get('url'))).path) == route), None)
+    call = _sent(wanted['request'], browser, seen_calls)
     value = str((runs[-1]['typed'] if runs else {}).get(wanted['field'], ''))
     if call is None:
         return {'why': f"the form did not send {wanted['request']} with a body"}

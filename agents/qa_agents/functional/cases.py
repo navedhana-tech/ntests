@@ -61,6 +61,7 @@ ORACLES = {
     'page_ok': 'the page loads without an error status, a server error or a JavaScript error',
     'reads_back': 'the flow worked, and a page where its result shows holds the values it sent',
     'resend_without': "the form's own request, sent again with one field empty, is refused (4xx)",
+    'resend_signed_out': "the form's own request, sent again with no session, is refused (4xx or a redirect)",
     'answers': 'the form was sent and answered without a server error',
 }
 TYPED = '{typed}'  # in a plan's step: the longest value the flow before it typed, known only once that flow has run
@@ -171,12 +172,13 @@ def _access(k: _Knowledge) -> list[TestCase]:
     return cases
 
 
-OWNER = re.compile(r'(^|[._\]])(user|owner|account|customer|member|author)(_?id)?$', re.IGNORECASE)
+OWNER = re.compile(r'(^|[._\]])(user|owner|account|customer|member|author|(created|updated|modified)_by)(_?id)?$', re.IGNORECASE)
 
 
 def _signed_out(k: _Knowledge, drafted: list[TestCase]) -> list[TestCase]:
-    """A write a site with sign-in has only seen done signed in, or whose records name their owner (user_id), tried by a
-    visitor who never signed in: it must be refused or sent to sign in. An owner's field is the site's own word that such a
+    """A write a site with sign-in has only seen done signed in, or whose records name their owner (user_id), sent again
+    with no session, as by a visitor who never signed in: it must be refused. The form is filled signed in, so a page that
+    hides it from visitors still yields the request, and only the server's own answer is judged. An owner's field is the site's own word that such a
     record belongs to someone; seen only signed in is a guess, so that alone asks for review. A form with a password field
     makes accounts, which visitors do, so it gets none."""
     # ponytail: a site that lets guests check out and still names an owner field would be called wrong here; a requirement can say so
@@ -198,9 +200,9 @@ def _signed_out(k: _Knowledge, drafted: list[TestCase]) -> list[TestCase]:
         owner = next((p for p in key_paths(answers.get(request)) if OWNER.search(p)), '')
         if owner or only_signed_in:
             why = f'its records name their owner ({owner})' if owner else 'it was only ever done signed in'
-            cases.append(TestCase(kind=ACCESS, title=f"Signed out: {op['name']} without signing in", flows=[flow],
-                                  oracle={'refused': True, 'signed_out': True}, fresh_session=True,
-                                  expected=f'A visitor who never signed in is refused or sent to sign in: {why}',
+            cases.append(TestCase(kind=ACCESS, title=f"Signed out: {op['name']} without signing in", flows=[*k.setup_for(flow), flow],
+                                  oracle={'resend_signed_out': {'request': request}},
+                                  expected=f'{request} sent with no session, as by a visitor who never signed in, is refused: {why}',
                                   evidence=[f"operation:{op['id']}", f'api:{request}'], weight=CONFIRMABLE if owner else REVIEW, pages=[op['page']]))
     return cases
 

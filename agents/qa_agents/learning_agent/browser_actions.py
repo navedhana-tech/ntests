@@ -978,20 +978,21 @@ class BrowserActions:
         except Exception:
             return None  # gone from the browser's buffer, or not JSON after all
 
-    async def send_again(self, call: dict[str, Any], body: str) -> tuple[int | None, str]:
+    async def send_again(self, call: dict[str, Any], body: str, signed_out: bool = False) -> tuple[int | None, str]:
         """A write the page itself sent, sent again from the page with another body: same method, address, content type and
-        cookies. Only a write the gate already let through, to an address a link could open, and never a delete. Gives the
-        status and the start of the answer, or (None, '') when it was not sent or not answered."""
+        cookies, or with no cookies at all when signed_out, as a visitor who never signed in would send it. Only a write the gate
+        already let through, to an address a link could open, and never a delete. Redirects aren't followed: one answers 0.
+        Gives the status and the start of the answer, or (None, '') when it was not sent or not answered."""
         method, url = str(call.get('method') or ''), str(call.get('url') or '')
         if method not in ('POST', 'PUT', 'PATCH') or self._judge_as_link(url, url).decision != SafetyDecisionStatus.ALLOWED:
             return None, ''
         page = await self.session.get_current_page()
         if page is None:
             return None, ''
-        script = ("(m, u, b, t) => fetch(u, {method: m, body: b, headers: t ? {'Content-Type': t} : {}, credentials: 'same-origin'})"
+        script = ("(m, u, b, t, c) => fetch(u, {method: m, body: b, headers: t ? {'Content-Type': t} : {}, credentials: c, redirect: 'manual'})"
                   ".then(async r => r.status + ' ' + (await r.text()).slice(0, 300)).catch(() => '')")
         try:
-            answer = str(await page.evaluate(script, method, url, body, call.get('sent_as') or ''))
+            answer = str(await page.evaluate(script, method, url, body, call.get('sent_as') or '', 'omit' if signed_out else 'same-origin'))
         except Exception:
             return None, ''
         status, _, text = answer.partition(' ')
