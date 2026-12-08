@@ -381,6 +381,39 @@ class _FieldErrorSite(_Site):
         return _page('Nothing', '', ''), None
 
 
+class _OneFieldSite(_Site):
+    """A one-field form whose reply is printed inside the form, under its button: the form's answer, not the field's."""
+    key = None
+
+    def get(self, path):
+        form = ('<form><label>Email <input id="e" name="email" type="email"></label><button type="submit">Reset password</button>'
+                '<p role="status">A new password was sent to your email</p></form>')
+        return _page('Forgot your password?', '', form) if path == '/' else None
+
+    def post(self, path, fields):
+        return _page('Nothing', '', ''), None
+
+
+def test_a_reply_under_a_one_field_forms_button_is_not_that_fields_error():
+    around = {field.get('ax_name'): text for field, text in asyncio.run(_around(_OneFieldSite()))}
+    assert 'A new password was sent' not in around.get('Email', '')
+
+
+async def _around(site_maker):
+    site = RunningSite(site_maker)
+    url = site.start()
+    session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
+    await session.start()
+    try:
+        actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+        await actions.open_url(url)
+        page = await actions.read_page()
+        return await actions.text_around_fields(next(c for c in page.controls if is_submit_type(c)))
+    finally:
+        await session.kill()
+        site.stop()
+
+
 def test_an_error_is_tied_to_the_field_whose_box_holds_it():
     async def look():
         site = RunningSite(_FieldErrorSite())

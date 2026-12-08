@@ -97,7 +97,11 @@ _STATUS_JS = """(message) => {
 _AROUND_FIELD_JS = """function() {
     const fields = 'input:not([type=hidden]),select,textarea';
     let box = this;
-    while (box.parentElement && box.parentElement !== document.body && box.parentElement.querySelectorAll(fields).length === 1) box = box.parentElement;
+    // A box holding the form's button is the whole form: in a one-field form, like "Forgot password", climbing to it made the
+    // form's own reply ("A new password was sent") read as that field refused
+    const buttons = 'button,input[type=submit],input[type=button],input[type=image],[role=button]';
+    while (box.parentElement && box.parentElement !== document.body && box.parentElement.querySelectorAll(fields).length === 1
+           && !box.parentElement.querySelector(buttons)) box = box.parentElement;
     const ids = [this.getAttribute('aria-errormessage'), this.getAttribute('aria-describedby')].join(' ').split(/\\s+/).filter(Boolean);
     const linked = ids.map(id => (document.getElementById(id)?.innerText || '').trim()).filter(Boolean);
     return [box.innerText || '', ...linked].join('\\n');
