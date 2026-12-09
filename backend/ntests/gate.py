@@ -93,7 +93,7 @@ def _when(text: str) -> float:
 
 def result_files(project: Project, build: str = '', runs: list[Run] | None = None) -> list[Path]:
     """The `qa` result files of a build: those tagged with it, or those the given runs of the app wrote while they ran."""
-    folder = paths.projects_dir() / project.id / 'runs'
+    folder = paths.projects_dir() / project.id / 'test_runs'  # where qa keeps each run (agents/qa_agents/cli.py)
     files = sorted(folder.glob('*/results.json')) if folder.is_dir() else []
     if runs is not None:
         spans = [(_when(r.started_at) - 5, _when(r.ended_at) + 60 if r.ended_at else float('inf')) for r in runs]

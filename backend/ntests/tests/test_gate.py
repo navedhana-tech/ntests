@@ -25,7 +25,7 @@ def _case(title, status, weight='confirmable', kind='api', case_id=''):
 
 
 def _results(project, build, results, bugs=(), name='20261209-100000-api'):
-    folder = paths.projects_dir() / project.id / 'runs' / name
+    folder = paths.projects_dir() / project.id / 'test_runs' / name
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'results.json').write_text(json.dumps({'project': project.id, 'feature': 'API', 'build': build, 'results': results,
                                                      'bugs': list(bugs)}), encoding='utf-8')
