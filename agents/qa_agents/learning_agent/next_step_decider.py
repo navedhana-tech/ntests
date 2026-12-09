@@ -129,9 +129,11 @@ def is_cell_probe(memory: LearningMemory, flow: LearnedFlow) -> bool:
 
 def priority(memory: LearningMemory, all_flows: list[LearnedFlow], facts: set[str] | None) -> Any:
     """A tier over what a flow would teach, so the action budget goes to what the site is for before the LLM's probes: signing
-    in while signed out, then a form's main operation (fields filled and its button used) not yet done in this visit, then the
+    in while signed out, then a form's main operation (fields filled and its button used) with a field not yet sent in this visit, then the
     rest ("See what X does"), and a table cell last. Returns a function of a flow."""
-    sent = {f.steps[-1].get('component') for f in all_flows if f.intent == 'normal' and f.steps and f.last_run == memory.run and f.verdict == 'worked'}
+    # A form is done in this visit once its fields went through: "Save the role as Viewer" worked, but the name was never sent
+    sent = {(f.steps[-1].get('component'), s.get('component')) for f in all_flows
+            if f.intent == 'normal' and f.steps and f.last_run == memory.run and f.verdict == 'worked' for s in f.steps[:-1]}
     signed_in = SIGNED_IN in (facts or set())
 
     def tier(flow: LearnedFlow) -> int:
@@ -142,8 +144,8 @@ def priority(memory: LearningMemory, all_flows: list[LearnedFlow], facts: set[st
         button = str(flow.steps[-1].get('component') or '')
         if any(_props(memory, s).get('type') == 'password' for s in flow.steps) and not memory.test_data.creates_accounts(button):
             return SIGN_IN_FIRST if not signed_in else PROBE  # signed in already: signing in again teaches little
-        fields = any(str(_props(memory, s).get('tag') or '').lower() in FIELD_TAGS for s in flow.steps[:-1])
-        return MAIN_OPERATION if fields and flow.steps[-1].get('component') not in sent else PROBE
+        fields = [s.get('component') for s in flow.steps[:-1] if str(_props(memory, s).get('tag') or '').lower() in FIELD_TAGS]
+        return MAIN_OPERATION if any((button, f) not in sent for f in fields) else PROBE
     return tier
 
 

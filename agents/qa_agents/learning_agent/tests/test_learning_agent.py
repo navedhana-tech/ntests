@@ -2110,6 +2110,12 @@ def test_the_budget_goes_to_signing_in_and_main_forms_before_probes_and_table_ce
     next_goal = lambda facts: decide_next_step(memory, 'http://x/', controls, set(), set(), facts).flow.goal
     assert next_goal(set()) == 'Sign in', 'signed out, with a way to sign in'
     assert next_goal({'signed_in'}) == 'Book a seat', 'then the form the page is for'
+    when = field('When', index=7)
+    memory.see_page('http://x/', 'T', [*controls, when])
+    memory.add_flow('http://x/', 'Book for a time', 1, [step(when), step(note), step(book)], 'structure', '', 'normal')
+    booked = next(f for f in memory.flows() if f.goal == 'Book a seat')
+    memory.finish_flow(booked, 'done', 'Seat booked', verdict='worked')
+    assert next_goal({'signed_in'}) == 'Book for a time', 'booked, but the When field was never sent'
     from qa_agents.learning_agent.next_step_decider import is_cell_probe
     assert is_cell_probe(memory, next(f for f in memory.flows() if f.goal == 'See what Reads the list does'))
     memory.close()
