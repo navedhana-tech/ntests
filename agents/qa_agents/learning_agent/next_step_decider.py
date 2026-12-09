@@ -14,6 +14,7 @@ from browser_use.agent.views import ActionLoopDetector, compute_action_hash
 from qa_agents.knowledge.memory_graph import page_type_of
 from qa_agents.learning_agent.hints import matches
 from qa_agents.learning_agent.learning_memory import DONE, TODO, LearnedFlow, LearningMemory
+from qa_agents.learning_agent.understanding.site_state import SIGNED_IN
 
 MAIN_FEATURE = 5  # the LLM's importance for what a site mainly exists for
 # What a flow would teach, in points: what the site exists for, then a kind of component never explored (the first tab, the
@@ -110,6 +111,42 @@ def knowledge_gain(memory: LearningMemory, all_flows: list[LearnedFlow]) -> Any:
     return gain
 
 
+FIELD_TAGS, CELL_TAGS, CELL_ROLES = ('input', 'select', 'textarea'), ('td', 'th', 'tr'), ('cell', 'gridcell', 'row', 'rowheader', 'columnheader')
+SIGN_IN_FIRST, MAIN_OPERATION, PROBE, CELL = 2, 1, 0, -1
+
+
+def _props(memory: LearningMemory, step: dict[str, Any]) -> dict[str, Any]:
+    return (memory.node(str(step.get('component') or '')) or {}).get('props') or {}
+
+
+def is_cell_probe(memory: LearningMemory, flow: LearnedFlow) -> bool:
+    """A click on a table cell that is no link or button: it rarely does anything."""
+    if len(flow.steps) != 1:
+        return False
+    props = _props(memory, flow.steps[0])
+    return str(props.get('tag') or '').lower() in CELL_TAGS or str(props.get('role') or '').lower() in CELL_ROLES
+
+
+def priority(memory: LearningMemory, all_flows: list[LearnedFlow], facts: set[str] | None) -> Any:
+    """A tier over what a flow would teach, so the action budget goes to what the site is for before the LLM's probes: signing
+    in while signed out, then a form's main operation (fields filled and its button used) not yet done in this visit, then the
+    rest ("See what X does"), and a table cell last. Returns a function of a flow."""
+    sent = {f.steps[-1].get('component') for f in all_flows if f.intent == 'normal' and f.steps and f.last_run == memory.run and f.verdict == 'worked'}
+    signed_in = SIGNED_IN in (facts or set())
+
+    def tier(flow: LearnedFlow) -> int:
+        if is_cell_probe(memory, flow):
+            return CELL
+        if flow.intent != 'normal' or len(flow.steps) < 2:
+            return PROBE
+        button = str(flow.steps[-1].get('component') or '')
+        if any(_props(memory, s).get('type') == 'password' for s in flow.steps) and not memory.test_data.creates_accounts(button):
+            return SIGN_IN_FIRST if not signed_in else PROBE  # signed in already: signing in again teaches little
+        fields = any(str(_props(memory, s).get('tag') or '').lower() in FIELD_TAGS for s in flow.steps[:-1])
+        return MAIN_OPERATION if fields and flow.steps[-1].get('component') not in sent else PROBE
+    return tier
+
+
 def flow_action(flow: LearnedFlow) -> tuple[str, dict[str, Any]]:
     """A flow as one action for browser-use's loop detector: the controls it uses, whatever is typed, so a re-check with another
     value still counts as the same check."""
@@ -186,8 +223,11 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     # A form that got through is checked; one the site refused isn't, as another flow with other values is how to get it through
     done_checks = {_check_of(f) for f in all_flows if f.times_done and (_check_of(f)[0] != 'form' or f.verdict == 'worked')}
     not_this_run = [f for f in not_this_run if _check_of(f) not in done_checks]
-    gain = knowledge_gain(memory, all_flows)
-    not_this_run.sort(key=lambda f: (-gain(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
+    # A table cell is clicked at most once per page template: one tells what all of them do
+    clicked_cells = {template_of.get(f.page, f.page) for f in all_flows if f.times_done and is_cell_probe(memory, f)}
+    not_this_run = [f for f in not_this_run if not (is_cell_probe(memory, f) and template_of.get(f.page, f.page) in clicked_cells)]
+    gain, tier = knowledge_gain(memory, all_flows), priority(memory, all_flows, facts)
+    not_this_run.sort(key=lambda f: (-tier(f), -gain(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
     if not_this_run:
         return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
 

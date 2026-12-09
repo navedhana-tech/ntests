@@ -27,7 +27,7 @@ from qa_agents.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN,
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor, ProposedFlow
 from browser_use.agent.views import ActionLoopDetector
-from qa_agents.learning_agent.next_step_decider import MAIN_FEATURE, ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, normal_ran_first, times_done, MAX_SAME_CHECKS_PER_VISIT
+from qa_agents.learning_agent.next_step_decider import MAIN_FEATURE, ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, flow_action, is_cell_probe, normal_ran_first, times_done, MAX_SAME_CHECKS_PER_VISIT
 from qa_agents.learning_agent.understanding.api_catalog import body_of
 from qa_agents.learning_agent.understanding.data_checks import REFUSES, RELOAD, REORDER, RESULTS, check_reorder, check_results
 from qa_agents.learning_agent.understanding.experiments import COLD, CONFIRM, REPEAT
@@ -833,7 +833,7 @@ class LearningAgent:
         flows = self.memory.flows()
         by_id = {f.id: f for f in flows}
         due = next((flow_id for flow_id, changes in self.failed_at.items() if self.session_changes > max(changes, 0) and flow_id not in self.retried
-                    and (flow_id not in by_id or normal_ran_first(by_id[flow_id], flows))), None)
+                    and (flow_id not in by_id or (normal_ran_first(by_id[flow_id], flows) and not is_cell_probe(self.memory, by_id[flow_id])))), None)
         if due is None:
             return None
         self.retries_left -= 1

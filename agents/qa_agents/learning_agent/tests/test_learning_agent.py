@@ -2090,3 +2090,26 @@ def test_a_form_that_adds_a_person_by_email_gets_a_fresh_email_and_makes_no_acco
     typed = agent._account_email('alice@example.com', {'type': 'email'}, [], add, False)
     assert typed != 'alice@example.com' and typed.startswith('alice+') and memory.test_data.latest_account() is None
     memory.close()
+
+
+def test_the_budget_goes_to_signing_in_and_main_forms_before_probes_and_table_cells(tmp_path):
+    """The LLM rated "See what Class does" and a table cell above booking: they took the visit, and booking never ran."""
+    memory = LearningMemory(tmp_path, 'site')
+    email, secret, enter = field('Email', 'email', index=1), field('Password', 'password', index=2), button('Sign in', index=3)
+    note, book = field('Note', index=4), button('Book seat', index=5)
+    cell = {**button('Reads the list', index=6), 'tag_name': 'td', 'role': 'cell'}
+    controls = [email, secret, enter, note, book, cell]
+    memory.remember_page_meaning('http://x/', 'Book a seat')
+    memory.remember_controls_understood(controls)
+    memory.see_page('http://x/', 'T', controls)
+    step = lambda c: {'component': component_id(c), 'name': component_name(c), 'value': ''}
+    memory.add_flow('http://x/', 'See what Reads the list does', 5, [step(cell)], 'llm', '', 'normal')
+    memory.add_flow('http://x/', 'See what Note does', 5, [step(note)], 'llm', '', 'normal')
+    memory.add_flow('http://x/', 'Book a seat', 3, [step(note), step(book)], 'llm', '', 'normal')
+    memory.add_flow('http://x/', 'Sign in', 2, [step(email), step(secret), step(enter)], 'llm', '', 'normal')
+    next_goal = lambda facts: decide_next_step(memory, 'http://x/', controls, set(), set(), facts).flow.goal
+    assert next_goal(set()) == 'Sign in', 'signed out, with a way to sign in'
+    assert next_goal({'signed_in'}) == 'Book a seat', 'then the form the page is for'
+    from qa_agents.learning_agent.next_step_decider import is_cell_probe
+    assert is_cell_probe(memory, next(f for f in memory.flows() if f.goal == 'See what Reads the list does'))
+    memory.close()
