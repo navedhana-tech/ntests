@@ -122,7 +122,10 @@ def test_a_designed_flow_joins_the_test_runs_memory_and_types_what_the_flow_befo
                 memory.observations.record(flow, typed, set(), set(), flow.page, [], 'success', [], 'worked', None)
 
     class Browser:
-        controls, calls, url = [], [], 'http://x/employees'
+        url = 'http://x/employees'
+
+        def signals(self):
+            return {'network': []}
 
         async def open_url(self, url):
             self.url = url
@@ -134,7 +137,7 @@ def test_a_designed_flow_joins_the_test_runs_memory_and_types_what_the_flow_befo
             pass
 
         async def read_page(self):
-            return SimpleNamespace(url=self.url, text='Asha Rao 7 | Sales' if len(ran) > 1 else '', items=[], widgets=[], errors=[])
+            return SimpleNamespace(url=self.url, text='Asha Rao 7 | Sales' if len(ran) > 1 else '', items=[], widgets=[], errors=[], controls=[])
 
     async def start():
         async def close():

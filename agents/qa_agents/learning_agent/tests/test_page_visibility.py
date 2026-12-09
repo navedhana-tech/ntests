@@ -8,7 +8,7 @@ import pytest
 
 from browser_use.browser import BrowserProfile, BrowserSession
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
-from qa_agents.learning_agent.browser_actions import BrowserActions
+from qa_agents.drivers.web import WebDriver
 from qa_agents.learning_agent.learning_agent import LearningAgent
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor
@@ -33,7 +33,7 @@ def seen():
         await session.start()
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = BrowserActions(session, gate)
+            actions = WebDriver(session, gate)
             await actions.open_url(url)
             await actions.load_whole_page()
             page = await actions.read_page()
@@ -102,7 +102,7 @@ def test_the_check_reads_what_fields_really_hold():
         await session.start()
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = BrowserActions(session, gate)
+            actions = WebDriver(session, gate)
             await actions.open_url(url + 'transfer')
             page = await actions.read_page()
             submit = next(c for c in page.controls if is_submit_type(c))
@@ -131,7 +131,7 @@ def test_the_gate_stops_an_empty_submit_and_waits_for_a_late_button():
         await session.start()
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = BrowserActions(session, gate)
+            actions = WebDriver(session, gate)
             await actions.open_url(url + 'lookup')
             page = await actions.read_page()
             find = next(c for c in page.controls if c.get('ax_name') == 'Find record')
@@ -165,7 +165,7 @@ def test_the_status_line_changes_nothing_the_agent_sees_or_does():
         await session.start()
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = BrowserActions(session, gate, show_status=True)
+            actions = WebDriver(session, gate, show_status=True)
             await actions.open_url(url)
             await actions.show_status('')
             plain = await actions.read_page()
@@ -206,7 +206,7 @@ def test_a_made_up_password_really_signs_in_and_stays_out_of_what_is_saved(tmp_p
         memory = LearningMemory(tmp_path, '127.0.0.1')
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True, allow_credentials=True, defer_ambiguous_submissions=False))
-            actions = BrowserActions(session, gate, allow_forms=True)
+            actions = WebDriver(session, gate, allow_forms=True)
             agent = LearningAgent(actions, memory, LlmAdvisor(NoLlm(), memory, has_login=True), url + 'sign-in', test_password='Made-Up-Secret-1a')
             await agent.run(30)
             memory.db.execute('PRAGMA wal_checkpoint(FULL)')
@@ -247,7 +247,7 @@ def test_what_the_browser_refuses_in_a_field_is_read_only_after_a_submit():
         await session.start()
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True, defer_ambiguous_submissions=False))
-            actions = BrowserActions(session, gate, allow_forms=True)
+            actions = WebDriver(session, gate, allow_forms=True)
             await actions.open_url(url)
             page = await actions.read_page()
             join = next(c for c in page.controls if is_submit_type(c))
@@ -288,7 +288,7 @@ def test_a_page_reached_by_script_meets_the_same_rules_as_a_link():
         await session.start()
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = BrowserActions(session, gate)
+            actions = WebDriver(session, gate)
             await actions.guard_page_loads()
             await actions.open_url(url)
             page = await actions.read_page()
@@ -319,7 +319,7 @@ def test_what_the_server_is_sent_and_answers_is_recorded():
         await session.start()
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = BrowserActions(session, gate)
+            actions = WebDriver(session, gate)
             await actions.capture_calls_and_errors()
             await actions.open_url(url)
             browser_page = await session.get_current_page()
@@ -353,7 +353,7 @@ def test_storing_something_for_the_site_changes_the_session_fingerprint():
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         await session.start()
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             before, again = await actions.session_state(), await actions.session_state()
             await (await session.get_current_page()).evaluate("() => { localStorage.basket = '1'; return 'stored'; }")
@@ -405,7 +405,7 @@ async def _around(site_maker):
     session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
     await session.start()
     try:
-        actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+        actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
         await actions.open_url(url)
         page = await actions.read_page()
         return await actions.text_around_fields(next(c for c in page.controls if is_submit_type(c)))
@@ -421,7 +421,7 @@ def test_an_error_is_tied_to_the_field_whose_box_holds_it():
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         await session.start()
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             page = await actions.read_page()
             return await actions.text_around_fields(next(c for c in page.controls if is_submit_type(c)))
@@ -441,7 +441,7 @@ def test_a_normal_submit_waits_for_every_empty_field_unless_left_empty_on_purpos
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         await session.start()
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             page = await actions.read_page()
             await actions.use_control(next(c for c in page.controls if c.get('ax_name') == 'Name'), 'Alex', page.url)
@@ -483,7 +483,7 @@ def test_the_repeated_items_of_a_page_are_read_in_order_and_navigation_is_not():
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         await session.start()
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             return (await actions.read_page()).items
         finally:
@@ -500,7 +500,7 @@ def test_a_page_structure_is_read_without_its_navigation():
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         await session.start()
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             return (await actions.read_page()).structure
         finally:
@@ -530,7 +530,7 @@ def test_what_a_page_declares_is_read_from_schema_org_and_its_tables():
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         await session.start()
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             return (await actions.read_page()).entities
         finally:
@@ -553,7 +553,7 @@ def test_components_bigger_than_one_control_are_found_and_get_their_experiments(
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         await session.start()
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url + 'workshops')
             return await actions.read_page()
         finally:

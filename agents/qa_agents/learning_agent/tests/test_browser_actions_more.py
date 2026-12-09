@@ -11,7 +11,7 @@ import pytest
 
 from browser_use.browser import BrowserProfile, BrowserSession
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
-from qa_agents.learning_agent.browser_actions import BrowserActions
+from qa_agents.drivers.web import WebDriver
 from qa_agents.learning_agent.flow_verdict import DOWNLOADS_FILE, WORKED, judge_flow, what_happened
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 from qa_agents.learning_agent.understanding.widgets import widget_flows
@@ -95,7 +95,7 @@ def done(tmp_path_factory):
         await session.start()
         seen: dict = {}
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             await asyncio.sleep(1)
             page = await actions.read_page()

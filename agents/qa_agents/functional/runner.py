@@ -418,13 +418,13 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         if clicked and any(str(w.get('current') or '').strip().lower() == clicked for w in before.widgets if w.get('kind') in ('tabs', 'pagination')):
             extra['already_shown'] = last.steps[0].get('name')
         # A control switched off now, like "Previous" on the first page, rightly changes nothing
-        target = next((c for c in browser.controls if clicked and component_id(c) == last.steps[0].get('component')), None)
-        state = await browser._live_state(target) if target is not None else None
+        target = next((c for c in before.controls if clicked and component_id(c) == last.steps[0].get('component')), None)
+        state = await browser.control_state(target) if target is not None else None
         if state and not state['enabled']:
             extra['switched_off'] = last.steps[0].get('name')
         if 'counts' in case.oracle:
             extra['count_before'] = count_of(await browser.read_json(case.oracle['counts']['endpoint'].split(' ', 1)[1]), case.oracle['counts'])
-        seen_calls = {c.get('id') for c in browser.calls}  # by id: the browser keeps only its last 100 calls, so positions shift
+        seen_calls = {c.get('id') for c in browser.signals()['network']}  # by id: the browser keeps only its last 100 calls, so positions shift
         await agent.run_flows(flows[-1:], open_start=False)
         after = await browser.read_page()
         if 'counts' in case.oracle:
@@ -446,7 +446,7 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
                 after = await browser.read_page()
         if 'endpoint' in case.oracle:
             method, route = case.oracle['endpoint'].split(' ', 1)
-            matching = [c for c in browser.calls if c.get('id') not in seen_calls and c.get('method') == method
+            matching = [c for c in browser.signals()['network'] if c.get('id') not in seen_calls and c.get('method') == method
                         and page_type_of(urlsplit(str(c.get('url'))).path) == route]
             for _ in range(25):  # an answer may still be on its way: up to 5 seconds
                 if all(c.get('status') is not None for c in matching):
@@ -492,7 +492,7 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
 def _sent(request: str, browser: Any, seen_calls: set[Any]) -> dict[str, Any] | None:
     """The newest call with a body the last flow made to this request ("POST /api/x")."""
     method, route = request.split(' ', 1)
-    return next((c for c in reversed(browser.calls) if c.get('id') not in seen_calls and c.get('method') == method and c.get('body')
+    return next((c for c in reversed(browser.signals()['network']) if c.get('id') not in seen_calls and c.get('method') == method and c.get('body')
                  and page_type_of(urlsplit(str(c.get('url'))).path) == route), None)
 
 
@@ -536,9 +536,9 @@ def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headle
     """What run_case() calls for each case: a browser of its own, with the learning agent's safety gate and runner on the test
     run's memory. Forms only where the caller allows them, as for the learning agent."""
     from qa_agents.llm.inference import local_llm
-    from browser_use.browser import BrowserProfile, BrowserSession
     from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
-    from qa_agents.learning_agent.browser_actions import BrowserActions
+    from qa_agents.drivers.web import start_web_driver
+    from qa_agents.learning_agent.approvals import Approvals
     from qa_agents.learning_agent.learning_agent import LearningAgent
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
     from qa_agents.learning_agent.made_up_password import made_up_password_for
@@ -548,25 +548,12 @@ def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headle
     llm = local_llm(max_tokens=2048)
 
     async def start() -> tuple[Any, Any, Any]:
-        session = BrowserSession(browser_profile=BrowserProfile(headless=headless, keep_alive=False, allowed_domains=[parts.hostname],
-                                                                minimum_wait_page_load_time=0.3, wait_for_network_idle_page_load_time=0.7,
-                                                                storage_state=session_file(site_dir) if keep_session else None,
-                                                                downloads_path=run_dir / 'agent_files' / 'downloads'))
-        try:
-            await session.start()
-            gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None,
-                                                            defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
-            browser = BrowserActions(session, gate, allow_forms=allow_forms, files_dir=run_dir / 'agent_files', show_status=not headless)
-            if ask_before_risky:
-                from qa_agents.learning_agent.approvals import Approvals
-
-                browser.approvals = Approvals(site_dir, wait_seconds=ask_before_risky)
-            await browser.guard_page_loads()
-            await browser.capture_calls_and_errors()
-        except BaseException:
-            await session.kill()
-            raise
-        agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities(), has_login=True), url, profile,
+        gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None,
+                                                        defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
+        browser = await start_web_driver(url, gate, headless=headless, files_dir=run_dir / 'agent_files', downloads_path=run_dir / 'agent_files' / 'downloads',
+                                         storage_state=session_file(site_dir) if keep_session else None, allow_forms=allow_forms,
+                                         approvals=Approvals(site_dir, wait_seconds=ask_before_risky) if ask_before_risky else None)
+        agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities().actions, has_login=True), url, profile,
                               test_password=made_up_password_for(site_dir))
-        return agent, browser, session.kill
+        return agent, browser, browser.close
     return start

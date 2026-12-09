@@ -7,7 +7,7 @@ import io
 
 from browser_use.browser import BrowserProfile, BrowserSession
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
-from qa_agents.learning_agent.browser_actions import BrowserActions
+from qa_agents.drivers.web import WebDriver
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 from qa_agents.learning_agent.understanding.page_quality import picture_difference, slow_parts
@@ -39,7 +39,7 @@ def test_a_pages_accessibility_speed_and_looks_are_checked(tmp_path):
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         await session.start()
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             memory = LearningMemory(tmp_path, 'poor')
             await actions.open_url(url)
             first = await memory.quality.check(actions, url)

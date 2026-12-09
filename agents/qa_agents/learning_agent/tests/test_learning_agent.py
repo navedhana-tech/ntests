@@ -15,7 +15,8 @@ from qa_agents.knowledge.memory_graph import component_id, component_name
 from qa_agents.learning_agent.accuracy_score import score_learning
 from qa_agents.learning_agent.flow_verdict import judge_flow, what_happened
 from qa_agents.learning_agent.tests.sector_sites import SECTOR_SITES, AnswerKey, RunningSite
-from qa_agents.learning_agent.browser_actions import ActionResult, BrowserActions, PageView
+from qa_agents.drivers.base import ActionResult, PageView
+from qa_agents.drivers.web import WebDriver
 from qa_agents.exploration.views import SiteProfile
 from qa_agents.learning_agent.next_step_decider import decide_next_step
 from qa_agents.learning_agent.browser_actions_kinds import value_that_fits
@@ -212,7 +213,7 @@ def test_a_dangerous_page_is_refused_when_opened_directly_by_url(path):
         event_bus = None  # dispatching anything would raise, and that would show as an error rather than a refusal
 
     gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['x']))
-    result = asyncio.run(BrowserActions(NoBrowser(), gate).open_url(f'http://x{path}'))
+    result = asyncio.run(WebDriver(NoBrowser(), gate).open_url(f'http://x{path}'))
     assert result.refused and not result.error
 
 
@@ -220,11 +221,11 @@ def real_actions(**options):
     class NoBrowser:
         pass
 
-    return BrowserActions(NoBrowser(), ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['x'])), **options)
+    return WebDriver(NoBrowser(), ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['x'])), **options)
 
 
 def test_every_browser_use_action_is_available():
-    capabilities = real_actions().capabilities()
+    capabilities = real_actions().capabilities().actions
     assert len(capabilities) >= 24
     assert capabilities['click']['needs_control'] and not capabilities['scroll']['needs_control']
 
@@ -270,7 +271,7 @@ def test_the_llm_can_use_a_page_action_and_cannot_invent_one(tmp_path):
 
     browser, llm = FakeBrowser([button('Help', 'help')]), ScrollingLlm()
     memory = LearningMemory(tmp_path, 'site')
-    asyncio.run(LearningAgent(browser, memory, LlmAdvisor(llm, memory, real_actions().capabilities()), 'http://x/').run(10))
+    asyncio.run(LearningAgent(browser, memory, LlmAdvisor(llm, memory, real_actions().capabilities().actions), 'http://x/').run(10))
     assert browser.used[0] == 'scroll' and 'made_up' not in browser.used and 'dropdown_options' not in browser.used
     assert 'send_keys' in llm.calls[0] and memory.known_effects({'tag_name': 'page', 'ax_name': 'scroll'})['tried'] == 1
     memory.close()
@@ -1951,9 +1952,9 @@ def test_a_page_read_empty_is_waited_for_and_reloaded_before_it_is_believed(tmp_
 
 
 def test_typing_that_leaves_the_field_empty_is_a_miss_of_the_tool_not_an_answer_from_the_site():
-    from qa_agents.learning_agent.browser_actions import VALUE_DID_NOT_LAND, BrowserActions
+    from qa_agents.drivers.web import VALUE_DID_NOT_LAND, WebDriver
 
-    actions = BrowserActions(None, None)
+    actions = WebDriver(None, None)
     box = {'tag_name': 'input', 'ax_name': 'Name', 'attributes': {'type': 'text'}, 'index': 1}
 
     async def typed(*_, **__):

@@ -18,7 +18,7 @@ from qa_agents.events import cancelled, emit, on as json_events_on, say
 from qa_agents.learning_agent import hints
 from qa_agents.exploration.views import SiteProfile
 from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
-from qa_agents.learning_agent.browser_actions import CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, BrowserActions, PageView
+from qa_agents.drivers.base import CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, Driver, PageView
 from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_plain_text, is_search, is_search_box, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.form_checks import WRONG_PASSWORD, form_checks
@@ -133,7 +133,7 @@ class LearningAgent:
     CHECKING_SHARE = 1 / 3
     MAX_FAILED_STEPS = 2  # in a row, then the site is probably down, so the run ends and keeps what it learned
 
-    def __init__(self, browser: BrowserActions, memory: LearningMemory, advisor: LlmAdvisor, start_url: str, site_profile: SiteProfile | None = None, test_password: str = ''):
+    def __init__(self, browser: Driver, memory: LearningMemory, advisor: LlmAdvisor, start_url: str, site_profile: SiteProfile | None = None, test_password: str = ''):
         self.browser = browser
         self.memory = memory
         self.advisor = advisor

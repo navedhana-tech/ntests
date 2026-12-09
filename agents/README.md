@@ -27,7 +27,7 @@ Made here since (each marked `ntests patch` in the code): `browser/watchdogs/pop
 browser answer the site's OK/Cancel boxes, as it pressed OK on every confirm, "Delete this record?" included; and
 `browser/session.py` has `answer_dialogs_with()` for that. Our own code works around one more library bug:
 `viewport_threshold=None` skipped iframe coordinates, so paint-order filtering dropped real controls (`WHOLE_PAGE` in
-`qa_agents/learning_agent/browser_actions.py`).
+`qa_agents/drivers/web.py`).
 
 ```powershell
 pip install -e ".[dev]"                 # both packages, and the qa command

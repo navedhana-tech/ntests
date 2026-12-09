@@ -9,7 +9,7 @@ import pytest
 
 from browser_use.browser import BrowserProfile, BrowserSession
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
-from qa_agents.learning_agent.browser_actions import CONTROL_COVERED, BrowserActions
+from qa_agents.drivers.web import CONTROL_COVERED, WebDriver
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 
 MARK = "onclick=\"document.body.dataset.clicked = (document.body.dataset.clicked || '') + this.id + ' '\""
@@ -46,7 +46,7 @@ def clicked():
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         await session.start()
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             page = await actions.read_page()
             # What appears after the page was read, as a cookie banner or a spinner does: browser-use leaves out what is already

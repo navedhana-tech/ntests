@@ -1,7 +1,7 @@
 """
-Everything the agent does in the browser. All of browser-use's actions are available through its tools
-registry, and every one passes action_refusal first. The answer there is final: nothing the LLM says
-can get around it. An action added to the registry later stays refused until it is reviewed here.
+The web driver: everything the agent does in the browser. All of browser-use's actions are available through its tools
+registry, and every one passes action_refusal (drivers/base.py) first. The answer there is final: nothing the LLM says
+can get around it. An action added to the registry later stays refused until it is reviewed there.
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ import base64
 import io
 import json
 import time
-from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -24,7 +23,8 @@ from qa_agents.exploration.safety import ExplorationSafetyGate, SafetyDecisionSt
 from qa_agents.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
 from qa_agents.knowledge.memory_graph import component_id, component_name
-from qa_agents.learning_agent.approvals import ASKABLE, Approvals
+from qa_agents.drivers.base import CONTROL_ACTIONS, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, GATE_NAMES, Action, ActionResult, Capabilities, Driver, PageView, Screen
+from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type, scope_fields
 from qa_agents.learning_agent.understanding.widgets import SURVEY_JS as WIDGETS_JS
@@ -44,18 +44,11 @@ def _field_names(post_data: str | None) -> list[str]:
         return list(parse_qs(post_data, keep_blank_values=True))
 
 
-# Actions on a control, judged by the safety gate
-CONTROL_ACTIONS = ('click', 'input', 'select_dropdown')
 # Done here with the mouse, as browser-use has no such actions: what a person does with a menu that opens on hover, or a list
 # sorted by dragging. Each passes the gate and the same readiness check as a click
 OWN_ACTIONS = {'hover': {'params': [], 'needs_control': True}, 'drag': {'params': ['to'], 'needs_control': True},
                'double_click': {'params': [], 'needs_control': True}, 'right_click': {'params': [], 'needs_control': True}}
 DRAG_STEPS = 8  # mouse moves between press and release: sortable lists react to movement, not to a jump
-# Only read the page, move around it, or use the agent's own folder of files
-NO_SITE_EFFECT_ACTIONS = (
-    'done', 'go_back', 'wait', 'switch', 'close', 'extract', 'search_page', 'find_elements', 'scroll', 'find_text',
-    'screenshot', 'save_as_pdf', 'dropdown_options', 'write_file', 'replace_file', 'read_file',
-)
 MAX_WAIT_SECONDS = 10
 _LIVE_STATE_JS = """function() {
     const box = this.getBoundingClientRect(), style = getComputedStyle(this);
@@ -156,7 +149,6 @@ _COVER_WAY_OUT_JS = r"""function() {
     return {label: name(way).slice(0, 60), x: r.left + r.width / 2, y: r.top + r.height / 2};
 }"""
 ACTION_WORDS = {'click': 'Clicking', 'input': 'Typing into', 'select_dropdown': 'Choosing in', 'hover': 'Pointing at', 'drag': 'Dragging', 'double_click': 'Double-clicking', 'right_click': 'Right-clicking'}
-REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED = 'REQUIRED_FIELDS_EMPTY', 'CONTROL_NOT_READY', 'CONTROL_COVERED'
 READY_LOOKS = 6
 READY_WAIT_SECONDS = 0.5
 MAX_SCROLL_ROUNDS = 5  # an endless feed would otherwise never finish
@@ -238,37 +230,6 @@ _SURVEY_JS = """() => {
 }"""
 
 
-@dataclass
-class PageView:
-    url: str
-    title: str
-    text: str
-    controls: list[dict[str, Any]]
-    api_calls: list[dict[str, Any]] = field(default_factory=list)
-    texts: list[dict[str, str]] = field(default_factory=list)  # headings, paragraphs and other text that isn't a control
-    hard_to_read: bool = False  # its meaning may be in pictures or canvas, not in text
-    dialog_open: bool = False
-    hidden_links: list[dict[str, str]] = field(default_factory=list)  # in menus that open on hover, say: pages to open by URL, never controls to click
-    errors: list[str] = field(default_factory=list)  # JavaScript errors and failed requests since this page started loading
-    items: list[str] = field(default_factory=list)  # the page's repeated items, like product cards or result rows, in order
-    structure: list[str] = field(default_factory=list)  # tag paths outside navigation, to tell templates apart
-    entities: dict[str, Any] = field(default_factory=dict)  # schema.org types and table columns the page declares
-    widgets: list[dict[str, Any]] = field(default_factory=list)  # tabs, tables, pagination, filters, dialogs, search: understanding/widgets.py
-    downloads: list[str] = field(default_factory=list)  # files the browser downloaded in this session, so far
-
-
-VALUE_DID_NOT_LAND = 'the value typed did not land in the field: a miss of the tool, not an answer from the site'
-
-
-@dataclass
-class ActionResult:
-    succeeded: bool
-    refused: str = ''  # why it wasn't allowed
-    deferred: bool = False  # refused only because forms aren't allowed in this run
-    error: str = ''
-    content: str = ''  # what the action found, like text from extract
-    missing: list[dict[str, Any]] = field(default_factory=list)  # fields a normal submit fills first: every empty one in its form
-    required: list[str] = field(default_factory=list)  # of those, the ones the site requires, without which it can't succeed
 
 
 def _place_on_page(node: Any) -> dict[str, Any]:
@@ -321,7 +282,7 @@ class _EveryPageLoadAsALink:
     """The gate, judging each page load as if a link went there. A control that reaches /checkout through JavaScript then meets
     the same rule as a link to /checkout, before the page loads. Everything else is the gate's own network policy."""
 
-    def __init__(self, actions: BrowserActions):
+    def __init__(self, actions: WebDriver):
         self.actions = actions
         self.policy = actions.safety_gate.policy
 
@@ -335,7 +296,9 @@ class _EveryPageLoadAsALink:
         return decision
 
 
-class BrowserActions:
+class WebDriver(Driver):
+    platform = 'web'
+
     def __init__(
         self,
         session: BrowserSession,
@@ -367,6 +330,7 @@ class BrowserActions:
         self._drag_data: Any = None  # what Chrome handed over when an HTML5 drag started, to drop it where the mouse goes
         self._drags_heard: set[int] = set()  # CDP clients already listening for that
         self._dragged: dict[str, Any] | None = None
+        self.errors_seen: list[str] = []  # JavaScript errors and failed requests, as pages were read
         self.dialogs: list[str] = []  # what the site asked in its own boxes, and the answer given
         if hasattr(session, 'answer_dialogs_with'):
             session.answer_dialogs_with(self.answer_dialog)
@@ -387,9 +351,9 @@ class BrowserActions:
                 self.seconds[name] = self.seconds.get(name, 0) + time.perf_counter() - started
         return run
 
-    def capabilities(self) -> dict[str, dict[str, Any]]:
+    def capabilities(self) -> Capabilities:
         """Every action browser-use has, read from its registry, so what it adds later shows up here too, and this agent's own."""
-        return {
+        return Capabilities({
             **{
                 name: {
                     'params': [k for k, f in action.param_model.model_fields.items() if f.is_required() and k != 'index'],
@@ -398,7 +362,29 @@ class BrowserActions:
                 for name, action in self.tools.registry.registry.actions.items()
             },
             **OWN_ACTIONS,
-        }
+        }, ('network', 'console', 'dialogs', 'timings'))
+
+    async def open(self, target: str) -> ActionResult:
+        return await self.open_url(target)
+
+    async def observe(self) -> Screen:
+        return Screen.of(await self._read_view())
+
+    async def act(self, action: Action) -> ActionResult:
+        """The gate runs inside, on browser-use's own parameters: in _perform and _own_action."""
+        if action.as_the_control_takes and action.target is not None:
+            return await self._use(action.target, action.value, action.where)
+        known = action.kind in self.tools.registry.registry.actions or action.kind in OWN_ACTIONS
+        return await self._perform(action.kind if known else GATE_NAMES.get(action.kind, action.kind), action.target, action.value, action.where, action.secret)
+
+    def signals(self) -> dict[str, Any]:
+        return {'network': list(self.calls), 'console': list(self.errors_seen), 'dialogs': list(self.dialogs), 'timings': dict(self.seconds)}
+
+    async def close(self) -> None:
+        await self.session.kill()
+
+    async def control_state(self, control: dict[str, Any]) -> dict[str, Any] | None:
+        return await self._live_state(control)
 
     def params_for(self, action: str, control: dict[str, Any] | None, value: str) -> dict[str, Any]:
         """One value fits most actions. A JSON object gives several parameters to those that need them."""
@@ -419,68 +405,7 @@ class BrowserActions:
             params['down'] = value.strip().lower() != 'up'
         return params
 
-    def action_refusal(self, action: str, params: dict[str, Any], control: dict[str, Any] | None, url: str) -> ActionResult | None:
-        """Why this action may not run, or None. Fails closed: what isn't listed here is refused."""
-        if control and control.get('unnamed') and action != 'input' and not (control.get('attributes') or {}).get('href'):
-            return ActionResult(False, refused='UNREADABLE_CONTROL')  # nothing says what it does, so the gate couldn't judge it
-        if action in CONTROL_ACTIONS:
-            decision = self.safety_gate.evaluate_action(action, params, control or {}, url)
-        elif action == 'hover':
-            return None if control else ActionResult(False, error='hover needs a control')  # pointing changes nothing a click would
-        elif action in ('double_click', 'right_click'):
-            decision = self.safety_gate.evaluate_action('click', params, control or {}, url)  # still a click on what it says
-        elif action == 'drag':
-            # Dropping can reorder or move a record, so both ends meet the rule a click on them would: no dragging onto "Delete"
-            for end in (control, params.get('to')):
-                decision = self.safety_gate.evaluate_action('click', {}, end or {}, url)
-                if decision.decision != SafetyDecisionStatus.ALLOWED:
-                    return ActionResult(False, refused=decision.reason_code, deferred=decision.decision == SafetyDecisionStatus.DEFERRED)
-            return None
-        elif action == 'navigate':
-            decision = self._judge_as_link(str(params.get('url') or ''), url)
-        elif action == 'search':
-            decision = self._judge_as_link('https://duckduckgo.com/', url)  # it leaves the site for a search engine
-        elif action == 'send_keys':
-            if 'enter' in str(params.get('keys')).lower() and not self.allow_forms:
-                return ActionResult(False, refused='ENTER_CAN_SUBMIT_A_FORM', deferred=True)
-            decision = self.safety_gate.evaluate_action('input', {'text': params.get('keys')}, {}, url)  # catches card numbers
-        elif action == 'upload_file':
-            return None if params.get('path') in self.upload_files else ActionResult(False, refused='FILE_NOT_ALLOWED')
-        elif action == 'evaluate':
-            # JavaScript could press anything on the page without the gate seeing it, so people have to turn it on
-            return None if self.allow_scripts else ActionResult(False, refused='SCRIPTS_NOT_ALLOWED')
-        elif action in NO_SITE_EFFECT_ACTIONS:
-            return None
-        else:
-            return ActionResult(False, refused='ACTION_NOT_REVIEWED')
-        if decision.decision == SafetyDecisionStatus.ALLOWED:
-            return None
-        return ActionResult(False, refused=decision.reason_code, deferred=decision.decision == SafetyDecisionStatus.DEFERRED)
-
-    async def _refusal_or_approval(self, action: str, params: dict[str, Any], control: dict[str, Any] | None, url: str) -> ActionResult | None:
-        """The gate's refusal, unless it is one a person may overrule (see approvals.py) and the person said yes."""
-        refusal = self.action_refusal(action, params, control, url)
-        if refusal is None or self.approvals is None or refusal.refused not in ASKABLE:
-            return refusal
-        what = f'{action.replace("_", " ")} "{component_name(control)[:60]}"' if control else action.replace('_', ' ')
-        return None if await self.approvals.ask(what, refusal.refused) else refusal
-
-    def answer_dialog(self, kind: str, message: str) -> bool:
-        """The site's own OK/Cancel box, answered as a person would who reads it. OK on "Delete this record?" is the delete, so
-        it meets the rule a button with that text would; browser-use pressed OK on every one. A prompt is cancelled: nothing was
-        planned to type into it."""
-        accept = kind in ('alert', 'beforeunload')
-        if kind == 'confirm':
-            decision = self.safety_gate.evaluate_action('click', {}, {'tag_name': 'button', 'label': message}, '')
-            accept = decision.decision == SafetyDecisionStatus.ALLOWED
-        self.dialogs = [*self.dialogs[-19:], f"{kind}: {message[:150]} -> {'OK' if accept else 'Cancel'}"]
-        return accept
-
-    def _judge_as_link(self, destination: str, url: str) -> Any:
-        """Judged as a link, because the gate only reads where a link goes for clicks, and /delete-account must be refused here too."""
-        return self.safety_gate.evaluate_action('click', {}, {'tag_name': 'a', 'attributes': {'href': destination}}, url)
-
-    async def perform(self, action: str, control: dict[str, Any] | None, value: str, url: str, is_secret: bool = False) -> ActionResult:
+    async def _perform(self, action: str, control: dict[str, Any] | None, value: str, url: str, is_secret: bool = False) -> ActionResult:
         if action in OWN_ACTIONS:
             return await self._own_action(action, control, value, url)
         if action not in self.tools.registry.registry.actions:
@@ -815,7 +740,7 @@ class BrowserActions:
             check['blank_fields'] = [component_name(f) for f, _ in empty]
         return check
 
-    async def read_page(self) -> PageView:
+    async def _read_view(self) -> PageView:
         self._read_beyond_the_viewport()
         await self._draw_status(self.status)  # a new page has lost it
         state = await self.session.get_browser_state_summary(include_screenshot=False)
@@ -844,6 +769,7 @@ class BrowserActions:
         # What a site said in an alert or a confirm box, closed by browser-use's popups watchdog, is a reply like any text on the page
         said_in_popups = [m.split('] ', 1)[-1] for m in state.closed_popup_messages or []]
         text = '\n'.join([evidence.get('text') or '', *said_in_popups]).strip()
+        self.errors_seen = [*self.errors_seen, *(evidence.get('errors') or [])][-100:]
         return PageView(
             state.url, evidence.get('title') or state.title or '', text, controls, list(self.calls) if self.network_capture else evidence.get('calls') or [],
             survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
@@ -854,7 +780,7 @@ class BrowserActions:
     async def open_url(self, url: str) -> ActionResult:
         return await self.perform('navigate', None, url, url)
 
-    async def use_control(self, control: dict[str, Any], value: str, current_url: str) -> ActionResult:
+    async def _use(self, control: dict[str, Any], value: str, current_url: str) -> ActionResult:
         """The action HTML says this control takes."""
         kind = action_kind(control)
         is_secret = kind == 'input' and str((control.get('attributes') or {}).get('type') or '').lower() == 'password' and bool(value)
@@ -1029,3 +955,26 @@ class BrowserActions:
         url = await self.session.get_current_page_url()
         decision = self._judge_as_link(url, url)
         return '' if decision.decision == SafetyDecisionStatus.ALLOWED else decision.reason_code
+
+
+async def start_web_driver(url: str, gate: ExplorationSafetyGate, *, headless: bool, files_dir: Any, downloads_path: Any, storage_state: Any = None,
+                           allow_forms: bool = False, allow_scripts: bool = False, upload_files: list[str] | None = None, extraction_llm: Any = None,
+                           approvals: Approvals | None = None) -> WebDriver:
+    """A browser of its own on the site, every page load guarded and every call recorded. Its close() ends the browser."""
+    from browser_use.browser import BrowserProfile
+
+    session = BrowserSession(browser_profile=BrowserProfile(
+        headless=headless, keep_alive=False, allowed_domains=[urlsplit(url).hostname], minimum_wait_page_load_time=0.3,
+        wait_for_network_idle_page_load_time=0.7, storage_state=storage_state, downloads_path=downloads_path,
+    ))
+    try:
+        await session.start()
+        driver = WebDriver(session, gate, allow_forms=allow_forms, allow_scripts=allow_scripts, upload_files=upload_files, files_dir=files_dir,
+                           extraction_llm=extraction_llm, show_status=not headless)
+        driver.approvals = approvals
+        await driver.guard_page_loads()
+        await driver.capture_calls_and_errors()
+        return driver
+    except BaseException:
+        await session.kill()
+        raise

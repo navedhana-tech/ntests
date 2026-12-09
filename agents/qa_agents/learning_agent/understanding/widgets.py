@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS page_widgets (
 TABS, TABLE, PAGINATION, FILTERS, DIALOG, SEARCH, LIST, SORTABLE = 'tabs', 'table', 'pagination', 'filters', 'dialog', 'search', 'list', 'sortable'
 EXPLORE_IMPORTANCE = 3  # with a form's checks: how a list sorts, pages and filters says as much as what a form refuses
 
-# The page script's part that finds them; browser_actions.py runs it with the rest of the page survey
+# The page script's part that finds them; drivers/web.py runs it with the rest of the page survey
 SURVEY_JS = r"""
     const label = e => (e.getAttribute('aria-label') || e.innerText || e.value || '').trim().replace(/\s+/g, ' ').slice(0, 60);
     const shown = e => e.getClientRects().length > 0;
