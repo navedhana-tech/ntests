@@ -46,18 +46,10 @@ _NEEDS = {
     'login': r'log.?in|sign.?in|signed in|logged|my account|account (page|settings|details)|profile|dashboard|my orders',
 }
 
-# Who takes each kind: the built-in staff, or the open role whose contractor would. A kind with a built-in agent and an
-# open role is covered partly by the built-in one (the Site analyst's automatic checks) until a contractor fills the role.
-_TAKES = {
-    'functional': ('functional', ''),
-    'journey': (LEARNER, ''),
-    'discovery': (LEARNER, ''),
-    'automation': ('playwright', ''),
-    'accessibility': (LEARNER, 'Accessibility auditor'),
-    'speed': (LEARNER, 'Performance analyst'),
-    'visual': (LEARNER, 'Visual reviewer'),
-    'security': ('', 'Security reviewer'),
-}
+# Who takes each kind is whoever declares it (an agent's `kinds`) for the project's platform (its `platforms`). These kinds
+# also have a role a contractor fills: until one does, a built-in agent that declares the kind covers it only partly (the
+# Site analyst's automatic checks).
+_OPEN_ROLES = {'accessibility': 'Accessibility auditor', 'speed': 'Performance analyst', 'visual': 'Visual reviewer', 'security': 'Security reviewer'}
 _TITLES = {LEARNER: 'Site analyst', 'functional': 'Functional tester', 'playwright': 'Automation engineer'}
 _ORDER = [LEARNER, 'functional', 'playwright']  # discovery before testing before automation; contractors after
 
@@ -123,25 +115,25 @@ def _ask_model(url: str, text: str) -> list[dict] | None:
     return items[:MOST_REQUIREMENTS] or None
 
 
-def _staff(store: Store) -> tuple[set[str], dict[str, str]]:
-    """The agents there are, and the contractors by the open role they fill (their manifest's `role`)."""
-    found = agents.list_agents(store.settings(), False)
-    roles = {a.role.lower(): a.id for a in found if not a.builtin and a.role}
-    return {a.id for a in found}, roles
+def _staff(store: Store) -> list[agents.Agent]:
+    return agents.list_agents(store.settings(), False)
 
 
-def assign(kind: str, staff: set[str], contractors: dict[str, str]) -> tuple[str, str, bool, str]:
-    """Who takes a kind of requirement: (agent, open role, partly only, why)."""
-    agent, role = _TAKES.get(kind, ('functional', ''))
-    if role and role.lower() in contractors:
-        return contractors[role.lower()], '', False, f'Our {role} takes it.'
-    if agent and agent not in staff:
-        agent = ''
-    if agent and role:
-        return agent, role, True, f"The {_TITLES[agent]} checks this automatically on each page it reads; {_a(role)} would go deeper."
-    if not agent:
-        return '', role, False, f'Nobody on the team covers {kind} testing yet: it needs {_a(role or "added contractor")}.'
-    return agent, '', False, ''
+def assign(kind: str, platform: str, staff: list[agents.Agent]) -> tuple[str, str, bool, str]:
+    """Who takes a kind of requirement on a platform: (agent, open role, partly only, why). An added agent that declares the
+    kind, or fills its open role, comes first; then a built-in one that declares it."""
+    role = _OPEN_ROLES.get(kind, '')
+    able = [a for a in staff if a.command and platform in a.platforms]
+    added = next((a for a in able if not a.builtin and (kind in a.kinds or (role and a.role.lower() == role.lower()))), None)
+    if added is not None:
+        return added.id, '', False, f'Our {role or added.role or added.name} takes it.'
+    builtin = next((a for a in able if a.builtin and kind in a.kinds), None)
+    where = '' if platform == 'web' else f' on {platform}'
+    if builtin is None:
+        return '', role, False, f'Nobody on the team covers {kind} testing{where} yet: it needs {_a(role or "added contractor")}.'
+    if role:
+        return builtin.id, role, True, f"The {_TITLES[builtin.id]} checks this automatically on each page it reads; {_a(role)} would go deeper."
+    return builtin.id, '', False, ''
 
 
 def _a(words: str) -> str:
@@ -173,10 +165,10 @@ def plan_tests(store: Store, project: Project, text: str) -> TestPlan:
         read = [{'text': t, 'kind': kind_of(t), 'passing': ''} for t in split(text)]
     if not read:
         raise Error('invalid', "I couldn't find a requirement in that text: write one per line.")
-    staff, contractors = _staff(store)
+    staff = _staff(store)
     requirements = []
     for n, r in enumerate(read, 1):
-        agent, role, partial, note = assign(r['kind'], staff, contractors)
+        agent, role, partial, note = assign(r['kind'], project.platform, staff)
         requirements.append(Requirement(id=f'R{n}', text=r['text'], kind=r['kind'], agent=agent, open_role=role, partial=partial,
                                         passing=r['passing'] or _default_passing(r['kind']), needs=needs_of(r['text']), note=note))
     plan = TestPlan(project_id=project.id, text=text, requirements=requirements, source=source, id=new_id('tp'), created_at=now())
@@ -220,25 +212,25 @@ def update(store: Store, given: TestPlan) -> TestPlan:
     plan = store.test_plan(given.id)
     if plan.status != 'draft':
         raise Error('invalid', 'That test plan is signed off already. Hand the requirements over again for a new one.')
-    staff, contractors = _staff(store)
+    staff = _staff(store)
+    project = store.project(plan.project_id)
     kept = []
     for r in given.requirements[:MOST_REQUIREMENTS]:
         if not r.text.strip():
             continue
         if r.kind not in KINDS:
             raise Error('invalid', f'{r.id}: no kind of testing called {r.kind}')
-        if r.agent and r.agent not in staff:
+        if r.agent and r.agent not in {a.id for a in staff}:
             raise Error('invalid', f'{r.id}: no staff member {r.agent}')
         before = next((b for b in plan.requirements if b.id == r.id), None)
         if before is not None and r.agent != before.agent:  # the person chose who takes it, or that nobody does
             agent, role, partial, note = r.agent, '', False, 'You assigned it.' if r.agent else 'You left it out of the work.'
         elif before is None or before.kind != r.kind:  # new, or another kind: the rules say who
-            agent, role, partial, note = assign(r.kind, staff, contractors)
+            agent, role, partial, note = assign(r.kind, project.platform, staff)
         else:
             agent, role, partial, note = before.agent, before.open_role, before.partial, before.note
         kept.append(Requirement(id=r.id or f'R{len(kept) + 1}', text=r.text.strip()[:500], kind=r.kind, agent=agent, open_role=role,
                                 partial=partial, passing=r.passing.strip()[:300] or _default_passing(r.kind), needs=needs_of(r.text), note=note))
-    project = store.project(plan.project_id)
     answers = {q.id: q.answer for q in given.questions}
     plan.requirements = kept
     plan.questions = [replace(q, answer=answers.get(q.id, '')) for q in questions(project, kept)]

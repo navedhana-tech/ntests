@@ -329,3 +329,29 @@ def test_a_flow_counts_for_a_requirement_only_when_it_is_about_it():
     assert manager._about(want, 'Sign in successfully using the test credentials') == 0, 'one shared word is not enough'
     assert manager._about(want, 'Register a new account with all required fields') == 2, 'registration and register are one'
     assert manager._about(manager.words('Products can be sorted by price'), 'Sort the products by Price (High - Low)') == 3
+
+
+def test_the_manager_staffs_by_kind_and_the_projects_platform(home):
+    store, project = home
+    assert project.platform == 'web', 'a project is for the web unless it says otherwise'
+    staff = manager._staff(store)
+    web = {kind: manager.assign(kind, 'web', staff)[:3] for kind in manager.KINDS}
+    assert web == {'functional': ('functional', '', False), 'journey': ('learning', '', False), 'discovery': ('learning', '', False),
+                   'automation': ('playwright', '', False), 'accessibility': ('learning', 'Accessibility auditor', True),
+                   'speed': ('learning', 'Performance analyst', True), 'visual': ('learning', 'Visual reviewer', True),
+                   'security': ('', 'Security reviewer', False)}, 'the web is staffed as it always was'
+    agent, _, _, why = manager.assign('functional', 'android', staff)
+    assert agent == '' and 'on android' in why, 'no built-in agent tests android yet'
+    folder = paths.agents_dir() / 'android-tester'
+    folder.mkdir(parents=True)
+    (folder / 'agent.json').write_text(json.dumps({'id': 'android-tester', 'name': 'Android tester', 'command': ['run'],
+                                                   'platforms': ['android'], 'kinds': ['functional', 'journey']}), encoding='utf-8')
+    staff = manager._staff(store)
+    assert manager.assign('functional', 'android', staff)[0] == 'android-tester'
+    assert manager.assign('functional', 'web', staff)[0] == 'functional', 'an Android agent takes nothing on the web'
+    phone = store.create_project(ProjectInput(name='App', url='https://app.test/', environment='staging', platform='android'))
+    assert store.project(phone.id).platform == 'android'
+    plan = manager.plan_tests(store, phone, 'Users can log in and see their orders')
+    assert plan.requirements[0].agent == 'android-tester'
+    with pytest.raises(Exception, match='Platform'):
+        store.create_project(ProjectInput(name='X', url='https://x.test/', environment='staging', platform='fridge'))
