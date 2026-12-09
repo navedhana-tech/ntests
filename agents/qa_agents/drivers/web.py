@@ -672,10 +672,12 @@ class WebDriver(Driver):
     async def _fingerprint(self) -> str:
         page = await self.session.get_current_page()
         try:
-            text = await page.evaluate('() => location.href + "|" + (document.body ? document.body.innerText.length + ":" + document.body.innerText.slice(0, 400) : "")') if page else ''
+            # A same-site frame's text too, as a form in a frame answers there
+            text = await page.evaluate('() => { const t = [document.body, ...[...document.querySelectorAll("iframe")].map(f => { try { return f.contentDocument && f.contentDocument.body; } catch (e) { return null; } })]'
+                                       '.filter(Boolean).map(b => b.innerText).join(" "); return location.href + "|" + t.length + ":" + t.slice(0, 400); }') if page else ''
         except Exception:
             text = ''
-        return f'{text}|{len(self.calls)}|{len(await self._tab_ids())}'
+        return f'{text}|{len(self.calls)}|{len(await self._tab_ids())}|{len(getattr(self.session, "downloaded_files", None) or [])}'  # a file arriving is an answer
 
     async def _by_keyboard(self, action: str, control: dict[str, Any], value: str, url: str) -> ActionResult:
         """The action done with keys only: Tab until the control has the focus, then Enter, Space, typing, or the context-menu
@@ -696,6 +698,8 @@ class WebDriver(Driver):
         if action == 'input':
             await self._type_into(control, value, 'keys')
             return ActionResult(True, content='typed with the keyboard')
+        if action_kind(control) == 'input' or str(control.get('tag_name')).lower() == 'iframe' or str((control.get('attributes') or {}).get('contenteditable')).lower() == 'true':
+            return ActionResult(True, content='focused with the keyboard')  # clicking a field or a frame only puts the focus there
         before = await self._fingerprint()
         kind = str((control.get('attributes') or {}).get('type') or '').lower()
         first = 'Space' if kind in ('checkbox', 'radio') or str(control.get('role')).lower() in ('checkbox', 'radio', 'switch') else 'Enter'

@@ -104,3 +104,15 @@ def test_a_server_taking_what_it_refused_before_fails_however_the_page_reads():
     assert judge(case, [run], page, page, {})[0] == FAILED
     refused = {**run, 'calls': ['POST /upload 422'], 'reply': ['That file type is not allowed']}
     assert judge(case, [refused], page, page, {})[0] == PASSED
+
+
+def test_what_the_keyboard_could_not_do_stands_after_a_later_visit(tmp_path):
+    from qa_agents.learning_agent.learning_memory import LearningMemory
+    memory = LearningMemory(tmp_path, 'site')
+    memory.run = 1
+    memory.quality.add_issue('http://x/reorder', {'rule': 'keyboard-drag-only', 'example': 'Book the room can only be moved by dragging'})
+    memory.run = 2
+    memory.quality.add_issue('http://x/reorder', {'rule': 'missing-label', 'example': 'a field with no label'})
+    rules = {i['rule'] for q in memory.quality.latest() for i in q['issues']}
+    assert rules == {'keyboard-drag-only', 'missing-label'}
+    memory.close()

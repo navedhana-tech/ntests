@@ -160,5 +160,16 @@ class PageQuality:
             'SELECT page, run, issues, speed, looks_changed FROM page_quality q WHERE website = ? AND run = (SELECT MAX(run) FROM page_quality WHERE website = q.website AND page = q.page) ORDER BY page',
             (self.memory.website,),
         ).fetchall()
-        return [{'page': r['page'], 'run': r['run'], 'issues': json.loads(r['issues']), 'speed': json.loads(r['speed']), 'slow': slow_parts(json.loads(r['speed'])),
-                 'looks_changed': r['looks_changed']} for r in rows]
+        return [{'page': r['page'], 'run': r['run'], 'issues': self._with_found_by_use(r['page'], json.loads(r['issues'])), 'speed': json.loads(r['speed']),
+                 'slow': slow_parts(json.loads(r['speed'])), 'looks_changed': r['looks_changed']} for r in rows]
+
+    def _with_found_by_use(self, page: str, issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """What using the page found, like a control the keyboard can't reach, stands until the page is used that way again: a
+        later visit that only read the page, or used it with a mouse, says nothing about it."""
+        by_use = lambda found: [i for i in found if str(i.get('rule', '')).startswith('keyboard')]
+        if by_use(issues):
+            return issues
+        for row in self.db.execute('SELECT issues FROM page_quality WHERE website = ? AND page = ? ORDER BY run DESC', (self.memory.website, page)):
+            if earlier := by_use(json.loads(row['issues'])):
+                return [*issues, *earlier]
+        return issues
