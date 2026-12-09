@@ -70,6 +70,10 @@ class Judge:
         self.memory.finish_flow(flow, DONE, result_text, verdict=verdict)
         self.loops.record_action(*flow_action(flow))
         self.loops.record_page_state(end.url, end.text, len(end.controls))
+        # What it opened in place, like a dialog's form, is used next while it is open: closed again, its controls aren't seen
+        known = {component_id(c) for c in start.controls}
+        if page_type_of(start.url) == page_type_of(end.url) and any(component_id(c) not in known for c in end.controls) and hasattr(self, '_add_flows'):
+            self._add_flows(end, [], set())
         self._revise_beliefs(flow, verdict, self.taught_by_flow)
         # The site now holds something new: kept in the browser (cookies, storage), or accepted by its server, like a new account
         accepted = [c for c in end.api_calls if c not in start.api_calls and c.get('method') not in ('GET', 'OPTIONS') and 200 <= (c.get('status') or 0) < 400]

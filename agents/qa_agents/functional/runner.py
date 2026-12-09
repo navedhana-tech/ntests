@@ -183,7 +183,10 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         accepted = last['tone'] == 'success' or (last['tone'] != 'error' and (_took_write(last) or (last['went_to'] and last['went_to'] != last['page'])))
         # The site refused this before and takes it now: a regression, whatever the runner made of the reply. Without that
         # history, a check the runner couldn't judge, like a wrong password where accounts are made, is no evidence
-        if oracle.get('refused_before') and accepted:
+        # The server taking it now (2xx, nothing refused) outranks how its page reads: "Uploaded not-allowed.exe" read as an
+        # error because the upload was meant to be refused is still the server taking it
+        took = _took_write(last) and not any(call.rsplit(' ', 1)[-1][:1] in '45' for call in last['calls'])
+        if oracle.get('refused_before') and (accepted or took):
             return FAILED, f'the site accepted what it refused before: {said}'
         if last['verdict'] == 'unclear':
             return INCONCLUSIVE, f'the check could not be judged: {said}'

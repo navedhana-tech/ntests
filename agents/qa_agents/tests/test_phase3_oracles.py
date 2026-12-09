@@ -95,3 +95,12 @@ def test_a_flow_seen_working_once_that_fails_twice_now_is_a_failure(monkeypatch)
     inferred = TestCase(kind='access', title='Needs sign-in', flows=['f'], oracle={'refused': True}, expected='', weight=REVIEW)
     results = iter([INCONCLUSIVE])
     assert asyncio.run(runner.run_case(inferred, None, '', None)).status == INCONCLUSIVE, 'an inferred expectation stays for review'
+
+
+def test_a_server_taking_what_it_refused_before_fails_however_the_page_reads():
+    page = SimpleNamespace(items=[], text='', url='http://x/upload')
+    case = TestCase(kind='validation', title='Refuses: wrong file', flows=['f'], oracle={'refused': True, 'refused_before': True}, expected='')
+    run = {**_run({}, ['Uploaded not-allowed.exe (64 bytes)']), 'tone': 'error', 'calls': ['POST /upload 200'], 'page': '/upload', 'went_to': '/upload'}
+    assert judge(case, [run], page, page, {})[0] == FAILED
+    refused = {**run, 'calls': ['POST /upload 422'], 'reply': ['That file type is not allowed']}
+    assert judge(case, [refused], page, page, {})[0] == PASSED
