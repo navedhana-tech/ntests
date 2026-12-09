@@ -2119,3 +2119,15 @@ def test_the_budget_goes_to_signing_in_and_main_forms_before_probes_and_table_ce
     from qa_agents.learning_agent.next_step_decider import is_cell_probe
     assert is_cell_probe(memory, next(f for f in memory.flows() if f.goal == 'See what Reads the list does'))
     memory.close()
+
+
+def test_a_form_gets_its_full_flow_while_the_llms_flows_leave_a_field_out(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    name, role, save = placed(field('Full name'), None, [5, 100]), placed(field('Role', index=2), None, [5, 100]), placed(button('Save changes', index=3), None, [5, 100])
+    step = lambda c: {'component': component_id(c), 'name': component_name(c), 'value': ''}
+    memory.add_flow('http://x/', 'Save the role as Viewer', 4, [step(role), step(save)], 'llm', '', 'normal')
+    goals = [f.goal for f in structural_flows([name, role, save], 'http://x/', memory)]
+    assert 'Fill in Full name, Role and use Save changes' in goals, 'the name was never going to be sent'
+    memory.add_flow('http://x/', 'Change both', 4, [step(name), step(role), step(save)], 'llm', '', 'normal')
+    assert not [g for g in (f.goal for f in structural_flows([name, role, save], 'http://x/', memory)) if g.startswith('Fill in')]
+    memory.close()

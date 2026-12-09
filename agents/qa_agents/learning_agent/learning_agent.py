@@ -82,7 +82,11 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
     step_for = lambda control, value='': {'component': component_id(control), 'name': component_name(control), 'value': value}
     in_flows = {step['component'] for flow in memory.flows() for step in flow.steps}
     # Only a normal flow ending on a button stands in for using it properly. A negative one on it must not
-    normal_targets = {flow.steps[-1]['component'] for flow in memory.flows() if flow.steps and flow.intent == 'normal'}
+    # and it stands in only for the fields it fills: "Save the role as Viewer" leaves the form's name never sent
+    filled: dict[str, list[set[str]]] = {}
+    for flow in memory.flows():
+        if flow.steps and flow.intent == 'normal':
+            filled.setdefault(flow.steps[-1]['component'], []).append({s['component'] for s in flow.steps})
     flows = []
     alone = {flow.steps[0]['component'] for flow in memory.flows() if len(flow.steps) == 1}
     # A submit button only ever runs together with its fields. Clicking it alone is never "trying a control"
@@ -94,7 +98,7 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
             continue
         used.update(component_id(f) for f in fields)
         name = ', '.join(component_name(f) for f in usable[:4])
-        if component_id(button) not in normal_targets:
+        if not any({component_id(f) for f in usable} <= done for done in filled.get(component_id(button), [])):
             flows.append(ProposedFlow(f'Fill in {name} and use {component_name(button)}', DEFAULT_IMPORTANCE, [*[step_for(f) for f in usable], step_for(button)], '', 'normal', len(usable) < len(fields)))
         if component_id(button) not in alone:
             # Everything left empty is how a site shows what it requires, on any kind of form
