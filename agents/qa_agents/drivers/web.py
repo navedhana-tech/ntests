@@ -700,9 +700,12 @@ class WebDriver(Driver):
         if action == 'input':
             await self._type_into(control, value, 'keys')
             return ActionResult(True, content='typed with the keyboard')
-        if (action_kind(control) == 'input' or str(control.get('tag_name')).lower() in ('iframe', 'label')
-                or str((control.get('attributes') or {}).get('contenteditable')).lower() == 'true'):
-            return ActionResult(True, content='focused with the keyboard')  # clicking a field, its label or a frame only puts the focus there
+        # Clicking a field, its label or a frame only puts the focus there. A read-only field is no such field: it is a picker,
+        # like a calendar, and must open with Enter or Space as it does on a click
+        attrs = control.get('attributes') or {}
+        if ((action_kind(control) == 'input' and 'readonly' not in attrs) or str(control.get('tag_name')).lower() in ('iframe', 'label')
+                or str(attrs.get('contenteditable')).lower() == 'true'):
+            return ActionResult(True, content='focused with the keyboard')
         # A box ticked changes nothing on the page but itself, so its own state is part of what is compared
         before = f"{await self._fingerprint()}|{await self._live_state(control, _TICKED_JS)}"
         kind = str((control.get('attributes') or {}).get('type') or '').lower()
