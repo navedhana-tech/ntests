@@ -37,6 +37,9 @@ def _error_cause(error: str) -> tuple[str, str, str]:
         if code.startswith('5'):
             return f'HTTP {code} {route}', f'Server error {code} from {route}', 'critical'
         return f'HTTP {code} {route}', f'{route} answers {code}', 'high'
+    if error.startswith('Leak: '):  # "Leak: a stack trace in the answer to POST /api/x": the server's insides shown to anyone
+        what, request = error.removeprefix('Leak: ').split(' in the answer to ', 1) if ' in the answer to ' in error else (error[6:], '')
+        return f'leak {what} {request}', f'{request} shows {what} in its answer', 'high'
     message = re.sub(r'^(Uncaught error|Unhandled rejection): (Uncaught )?', '', error)
     return f'js {message}', f'JavaScript error: {message}', 'critical' if error.startswith('Page crashed') else 'high'
 

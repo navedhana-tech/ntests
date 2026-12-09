@@ -19,6 +19,7 @@ from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.llm_advisor import ProposedFlow
 from qa_agents.learning_agent.next_step_decider import MAIN_FEATURE, ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, is_cell_probe, normal_ran_first, times_done, MAX_SAME_CHECKS_PER_VISIT
 from qa_agents.learning_agent.understanding.api_catalog import body_of
+from qa_agents.learning_agent.understanding.site_state import SIGNED_IN
 from qa_agents.learning_agent.understanding.experiments import COLD, CONFIRM, REPEAT
 from qa_agents.learning_agent.understanding.widgets import widget_flows
 from qa_agents.learning_agent.executor import FIELD_VALUE, JOURNEY
@@ -262,7 +263,8 @@ class Explorer:
             if f"accepted:{call['method']} {route}" in self.memory.state.background():
                 continue  # something every page sends by itself, like an analytics beacon
             response = await self.driver.response_body(call) if hasattr(self.driver, 'response_body') else None
-            self.memory.api.record(call['method'], route, body_of(call.get('body')), response, call['status'], caller)
+            self.memory.api.record(call['method'], route, body_of(call.get('body')), response, call['status'], caller, str(call.get('sent_as') or ''),
+                                   SIGNED_IN in self.facts)
 
     async def _open_unseen_page(self, url: str, page: PageView) -> None:
         """Clicks a link to it if this page has one, as that also teaches which control leads there. A URL is the last resort."""

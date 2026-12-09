@@ -259,7 +259,7 @@ def builtin_command(agent: Agent, settings: Settings, project: Project, options:
     values = options.values
     on = lambda name, default: values[name] if isinstance(values.get(name), bool) else default
     learner = agent.id == LEARNER
-    subcommand = 'learn' if learner else ('repair-tests' if on('repair', True) else 'export-tests') if agent.id == agents.PLAYWRIGHT else 'test'
+    subcommand = 'learn' if learner else ('repair-tests' if on('repair', True) else 'export-tests') if agent.id == agents.PLAYWRIGHT         else 'test-api' if agent.id == agents.API_TESTER else 'test'
     folder = health.agent_dir(settings)
     command = [str(python), '-u', '-m', 'qa_agents.cli', subcommand, project.id, '--url', project.url, '--json']
     env = {'PYTHONPATH': health.python_path(folder), 'QA_WORKSPACE': str(paths.projects_dir())}
@@ -270,6 +270,15 @@ def builtin_command(agent: Agent, settings: Settings, project: Project, options:
         command += ['--field', f'{name}={value}']
     if subcommand == 'export-tests':
         return command, env  # writes files only: no browser
+    if subcommand == 'test-api':
+        openapi = values.get('openapi')
+        if isinstance(openapi, str) and openapi.strip():
+            command += ['--openapi', openapi.strip()]
+        if not on('confirm', True):
+            command.append('--no-confirm')
+        if not headless:
+            command.append('--watch')
+        return command, env
     if not headless:
         command.append('--watch')
     # Seconds a risky action waits for a person in the app before it counts as refused; 0 refuses it at once, as before

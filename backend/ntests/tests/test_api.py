@@ -35,7 +35,7 @@ def test_commands_answer_json_and_refuse_what_is_wrong(home):
     settings['defaultVisits'] = 4
     assert api.dispatch('save_settings', {'settings': settings})['defaultVisits'] == 4
     assert api.dispatch('about', {})['version'] == '0.1.0'
-    assert [a['id'] for a in api.dispatch('list_agents', {'quick': True})][:3] == ['learning', 'functional', 'playwright']
+    assert [a['id'] for a in api.dispatch('list_agents', {'quick': True})][:4] == ['learning', 'functional', 'api', 'playwright']
     assert 'learning' in api.dispatch('set_agent_enabled', {'id': 'learning', 'enabled': False})[0]['id']
     assert api.dispatch('get_settings', {})['disabledAgents'] == ['learning']
 

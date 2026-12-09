@@ -290,6 +290,15 @@ _SEND = ('<script>async function send(form,api,method){const r=await fetch(api,{
          'form.querySelector("[role=status]").textContent=(await r.json()).message;}</script>')
 
 
+def _not_text(fields: dict[str, Any]) -> str:
+    """The first field sent as something other than text, as a JSON body can: a server must refuse it, not break on it."""
+    return next((k for k, v in fields.items() if not isinstance(v, str)), '')
+
+
+TRACE = ('Traceback (most recent call last):\n  File "/srv/app/views.py", line 88, in register\n    user = User.create(**fields)\n'
+         'ValueError: email must not be empty')
+
+
 def _api_form(api: str, fields: str, button: str, method: str = 'POST') -> str:
     return f'{_SEND}<form onsubmit="send(this,\'{api}\',\'{method}\');return false">{fields}<button type="submit">{button}</button><p role="status"></p></form>'
 
@@ -327,9 +336,16 @@ class ChainSite(_Site):
         'workshops_script_error': 'the workshops page throws a JavaScript error',
         'help_missing': 'the help page is gone (404)',
     }
+    # Bugs only the API shows, for scoring the API tester: planted the same way, by name
+    API_BUGS = {
+        'booking_wrong_type_500': 'booking with a field that is not text answers 500',
+        'register_error_trace': "a refused sign-up's answer shows the server's stack trace",
+        'bookings_read_without_sign_in': 'the bookings list answers anyone, with everyone\'s bookings',
+        'bookings_drop_workshop': 'the bookings list leaves out each booking\'s workshop',
+    }
 
     def __init__(self) -> None:
-        self.bugs: set[str] = set()  # which of BUGS are planted now
+        self.bugs: set[str] = set()  # which of BUGS and API_BUGS are planted now
         self.accounts = {self.DEMO[0]: self.DEMO[1]}
         self.sessions: dict[str, str] = {}
         self.bookings: dict[str, list[tuple[str, str]]] = {}
@@ -389,16 +405,28 @@ class ChainSite(_Site):
 
     def api(self, method: str, path: str, fields: dict[str, str], cookie: str) -> tuple[int, dict[str, Any], str | None]:
         """(status, the JSON answer, a session cookie to set). Answers carry the objects made, with ids, as real APIs do."""
+        if wrong := _not_text(fields):
+            if path == '/api/bookings' and 'booking_wrong_type_500' in self.bugs:
+                raise TypeError(f'{wrong} is not text')
+            return 422, {'message': f'{wrong} must be text'}, None
         status, message, session = self._api(method, path, fields, cookie)
+        if status == 422 and path == '/api/register' and 'register_error_trace' in self.bugs:
+            message = f'{message}\n{TRACE}'
         email = fields.get('email', '').strip().lower() or self.sessions.get(cookie, '')
         answer: dict[str, Any] = {'message': message}
         if status in (200, 201) and path in ('/api/register', '/api/login') and not (path == '/api/login' and 'login_drops_user' in self.bugs):
             answer['user'] = {'id': list(self.accounts).index(email) + 1, 'email': email, 'name': self.names.get(email, '')}
         if status in (200, 201) and path == '/api/bookings':
-            mine = self.bookings.get(self.sessions.get(cookie, ''), [])
             owner = self.sessions.get(cookie)
-            answer['bookings'] = [{'id': n + 1, 'workshop': w, 'note': note, 'user_id': list(self.accounts).index(owner) + 1 if owner in self.accounts else 0}
-                                  for n, (w, note) in enumerate(mine)]
+            if owner is None and method == 'GET' and 'bookings_read_without_sign_in' in self.bugs:
+                mine = [(w, note, who) for who, booked in self.bookings.items() for w, note in booked]
+            else:
+                mine = [(w, note, owner) for w, note in self.bookings.get(owner or '', [])]
+            answer['bookings'] = [{'id': n + 1, 'workshop': w, 'note': note, 'user_id': list(self.accounts).index(who) + 1 if who in self.accounts else 0}
+                                  for n, (w, note, who) in enumerate(mine)]
+            if 'bookings_drop_workshop' in self.bugs and method == 'GET':
+                for booking in answer['bookings']:
+                    booking.pop('workshop')
         return status, answer, session
 
     def _api(self, method: str, path: str, fields: dict[str, str], cookie: str) -> tuple[int, str, str | None]:
@@ -421,6 +449,8 @@ class ChainSite(_Site):
             self.sessions[token] = email
             return 200, f'Signed in as {email}', token
         if path == '/api/bookings' and method == 'GET':
+            if not user and 'bookings_read_without_sign_in' in self.bugs:
+                return 200, 'All bookings', None
             if not user:
                 return 401, 'Please sign in first', None
             booked = self.bookings.get(user) or []
@@ -462,6 +492,12 @@ class AdminSite(_Site):
         'name_limit_30': 'the server refuses names over 30 characters, while the forms allow 40',
         'edit_signed_out': 'a record can be changed with no sign-in',
         'total_not_updated': 'the total on the staff list stays as it was after someone is added',
+    }
+    API_BUGS = {
+        'staff_wrong_type_500': 'adding a person with a field that is not text answers 500',
+        'edit_not_persisted': 'a change answers 200 and shows the change, but is not kept',
+        'staff_list_drops_role': "the staff list leaves out each person's role",
+        'refusal_shows_sql': "a refused add's answer shows the database's SQL error",
     }
 
     def __init__(self) -> None:
@@ -515,6 +551,16 @@ class AdminSite(_Site):
         return f'Name is too long ({longest} characters at most)' if len(name) > longest else ''
 
     def api(self, method: str, path: str, fields: dict[str, str], cookie: str) -> tuple[int, dict[str, Any], str | None]:
+        if wrong := _not_text(fields):
+            if path == '/api/staff' and 'staff_wrong_type_500' in self.bugs:
+                raise TypeError(f'{wrong} is not text')
+            return 422, {'message': f'{wrong} must be text'}, None
+        status, answer, session = self._api(method, path, fields, cookie)
+        if status == 422 and path == '/api/staff' and method == 'POST' and 'refusal_shows_sql' in self.bugs:
+            answer['detail'] = 'SQLSTATE[23000]: Integrity constraint violation: INSERT INTO staff (name, email, role) VALUES (?, ?, ?)'
+        return status, answer, session
+
+    def _api(self, method: str, path: str, fields: dict[str, str], cookie: str) -> tuple[int, dict[str, Any], str | None]:
         user = self.sessions.get(cookie)
         me = list(self.accounts).index(user) + 1 if user else 0
         name, email = fields.get('name', '').strip(), fields.get('email', '').strip().lower()
@@ -526,7 +572,8 @@ class AdminSite(_Site):
             return 200, {'message': f'Signed in as {email}', 'user': {'id': list(self.accounts).index(email) + 1, 'email': email, 'role': 'Admin'}}, token
         if path == '/api/staff' and method == 'GET':
             total = self.counted if 'total_not_updated' in self.bugs else len(self.staff)
-            return 200, {'total': total, 'staff': self.staff}, None
+            listed = [{k: v for k, v in s.items() if k != 'role'} for s in self.staff] if 'staff_list_drops_role' in self.bugs else self.staff
+            return 200, {'total': total, 'staff': listed}, None
         if path == '/api/staff':
             if not user:
                 return 401, {'message': 'Please sign in first'}, None
@@ -548,8 +595,10 @@ class AdminSite(_Site):
                 return 401, {'message': 'Please sign in first'}, None
             if refused := self._refused_name(name):
                 return 422, {'message': refused}, None
-            record.update(name=name, role=fields.get('role', record['role']), updated_by=me)
-            return 200, {'message': 'Changes saved', 'staff': record}, None
+            changed = {**record, 'name': name, 'role': fields.get('role', record['role']), 'updated_by': me}
+            if 'edit_not_persisted' not in self.bugs:
+                record.update(changed)
+            return 200, {'message': 'Changes saved', 'staff': changed}, None
         return 404, {'message': 'Not found'}, None
 
 
@@ -569,7 +618,10 @@ class RunningSite:
 
             def _api(self, method: str, path: str, fields: dict[str, str]) -> None:
                 cookie = next((c.split('=', 1)[1] for c in (self.headers.get('Cookie') or '').split('; ') if c.startswith('session=')), '')
-                status, answer, session = site.api(method, path, fields, cookie)
+                try:
+                    status, answer, session = site.api(method, path, fields, cookie)
+                except Exception:  # the server broke on what it was sent
+                    status, answer, session = 500, {'message': 'Internal Server Error'}, None
                 self.send_response(status)
                 self.send_header('Content-Type', 'application/json')
                 if session:
@@ -588,7 +640,18 @@ class RunningSite:
             def do_POST(self, method: str = 'POST') -> None:
                 path = urlparse(self.path).path
                 requested.add(path)
-                fields = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode(), keep_blank_values=True).items()}
+                raw = self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode()
+                if 'json' in (self.headers.get('Content-Type') or ''):  # a JSON body keeps its types, which a form's can't
+                    try:
+                        fields = json.loads(raw) if raw else {}
+                    except ValueError:
+                        fields = None
+                    if not isinstance(fields, dict):
+                        self.send_response(400)
+                        self.end_headers()
+                        return
+                else:
+                    fields = {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
                 posted.append(fields)
                 if path.startswith('/api/') and hasattr(site, 'api'):
                     return self._api(method, path, fields)

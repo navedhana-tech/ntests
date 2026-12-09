@@ -1,6 +1,6 @@
 """The agents the app can run. Three are built in, the agents of this repository's `agents/` folder, run through their `qa`
-command line: the site learner (`qa learn`), the functional tester (`qa test`) and the Playwright tests (`qa export-tests`,
-`qa repair-tests`). Any other agent describes itself in an `agent.json` in a folder under `<data folder>/agents`, so adding
+command line: the site learner (`qa learn`), the functional tester (`qa test`), the API tester (`qa test-api`) and the Playwright
+tests (`qa export-tests`, `qa repair-tests`). Any other agent describes itself in an `agent.json` in a folder under `<data folder>/agents`, so adding
 one means adding a folder, not changing the app."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Any
 from ntests import health, paths
 from ntests.models import LEARNER, Check, Settings
 
-TESTER, PLAYWRIGHT, MANIFEST = 'functional', 'playwright', 'agent.json'
+TESTER, API_TESTER, PLAYWRIGHT, MANIFEST = 'functional', 'api', 'playwright', 'agent.json'
 
 
 @dataclass
@@ -67,11 +67,11 @@ FORMS = _option('allowForms', 'Submit forms', 'bool', False, 'Only for a site yo
 HIDE = _option('headless', 'Hide the browser', 'bool', True)
 
 
-def _builtin(id, name, description, command, options, kinds) -> Agent:
+def _builtin(id, name, description, command, options, kinds, platforms=('web',), role='') -> Agent:
     # Shown on the Agents page; the runner builds the real command line (runner.builtin_command)
     return Agent(id, name, ['{python}', '-m', 'qa_agents.cli', command, '{project}', '--url', '{url}', '--json'], description,
                  options=options, needs=['python', 'llm', 'browser'], protocol=replace(PROTOCOL), builtin=True, enabled=True,
-                 platforms=['web'], kinds=kinds)
+                 platforms=list(platforms), kinds=kinds, role=role)
 
 
 def _builtins() -> list[Agent]:
@@ -91,6 +91,11 @@ def _builtins() -> list[Agent]:
                      _option('learnFirst', 'Learn first', 'bool', False, 'Learn the site before testing it'),
                      _option('confirm', 'Confirm bugs', 'bool', True, 'Re-run each failure in a clean browser before calling it a bug'),
                      replace(HIDE), replace(FORMS)], ['functional']),
+        _builtin(API_TESTER, 'API tester', "Tests the site's API straight on the server: each endpoint's answer against what was learned (or an "
+                 'OpenAPI file), sign-in, required fields, wrong types, limits and read-back, and no server errors or stack traces.', 'test-api', [
+                     _option('openapi', 'OpenAPI file', 'text', '', 'A path to the API description, if there is one. Empty uses what was learned'),
+                     _option('confirm', 'Confirm bugs', 'bool', True, 'Re-run each failure in a clean session before calling it a bug'),
+                     replace(FORMS)], ['api'], ('web', 'api'), 'API tester'),
         _builtin(PLAYWRIGHT, 'Playwright tests', 'Writes the flows that worked as Playwright tests that run without a model, and repairs '
                  'them: a test whose control moved is replayed by the learner, a changed result is reported as a likely bug.', 'repair-tests', [
                      _option('repair', 'Run and repair', 'bool', True, 'Run the tests and repair those whose controls moved. Off only writes them'),
@@ -100,7 +105,7 @@ def _builtins() -> list[Agent]:
 
 
 def is_builtin(id: str) -> bool:
-    return id in (LEARNER, TESTER, PLAYWRIGHT)
+    return id in (LEARNER, TESTER, API_TESTER, PLAYWRIGHT)
 
 
 def _read_manifest(folder: Path) -> Agent:

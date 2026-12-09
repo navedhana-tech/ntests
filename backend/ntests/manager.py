@@ -26,13 +26,14 @@ from ntests.report import cell
 from ntests.runner import Ended, Listener, PlanEnded, Update
 from ntests.store import Store, new_id, now
 
-KINDS = ('functional', 'journey', 'discovery', 'accessibility', 'speed', 'visual', 'security', 'automation')
+KINDS = ('functional', 'journey', 'discovery', 'accessibility', 'speed', 'visual', 'security', 'automation', 'api')
 TEXT_LIMIT = 20_000
 MOST_REQUIREMENTS = 30
 MODEL_SECONDS = 180
 
 # Words that say what kind of testing a requirement asks for, checked in this order; anything else is functional
 _KIND_WORDS = [
+    ('api', r'apis?|endpoints?|rest|graphql|status codes?|json (answer|response|body)|response (body|schema|code)'),
     ('security', r'secur|xss|injection|csrf|vulnerab|brute.?force|https|permission|unauthori[sz]ed|leak'),
     ('accessibility', r'accessib|wcag|a11y|screen.?reader|keyboard|contrast|aria|alt text'),
     ('speed', r'\bfast|speed|load(s|ing)? (time|in)|performance|\bslow|within \d+ ?(s|sec)|lcp\b|core web vitals'),
@@ -50,8 +51,8 @@ _NEEDS = {
 # also have a role a contractor fills: until one does, a built-in agent that declares the kind covers it only partly (the
 # Site analyst's automatic checks).
 _OPEN_ROLES = {'accessibility': 'Accessibility auditor', 'speed': 'Performance analyst', 'visual': 'Visual reviewer', 'security': 'Security reviewer'}
-_TITLES = {LEARNER: 'Site analyst', 'functional': 'Functional tester', 'playwright': 'Automation engineer'}
-_ORDER = [LEARNER, 'functional', 'playwright']  # discovery before testing before automation; contractors after
+_TITLES = {LEARNER: 'Site analyst', 'functional': 'Functional tester', 'api': 'API tester', 'playwright': 'Automation engineer'}
+_ORDER = [LEARNER, 'functional', 'api', 'playwright']  # discovery before testing before automation; contractors after
 
 
 def kind_of(text: str) -> str:
@@ -147,6 +148,7 @@ def _default_passing(kind: str) -> str:
         'visual': 'Its pages look the same as on the visit before, with nothing broken.',
         'security': 'No security problem found.',
         'automation': 'A Playwright test for it is written and passes.',
+        'api': 'Its endpoints answer as they should: right status and fields, refused without sign-in or with bad input, never a server error.',
         'discovery': 'Every page it is about is reached and read.',
     }.get(kind, 'It works as written, with no errors on the page.')
 
@@ -335,7 +337,7 @@ def assignment(project: Project, agent: str, mine: list[Requirement], work: list
 
 # ------------------------------------------------------------------------------------------------ following it up
 
-RETEST_AGENTS = ('functional',)  # whose failed requirement is tried again once, without asking: a re-run changes nothing on the site
+RETEST_AGENTS = ('functional', 'api')  # whose failed requirement is tried again once, without asking: a re-run changes nothing on the site
 
 
 def _follow_job(db_path: Path, plan_id: str, listener: Listener) -> Listener:

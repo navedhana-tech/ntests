@@ -593,7 +593,8 @@ async def test(project: Project, args: argparse.Namespace) -> int:
 
     write_bug_reports(bugs, run_dir, url, 'local development' if is_local_dev_host(url) else url)
     report = write_report(cases, package, run_dir / 'report.html', url, results, feature=feature, bugs=bugs)
-    saved = {'project': project.name, 'url': url, 'feature': feature, 'results': [r.model_dump() for r in results], 'bugs': [b.model_dump() for b in bugs]}
+    saved = {'project': project.name, 'url': url, 'feature': feature, 'build': getattr(args, 'build', None) or '',
+             'results': [r.model_dump() for r in results], 'bugs': [b.model_dump() for b in bugs]}
     (run_dir / 'results.json').write_text(json.dumps(saved, indent=1), encoding='utf-8')
     confirmed = [b for b in bugs if b.status == CONFIRMED]
     console.print(f'\n[bold]{len(cases)} test cases: {_result_line(saved)}[/] ({sum(r.status == FAILED for r in results)} failed cases, {len(bugs)} bugs found)')
@@ -626,6 +627,86 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------------------------------------------- results
+
+async def test_api(project: Project, args: argparse.Namespace) -> int:
+    """The API tester: cases per endpoint of the learned API catalog (and an OpenAPI file), sent straight to the server. Signed-in
+    cases use the session the learned sign-in makes in a browser, or the headers given (a token, for an API with no pages)."""
+    from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
+    from qa_agents.functional.api_tests import Sessions, browser_sign_in, draft, endpoints_from, read_openapi, run_all
+
+    _save_given_login(project, args)
+    config = project.load()
+    url = config['url']
+    allow_forms = bool(config.get('allow_forms')) or is_local_dev_host(url)
+    run_dir = project.runs_dir / (datetime.now().strftime('%Y%m%d-%H%M%S') + '-api')
+    if not (project.dir / 'site_memory.db').exists() and not args.openapi:
+        console.print(f'Nothing is learned about {project.name} yet, and no --openapi file. Run: qa learn {project.name}')
+        return COULD_NOT
+    package = _snapshot(project, run_dir) if (project.dir / 'site_memory.db').exists() else None
+    catalog = package.read('application_data/api_catalog.json') if package else []
+    operations = package.read('behaviour/operations.json') if package and 'behaviour/operations.json' in package.manifest.get('files', []) else []
+    endpoints = endpoints_from(catalog, read_openapi(args.openapi) if args.openapi else None)
+    cases = draft(endpoints, operations, allow_writes=allow_forms)
+    if not cases:
+        events.emit('fatal', 'No API test cases: no endpoint is known. Learn the site, or give --openapi')
+        console.print('No API test cases: no endpoint is known. Learn the site, or give --openapi')
+        shutil.rmtree(run_dir, ignore_errors=True)
+        return COULD_NOT
+    console.print(f"\n[bold]API testing {project.name}[/]: {len(endpoints)} endpoints, {len(cases)} cases; writes {'allowed' if allow_forms else 'not allowed'}")
+    parts = urlsplit(url)
+    gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None,
+                                                    defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
+    headers = dict(h.split(':', 1) for h in args.header or [] if ':' in h)
+    headers = {k.strip(): v.strip() for k, v in headers.items()}
+    memory = LearningMemory(copy_memory(project.dir, run_dir), project.host) if package else None
+    sign_in = None
+    if package and not headers:
+        factory = browser_factory(url, memory, project.dir, run_dir, headless=not args.watch, allow_forms=allow_forms, profile=project.profile())
+        learned_way = browser_sign_in(package, factory)
+
+        async def sign_in() -> dict | None:
+            try:
+                ensure_llm_ready()
+            except LlmNotReady as e:
+                console.print(f'[yellow]Not signing in:[/] {e}')
+                return None
+            console.print('Signing in as learned, in a browser, for the cases that need a session')
+            return await learned_way()
+
+    def show(case, result) -> None:
+        events.emit('flow_result', f'{case.title}: {result.actual[:250]}', verdict=events.VERDICTS.get(result.status, 'unclear'))
+        if not events.on():
+            colour = {'passed': 'green', 'failed': 'red', 'inconclusive': 'yellow'}.get(result.status, 'magenta')
+            console.print(f'  [{colour}]{result.status.upper():12}[/] {case.title[:90]}', markup=True)
+            if result.status != 'passed':
+                console.print(f'               {result.actual[:150]}', markup=False)
+    sessions = Sessions(url, endpoints, gate, sign_in, allow_writes=allow_forms, allow_delete=bool(config.get('allow_delete')), headers=headers)
+    try:
+        results, bugs = await run_all(cases, sessions, confirm_bugs=not args.no_confirm, on_result=show)
+    finally:
+        if memory is not None:
+            memory.close()
+    write_bug_reports(bugs, run_dir, url, 'local development' if is_local_dev_host(url) else url)
+    report = write_report(cases, package, run_dir / 'report.html', url, results, feature='API', bugs=bugs) if package else None
+    saved = {'project': project.name, 'url': url, 'feature': 'API', 'kind': 'api', 'build': args.build or '',
+             'results': [r.model_dump() for r in results], 'bugs': [b.model_dump() for b in bugs]}
+    (run_dir / 'results.json').write_text(json.dumps(saved, indent=1), encoding='utf-8')
+    confirmed = [b for b in bugs if b.status == CONFIRMED]
+    console.print(f'\n[bold]{len(cases)} API cases: {_result_line(saved)}[/] ({len(bugs)} bugs found)')
+    for bug in bugs:
+        console.print(f'  {bug.id} {bug.severity:8} {bug.status:22} {bug.title[:90]}', markup=False)
+        if bug.status != 'not reproduced':
+            events.emit('finding', bug.title, severity=events.SEVERITIES.get(bug.severity, 'medium'), page=(bug.routes or [''])[0],
+                        evidence='; '.join([bug.actual, *bug.evidence][:3]), nextStep=f"{bug.status}. Steps: {' > '.join(bug.steps[:8])}",
+                        report=str(run_dir / 'bugs' / f'{bug.id}.md'))
+    events.emit('done', f'{len(cases)} API cases: {_result_line(saved)}' + (f'. Report: {report}' if report else ''), report=str(report or run_dir))
+    console.print(f'Results: {run_dir}')
+    return BUGS if confirmed and not events.on() else DONE
+
+
+def cmd_test_api(args: argparse.Namespace) -> int:
+    return asyncio.run(test_api(_given_project(args), args))
+
 
 def _run_dir(project: Project, run: str | None) -> Path:
     runs = project.runs()
@@ -855,6 +936,18 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument('--all', action='store_true', help='Test every project')
             p.add_argument('--learn-first', action='store_true', help='Learn the site before testing')
             p.add_argument('--no-learning', action='store_true', help="Never learn, even when nothing is known")
+            p.add_argument('--build', help='The build these results are for, as the release gate reads them')
+
+    p = command('test-api', "Test the site's API: each endpoint by contract, sign-in, required fields, types, limits and read-back", cmd_test_api)
+    p.add_argument('name')
+    p.add_argument('--openapi', help='An OpenAPI file (JSON or YAML) of the API: its endpoints, required fields and limits join what was learned')
+    p.add_argument('--header', action='append', help='A header for signed-in cases, like "Authorization: Bearer <token>", instead of signing in as learned')
+    p.add_argument('--no-confirm', action='store_true', help="Don't re-run each bug in a clean session to confirm it")
+    p.add_argument('--build', help='The build these results are for, as the release gate reads them')
+    p.add_argument('--username', help='Test login username (saved to project)')
+    p.add_argument('--password', help='Test login password (saved to project)')
+    watch(p)
+    driven(p)
 
     p = command('runs', 'List the test runs', cmd_runs)
     p.add_argument('name')

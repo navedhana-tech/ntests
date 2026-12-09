@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 ADDED = [('runs', "agent_id TEXT NOT NULL DEFAULT 'learning'"), ('runs', "group_id TEXT NOT NULL DEFAULT ''"),
          ('runs', "plan_id TEXT NOT NULL DEFAULT ''"), ('triage', 'visit INTEGER NOT NULL DEFAULT 0'),
          ('projects', "platform TEXT NOT NULL DEFAULT 'web'")]
-PLATFORMS = ('web', 'android')
+PLATFORMS = ('web', 'android', 'api')
 
 _counter = itertools.count()
 

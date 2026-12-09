@@ -339,7 +339,9 @@ def test_the_manager_staffs_by_kind_and_the_projects_platform(home):
     assert web == {'functional': ('functional', '', False), 'journey': ('learning', '', False), 'discovery': ('learning', '', False),
                    'automation': ('playwright', '', False), 'accessibility': ('learning', 'Accessibility auditor', True),
                    'speed': ('learning', 'Performance analyst', True), 'visual': ('learning', 'Visual reviewer', True),
-                   'security': ('', 'Security reviewer', False)}, 'the web is staffed as it always was'
+                   'security': ('', 'Security reviewer', False), 'api': ('api', '', False)}, 'the web is staffed as it always was'
+    assert manager.assign('api', 'api', staff)[0] == 'api', 'an API-only project has its API tested'
+    assert manager.kind_of('The orders endpoint answers 401 without a token') == 'api'
     agent, _, _, why = manager.assign('functional', 'android', staff)
     assert agent == '' and 'on android' in why, 'no built-in agent tests android yet'
     folder = paths.agents_dir() / 'android-tester'
