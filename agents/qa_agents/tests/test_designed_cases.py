@@ -224,6 +224,8 @@ def test_a_case_whose_flow_was_refused_for_want_of_a_session_signs_in_first(tmp_
     book = next(f for f in memory.flows() if f.id == flow['Book a seat'])
     memory.observations.record(book, {}, set(), set(), '/book', ['Please sign in first'], 'error', ['POST /api/bookings 401'], 'did_not_work', None)
     assert _sign_in_first(case(flow['Book a seat']), memory) == flow['Sign in'], 'the 401 it got stays seen'
+    check = _flow(memory, 'http://x/book', 'Use Book seat with nothing filled in', [component_id(BOOK[1])], 'negative')
+    assert _sign_in_first(case(check.id), memory) == flow['Sign in'], 'a designed check of the same button needs it too'
     memory.close()
 
 
