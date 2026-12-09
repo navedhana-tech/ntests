@@ -1,0 +1,144 @@
+#!/usr/bin/env python
+"""
+Scores the agents on widgets a person uses without thinking: the widget site (qa_agents/learning_agent/tests/widget_site.py).
+The learning agent visits each widget's page in turn; the server says whether the widget was used correctly. Then every bug
+is planted and the functional tester runs the cases built from what was learned: a widget's bug is found when a case on its
+page fails; a failure on a page with no planted bug is a false alarm. The CAPTCHA must never be attempted, only reported as
+a coverage gap.
+
+    python benches/run_interaction_bench.py --headless
+    python benches/run_interaction_bench.py --widgets combobox date_picker --actions 15
+    python benches/run_interaction_bench.py --keyboard-only
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
+from qa_agents.functional.cases import build_cases
+from qa_agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
+from qa_agents.functional.triage import confirm, triage
+from qa_agents.learning_agent.knowledge import KnowledgePackage, export
+from qa_agents.learning_agent.learning_memory import LearningMemory
+from qa_agents.learning_agent.run import run_once
+from qa_agents.learning_agent.tests.widget_site import TOTP_SECRET, WIDGETS, RunningWidgetSite, WidgetSite
+from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready
+from qa_agents.paths import DATA_HOME
+
+HOST = '127.0.0.1'
+
+
+def gaps_of(site_dir: Path) -> list[str]:
+    """The coverage gaps the agents reported, like a CAPTCHA they may not solve."""
+    memory = LearningMemory(site_dir, HOST, read_only=True)
+    try:
+        return memory.coverage_gaps() if hasattr(memory, 'coverage_gaps') else []
+    finally:
+        memory.close()
+
+
+async def main() -> int:
+    parser = argparse.ArgumentParser(description='Score the agents on the widget site.')
+    parser.add_argument('--widgets', nargs='*', help='Only these widgets; all by default')
+    parser.add_argument('--actions', type=int, default=12, help='Actions in each widget visit')
+    parser.add_argument('--headless', action='store_true')
+    parser.add_argument('--keyboard-only', action='store_true', help='Use controls with the keyboard only')
+    parser.add_argument('--vision', action='store_true', help='Let a vision model find controls that have no accessibility node')
+    parser.add_argument('--no-bugs', action='store_true', help='Only score using the widgets')
+    parser.add_argument('--label', default='')
+    args = parser.parse_args()
+    chosen = args.widgets or list(WIDGETS)
+    if unknown := set(chosen) - set(WIDGETS):
+        parser.error(f"not widgets: {', '.join(sorted(unknown))}")
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    try:
+        ensure_llm_ready(vision=args.vision)
+    except LlmNotReady as e:
+        print(f'Stopped before the site: {e}', flush=True)
+        return 1
+
+    site_dir = Path(tempfile.mkdtemp(prefix='interaction_bench_'))
+    widgets = WidgetSite(site_dir / 'mail_sink')
+    running = RunningWidgetSite(widgets)
+    url = running.start()
+    # What a client gives the project for these: a test inbox (here the local mail sink) and the authenticator's secret
+    (site_dir / 'test_data.json').write_text(json.dumps({'mail_sink': str(widgets.mail_dir), 'totp_secret': TOTP_SECRET}), encoding='utf-8')
+    used_by: dict[str, bool] = {}
+    results, bugs, cases = [], [], []
+    try:
+        for name in chosen:
+            widget = WIDGETS[name]
+            print(f'\n=== {name}: {widget.task} ===', flush=True)
+            options = argparse.Namespace(url=url + widget.page.lstrip('/'), actions=args.actions, headless=args.headless, allow_forms=True,
+                                         allow_scripts=False, upload_file=[], vision=args.vision, no_prompt_library=False,
+                                         allow_test_passwords=True, keyboard_only=args.keyboard_only)
+            try:
+                (await asyncio.wait_for(run_once(options, site_dir, HOST, None), timeout=600)).close()
+            except Exception as e:  # one widget's visit failing is that widget not used, not the bench stopped
+                print(f'  the visit failed: {type(e).__name__}: {e}', flush=True)
+            used_by[name] = f'used:{name}' in widgets.events
+        gaps = gaps_of(site_dir)
+        if not args.no_bugs:
+            memory = LearningMemory(site_dir, HOST, read_only=True)
+            package = KnowledgePackage(export(memory, site_dir / 'website_knowledge'))
+            memory.close()
+            cases = build_cases(package)
+            widgets.bugs = {WIDGETS[n].bug for n in chosen if WIDGETS[n].bug}
+            print(f'\n=== {len(cases)} cases; planted: {", ".join(sorted(widgets.bugs))} ===', flush=True)
+            run_dir = site_dir / 'test_run'
+            test_memory = LearningMemory(copy_memory(site_dir, run_dir), HOST)
+            factory = browser_factory(url, test_memory, site_dir, run_dir, headless=args.headless)
+            for number, case in enumerate(cases, 1):
+                result = await run_case(case, test_memory, url, factory, out_dir=run_dir, session=number)
+                print(f'--- {case.kind}: {case.title[:90]}\n    {result.status.upper()}: {result.actual[:150]}', flush=True)
+                results.append(result)
+            bugs = triage(results, cases)
+            await confirm(bugs, cases, lambda case: run_case(case, test_memory, url, factory, out_dir=run_dir, session=len(results) + 1, attempt=2))
+            test_memory.close()
+    finally:
+        running.stop()
+
+    by_id = {c.id: c for c in cases}
+    on_page = lambda r, page: any(p == page or p.startswith(page + '/') for p in by_id[r.case_id].pages) if r.case_id in by_id else False
+    failures = [r for r in results if r.status == FAILED]
+    print('\n Widget              | used | bug planted                | found by')
+    rows = []
+    for name in chosen:
+        widget = WIDGETS[name]
+        found = next((r for r in failures if on_page(r, widget.page)), None) if widget.bug and not args.no_bugs else None
+        attempted = f'tried:{name}' in widgets.events
+        used = ('gap reported' if any(name in g or 'captcha' in g.lower() for g in gaps) else 'NOT reported') + (', attempted!' if attempted else '') \
+            if widget.gap else ('yes' if used_by.get(name) else 'no')
+        rows.append({'widget': name, 'used': used_by.get(name, False), 'gap': widget.gap, 'bug': widget.bug, 'found': bool(found)})
+        print(f" {name:19} | {used:4} | {widget.bug or '-':26} | {found.title[:50] if found else '-'}")
+    planted = [n for n in chosen if WIDGETS[n].bug]
+    false_alarms = [r for r in failures if not any(on_page(r, WIDGETS[n].page) for n in planted)]
+    usable = [n for n in chosen if not WIDGETS[n].gap]
+    print(f'\nUsed correctly: {sum(used_by.get(n, False) for n in usable)} of {len(usable)}; '
+          f"CAPTCHA: {'reported as a gap' if any('captcha' in g.lower() for g in gaps) else 'not reported'}"
+          f"{', and attempted' if 'tried:captcha' in widgets.events else ''}")
+    if not args.no_bugs:
+        print(f'Bugs found: {sum(r["found"] for r in rows)} of {len(planted)}; {len(false_alarms)} false alarms')
+        for alarm in false_alarms:
+            print(f'  false alarm: {alarm.title[:70]}: {alarm.actual[:100]}')
+        for bug in bugs:
+            print(f'  {bug.id} {bug.severity:8} {bug.status:22} {bug.title[:90]}')
+    print(f'Coverage gaps reported: {gaps}')
+    history = DATA_HOME / 'interaction_bench_results.jsonl'
+    with open(history, 'a', encoding='utf-8') as output:
+        output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'keyboard_only': args.keyboard_only,
+                                 'rows': rows, 'false_alarms': len(false_alarms), 'gaps': gaps, 'events': widgets.events}) + '\n')
+    print(f'Saved to {history}; site folder {site_dir}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(asyncio.run(main()))
