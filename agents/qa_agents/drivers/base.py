@@ -24,6 +24,9 @@ ACTIONS = ('click', 'tap', 'type', 'clear', 'key', 'select', 'check', 'scroll', 
 # Why a driver didn't act, in words every platform shares
 REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED = 'REQUIRED_FIELDS_EMPTY', 'CONTROL_NOT_READY', 'CONTROL_COVERED'
 VALUE_DID_NOT_LAND = 'the value typed did not land in the field: a miss of the tool, not an answer from the site'
+# Every way the driver knows was tried and the control still didn't take the value: the tool failed, so nothing that follows is
+# the site's behaviour, and nothing is learned from it
+AUTOMATION_FAILED = 'AUTOMATION_FAILED'
 SIGNALS = ('network', 'console', 'app_log', 'dialogs', 'crashes', 'timings')
 # The name the safety gate judges each action by: tapping is clicking, typing is input, whatever the platform
 GATE_NAMES = {'click': 'click', 'tap': 'click', 'long_press': 'click', 'check': 'click', 'type': 'input', 'clear': 'input',
@@ -34,6 +37,16 @@ TAG_OF_ROLE = {'button': 'button', 'link': 'a', 'textbox': 'input', 'searchbox':
                'switch': 'input', 'combobox': 'select', 'listbox': 'select', 'option': 'option', 'cell': 'td', 'gridcell': 'td',
                'row': 'tr', 'tab': 'button', 'menuitem': 'button', 'image': 'img', 'heading': 'h2', 'text': 'span'}
 TYPE_OF_ROLE = {'checkbox': 'checkbox', 'radio': 'radio', 'switch': 'checkbox', 'searchbox': 'search'}
+
+def landed(wanted: str, got: str) -> bool:
+    """Whether what a control holds is what was put in it, as a person reading it back would judge: the same letters and digits,
+    whatever a mask added around them, like "(555) 123-4567" for 5551234567, or cut short by the field's own length limit."""
+    norm = lambda text: ''.join(c for c in str(text).lower() if c.isalnum())
+    w, g = norm(wanted), norm(got)
+    if not g:
+        return not w
+    return g == w or w.startswith(g) or w in g
+
 
 # Actions on a control, judged by the safety gate
 CONTROL_ACTIONS = ('click', 'input', 'select_dropdown')

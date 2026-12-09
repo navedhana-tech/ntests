@@ -23,7 +23,7 @@ from qa_agents.exploration.safety import ExplorationSafetyGate, SafetyDecisionSt
 from qa_agents.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
 from qa_agents.knowledge.memory_graph import component_id, component_name
-from qa_agents.drivers.base import CONTROL_ACTIONS, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, GATE_NAMES, Action, ActionResult, Capabilities, Driver, PageView, Screen
+from qa_agents.drivers.base import landed, AUTOMATION_FAILED, CONTROL_ACTIONS, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, GATE_NAMES, Action, ActionResult, Capabilities, Driver, PageView, Screen
 from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type, scope_fields
@@ -54,6 +54,9 @@ _LIVE_STATE_JS = """function() {
     const box = this.getBoundingClientRect(), style = getComputedStyle(this);
     return {
         value: this.isContentEditable ? this.innerText : (this.value ?? ''),
+        chosen: this.selectedOptions ? [...this.selectedOptions].map(o => o.text.trim()).join(', ') : '',
+        files: this.files ? this.files.length : null,
+        read_only: !!this.readOnly,
         visible: box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none',
         // A pager's "Previous" on the first page is often switched off by its holder's class or aria, not the disabled property
         enabled: !this.disabled && !this.closest('[aria-disabled=true],.disabled'),
@@ -148,6 +151,26 @@ _COVER_WAY_OUT_JS = r"""function() {
     const way = ways[0], r = way.getBoundingClientRect();
     return {label: name(way).slice(0, 60), x: r.left + r.width / 2, y: r.top + r.height / 2};
 }"""
+# Whether the focus is on this element, also inside a shadow root or where the element only holds the focused one
+_HAS_FOCUS_JS = """function() {
+    let active = document.activeElement;
+    while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+    return !!active && (active === this || this.contains(active));
+}"""
+_FILES_JS = 'function() { return this.files ? this.files.length : -1; }'
+
+
+def _typed(value: str) -> str:
+    """The text a value puts in a field: itself, or the text of a JSON object of parameters."""
+    if value.startswith('{'):
+        try:
+            parsed = json.loads(value)
+            return str(parsed.get('text', '')) if isinstance(parsed, dict) else value
+        except ValueError:
+            pass
+    return value
+
+
 ACTION_WORDS = {'click': 'Clicking', 'input': 'Typing into', 'select_dropdown': 'Choosing in', 'hover': 'Pointing at', 'drag': 'Dragging', 'double_click': 'Double-clicking', 'right_click': 'Right-clicking'}
 READY_LOOKS = 6
 READY_WAIT_SECONDS = 0.5
@@ -437,7 +460,26 @@ class WebDriver(Driver):
         if isinstance(result, str):
             return ActionResult(True, content=result)
         error = getattr(result, 'error', None)
-        return ActionResult(not error, error=str(error or '')[:200], content=str(getattr(result, 'extracted_content', '') or ''))
+        done = ActionResult(not error, error=str(error or '')[:200], content=str(getattr(result, 'extracted_content', '') or ''))
+        if action == 'upload_file' and control is not None:
+            return await self._file_landed(control, str(params.get('path') or value), done)
+        return done
+
+    async def _file_landed(self, control: dict[str, Any], path: str, result: ActionResult) -> ActionResult:
+        """Reads a file field back after an upload: no file in it is the tool missing, so the file is put straight into the field
+        through the browser, as a file chooser does, and read again."""
+        if await self._live_state(control, _FILES_JS) != 0:
+            return result
+        node = self._nodes.get(control.get('index'))
+        if node is not None and path:
+            try:
+                cdp = await self.session.cdp_client_for_node(node)
+                await cdp.cdp_client.send.DOM.setFileInputFiles(params={'files': [path], 'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
+            except Exception:
+                pass
+            if await self._live_state(control, _FILES_JS) not in (0, None):
+                return ActionResult(True, content=f'{path}: put into the field directly')
+        return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'the file did not land in {component_name(control)[:60]}')
 
     async def _own_action(self, action: str, control: dict[str, Any] | None, value: str, url: str) -> ActionResult:
         """Hover, or drag onto the control whose index is the value."""
@@ -787,14 +829,67 @@ class WebDriver(Driver):
         result = await self.perform(kind, control, value, current_url, is_secret)
         if result.succeeded and kind == 'click' and (control.get('attributes') or {}).get('href'):
             await self._let_link_navigate(current_url)
-        if result.succeeded and kind == 'input' and value:
-            # Typing that left the field empty is the tool missing, not the site refusing: said here, so what follows, like
-            # "this field is required", is never learned as how the site treats a filled-in form
-            # ponytail: only an empty field counts; a value the site reformats (a date mask) still passes. Compare text if misses show up
-            state = await self._live_state(control)
-            if state is not None and not str(state.get('value') or '').strip():
-                return ActionResult(False, error=VALUE_DID_NOT_LAND)
+        if result.succeeded and kind in ('input', 'select_dropdown') and value:
+            return await self._read_back(control, kind, _typed(value), result, current_url)
         return result
+
+    async def _read_back(self, control: dict[str, Any], kind: str, wanted: str, result: ActionResult, url: str) -> ActionResult:
+        """Reads the control back after it was filled, as a person glances at what they typed. A value that didn't land is the
+        tool missing, not the site refusing, so it is tried another way: a click into the field and the text inserted, then the
+        keys pressed one by one, as a hand types; a choice by the option's text. What real keys leave in a field that has the
+        focus is the site's own doing, like a mask that drops letters, so it stands. If no way lands, the step is AUTOMATION_FAILED,
+        and what follows, like "this field is required", is never learned as how the site treats a filled-in form."""
+        if not wanted:
+            return result
+        state = await self._live_state(control)
+        if state is None:
+            return result  # can't be read, as in some iframes: no claim either way
+        if landed(wanted, state['chosen'] if kind == 'select_dropdown' else state['value']):
+            return result
+        if kind == 'select_dropdown':
+            again = await self.perform('select_dropdown', control, json.dumps({'text': wanted}), url)
+            state = await self._live_state(control) if again.succeeded else state
+            if state and landed(wanted, state['chosen']):
+                return again
+            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f"{VALUE_DID_NOT_LAND}: {component_name(control)[:60]} shows '{(state or {}).get('chosen', '')[:40]}'")
+        if state.get('read_only'):
+            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{component_name(control)[:60]} is read-only: it is set through its own picker')
+        for way in ('insert', 'keys'):
+            focused = await self._type_into(control, wanted, way)
+            state = await self._live_state(control)
+            if state is None:
+                return result
+            if landed(wanted, state['value']) or (way == 'keys' and focused):
+                self.dialogs = [*self.dialogs[-19:], f"{component_name(control)[:40]}: the value landed only when {'inserted after a click' if way == 'insert' else 'typed key by key'}"]
+                return ActionResult(True, content=result.content)
+        return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{VALUE_DID_NOT_LAND}: {component_name(control)[:60]}')
+
+    async def _type_into(self, control: dict[str, Any], text: str, way: str) -> bool:
+        """Clicks into the control, empties it with select-all and delete, and puts the text in: inserted at once, as a paste
+        does, or key by key. Gives whether the control had the focus, so keys went to it and nowhere else."""
+        start = await self._centre(control)
+        if start is None:
+            return False
+        cdp, x, y = start
+        await self._mouse(cdp, 'mouseMoved', x, y)
+        await self._mouse(cdp, 'mousePressed', x, y)
+        await self._mouse(cdp, 'mouseReleased', x, y)
+        focused = await self._live_state(control, _HAS_FOCUS_JS) is True
+        if not focused:
+            return False
+        send = lambda params: cdp.cdp_client.send.Input.dispatchKeyEvent(params=params, session_id=cdp.session_id)
+        await send({'type': 'keyDown', 'key': 'a', 'code': 'KeyA', 'windowsVirtualKeyCode': 65, 'modifiers': 2, 'commands': ['selectAll']})
+        await send({'type': 'keyUp', 'key': 'a', 'code': 'KeyA', 'windowsVirtualKeyCode': 65, 'modifiers': 2})
+        await send({'type': 'keyDown', 'key': 'Backspace', 'code': 'Backspace', 'windowsVirtualKeyCode': 8})
+        await send({'type': 'keyUp', 'key': 'Backspace', 'code': 'Backspace', 'windowsVirtualKeyCode': 8})
+        if way == 'insert':
+            await cdp.cdp_client.send.Input.insertText(params={'text': text}, session_id=cdp.session_id)
+        else:
+            for char in text:
+                await send({'type': 'keyDown', 'key': char, 'text': char, 'unmodifiedText': char})
+                await send({'type': 'keyUp', 'key': char})
+        await asyncio.sleep(0.1)
+        return True
 
     async def _let_link_navigate(self, url_before: str) -> None:
         """A single-page app changes its URL a moment after the click."""

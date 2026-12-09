@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from qa_agents.events import say
 from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
-from qa_agents.drivers.base import CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, PageView
+from qa_agents.drivers.base import AUTOMATION_FAILED, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, PageView
 from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_search, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, LearnedFlow, sign_in_flow
@@ -115,8 +115,8 @@ class Executor:
                 await self.driver.show_status(f"{step['name'][:60]} needs a test login, skipping")
                 self.memory.finish_flow(flow, NEEDS_LOGIN, 'needs a test login, so it was not attempted')
                 return
-            if result.refused in (REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED):
-                # Not the site's answer: the agent couldn't reach the control, so no verdict. A cover that never went is kept by name
+            if result.refused in (REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED, AUTOMATION_FAILED):
+                # Not the site's answer: the agent couldn't reach or fill the control, so no verdict. A cover that never went is kept by name
                 why = f'{result.refused} ({result.error})' if result.error else result.refused
                 say('flow_result', f"    Not using {step['name']}: {why}")
                 self.memory.finish_flow(flow, flow.status, f"not used: {why}"[:300], failed=True)
