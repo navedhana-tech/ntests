@@ -91,6 +91,7 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
                 storage_state=session_file(site_dir) if getattr(args, 'keep_session', False) else None, allow_forms=args.allow_forms,
                 allow_scripts=args.allow_scripts, upload_files=args.upload_file, extraction_llm=llm,
                 approvals=Approvals(site_dir, wait_seconds=args.ask_before_risky) if getattr(args, 'ask_before_risky', 0) else None,
+                keyboard_only=getattr(args, 'keyboard_only', False),
             ), timeout=BROWSER_START_SECONDS)
             break
         except Exception as e:
@@ -126,6 +127,7 @@ async def main() -> int:
     parser.add_argument('--ask-before-risky', type=int, default=0, metavar='SECONDS',
                         help='Ask a person before deleting, paying, publishing or changing security settings, waiting this long; no answer is a no')
     parser.add_argument('--upload-file', action='append', default=[], help='A file the agent may upload. Repeat for more')
+    parser.add_argument('--keyboard-only', action='store_true', help='Reach and use every control with Tab, Enter, Space and arrows only; what the keyboard cannot reach or use is an accessibility finding')
     parser.add_argument('--vision', action='store_true', help='Send a screenshot to the LLM for pages with canvas or little text. Start the LLM with: start_llm.ps1 -Vision')
     # Password fields are filled like any other field, with a made-up password per site unless the profile names a test login
     parser.add_argument('--allow-test-passwords', action='store_true', default=True, help=argparse.SUPPRESS)  # the default now, kept so old commands still work

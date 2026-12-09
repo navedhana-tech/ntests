@@ -23,7 +23,7 @@ from qa_agents.exploration.safety import ExplorationSafetyGate, SafetyDecisionSt
 from qa_agents.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
 from qa_agents.knowledge.memory_graph import component_id, component_name
-from qa_agents.drivers.base import landed, AUTOMATION_FAILED, CAPTCHA, CAPTCHA_GAP, CONTROL_ACTIONS, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, GATE_NAMES, Action, ActionResult, Capabilities, Driver, PageView, Screen
+from qa_agents.drivers.base import landed, AUTOMATION_FAILED, CAPTCHA, CAPTCHA_GAP, NOT_BY_KEYBOARD, CONTROL_ACTIONS, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, GATE_NAMES, Action, ActionResult, Capabilities, Driver, PageView, Screen
 from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type, scope_fields
@@ -49,8 +49,11 @@ def _field_names(post_data: str | None) -> list[str]:
 OWN_ACTIONS = {'hover': {'params': [], 'needs_control': True}, 'drag': {'params': ['to'], 'needs_control': True},
                'double_click': {'params': [], 'needs_control': True}, 'right_click': {'params': [], 'needs_control': True},
                'long_press': {'params': [], 'needs_control': True}, 'scroll_to_end': {'params': [], 'needs_control': False}}
+MAX_TABS = 80  # Tab presses to reach a control before it counts as out of the keyboard's reach
+KEYS = {'Tab': ('Tab', 9, ''), 'Enter': ('Enter', 13, '\r'), 'Space': (' ', 32, ' '), 'F10': ('F10', 121, ''), 'ArrowDown': ('ArrowDown', 40, ''),
+        'Backspace': ('Backspace', 8, '')}
 LONG_PRESS_SECONDS = 0.8  # held longer than a click, as a touch screen's press-and-hold
-FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back')
+FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back', 'keyboard_only')
 DRAG_STEPS = 8  # mouse moves between press and release: sortable lists react to movement, not to a jump
 MAX_WAIT_SECONDS = 10
 _LIVE_STATE_JS = """function() {
@@ -364,6 +367,8 @@ class WebDriver(Driver):
         self._drags_heard: set[int] = set()  # CDP clients already listening for that
         self._dragged: dict[str, Any] | None = None
         self.captcha = ''  # what showed the page read last has a CAPTCHA
+        self.keyboard_only = False  # every control reached with Tab and used with keys, as a person who can't use a mouse
+        self.keyboard_findings: list[dict[str, Any]] = []  # what the keyboard could not reach or use, for the page's quality
         self.opener: str | None = None  # the tab a visit started in, while it is in one a control opened
         self.errors_seen: list[str] = []  # JavaScript errors and failed requests, as pages were read
         self.dialogs: list[str] = []  # what the site asked in its own boxes, and the answer given
@@ -456,6 +461,8 @@ class WebDriver(Driver):
             if not_ready is not None:
                 return not_ready
             await self.show_status(f'{ACTION_WORDS[action]} {component_name(control)[:60]}')
+            if self.keyboard_only and action in ('click', 'input'):
+                return await self._by_keyboard(action, control, _typed(value), url)
         if action == 'send_keys' and 'enter' in str(params.get('keys')).lower() and self.flow_intent == 'normal' and await self._focused_field_is_empty():
             return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True)  # Enter submits, so it passes the same rule as a button
         if action == 'wait':
@@ -513,6 +520,8 @@ class WebDriver(Driver):
                 if not_ready is not None:
                     return not_ready
         await self.show_status(f'{ACTION_WORDS[action]} {component_name(control or {})[:60]}')
+        if self.keyboard_only and control is not None:
+            return await self._by_keyboard(action, control, '', url)
         try:
             start = await self._centre(control)
             if start is None:
@@ -538,6 +547,74 @@ class WebDriver(Driver):
             return await self._drag(cdp, x, y, target)
         except Exception as e:
             return ActionResult(False, error=str(e)[:200])
+
+    async def _key(self, name: str, modifiers: int = 0) -> None:
+        cdp = await self.session.get_or_create_cdp_session()
+        key, code, text = KEYS[name]
+        down = {'type': 'keyDown' if text else 'rawKeyDown', 'key': key, 'code': 'Space' if name == 'Space' else name, 'windowsVirtualKeyCode': code, 'modifiers': modifiers}
+        await cdp.cdp_client.send.Input.dispatchKeyEvent(params={**down, **({'text': text, 'unmodifiedText': text} if text else {})}, session_id=cdp.session_id)
+        await cdp.cdp_client.send.Input.dispatchKeyEvent(params={'type': 'keyUp', 'key': key, 'code': down['code'], 'windowsVirtualKeyCode': code, 'modifiers': modifiers}, session_id=cdp.session_id)
+
+    async def _focus_by_keys(self, control: dict[str, Any]) -> bool:
+        """Tabs through the page, as a keyboard user does, until the control has the focus: True, or False when it never does."""
+        if await self._live_state(control, _HAS_FOCUS_JS) is True:
+            return True
+        page = await self.session.get_current_page()
+        if page is not None:
+            await page.evaluate('() => { if (document.activeElement) document.activeElement.blur(); return "ok"; }')
+        for _ in range(MAX_TABS):
+            await self._key('Tab')
+            if await self._live_state(control, _HAS_FOCUS_JS) is True:
+                return True
+        return False
+
+    def _keyboard_finding(self, control: dict[str, Any], rule: str, why: str, url: str) -> ActionResult:
+        name = component_name(control)[:60]
+        finding = {'page': url, 'rule': rule, 'severity': 'serious', 'example': f'{name}: {why}'[:120], 'count': 1}
+        if finding not in self.keyboard_findings:
+            self.keyboard_findings.append(finding)
+        return ActionResult(False, refused=NOT_BY_KEYBOARD, error=f'{name} {why}'[:200])
+
+    async def _fingerprint(self) -> str:
+        page = await self.session.get_current_page()
+        try:
+            text = await page.evaluate('() => location.href + "|" + (document.body ? document.body.innerText.length + ":" + document.body.innerText.slice(0, 400) : "")') if page else ''
+        except Exception:
+            text = ''
+        return f'{text}|{len(self.calls)}|{len(await self._tab_ids())}'
+
+    async def _by_keyboard(self, action: str, control: dict[str, Any], value: str, url: str) -> ActionResult:
+        """The action done with keys only: Tab until the control has the focus, then Enter, Space, typing, or the context-menu
+        key. What can't be reached, or reached and not used, is an accessibility finding, and the step is not used."""
+        if action == 'drag':
+            return self._keyboard_finding(control, 'keyboard-drag-only', 'can only be moved by dragging with a mouse', url)
+        if action == 'long_press':
+            return self._keyboard_finding(control, 'keyboard-long-press-only', 'needs a press and hold', url)
+        if not await self._focus_by_keys(control):
+            return self._keyboard_finding(control, 'keyboard-unreachable', 'cannot be reached with the Tab key', url)
+        if action == 'hover':
+            return ActionResult(True, content='focused with the keyboard')  # what pointing reveals, focus should too
+        if action == 'right_click':
+            await self._key('F10', modifiers=8)  # Shift+F10, the context-menu key
+            return ActionResult(True, content='opened its menu with Shift+F10')
+        if action == 'double_click':
+            return self._keyboard_finding(control, 'keyboard-double-click-only', 'needs a double click', url)
+        if action == 'input':
+            await self._type_into(control, value, 'keys')
+            return ActionResult(True, content='typed with the keyboard')
+        before = await self._fingerprint()
+        kind = str((control.get('attributes') or {}).get('type') or '').lower()
+        first = 'Space' if kind in ('checkbox', 'radio') or str(control.get('role')).lower() in ('checkbox', 'radio', 'switch') else 'Enter'
+        for key in (first, 'Space' if first == 'Enter' else 'Enter'):
+            await self._key(key)
+            await asyncio.sleep(0.3)
+            if await self._fingerprint() != before:
+                return ActionResult(True, content=f'used with {key}')
+        return self._keyboard_finding(control, 'keyboard-no-response', 'has the focus but does nothing on Enter or Space', url)
+
+    def take_keyboard_findings(self) -> list[dict[str, Any]]:
+        found, self.keyboard_findings = self.keyboard_findings, []
+        return found
 
     async def _ready_or_cleared(self, control: dict[str, Any], url: str, sending: bool = True) -> ActionResult | None:
         """Ready, or once more after closing what covers it, if the cover has a way out the safety gate allows."""
@@ -953,10 +1030,13 @@ class WebDriver(Driver):
         if start is None:
             return False
         cdp, x, y = start
-        await self._mouse(cdp, 'mouseMoved', x, y)
-        await self._mouse(cdp, 'mousePressed', x, y)
-        await self._mouse(cdp, 'mouseReleased', x, y)
-        focused = await self._live_state(control, _HAS_FOCUS_JS) is True
+        if self.keyboard_only:
+            focused = await self._focus_by_keys(control)
+        else:
+            await self._mouse(cdp, 'mouseMoved', x, y)
+            await self._mouse(cdp, 'mousePressed', x, y)
+            await self._mouse(cdp, 'mouseReleased', x, y)
+            focused = await self._live_state(control, _HAS_FOCUS_JS) is True
         if not focused:
             return False
         send = lambda params: cdp.cdp_client.send.Input.dispatchKeyEvent(params=params, session_id=cdp.session_id)
@@ -1136,7 +1216,7 @@ class WebDriver(Driver):
 
 async def start_web_driver(url: str, gate: ExplorationSafetyGate, *, headless: bool, files_dir: Any, downloads_path: Any, storage_state: Any = None,
                            allow_forms: bool = False, allow_scripts: bool = False, upload_files: list[str] | None = None, extraction_llm: Any = None,
-                           approvals: Approvals | None = None) -> WebDriver:
+                           approvals: Approvals | None = None, keyboard_only: bool = False) -> WebDriver:
     """A browser of its own on the site, every page load guarded and every call recorded. Its close() ends the browser."""
     from browser_use.browser import BrowserProfile
 
@@ -1149,6 +1229,7 @@ async def start_web_driver(url: str, gate: ExplorationSafetyGate, *, headless: b
         driver = WebDriver(session, gate, allow_forms=allow_forms, allow_scripts=allow_scripts, upload_files=upload_files, files_dir=files_dir,
                            extraction_llm=extraction_llm, show_status=not headless)
         driver.approvals = approvals
+        driver.keyboard_only = keyboard_only
         await driver.guard_page_loads()
         await driver.capture_calls_and_errors()
         return driver

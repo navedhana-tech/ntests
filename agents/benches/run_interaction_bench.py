@@ -36,11 +36,12 @@ from qa_agents.paths import DATA_HOME
 HOST = '127.0.0.1'
 
 
-def gaps_of(site_dir: Path) -> list[str]:
-    """The coverage gaps the agents reported, like a CAPTCHA they may not solve."""
+def gaps_of(site_dir: Path) -> tuple[list[str], dict[str, list[str]]]:
+    """The coverage gaps the agents reported, like a CAPTCHA they may not solve, and what the keyboard could not do, by page."""
     memory = LearningMemory(site_dir, HOST, read_only=True)
     try:
-        return memory.coverage_gaps()
+        keyboard = {q['page']: [i['example'] for i in q['issues'] if str(i.get('rule', '')).startswith('keyboard')] for q in memory.quality.latest()}
+        return memory.coverage_gaps(), {page: found for page, found in keyboard.items() if found}
     finally:
         memory.close()
 
@@ -86,8 +87,8 @@ async def main() -> int:
                 (await asyncio.wait_for(run_once(options, site_dir, HOST, None), timeout=600)).close()
             except Exception as e:  # one widget's visit failing is that widget not used, not the bench stopped
                 print(f'  the visit failed: {type(e).__name__}: {e}', flush=True)
-            used_by[name] = f'used:{name}' in widgets.events
-        gaps = gaps_of(site_dir)
+        used_by = {name: f'used:{name}' in widgets.events for name in chosen}  # in any visit: the agent goes where it judges best
+        gaps, keyboard = gaps_of(site_dir)
         if not args.no_bugs:
             memory = LearningMemory(site_dir, HOST, read_only=True)
             package = KnowledgePackage(export(memory, site_dir / 'website_knowledge'))
@@ -109,7 +110,14 @@ async def main() -> int:
         running.stop()
 
     by_id = {c.id: c for c in cases}
-    on_page = lambda r, page: any(p == page or p.startswith(page + '/') for p in by_id[r.case_id].pages) if r.case_id in by_id else False
+
+    def on_page(result, page: str) -> bool:
+        """Whether a failure is about this widget: its last page is the widget's, or what broke was the widget's own address."""
+        case = by_id.get(result.case_id)
+        last = case.pages[-1] if case and case.pages else ''
+        where = WIDGETS[next(n for n, w in WIDGETS.items() if w.page == page)].routes
+        said = ' '.join([result.actual, *result.site_errors])
+        return any(last == r or last.startswith(r + '/') for r in where) or any(r + ' ' in said + ' ' or r + '?' in said for r in where if r != page)
     failures = [r for r in results if r.status == FAILED]
     print('\n Widget              | used | bug planted                | found by')
     rows = []
@@ -134,10 +142,17 @@ async def main() -> int:
         for bug in bugs:
             print(f'  {bug.id} {bug.severity:8} {bug.status:22} {bug.title[:90]}')
     print(f'Coverage gaps reported: {gaps}')
+    if args.keyboard_only:
+        mouse_only = [n for n in chosen if WIDGETS[n].mouse_only]
+        reported = [n for n in mouse_only if any(p == WIDGETS[n].page or p.startswith(WIDGETS[n].page + '/') for p in keyboard)]
+        print(f'Keyboard-only: {len(reported)} of {len(mouse_only)} mouse-only widgets reported ({", ".join(reported) or "none"}); '
+              f'missed: {", ".join(sorted(set(mouse_only) - set(reported))) or "none"}')
+        for page, found in sorted(keyboard.items()):
+            print(f'  {page}: {"; ".join(found)[:160]}')
     history = DATA_HOME / 'interaction_bench_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
         output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'keyboard_only': args.keyboard_only,
-                                 'rows': rows, 'false_alarms': len(false_alarms), 'gaps': gaps, 'events': widgets.events}) + '\n')
+                                 'rows': rows, 'false_alarms': len(false_alarms), 'gaps': gaps, 'keyboard': keyboard, 'events': widgets.events}) + '\n')
     print(f'Saved to {history}; site folder {site_dir}')
     return 0
 

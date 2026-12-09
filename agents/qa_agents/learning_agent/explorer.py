@@ -80,9 +80,21 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
         # Then the checks a QA engineer runs on every form, so they never depend on the LLM thinking of them
         form = str(component_id(button))
         flows += form_checks(button, fields, lambda field: memory.field_rules.of(str(component_id(field)), form), has_login)
+    # Items a person drags, like a list sorted by hand: the last dragged above the first, then the page's one button, like Save
+    draggable = [c for c in controls if str((c.get('attributes') or {}).get('draggable')).lower() == 'true' and not c.get('unnamed')]
+    if len(draggable) >= 2 and not any(s.get('action') == 'drag' for flow in memory.flows() for s in flow.steps if s['component'] == component_id(draggable[-1])):
+        buttons = [c for c in controls if (str(c.get('tag_name')).lower() == 'button' or str(c.get('role')).lower() == 'button') and not c.get('form_id')
+                   and c not in draggable]
+        drag = {**step_for(draggable[-1], str(component_id(draggable[0]))), 'action': 'drag', 'to_name': component_name(draggable[0])}
+        flows.append(ProposedFlow(f'Drag {component_name(draggable[-1])} onto {component_name(draggable[0])}' + (f' and use {component_name(buttons[0])}' if len(buttons) == 1 else ''),
+                                  DEFAULT_IMPORTANCE + 1, [drag, *([step_for(buttons[0])] if len(buttons) == 1 else [])]))
     for control in controls:
         if control.get('unnamed') and not (control.get('attributes') or {}).get('href'):
             continue  # the safety rules won't click it, so it would only use up a turn
+        # Something that says it has a menu but isn't a button or a link opens it on a right click, like a file in a list
+        popup = str((control.get('attributes') or {}).get('aria-haspopup') or '').lower()
+        if popup in ('menu', 'true') and str(control.get('tag_name')).lower() not in ('button', 'a', 'select') and str(control.get('role')).lower() not in ('button', 'link', 'combobox')                 and not any(s.get('action') == 'right_click' and s['component'] == component_id(control) for flow in memory.flows() for s in flow.steps):
+            flows.append(ProposedFlow(f'Open the menu of {component_name(control)}', DEFAULT_IMPORTANCE + 1, [{**step_for(control), 'action': 'right_click'}]))
         if action_kind(control) == 'click' and not is_plain_text(control) and component_id(control) not in used | in_flows:
             flows.append(ProposedFlow(f'See what {component_name(control)} does', DEFAULT_IMPORTANCE, [step_for(control)]))
     return flows
@@ -231,6 +243,9 @@ class Explorer:
                 await self.driver.open_url(page.url)
                 await self.driver.settle()
                 page = await self.driver.read_page()
+        for finding in self.driver.take_keyboard_findings() if hasattr(self.driver, 'take_keyboard_findings') else []:
+            say('note', f"  Keyboard: {finding['example']}")
+            self.memory.quality.add_issue(finding.pop('page'), finding)
         if getattr(page, 'captcha', '') and self.memory.note_coverage_gap(page_type_of(page.url), CAPTCHA_GAP):
             say('note', f'  {page_type_of(page.url)}: {CAPTCHA_GAP} (found {page.captcha})')
         self.page_text = page.text  # read before secrets are hidden: a login the page offers is typed from it, never stored

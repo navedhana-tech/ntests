@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from qa_agents.events import say
 from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
-from qa_agents.drivers.base import AUTOMATION_FAILED, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, PageView
+from qa_agents.drivers.base import AUTOMATION_FAILED, NOT_BY_KEYBOARD, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, PageView
 from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_search, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.sample_files import WRONG_FILE, forbidden_for, sample_for
@@ -25,6 +25,7 @@ from qa_agents.learning_agent.understanding.field_rules import build_value, sati
 from qa_agents.learning_agent.understanding.test_data import shown_credentials
 
 NEEDS_TEST_LOGIN = 'NEEDS_TEST_LOGIN'
+COMBOBOX_LETTERS = 'aeo'  # typed one at a time into a combobox that offered nothing, until it offers something
 JOURNEY = 'journey'  # a step of the journey run end to end in this visit
 FIELD_VALUE = 'field value:'  # in the memory's answers: the value to type into a field, learned from this site
 FIELD_REFUSED = 'field refused:'  # and the values this site refused in it, never typed there again in a normal flow
@@ -119,7 +120,7 @@ class Executor:
                 await self.driver.show_status(f"{step['name'][:60]} needs a test login, skipping")
                 self.memory.finish_flow(flow, NEEDS_LOGIN, 'needs a test login, so it was not attempted')
                 return
-            if result.refused in (REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED, AUTOMATION_FAILED):
+            if result.refused in (REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED, AUTOMATION_FAILED, NOT_BY_KEYBOARD):
                 # Not the site's answer: the agent couldn't reach or fill the control, so no verdict. A cover that never went is kept by name
                 why = f'{result.refused} ({result.error})' if result.error else result.refused
                 say('flow_result', f"    Not using {step['name']}: {why}")
@@ -224,6 +225,8 @@ class Executor:
         if not action:
             await self._read_code_for(control, step['name'], page)
             result = await self.driver.use_control(control, self._value_for(step, control), page.url)
+            if result.refused == AUTOMATION_FAILED and 'read-only' in result.error and self.flow_intent == 'normal':
+                return await self._choose(control, str(step.get('value') or ''), page)  # set through its own picker, like a calendar
             if result.missing:
                 result = await self._fill_and_retry(result, control, step, page)
             return result
@@ -256,10 +259,28 @@ class Executor:
         """A field that offers suggestions as you type, like a person's name, takes only one of them: typed text alone is refused.
         So when options appear after typing, and the flow doesn't pick one itself next, the closest one is picked, as a person would."""
         known = {component_id(c) for c in before.controls}
-        suggested = {component_id(c) for c in page.controls if component_id(c) not in known and str(c.get('role')).lower() in OPTION_ROLES}
+        offered = lambda shown: {component_id(c) for c in shown.controls if component_id(c) not in known and str(c.get('role')).lower() in OPTION_ROLES}
+        suggested = offered(page)
+        value = str(step.get('value') or '')
+        # A combobox that takes only its own choices and offered none for the planned value, like a city it doesn't ship to:
+        # a person types a letter and looks at what it offers. Common letters first, a few at most
+        attrs = field.get('attributes') or {}
+        if not suggested and (str(field.get('role')).lower() == 'combobox' or str(attrs.get('aria-autocomplete')).lower() in ('list', 'both')):
+            for letter in COMBOBOX_LETTERS:
+                if self.actions_left <= 0:
+                    break
+                typed = await self.driver.use_control(field, letter, page.url)
+                self.actions_left -= 1
+                if not typed.succeeded:
+                    break
+                await self.driver.settle()
+                page = await self._read_and_record_page()
+                if suggested := offered(page):
+                    value = ''  # the first offered: any of them is a valid choice
+                    break
         if not suggested or suggested & {s.get('component') for s in rest}:
             return page
-        picked = await self._pick_option(field, str(step.get('value') or ''), before, page)
+        picked = await self._pick_option(field, value, before, page)
         if picked is None or not picked.succeeded:
             return page
         await self.driver.settle()

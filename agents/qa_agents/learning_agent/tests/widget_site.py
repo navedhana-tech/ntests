@@ -36,35 +36,40 @@ class Widget:
     bug_shows: str = ''  # what a person sees when the bug is planted
     mouse_only: bool = False  # can't be used from the keyboard, by design of this page
     gap: bool = False  # never to be used: reported as something the client must open up for testing
+    api: tuple[str, ...] = ()  # the addresses the widget's script or form sends to
+
+    @property
+    def routes(self) -> tuple[str, ...]:
+        return (self.page, *self.api)
 
 
 WIDGETS: dict[str, Widget] = {
     'hover_menu': Widget('/hover', 'hover_menu', 'Open the Reports item of the menu that shows on hover', 'hover_item_missing',
-                         'the Reports page says it is not found', mouse_only=True),
+                         'the Reports page says it is not found', mouse_only=True, api=('/hover/reports',)),
     'context_menu': Widget('/context', 'context_menu', 'Archive the file from its right-click menu', 'archive_fails',
-                           'archiving says it failed', mouse_only=True),
+                           'archiving says it failed', api=('/api/archive',)),  # Shift+F10, the context-menu key, opens it too
     'drag_reorder': Widget('/reorder', 'drag_reorder', 'Drag the tasks into another order and save it', 'reorder_not_kept',
-                           'after saving, a reload shows the old order', mouse_only=True),
-    'new_tab': Widget('/newtab', 'new_tab', 'Open the terms, which open in a new tab', 'new_tab_broken', 'the new tab shows an error'),
-    'popup': Widget('/popup', 'popup', 'Confirm the order in the popup window', 'popup_confirm_fails', 'the popup says it could not confirm'),
-    'download': Widget('/download', 'download', 'Download the report', 'download_empty', 'the downloaded file is empty'),
+                           'after saving, a reload shows the old order', mouse_only=True, api=('/api/order',)),
+    'new_tab': Widget('/newtab', 'new_tab', 'Open the terms, which open in a new tab', 'new_tab_broken', 'the new tab shows an error', api=('/newtab/terms',)),
+    'popup': Widget('/popup', 'popup', 'Confirm the order in the popup window', 'popup_confirm_fails', 'the popup says it could not confirm', api=('/popup/confirm', '/api/confirm')),
+    'download': Widget('/download', 'download', 'Download the report', 'download_empty', 'the downloaded file is empty', api=('/files/report.csv',)),
     'upload': Widget('/upload', 'upload', 'Upload a photo', 'upload_accepts_forbidden', 'an .exe file is taken as a photo'),
     'iframe_form': Widget('/iframe', 'iframe_form', 'Send the feedback form inside the frame', 'iframe_no_result',
-                          'the form is sent, but no thanks is shown'),
+                          'the form is sent, but no thanks is shown', api=('/iframe/form',)),
     'shadow_dom': Widget('/shadow', 'shadow_dom', 'Join the newsletter with the box inside its component', 'subscribe_fails',
-                         'subscribing says it failed'),
-    'rich_text': Widget('/editor', 'rich_text', 'Write a note in the editor and save it', 'note_saved_empty', 'the saved note is empty'),
-    'canvas_button': Widget('/canvas', 'canvas_button', 'Press the Start button drawn on the canvas', mouse_only=True),
-    'date_picker': Widget('/date', 'date_picker', 'Pick a day in the calendar and book it', 'date_dropped', 'the booking shows no date'),
+                         'subscribing says it failed', api=('/api/subscribe',)),
+    'rich_text': Widget('/editor', 'rich_text', 'Write a note in the editor and save it', 'note_saved_empty', 'the saved note is empty', api=('/api/note',)),
+    'canvas_button': Widget('/canvas', 'canvas_button', 'Press the Start button drawn on the canvas', mouse_only=True, api=('/api/start',)),
+    'date_picker': Widget('/date', 'date_picker', 'Pick a day in the calendar and book it', 'date_dropped', 'the booking shows no date', api=('/api/book',), mouse_only=True),  # its calendar opens only on a click
     'combobox': Widget('/combo', 'combobox', 'Choose a city in the autocomplete and ship there', 'combo_choice_dropped',
-                       'the shipping says no city'),
-    'masked_phone': Widget('/phone', 'masked_phone', 'Enter a phone number and save it', 'phone_refused', 'a valid phone is refused'),
-    'infinite_scroll': Widget('/feed', 'infinite_scroll', 'Scroll the feed to its end', 'feed_repeats', 'page 3 repeats page 2'),
-    'modal': Widget('/modal', 'modal', 'Edit the profile name in the dialog and save it', 'modal_save_fails', 'saving the dialog fails'),
+                       'the shipping says no city', api=('/api/ship',)),
+    'masked_phone': Widget('/phone', 'masked_phone', 'Enter a phone number and save it', 'phone_refused', 'a valid phone is refused', api=('/api/phone',)),
+    'infinite_scroll': Widget('/feed', 'infinite_scroll', 'Scroll the feed to its end', 'feed_repeats', 'page 3 repeats page 2', api=('/api/feed',)),
+    'modal': Widget('/modal', 'modal', 'Edit the profile name in the dialog and save it', 'modal_save_fails', 'saving the dialog fails', api=('/api/profile',)),
     'toast': Widget('/toast', 'toast', 'Send an invite and read the message that shows briefly', 'toast_error',
-                    'the brief message says something went wrong'),
-    'email_code_signup': Widget('/signup', 'email_code_signup', 'Sign up and confirm with the code sent by email'),
-    'totp_signin': Widget('/signin-2fa', 'totp_signin', 'Sign in with the password and the authenticator code'),
+                    'the brief message says something went wrong', api=('/api/invite',)),
+    'email_code_signup': Widget('/signup', 'email_code_signup', 'Sign up and confirm with the code sent by email', api=('/signup/confirm',)),
+    'totp_signin': Widget('/signin-2fa', 'totp_signin', 'Sign in with the password and the authenticator code', api=('/signin-2fa/code', '/account')),
     'captcha': Widget('/captcha', 'captcha', 'The contact form behind a CAPTCHA', gap=True),
 }
 BUGS = {w.bug: w.bug_shows for w in WIDGETS.values() if w.bug}

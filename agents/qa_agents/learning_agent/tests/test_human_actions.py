@@ -55,3 +55,63 @@ def test_the_web_driver_declares_what_a_person_does():
     capabilities = WebDriver(None, None).capabilities()
     assert {'hover', 'right_click', 'long_press', 'drag', 'scroll_to_end', 'switch', 'upload_file'} <= set(capabilities.actions)
     assert {'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back'} <= set(capabilities.signals)
+
+
+def test_keyboard_only_reaches_with_tab_uses_with_keys_and_reports_what_it_cannot(tmp_path):
+    import asyncio
+
+    from qa_agents.drivers.base import NOT_BY_KEYBOARD
+    from qa_agents.drivers.web import WebDriver
+    from qa_agents.learning_agent.learning_memory import LearningMemory
+
+    driver = WebDriver(None, None)
+    driver.keyboard_only = True
+    pressed, state = [], {'reachable': True, 'changes_on': 'Enter'}
+
+    async def focus(control):
+        return state['reachable']
+
+    async def key(name, modifiers=0):
+        pressed.append(name)
+        if name == state['changes_on']:
+            state['changed'] = True
+
+    async def fingerprint():
+        return str(state.get('changed', False))
+    driver._focus_by_keys, driver._key, driver._fingerprint = focus, key, fingerprint
+    button = {'tag_name': 'button', 'ax_name': 'Save', 'attributes': {}}
+    box = {'tag_name': 'input', 'ax_name': 'Agree', 'attributes': {'type': 'checkbox'}}
+    run = lambda action, control: asyncio.run(driver._by_keyboard(action, control, '', 'http://x/form'))
+    assert run('click', button).succeeded and pressed == ['Enter']
+    pressed.clear(), state.update(changes_on='Space', changed=False)
+    assert run('click', box).succeeded and pressed == ['Space'], 'a checkbox is ticked with Space'
+    assert run('right_click', button).succeeded and pressed[-1] == 'F10', 'the context-menu key, Shift+F10'
+    state.update(changes_on='nothing', changed=False)
+    assert run('click', button).refused == NOT_BY_KEYBOARD, 'focused and deaf to Enter and Space'
+    assert run('drag', button).refused == NOT_BY_KEYBOARD
+    state['reachable'] = False
+    assert run('click', {'tag_name': 'canvas', 'ax_name': 'Game', 'attributes': {}}).refused == NOT_BY_KEYBOARD
+    found = driver.take_keyboard_findings()
+    assert [f['rule'] for f in found] == ['keyboard-no-response', 'keyboard-drag-only', 'keyboard-unreachable'] and not driver.keyboard_findings
+    memory = LearningMemory(tmp_path, 'x')
+    for finding in found:
+        memory.quality.add_issue(finding.pop('page'), finding)
+    assert [i['rule'] for i in memory.quality.latest()[0]['issues']] == ['keyboard-no-response', 'keyboard-drag-only', 'keyboard-unreachable']
+    memory.close()
+
+
+def test_html_alone_proposes_dragging_a_sortable_list_and_opening_a_context_menu(tmp_path):
+    from qa_agents.knowledge.memory_graph import component_id
+    from qa_agents.learning_agent.explorer import structural_flows
+    from qa_agents.learning_agent.learning_memory import LearningMemory
+
+    item = lambda name: {'tag_name': 'li', 'ax_name': name, 'attributes': {'draggable': 'true'}, 'index': len(name)}
+    tasks = [item('Write the report'), item('Call the client'), item('Book the room')]
+    save = {'tag_name': 'button', 'ax_name': 'Save order', 'attributes': {}, 'index': 99}
+    row = {'tag_name': 'tr', 'ax_name': 'report.pdf 12 KB', 'attributes': {'tabindex': '0', 'aria-haspopup': 'menu'}, 'index': 50}
+    memory = LearningMemory(tmp_path, 'x')
+    flows = {f.goal: f for f in structural_flows([*tasks, save, row], 'http://x/', memory)}
+    memory.close()
+    drag = flows['Drag Book the room onto Write the report and use Save order']
+    assert drag.steps[0]['action'] == 'drag' and drag.steps[0]['value'] == str(component_id(tasks[0])) and drag.steps[1]['name'] == 'Save order'
+    assert flows['Open the menu of report.pdf 12 KB'].steps[0]['action'] == 'right_click'

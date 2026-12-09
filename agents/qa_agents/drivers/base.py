@@ -29,6 +29,8 @@ VALUE_DID_NOT_LAND = 'the value typed did not land in the field: a miss of the t
 AUTOMATION_FAILED = 'AUTOMATION_FAILED'
 # A CAPTCHA stops bots by design, so it is never solved or tried: it is reported as a gap the client opens for testing
 CAPTCHA = 'CAPTCHA_NEEDS_TEST_BYPASS'
+# In keyboard-only mode, a control the keys can't reach or use: an accessibility finding, and the step is not used
+NOT_BY_KEYBOARD = 'NOT_BY_KEYBOARD'
 CAPTCHA_GAP = 'a CAPTCHA guards this page: it needs a test-mode bypass from the client (a test key, or a switch that turns it off in the test environment)'
 SIGNALS = ('network', 'console', 'app_log', 'dialogs', 'crashes', 'timings')
 # The name the safety gate judges each action by: tapping is clicking, typing is input, whatever the platform

@@ -140,6 +140,20 @@ class PageQuality:
         self.db.commit()
         return {**found, 'looks_changed': looks_changed}
 
+    def add_issue(self, url: str, issue: dict[str, Any]) -> None:
+        """An issue found by using the page, not by reading it, like a control the keyboard can't reach: added to this visit's
+        check of that kind of page."""
+        page = page_type_of(url)
+        row = self.db.execute('SELECT issues FROM page_quality WHERE website = ? AND page = ? AND run = ?', (self.memory.website, page, self.memory.run)).fetchone()
+        issues = json.loads(row['issues']) if row else []
+        if issue in issues:
+            return
+        if row:
+            self.db.execute('UPDATE page_quality SET issues = ? WHERE website = ? AND page = ? AND run = ?', (json.dumps([*issues, issue]), self.memory.website, page, self.memory.run))
+        else:
+            self.db.execute('INSERT INTO page_quality VALUES (?, ?, ?, ?, ?, ?)', (self.memory.website, page, self.memory.run, json.dumps([issue]), '{}', None))
+        self.db.commit()
+
     def latest(self) -> list[dict[str, Any]]:
         """Each page's last check."""
         rows = self.db.execute(

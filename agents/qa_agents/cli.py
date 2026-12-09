@@ -303,7 +303,8 @@ def _learn_options(project: Project, args: argparse.Namespace) -> argparse.Names
     return argparse.Namespace(url=config['url'], actions=args.actions or config.get('actions', DEFAULT_ACTIONS), headless=not args.watch,
                               allow_forms=bool(config.get('allow_forms')) or is_local_dev_host(config['url']), allow_scripts=False,
                               upload_file=config.get('upload_files') or [], vision=False, no_prompt_library=False, allow_test_passwords=True,
-                              keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0))
+                              keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0),
+                              keyboard_only=getattr(args, 'keyboard_only', False))
 
 
 async def learn(project: Project, args: argparse.Namespace) -> int:
@@ -568,7 +569,8 @@ async def test(project: Project, args: argparse.Namespace) -> int:
     console.print(f"Test cases drafted: {write_report(cases, package, run_dir / 'test_cases.html', url, feature=feature)}")
     memory = LearningMemory(copy_memory(project.dir, run_dir), project.host)
     factory = browser_factory(url, memory, project.dir, run_dir, headless=not args.watch, allow_forms=allow_forms, profile=profile,
-                              keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0))
+                              keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0),
+                              keyboard_only=getattr(args, 'keyboard_only', False))
     results = []
     try:
         for number, case in enumerate(cases, 1):
@@ -897,6 +899,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--password', help='Test login password (saved to project). Stays in shell history: prefer the QA_PASSWORD environment variable')
     p.add_argument('--visits', type=int, help="Visits (default: the project's, 2)")
     p.add_argument('--actions', type=int, help=f"Most actions per visit (default: the project's, {DEFAULT_ACTIONS})")
+    p.add_argument('--keyboard-only', action='store_true', help='Reach and use every control with the keyboard only; what it cannot is an accessibility finding')
     watch(p)
     driven(p)
 
