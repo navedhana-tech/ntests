@@ -133,6 +133,16 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         if 400 <= status < 500:
             return PASSED, f'refused: {status} to {request} with no session'
         return FAILED, f"the server {'broke' if status >= 500 else 'accepted it'}: {status} to {request} with no session, as from a visitor who never signed in"
+    if 'counts' in oracle:
+        if last['verdict'] != 'worked':
+            return BLOCKED, f'the form did not add a record, so there is nothing to count: {said}'
+        before, after = extra.get('count_before'), extra.get('count_after')
+        what = f"the {oracle['counts']['total']} at {oracle['counts']['endpoint']}" if oracle['counts']['total'] else f"the records at {oracle['counts']['endpoint']}"
+        if before is None or after is None:
+            return INCONCLUSIVE, f'{what} could not be read before and after'
+        if after == before + 1:
+            return PASSED, f'{what} went from {before} to {after}'
+        return FAILED, f'it said it added one ({said}), but {what} went from {before} to {after}'
     if oracle.get('answers'):
         answered = [c.rsplit(' ', 1) for c in last['calls']]
         broke = [f'{call} {status}' for call, status in answered if status.startswith('5')]
@@ -316,6 +326,15 @@ async def _signed_in_for(url: str, agent: Any, browser: Any, memory: Any) -> str
     return landed
 
 
+def count_of(answer: Any, wanted: dict[str, str]) -> int | None:
+    """The count a GET answer states, or the records it lists: wanted holds the keys ('' for a bare list)."""
+    if wanted['total']:
+        value = answer.get(wanted['total']) if isinstance(answer, dict) else None
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+    items = answer.get(wanted['items']) if wanted['items'] and isinstance(answer, dict) else answer
+    return len(items) if isinstance(items, list) else None
+
+
 def _sign_in_first(case: TestCase, memory: Any) -> str:
     """The sign-in to run before a case one of whose flows the site refused for want of a session (401, 403), where the page
     itself never asks: an app that only answers its API to a signed-in user. Not for a case meant to start signed out, nor one
@@ -399,9 +418,13 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         state = await browser._live_state(target) if target is not None else None
         if state and not state['enabled']:
             extra['switched_off'] = last.steps[0].get('name')
+        if 'counts' in case.oracle:
+            extra['count_before'] = count_of(await browser.read_json(case.oracle['counts']['endpoint'].split(' ', 1)[1]), case.oracle['counts'])
         seen_calls = {c.get('id') for c in browser.calls}  # by id: the browser keeps only its last 100 calls, so positions shift
         await agent.run_flows(flows[-1:], open_start=False)
         after = await browser.read_page()
+        if 'counts' in case.oracle:
+            extra['count_after'] = count_of(await browser.read_json(case.oracle['counts']['endpoint'].split(' ', 1)[1]), case.oracle['counts'])
         if case.oracle.get('reads_back'):
             extra['typed_before'] = {str(v) for o in memory.observations._rows('AND id <= ?', (start,)) for v in o['typed'].values()}
             extra['read_back'] = {}

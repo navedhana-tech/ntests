@@ -62,6 +62,7 @@ ORACLES = {
     'reads_back': 'the flow worked, and a page where its result shows holds the values it sent',
     'resend_without': "the form's own request, sent again with one field empty, is refused (4xx)",
     'resend_signed_out': "the form's own request, sent again with no session, is refused (4xx or a redirect)",
+    'counts': 'a list of the records counts one more after the form added one',
     'answers': 'the form was sent and answered without a server error',
 }
 TYPED = '{typed}'  # in a plan's step: the longest value the flow before it typed, known only once that flow has run
@@ -175,6 +176,7 @@ def _access(k: _Knowledge) -> list[TestCase]:
 
 
 PAGING = re.compile(r'(^|[._])(page|pages|next|cursor|offset|limit|has_more|per_page|page_size|total_pages)$', re.IGNORECASE)
+TOTAL = re.compile(r'^(total|count|total_count|totalcount|total_items|total_results)$', re.IGNORECASE)
 OWNER = re.compile(r'(^|[._\]])(user|owner|account|customer|member|author|(created|updated|modified)_by)(_?id)?$', re.IGNORECASE)
 
 
@@ -432,7 +434,42 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
                     value = str(int(field[edge]) + bad)
                     check('boundary', f'Enter {value} in {name} ({edge} {field[edge]}) and use {op["name"]}', [*others(field), step(field, value)],
                           f'Refused: {name} must be {"at least" if edge == "min" else "at most"} {field[edge]}, by {_source(field, edge)}', field)
-        cases += _positive(k, op) + _answers(k, op)
+        cases += _positive(k, op) + _counted(k, op) + _answers(k, op)
+    return cases
+
+
+def listing(answer: Any) -> tuple[str, str] | None:
+    """(the key of the one list of records in a GET answer, '' for a bare list; a count stated next to it, or ''). None for an
+    answer that lists no records, or pages them with no count stated: what it shows of a list then says nothing of its size."""
+    if isinstance(answer, list):
+        return ('', '') if answer and isinstance(answer[0], dict) else None
+    if not isinstance(answer, dict):
+        return None
+    lists = [key for key, value in answer.items() if isinstance(value, list) and value and isinstance(value[0], dict)]
+    total = next((key for key, value in answer.items() if TOTAL.match(key) and value == 'number'), '')
+    if len(lists) != 1 or (any(PAGING.search(key) for key in answer) and not total):
+        return None
+    return lists[0], total
+
+
+def _counted(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
+    """What adds a record adds one to where such records are listed: the count stated next to the list, or the records the
+    list holds when it isn't paged, read before and after. Nothing is checked where neither can be read."""
+    flow = _best_normal(k, op)
+    if op['kind'] != 'create' or not flow or flow not in k.worked:
+        return []
+    answers = {f"{e['method']} {e['route']}": e['response'] for e in k.package.read('application_data/api_catalog.json')}
+    cases = []
+    for endpoint in dict.fromkeys(place['endpoint'] for place in op['shows_in'] if place['endpoint'] and '{' not in place['endpoint']):
+        found = listing(answers.get(endpoint))
+        if found is None:
+            continue
+        items, total = found
+        what = f'the {total} it states' if total else 'the records it lists'
+        cases.append(TestCase(kind=FEATURE, technique='positive', title=f"Counted: {op['name']} adds one to {what} at {endpoint}",
+                              flows=[*k.setup_for(flow), flow], oracle={'counts': {'endpoint': endpoint, 'items': items, 'total': total}},
+                              expected=f"{endpoint} counts one more after {op['name']}: {what}", evidence=[f"operation:{op['id']}", f'api:{endpoint}'],
+                              pages=[op['page']]))
     return cases
 
 

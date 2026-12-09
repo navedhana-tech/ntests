@@ -998,6 +998,21 @@ class BrowserActions:
         status, _, text = answer.partition(' ')
         return (int(status), text) if status.isdigit() else (None, '')
 
+    async def read_json(self, path: str) -> Any:
+        """A GET of the site's own address, from the page with its cookies, as the page's own script would: the JSON answer, or
+        None. Only an address a link could open."""
+        page = await self.session.get_current_page()
+        if page is None:
+            return None
+        try:
+            url = str(await page.evaluate('(p) => new URL(p, location.href).href', path))
+            if self._judge_as_link(url, url).decision != SafetyDecisionStatus.ALLOWED:
+                return None
+            text = str(await page.evaluate("(u) => fetch(u, {credentials: 'same-origin'}).then(r => r.ok ? r.text() : '').catch(() => '')", url))
+            return json.loads(text) if text else None
+        except Exception:
+            return None
+
     async def guard_page_loads(self) -> None:
         """Stops a page load that isn't allowed before it happens, whatever started it: a script, a redirect, or a new tab."""
         await PreCommitNavigationEnforcer(self.session, _EveryPageLoadAsALink(self)).attach()  # type: ignore[arg-type]
