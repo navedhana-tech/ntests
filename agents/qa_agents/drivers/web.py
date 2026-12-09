@@ -23,7 +23,7 @@ from qa_agents.exploration.safety import ExplorationSafetyGate, SafetyDecisionSt
 from qa_agents.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
 from qa_agents.knowledge.memory_graph import component_id, component_name
-from qa_agents.drivers.base import landed, AUTOMATION_FAILED, CONTROL_ACTIONS, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, GATE_NAMES, Action, ActionResult, Capabilities, Driver, PageView, Screen
+from qa_agents.drivers.base import landed, AUTOMATION_FAILED, CAPTCHA, CAPTCHA_GAP, CONTROL_ACTIONS, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, GATE_NAMES, Action, ActionResult, Capabilities, Driver, PageView, Screen
 from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type, scope_fields
@@ -253,7 +253,12 @@ _SURVEY_JS = """() => {
     const tables = [...document.querySelectorAll('table')].filter(t => t.getClientRects().length).slice(0, 3)
         .map(t => [...t.querySelectorAll('th')].map(th => (th.innerText || '').trim()).filter(Boolean).slice(0, 8));
 """ + WIDGETS_JS + """
-    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items, structure, entities: {types: [...types].slice(0, 10), tables}, widgets});
+    // A CAPTCHA, by the widgets every provider ships and the words every one uses
+    const captchaFrame = [...document.querySelectorAll('iframe')].find(f => /recaptcha|hcaptcha|turnstile|captcha|arkoselabs|funcaptcha/i.test(f.src || ''));
+    const captchaBox = document.querySelector('.g-recaptcha,.h-captcha,.cf-turnstile,[data-sitekey],[id*=captcha i],[class*=captcha i],[name*=captcha i],img[alt*=captcha i]');
+    const captchaWords = /\\b(captcha|i'?m not a robot|verify (that )?you are (a )?human|are you a robot)\\b/i.exec(document.body ? document.body.innerText : '');
+    const captcha = captchaFrame ? 'a CAPTCHA frame from ' + new URL(captchaFrame.src, location.href).hostname : captchaBox ? 'a CAPTCHA widget' : captchaWords ? 'the words "' + captchaWords[0] + '"' : '';
+    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items, structure, entities: {types: [...types].slice(0, 10), tables}, widgets, captcha});
 }"""
 
 
@@ -358,6 +363,7 @@ class WebDriver(Driver):
         self._drag_data: Any = None  # what Chrome handed over when an HTML5 drag started, to drop it where the mouse goes
         self._drags_heard: set[int] = set()  # CDP clients already listening for that
         self._dragged: dict[str, Any] | None = None
+        self.captcha = ''  # what showed the page read last has a CAPTCHA
         self.opener: str | None = None  # the tab a visit started in, while it is in one a control opened
         self.errors_seen: list[str] = []  # JavaScript errors and failed requests, as pages were read
         self.dialogs: list[str] = []  # what the site asked in its own boxes, and the answer given
@@ -440,6 +446,8 @@ class WebDriver(Driver):
         if action not in self.tools.registry.registry.actions:
             return ActionResult(False, error=f'browser-use has no action named {action}')
         params = self.params_for(action, control, value)
+        if self.captcha and control is not None and action in CONTROL_ACTIONS and (is_submit_type(control) or 'captcha' in json.dumps(control).lower()):
+            return ActionResult(False, refused=CAPTCHA, error=f'{CAPTCHA_GAP} ({self.captcha})')  # never sent, never solved
         refusal = await self._refusal_or_approval(action, params, control, url)
         if refusal is not None:
             return refusal
@@ -837,11 +845,12 @@ class WebDriver(Driver):
         said_in_popups = [m.split('] ', 1)[-1] for m in state.closed_popup_messages or []]
         text = '\n'.join([evidence.get('text') or '', *said_in_popups]).strip()
         self.errors_seen = [*self.errors_seen, *(evidence.get('errors') or [])][-100:]
+        self.captcha = str(survey.get('captcha') or '')
         return PageView(
             state.url, evidence.get('title') or state.title or '', text, controls, list(self.calls) if self.network_capture else evidence.get('calls') or [],
             survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
             survey.get('hidden_links') or [], evidence.get('errors') or [], survey.get('items') or [], survey.get('structure') or [], survey.get('entities') or {},
-            survey.get('widgets') or [], list(getattr(self.session, 'downloaded_files', None) or []),
+            survey.get('widgets') or [], list(getattr(self.session, 'downloaded_files', None) or []), str(survey.get('captcha') or ''),
         )
 
     async def open_url(self, url: str) -> ActionResult:

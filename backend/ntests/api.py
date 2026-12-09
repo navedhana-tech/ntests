@@ -14,7 +14,7 @@ from typing import Any, Callable
 from ntests import Error, agents, findings, health, housekeeping, manager, paths, plans, report, runner, secrets
 from ntests.events import parse_all
 from ntests.knowledge import Site
-from ntests.models import Plan, ProjectInput, RunOptions, Settings, TestPlan, from_wire, wire
+from ntests.models import Plan, ProjectInput, RunOptions, Settings, TestData, TestPlan, from_wire, wire
 from ntests.runner import Listener
 from ntests.store import Store, now
 
@@ -87,7 +87,7 @@ def delete_project(id='', forget_site=False, **_):
         project = store.project(id)
         if any(r.project_id == id for r in store.running()):
             raise Error('conflict', "Stop the project's run first.")
-        for keyword in project.logins:
+        for keyword in [*project.logins, secrets.IMAP_PASSWORD, secrets.TOTP_SECRET]:
             secrets.delete(id, keyword)
         store.delete_project(id)
         if forget_site:
@@ -109,6 +109,35 @@ def remove_login(project_id='', keyword='', **_):
         secrets.delete(project_id, keyword)
         store.set_logins(project_id, [k for k in project.logins if k != keyword])
         return store.project(project_id)
+
+
+def test_data(project_id='', **_):
+    with _Open() as store:
+        store.project(project_id)
+        inbox = store.test_inbox(project_id)
+        return TestData(str(inbox.get('host') or ''), str(inbox.get('user') or ''), int(inbox.get('port') or 993),
+                        secrets.read(project_id, secrets.IMAP_PASSWORD) is not None, secrets.read(project_id, secrets.TOTP_SECRET) is not None)
+
+
+def save_test_data(project_id='', imap_host=None, imap_user=None, imap_port=None, imap_password=None, totp_secret=None, **_):
+    """Sets what is given and keeps the rest. An empty password or secret removes it."""
+    with _Open() as store:
+        store.project(project_id)
+        inbox = store.test_inbox(project_id)
+        for key, value in (('host', imap_host), ('user', imap_user)):
+            if value is not None:
+                inbox[key] = str(value).strip()
+        if imap_port is not None:
+            inbox['port'] = int(imap_port or 993)
+        store.save_test_inbox(project_id, inbox)
+    if totp_secret is not None:
+        secret = str(totp_secret).replace(' ', '').upper()
+        if secret and not re.fullmatch(r'[A-Z2-7]+=*', secret):
+            raise Error('invalid', 'An authenticator secret is base32: letters A to Z and digits 2 to 7.')
+        secrets.save(project_id, secrets.TOTP_SECRET, secret) if secret else secrets.delete(project_id, secrets.TOTP_SECRET)
+    if imap_password is not None:
+        secrets.save(project_id, secrets.IMAP_PASSWORD, imap_password) if imap_password else secrets.delete(project_id, secrets.IMAP_PASSWORD)
+    return test_data(project_id)
 
 
 def start_run(options: RunOptions, project_id='', listener: Listener = lambda u: None, **_):
@@ -364,7 +393,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     'plan_tests': plan_tests, 'get_test_plan': get_test_plan, 'update_test_plan': update_test_plan, 'sign_off': sign_off,
     'stop_run': stop_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
     'list_findings': list_findings, 'triage_finding': triage_finding, 'pending_approvals': pending_approvals,
-    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates,
+    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'test_data': test_data, 'save_test_data': save_test_data,
     'export_report': export_report, 'data_folder': data_folder, 'notifications': notifications,
     'mark_notifications_read': mark_notifications_read, 'clear_notifications': clear_notifications, 'about': about,
     'disk_use': disk_use, 'delete_old_logs': delete_old_logs, 'diagnostics': diagnostics, 'export_projects': export_projects,
@@ -373,9 +402,9 @@ COMMANDS: dict[str, Callable[..., Any]] = {
 }
 
 # The arguments a command may take, by their camelCase name, with the type each must have (None: any JSON)
-_TEXT = ('text', 'path', 'id', 'projectId', 'runId', 'findingId', 'keyword', 'value', 'status', 'note')
+_TEXT = ('text', 'path', 'id', 'projectId', 'runId', 'findingId', 'keyword', 'value', 'status', 'note', 'imapHost', 'imapUser', 'imapPassword', 'totpSecret')
 _FLAGS = ('vision', 'forgetSite', 'enabled', 'allowed', 'quick')
-_COUNTS = ('days', 'limit', 'offset')
+_COUNTS = ('days', 'limit', 'offset', 'imapPort')
 _SHAPES = {'input': ProjectInput, 'options': RunOptions, 'settings': Settings}
 
 

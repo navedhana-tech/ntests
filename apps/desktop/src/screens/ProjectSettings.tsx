@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { KeyRound, Lock, Plus, Trash2, X } from "lucide-react";
+import { KeyRound, Lock, Mail, Plus, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
-import type { Project, ProjectInput } from "../api/types";
+import type { Project, ProjectInput, TestData } from "../api/types";
 import { useApp } from "../components/Shell";
 import { Button, Field, Modal, Toggle } from "../components/ui";
 import { ProjectForm, urlProblem } from "./NewProject";
@@ -49,6 +49,50 @@ function Logins({ project, onChanged }: { project: Project; onChanged: () => voi
         <input className="input" placeholder="Field word, like email" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
         <input className="input" type="password" placeholder="Value" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" />
         <Button onClick={add} disabled={!keyword.trim() || !value} busy={busy}><Plus size={14} /> Save</Button>
+      </div>
+    </div>
+  );
+}
+
+function TestInbox({ project }: { project: Project }) {
+  const { toast } = useApp();
+  const [data, setData] = useState<TestData | null>(null);
+  const [host, setHost] = useState("");
+  const [user, setUser] = useState("");
+  const [password, setPassword] = useState("");
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.getTestData(project.id).then((d) => { setData(d); setHost(d.imapHost); setUser(d.imapUser); }).catch(() => setData(null));
+  }, [project.id]);
+  const save = async (change: Parameters<typeof api.saveTestData>[1], said: string) => {
+    setBusy(true);
+    try {
+      setData(await api.saveTestData(project.id, change));
+      setPassword("");
+      setSecret("");
+      toast(said, "pass");
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="card">
+      <h3><Mail size={15} /> Test inbox and authenticator</h3>
+      <p className="muted small">For sign-ups that mail a code or a link, and sign-ins with an authenticator app. Give a test mailbox you own (IMAP, read only: nothing is deleted) and the authenticator's secret, the text behind its QR code. The password and the secret go to your system's keychain. A CAPTCHA is never solved: ask the client for a test key or a switch that turns it off in the test environment.</p>
+      <div className="form-row">
+        <input className="input" placeholder="IMAP server, like imap.example.com" value={host} onChange={(e) => setHost(e.target.value)} />
+        <input className="input" placeholder="Mailbox user" value={user} onChange={(e) => setUser(e.target.value)} autoComplete="off" />
+        <input className="input" type="password" placeholder={data?.hasImapPassword ? "Password kept in the keychain" : "Mailbox password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
+        <Button onClick={() => save({ imapHost: host.trim(), imapUser: user.trim(), ...(password ? { imapPassword: password } : {}) }, "Test inbox saved")} disabled={!host.trim() || !user.trim() || (!password && !data?.hasImapPassword)} busy={busy}>Save inbox</Button>
+        {data?.hasImapPassword && <Button small kind="ghost" onClick={() => save({ imapPassword: "" }, "Inbox password removed")}><X size={13} /> Remove</Button>}
+      </div>
+      <div className="form-row">
+        <input className="input mono" type="password" placeholder={data?.hasTotpSecret ? "Secret kept in the keychain" : "Authenticator secret, like JBSWY3DPEHPK3PXP"} value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" />
+        <Button onClick={() => save({ totpSecret: secret }, "Authenticator secret saved")} disabled={!secret.trim()} busy={busy}>Save secret</Button>
+        {data?.hasTotpSecret && <Button small kind="ghost" onClick={() => save({ totpSecret: "" }, "Authenticator secret removed")}><X size={13} /> Remove</Button>}
       </div>
     </div>
   );
@@ -115,6 +159,7 @@ export function ProjectSettings({ project, onSaved }: { project: Project; onSave
         <div className="card-foot"><span className="grow" /><Button kind="primary" onClick={() => save()} busy={busy} disabled={!input.name.trim() || !!urlProblem(input.url)}>Save changes</Button></div>
       </div>
       <Logins project={project} onChanged={onSaved} />
+      <TestInbox project={project} />
       <FieldValues value={input.fieldValues} onChange={(fieldValues) => { const next = { ...input, fieldValues }; setInput(next); save(next); }} />
       <div className="card card-danger">
         <h3>Drop this client</h3>

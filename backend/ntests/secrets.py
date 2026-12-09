@@ -82,3 +82,7 @@ def delete(project_id: str, keyword: str) -> None:
 def env_name(position: int) -> str:
     """The environment variable a login is passed in: fixed per position, so no keyword text ends up in a variable name."""
     return f'NTESTS_LOGIN_{position}'
+
+
+# Kept like a login, under keywords no field has, so they never fill a form: only the agents' test data reads them
+IMAP_PASSWORD, TOTP_SECRET = '~imap password', '~totp secret'

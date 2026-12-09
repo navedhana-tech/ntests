@@ -27,6 +27,9 @@ VALUE_DID_NOT_LAND = 'the value typed did not land in the field: a miss of the t
 # Every way the driver knows was tried and the control still didn't take the value: the tool failed, so nothing that follows is
 # the site's behaviour, and nothing is learned from it
 AUTOMATION_FAILED = 'AUTOMATION_FAILED'
+# A CAPTCHA stops bots by design, so it is never solved or tried: it is reported as a gap the client opens for testing
+CAPTCHA = 'CAPTCHA_NEEDS_TEST_BYPASS'
+CAPTCHA_GAP = 'a CAPTCHA guards this page: it needs a test-mode bypass from the client (a test key, or a switch that turns it off in the test environment)'
 SIGNALS = ('network', 'console', 'app_log', 'dialogs', 'crashes', 'timings')
 # The name the safety gate judges each action by: tapping is clicking, typing is input, whatever the platform
 GATE_NAMES = {'click': 'click', 'tap': 'click', 'long_press': 'click', 'check': 'click', 'type': 'input', 'clear': 'input',
@@ -74,6 +77,7 @@ class PageView:
     entities: dict[str, Any] = field(default_factory=dict)  # schema.org types and table columns the page declares
     widgets: list[dict[str, Any]] = field(default_factory=list)  # tabs, tables, pagination, filters, dialogs, search: understanding/widgets.py
     downloads: list[str] = field(default_factory=list)  # files the browser downloaded in this session, so far
+    captcha: str = ''  # what shows the page asks to prove a person is there, like a reCAPTCHA: never to be solved
 
 
 @dataclass

@@ -14,6 +14,7 @@ from qa_agents.events import cancelled, say
 from qa_agents.exploration.views import SiteProfile
 from qa_agents.drivers.base import Driver
 from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK
+from qa_agents.learning_agent.test_inbox import TestData
 from qa_agents.learning_agent.learning_memory import LearnedFlow, LearningMemory
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor
 from browser_use.agent.views import ActionLoopDetector
@@ -68,6 +69,9 @@ class LearningAgent(Explorer, Executor, Judge):
         self.facts_before: set[str] = set()
         self.signed_in = False
         self.retried_after_conflict: set[str] = set()
+        self.outside_data = TestData.from_env()  # codes and links from a test inbox or an authenticator, when the project gave one
+        self.one_time_code = ''  # read for the code field of the step running now, typed and forgotten
+        self.links_opened: set[str] = set()  # links from the inbox already followed in this visit
         self.retried_after_sign_in: set[str] = set()
         self.submitted: tuple[str, bool] | None = None  # the form the running flow sent, if any: its button, and whether it has a password
         self.experiment_queue: list[tuple[str, LearnedFlow]] = []  # (kind, flow) to run first in this visit: see understanding/experiments.py

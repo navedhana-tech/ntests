@@ -67,6 +67,19 @@ class ProjectInput:
 
 
 @dataclass
+class TestData:
+    """What a person gets from outside the site, for the agents: a test inbox the client owns, read over IMAP, for the codes and
+    links a site mails, and an authenticator's secret for two-factor sign-in. The password and the secret stay in the keychain:
+    here only whether each is there."""
+    __test__ = False
+    imap_host: str = ''
+    imap_user: str = ''
+    imap_port: int = 993
+    has_imap_password: bool = False
+    has_totp_secret: bool = False
+
+
+@dataclass
 class RunOptions:
     visits: int = 0  # visits in a row; each one learns from the ones before
     actions: int = 0  # most actions in each visit

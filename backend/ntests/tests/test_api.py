@@ -99,6 +99,29 @@ def test_a_login_is_kept_in_the_keychain_and_only_its_keyword_in_the_project(hom
         assert api.dispatch('remove_login', {'projectId': shop['id'], 'keyword': 'password'})['logins'] == []
 
 
+def test_a_test_inbox_and_an_authenticator_secret_reach_the_agents_but_only_their_presence_the_screens(home):
+    from ntests import runner
+    from ntests.store import Store
+    shop = _project()
+    try:
+        saved = api.dispatch('save_test_data', {'projectId': shop['id'], 'imapHost': 'imap.mail.test', 'imapUser': 'qa@shop.test',
+                                                'imapPassword': 'inbox-pass', 'totpSecret': 'jbsw y3dp ehpk 3pxp'})
+        assert saved == {'imapHost': 'imap.mail.test', 'imapUser': 'qa@shop.test', 'imapPort': 993, 'hasImapPassword': True, 'hasTotpSecret': True}
+        assert 'inbox-pass' not in json.dumps(saved) and 'JBSW' not in json.dumps(saved)
+        store = Store.open_default()
+        try:
+            env = runner.test_data_env(store, store.project(shop['id']))
+        finally:
+            store.close()
+        assert env == {'NTESTS_IMAP_HOST': 'imap.mail.test', 'NTESTS_IMAP_USER': 'qa@shop.test', 'NTESTS_IMAP_PORT': '993',
+                       'NTESTS_IMAP_PASSWORD': 'inbox-pass', 'NTESTS_TOTP_SECRET': 'JBSWY3DPEHPK3PXP'}
+        with pytest.raises(Error):
+            api.dispatch('save_test_data', {'projectId': shop['id'], 'totpSecret': 'not base32!'})
+        assert api.dispatch('save_test_data', {'projectId': shop['id'], 'totpSecret': ''})['hasTotpSecret'] is False
+    finally:
+        api.dispatch('save_test_data', {'projectId': shop['id'], 'imapPassword': '', 'totpSecret': ''})
+
+
 def test_tokens_are_random():
     assert len(new_token()) == 32 and new_token() != new_token()
 

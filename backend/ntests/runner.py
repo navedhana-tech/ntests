@@ -303,6 +303,19 @@ def builtin_command(agent: Agent, settings: Settings, project: Project, options:
     return command, env
 
 
+def test_data_env(store: Store, project: Project) -> dict[str, str]:
+    """The project's test inbox and authenticator secret, as every agent takes them (agents/qa_agents/learning_agent/test_inbox.py).
+    Secrets come from the OS keychain and go only into the agent's environment."""
+    inbox, env = store.test_inbox(project.id), {}
+    password = secrets.read(project.id, secrets.IMAP_PASSWORD)
+    if inbox.get('host') and inbox.get('user') and password:
+        env.update(NTESTS_IMAP_HOST=str(inbox['host']), NTESTS_IMAP_USER=str(inbox['user']), NTESTS_IMAP_PORT=str(inbox.get('port') or 993),
+                   NTESTS_IMAP_PASSWORD=password)
+    if secret := secrets.read(project.id, secrets.TOTP_SECRET):
+        env['NTESTS_TOTP_SECRET'] = secret
+    return env
+
+
 def _login_env(project: Project) -> dict[str, str]:
     """A project's login as the `qa` agents take it: a keyword naming a password field gives the password, any other the
     username. Values come from the OS keychain and go only into the agent's environment."""
@@ -381,6 +394,7 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
             value = secrets.read(project.id, keyword)
             if value is not None:
                 env[secrets.env_name(n)] = value
+    env.update(test_data_env(store, project))
     env.update(PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8', LOCAL_LLM_BASE_URL=settings.llm_url)
     if inbox is not None:
         env['NTESTS_INBOX'] = str(inbox)

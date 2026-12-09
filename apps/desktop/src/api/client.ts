@@ -2,11 +2,7 @@
 // screens and the commands from one address and opens its window with a link carrying the token; `ntests serve` does the
 // same for the screens in a browser (pnpm dev). Desktop-only actions go through the window's bridge (`desktop` below).
 
-import type {
-  About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate,
-  Settings, TriageStatus, Understanding,
-  TestPlan,
-} from "./types";
+import type { About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate, Settings, TriageStatus, Understanding, TestPlan, TestData } from "./types";
 
 /** What the desktop window offers the screens (backend/ntests/desktop.py), as pywebview gives it. */
 interface Bridge {
@@ -100,6 +96,10 @@ export const api = {
   deleteProject: (id: string, forgetSite: boolean) => call<void>("delete_project", { id, forgetSite }),
   saveLogin: (projectId: string, keyword: string, value: string) => call<Project>("save_login", { projectId, keyword, value }),
   removeLogin: (projectId: string, keyword: string) => call<Project>("remove_login", { projectId, keyword }),
+  getTestData: (projectId: string) => call<TestData>("test_data", { projectId }),
+  /** Sets what is given; an empty password or secret removes it */
+  saveTestData: (projectId: string, data: { imapHost?: string; imapUser?: string; imapPort?: number; imapPassword?: string; totpSecret?: string }) =>
+    call<TestData>("save_test_data", { projectId, ...data }),
   startRun: (projectId: string, options: RunOptions) => call<Run>("start_run", { projectId, options }),
   stopRun: (runId: string) => call<Run>("stop_run", { runId }),
   /** The Project manager's draft test plan from a client's requirements; asks the model, so it can take a minute */

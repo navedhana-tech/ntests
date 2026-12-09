@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -39,7 +40,7 @@ def gaps_of(site_dir: Path) -> list[str]:
     """The coverage gaps the agents reported, like a CAPTCHA they may not solve."""
     memory = LearningMemory(site_dir, HOST, read_only=True)
     try:
-        return memory.coverage_gaps() if hasattr(memory, 'coverage_gaps') else []
+        return memory.coverage_gaps()
     finally:
         memory.close()
 
@@ -69,8 +70,9 @@ async def main() -> int:
     widgets = WidgetSite(site_dir / 'mail_sink')
     running = RunningWidgetSite(widgets)
     url = running.start()
-    # What a client gives the project for these: a test inbox (here the local mail sink) and the authenticator's secret
-    (site_dir / 'test_data.json').write_text(json.dumps({'mail_sink': str(widgets.mail_dir), 'totp_secret': TOTP_SECRET}), encoding='utf-8')
+    # What a client gives the project for these, as the app passes them: a test inbox (here the local mail sink) and the
+    # authenticator's secret
+    os.environ.update(NTESTS_MAIL_SINK=str(widgets.mail_dir), NTESTS_TOTP_SECRET=TOTP_SECRET)
     used_by: dict[str, bool] = {}
     results, bugs, cases = [], [], []
     try:

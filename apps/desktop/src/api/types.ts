@@ -2,6 +2,15 @@
 
 export type Environment = "local" | "staging" | "production";
 
+/** A client's test inbox (IMAP) and authenticator secret: the password and the secret stay in the keychain */
+export interface TestData {
+  imapHost: string;
+  imapUser: string;
+  imapPort: number;
+  hasImapPassword: boolean;
+  hasTotpSecret: boolean;
+}
+
 export interface Project {
   id: string;
   name: string;

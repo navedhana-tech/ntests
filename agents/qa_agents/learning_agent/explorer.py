@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from qa_agents.events import emit, on as json_events_on, say
 from qa_agents.learning_agent import hints
 from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
-from qa_agents.drivers.base import PageView
+from qa_agents.drivers.base import CAPTCHA_GAP, PageView
 from qa_agents.learning_agent.browser_actions_kinds import action_kind, is_plain_text, is_search_box
 from qa_agents.learning_agent.form_checks import form_checks
 from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, SHOWS_MESSAGE, WORKED
@@ -231,6 +231,8 @@ class Explorer:
                 await self.driver.open_url(page.url)
                 await self.driver.settle()
                 page = await self.driver.read_page()
+        if getattr(page, 'captcha', '') and self.memory.note_coverage_gap(page_type_of(page.url), CAPTCHA_GAP):
+            say('note', f'  {page_type_of(page.url)}: {CAPTCHA_GAP} (found {page.captcha})')
         self.page_text = page.text  # read before secrets are hidden: a login the page offers is typed from it, never stored
         page.texts = [{**item, 'text': self._without_secrets(item['text'])} for item in page.texts]
         self.memory.see_texts(page.url, page.texts)

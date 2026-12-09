@@ -213,7 +213,8 @@ def export(memory: Any, out: Path) -> Path:
                                  'llm_tokens': usage.get(r['run'], {}).get('tokens') or 0}
                                 for r in _rows(memory, 'SELECT run, started, ended, actions, new_nodes, new_edges, surprises FROM runs WHERE website = ? ORDER BY run')],
         'intelligence/coverage.json': {**memory.coverage(), 'claims_by_status': {s: sum(c['status'] == s for c in every) for s in (OBSERVED, INFERRED, UNVERIFIED, CONTRADICTED, STALE)}},
-        'intelligence/knowledge_gaps.json': {**memory.gaps(), 'unverified_claims': [c['id'] for c in every if c['status'] == UNVERIFIED]},
+        'intelligence/knowledge_gaps.json': {**memory.gaps(), 'unverified_claims': [c['id'] for c in every if c['status'] == UNVERIFIED],
+                                            'coverage_gaps': memory.coverage_gaps() if hasattr(memory, 'coverage_gaps') else []},
     }
     for name, data in files.items():
         path = out / name

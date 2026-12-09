@@ -266,6 +266,16 @@ class Store:
         saved = _json(row['value'], {}) if row else {}
         return from_wire(Rules, saved if isinstance(saved, dict) else {})
 
+    def test_inbox(self, project_id: str) -> dict:
+        """A project's test inbox: host, user and port. Its password is in the keychain."""
+        row = self.db.execute('SELECT value FROM settings WHERE key = ?', (f'test_inbox:{project_id}',)).fetchone()
+        saved = _json(row['value'], {}) if row else {}
+        return saved if isinstance(saved, dict) else {}
+
+    def save_test_inbox(self, project_id: str, inbox: dict) -> None:
+        self.db.execute('INSERT INTO settings VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
+                        (f'test_inbox:{project_id}', _dumps(inbox)))
+
     def save_gate_rules(self, project_id: str, rules) -> None:
         self.db.execute('INSERT INTO settings VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
                         (f'gate_rules:{project_id}', _dumps(wire(rules))))

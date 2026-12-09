@@ -97,6 +97,9 @@ def sign_in_flow(memory: Any, page: str) -> Any:
     return min(ran, key=lambda f: (f.verdict != 'worked', f.verdict == 'did_not_work'), default=None)
 
 
+COVERAGE_GAP = 'coverage_gap:'
+
+
 class LearningMemory(SiteMemory):
     def __init__(self, storage_dir: Any, website: str, read_only: bool = False):
         super().__init__(storage_dir, website, read_only)
@@ -453,6 +456,19 @@ class LearningMemory(SiteMemory):
             'could_not_read': self.db.execute('SELECT COALESCE(SUM(unreadable), 0) FROM discipline_log WHERE website = ?', (self.website,)).fetchone()[0],
             'negative_before_normal': count("intent = 'negative' AND submit_type = 1 AND before_normal_flow = 1"),
         }
+
+    def note_coverage_gap(self, page: str, why: str) -> bool:
+        """Something on a page the agents may not or cannot test, said once per page and reason, for the client to open up, like
+        a CAPTCHA. Gives whether it is new."""
+        key = f'{COVERAGE_GAP}{page}:{why[:80]}'
+        if self.recall_answer(key) is not None:
+            return False
+        self.remember_answer(key, f'{page}: {why}')
+        return True
+
+    def coverage_gaps(self) -> list[str]:
+        rows = self.db.execute('SELECT answer FROM answers WHERE website = ? AND key LIKE ? ORDER BY key', (self.website, COVERAGE_GAP + '%')).fetchall()
+        return [row['answer'] for row in rows]
 
     def coverage(self) -> dict[str, int]:
         """How much of what was seen has been tried. Low coverage means the agent remembers pages it never really tested."""

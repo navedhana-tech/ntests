@@ -3,6 +3,7 @@ Doing a flow through the driver: finding each step's control on the screen, the 
 """
 
 
+import asyncio
 import json
 import os
 import re
@@ -17,6 +18,7 @@ from qa_agents.drivers.base import AUTOMATION_FAILED, CONTROL_COVERED, CONTROL_N
 from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_search, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.sample_files import WRONG_FILE, forbidden_for, sample_for
+from qa_agents.learning_agent.test_inbox import is_code_field
 from qa_agents.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, LearnedFlow, sign_in_flow
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.understanding.field_rules import build_value, satisfies
@@ -166,6 +168,8 @@ class Executor:
 
         page = await self._finish_with_verdict(flow, flow_start, page, all_messages, result_text)
         await self._follow_up_on_messages(flow, messages, page)
+        if self.flow_intent == 'normal' and self.submitted is not None:
+            await self._open_mailed_link()
 
     def _ends_on_a_field(self, flow: LearnedFlow) -> bool:
         node = self.memory.node(flow.steps[-1].get('component') or '')
@@ -218,6 +222,7 @@ class Executor:
         if not action and picker and (step.get('value') or (self.flow_intent == 'normal' and _looks_like_a_dropdown(control))):
             return await self._choose(control, str(step.get('value') or ''), page)
         if not action:
+            await self._read_code_for(control, step['name'], page)
             result = await self.driver.use_control(control, self._value_for(step, control), page.url)
             if result.missing:
                 result = await self._fill_and_retry(result, control, step, page)
@@ -284,6 +289,7 @@ class Executor:
         """A normal flow that left fields empty gets them filled. One whose required field can't be filled isn't attempted."""
         for field in refused.missing:
             await self.driver.show_status(f'{component_name(field)[:60]} is empty, filling it before submitting')
+            await self._read_code_for(field, component_name(field), page)
             value = self._value_for({'name': component_name(field), 'value': ''}, field)
             if not value:
                 if component_name(field) in refused.required:
@@ -327,6 +333,36 @@ class Executor:
             self.memory.count_activity('control_found_again')
         return control
 
+    async def _read_code_for(self, control: dict[str, Any] | None, name: str, page: PageView) -> None:
+        """A one-time code a normal flow types, read as a person would: from the authenticator, or from the mail the site sent to
+        the account made last, waiting a little for it to arrive. Read in a thread, as a mailbox can take seconds to answer."""
+        self.one_time_code = ''
+        if control is None or self.flow_intent != 'normal' or not is_code_field(control, name):
+            return
+        data = getattr(self, 'outside_data', None)
+        if data is None or not (data.inbox or data.totp_secret):
+            return
+        account = self.memory.test_data.latest_account()
+        await self.driver.show_status(f'Reading the code for {name[:60]}')
+        self.one_time_code = await asyncio.to_thread(data.code_for, getattr(self, 'page_text', '') or page.text, name, account[0] if account else '')
+        if self.one_time_code:
+            say('note', f'    {name}: a one-time code was read from the {"authenticator" if len(self.one_time_code) == 6 and data.totp_secret else "test inbox"}')
+
+    async def _open_mailed_link(self) -> None:
+        """A link the site mailed, like one confirming an email or signing in, followed as a person clicks it in their inbox."""
+        data = getattr(self, 'outside_data', None)
+        if data is None or data.inbox is None:
+            return
+        account = self.memory.test_data.latest_account()
+        link = await asyncio.to_thread(data.link_for, urlsplit(self.start_url).hostname or '', account[0] if account else '', 2)
+        if not link or link in self.links_opened:
+            return
+        self.links_opened.add(link)
+        say('note', f'    Following the link the site mailed: {urlsplit(link).path}')
+        if (await self.driver.open_url(link)).succeeded:
+            await self.driver.settle()
+            await self._read_and_record_page()
+
     def _value_for(self, step: dict[str, Any], control: dict[str, Any]) -> str:
         """The site profile first, as it may hold a test login. Passwords come only from there, never from the LLM."""
         attrs = control.get('attributes') or {}
@@ -337,6 +373,10 @@ class Executor:
         if configured is not None and not (self.flow_intent == 'negative' and step.get('value')):
             self.typed_given_password = self.typed_given_password or kind == 'password'  # known without keeping the value anywhere else
             return configured
+        if self.one_time_code and self.flow_intent == 'normal' and is_code_field(control, step['name']):
+            code, self.one_time_code = self.one_time_code, ''
+            self.secret_fields.add(str(component_id(control)))  # never shown in a result, never kept as what this field takes
+            return code
         if action_kind(control) == 'click':
             return ''
         if action_kind(control) == 'select_dropdown':
