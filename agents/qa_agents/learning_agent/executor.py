@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from qa_agents.events import say
 from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
 from qa_agents.drivers.base import AUTOMATION_FAILED, NOT_BY_KEYBOARD, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, PageView
-from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_search, value_that_fits
+from qa_agents.learning_agent.browser_actions_kinds import opens_menu_on_right_click, PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_search, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.sample_files import WRONG_FILE, forbidden_for, sample_for
 from qa_agents.learning_agent.test_inbox import address_on, is_code_field
@@ -83,7 +83,10 @@ class Executor:
                 self.memory.finish_flow(flow, flow.status, f'{flow.page} did not open, went to {page_type_of(page.url)}', failed=True)
                 return
 
-        if self._still_shows_a_reply(page) or (self.typed_this_flow and not opened):
+        first = next((str(step['component']) for step in flow.steps if step.get('component')), '')
+        # The same address showing something else, like a form's answer page after it was sent: the form is back on a fresh load
+        gone = bool(first) and not opened and first not in {str(component_id(c)) for c in page.controls}
+        if gone or self._still_shows_a_reply(page) or (self.typed_this_flow and not opened):
             # An earlier flow's "Thanks for joining" still on screen would hide this flow's identical reply, and nothing
             # changing would then look like failure. Values it typed would stay in the boxes too, and only empty fields get
             # filled, so a retry would send the email that was refused again. Every flow starts from the page as it loads
@@ -346,7 +349,12 @@ class Executor:
             return control
         for edge in self.memory.edges_to(component, 'REVEALS'):
             revealer, _ = find_control(edge['src'], self.memory.ranked_locators(edge['src']), page.controls)
-            if revealer is not None and not (await self.driver.use_control(revealer, '', page.url)).refused:
+            if revealer is None:
+                continue
+            # A menu opened with a right click, like a file's, is opened the same way again to reach its items
+            reveal = (self.driver.perform('right_click', revealer, '', page.url) if opens_menu_on_right_click(revealer)
+                      else self.driver.use_control(revealer, '', page.url))
+            if not (await reveal).refused:
                 self.actions_left -= 1
                 page.controls = (await self._read_and_record_page()).controls
                 control, _ = find_control(component, ranked, page.controls)

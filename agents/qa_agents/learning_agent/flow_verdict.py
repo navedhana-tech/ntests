@@ -83,7 +83,7 @@ def judge_flow(expected: str, effects: list[str], outcome: str = '', tone: str =
     if outcome and tone:
         return WORKED if tone == outcome else DID_NOT_WORK
     if not expected:
-        return UNCLEAR
+        return WORKED if tone == SUCCESS else UNCLEAR  # nothing was expected of it, but the site said it worked, like 'Archived'
     # New text and new controls are both the page answering in place, and which it uses isn't worth failing a flow over
     if expected in effects or (expected in ANSWERED and ANSWERED & set(effects)):
         return WORKED

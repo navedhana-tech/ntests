@@ -186,7 +186,8 @@ def export(memory: Any, out: Path) -> Path:
         'behaviour/flows.json': [{'id': f.id, 'page': f.page, 'goal': f.goal, 'intent': f.intent, 'source': f.source, 'verdict': f.verdict,
                                   'importance': f.importance, 'status': f.status, 'last_result': f.last_result, 'times_done': f.times_done,
                                   'requires': state.get(f.id, ([], []))[0], 'produces': state.get(f.id, ([], []))[1],
-                                  'steps': [{'component': s.get('component'), 'name': s.get('name')} for s in f.steps], 'last_visit': f.last_run}
+                                  'steps': [{'component': s.get('component'), 'name': s.get('name'), **({'action': s['action']} if s.get('action') else {})} for s in f.steps],
+                                  'last_visit': f.last_run}  # how a control was used, like a drag, is part of what a test checks
                                  for f in memory.flows()],
         'behaviour/data_checks.json': _rows(memory, 'SELECT flow, kind, passed, detail, run FROM data_checks WHERE website = ?') if _has(memory, 'data_checks') else [],
         'behaviour/surprises.json': _rows(memory, 'SELECT run, component, expected, actual FROM surprises WHERE website = ? ORDER BY run DESC LIMIT 200'),

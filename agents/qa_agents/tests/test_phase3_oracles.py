@@ -53,3 +53,45 @@ def test_a_length_rule_with_no_number_makes_no_one_letter_check():
     from qa_agents.learning_agent.form_checks import _wrong_value
     assert _wrong_value({}, [('min_length', ''), ('required', '')]) is None, '"write something first" is required, not a length'
     assert _wrong_value({}, [('min_length', '3')]) == 'x'
+
+
+def test_right_clicking_or_dragging_is_another_check_than_clicking():
+    from qa_agents.learning_agent.next_step_decider import _check_of
+    row = {'component': 'component:tr:#file', 'value': ''}
+    click, menu = SimpleNamespace(intent='normal', steps=[row]), SimpleNamespace(intent='normal', steps=[{**row, 'action': 'right_click'}])
+    assert _check_of(click) != _check_of(menu)
+
+
+def test_a_file_box_is_one_of_its_forms_fields():
+    from qa_agents.learning_agent.task_groups import fields_for
+    photo = {'tag_name': 'input', 'attributes': {'type': 'file'}, 'form_id': 'f'}
+    assert fields_for({'tag_name': 'button', 'form_id': 'f'}, [photo]) == [photo]
+
+
+def test_one_button_id_on_two_pages_is_two_forms():
+    from qa_agents.learning_agent.next_step_decider import _negative_may_run, normal_ran_first
+    flow = lambda page, intent, done, run=0: SimpleNamespace(page=page, intent=intent, status='done' if done else 'todo', last_run=run, times_done=int(done),
+                                                              steps=[{'component': 'field:' + page}, {'component': 'component:button:#save'}])
+    settings = [flow('/settings', 'normal', True, run=5) for _ in range(3)]
+    phone = flow('/phone', 'normal', False)
+    assert _negative_may_run(phone, [*settings, phone], 5), "the settings page's saves don't use up the phone form's"
+    wrong = flow('/phone', 'negative', False)
+    assert not normal_ran_first(wrong, [*settings, phone, wrong]), 'breaking the phone form waits for the phone form'
+
+
+def test_a_flow_seen_working_once_that_fails_twice_now_is_a_failure(monkeypatch):
+    import asyncio
+    from qa_agents.functional import runner
+    from qa_agents.functional.cases import REVIEW
+    from qa_agents.functional.runner import INCONCLUSIVE, REVIEW_NOTE, CaseResult
+    results = iter([INCONCLUSIVE, INCONCLUSIVE])
+
+    async def once(case, *args):
+        return CaseResult(case_id='c', title='t', kind='feature', weight=REVIEW, status=next(results), expected='', actual='did not work' + REVIEW_NOTE)
+    monkeypatch.setattr(runner, '_run_case_once', once)
+    case = TestCase(kind='feature', title='Works: Save phone', flows=['f'], oracle={'last_worked': True}, expected='', weight=REVIEW)
+    done = asyncio.run(runner.run_case(case, None, '', None))
+    assert done.status == FAILED and 'twice' in done.actual
+    inferred = TestCase(kind='access', title='Needs sign-in', flows=['f'], oracle={'refused': True}, expected='', weight=REVIEW)
+    results = iter([INCONCLUSIVE])
+    assert asyncio.run(runner.run_case(inferred, None, '', None)).status == INCONCLUSIVE, 'an inferred expectation stays for review'

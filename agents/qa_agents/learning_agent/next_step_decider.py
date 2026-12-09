@@ -38,14 +38,15 @@ def normal_ran_first(flow: LearnedFlow, flows: list[LearnedFlow]) -> bool:
     if flow.intent != 'negative' or not flow.steps:
         return True
     target = flow.steps[-1].get('component')
-    normal = [f for f in flows if f.intent == 'normal' and f.steps and f.steps[-1].get('component') == target]
+    # On the same page: a button known by its id, like #save, may send another form on each page it is on
+    normal = [f for f in flows if f.intent == 'normal' and f.steps and f.steps[-1].get('component') == target and f.page == flow.page]
     return not normal or any(f.times_done for f in normal)
 
 
 def _negative_may_run(flow: LearnedFlow, flows: list[LearnedFlow], run: int) -> bool:
     """Breaking a form on purpose comes after using it properly, as a QA would, and only a little of it each run."""
     target = flow.steps[-1].get('component')
-    same_target = [f for f in flows if f.steps and f.steps[-1].get('component') == target and len(f.steps) + len(flow.steps) > 2]
+    same_target = [f for f in flows if f.steps and f.steps[-1].get('component') == target and f.page == flow.page and len(f.steps) + len(flow.steps) > 2]
     if flow.intent != 'negative':
         # Several flows that all end on one button mostly repeat each other, and other features are waiting
         return sum(f.intent == 'normal' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN
@@ -121,8 +122,9 @@ def _props(memory: LearningMemory, step: dict[str, Any]) -> dict[str, Any]:
 
 
 def is_cell_probe(memory: LearningMemory, flow: LearnedFlow) -> bool:
-    """A click on a table cell that is no link or button: it rarely does anything."""
-    if len(flow.steps) != 1:
+    """A click on a table cell that is no link or button: it rarely does anything. A right click on a row that says it has a
+    menu is no such probe: it opens the menu."""
+    if len(flow.steps) != 1 or flow.steps[0].get('action'):
         return False
     props = _props(memory, flow.steps[0])
     return str(props.get('tag') or '').lower() in CELL_TAGS or str(props.get('role') or '').lower() in CELL_ROLES
@@ -160,9 +162,11 @@ def _check_of(flow: LearnedFlow) -> tuple:
     """What a flow checks. A normal flow that sends a form is the form and its fields: the agent picks the values itself, so the
     LLM's three ways of signing in are one check once one got through. A negative one is also its values, as each wrong value
     is its own check."""
+    # How a control is used is part of the check: dragging an item or opening its menu with a right click is not clicking it
+    how = tuple(sorted({str(step.get('action')) for step in flow.steps if step.get('action')}))
     if flow.intent == 'normal' and len(flow.steps) > 1:
-        return ('form', flow.steps[-1].get('component'), tuple(sorted(str(step.get('component')) for step in flow.steps)))
-    return tuple((step.get('component'), step.get('value') or '') for step in flow.steps)
+        return ('form', flow.steps[-1].get('component'), tuple(sorted(str(step.get('component')) for step in flow.steps)), how)
+    return tuple((step.get('component'), step.get('value') or '', step.get('action') or '') for step in flow.steps)
 
 
 def times_done(loops: ActionLoopDetector | None, flow: LearnedFlow) -> int:

@@ -13,7 +13,7 @@ from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_n
 from qa_agents.drivers.base import CAPTCHA_GAP, PageView
 from qa_agents.learning_agent.browser_actions_kinds import action_kind, is_plain_text, is_search_box
 from qa_agents.learning_agent.form_checks import form_checks
-from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, SHOWS_MESSAGE, WORKED
+from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, SHOWS_MESSAGE, SUCCESS, WORKED
 from qa_agents.learning_agent.learning_memory import BLOCKED, NEEDS_LOGIN, TODO, LearnedFlow, LearningMemory, sign_in_flow
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.llm_advisor import ProposedFlow
@@ -22,9 +22,13 @@ from qa_agents.learning_agent.understanding.api_catalog import body_of
 from qa_agents.learning_agent.understanding.site_state import SIGNED_IN
 from qa_agents.learning_agent.understanding.experiments import COLD, CONFIRM, REPEAT
 from qa_agents.learning_agent.understanding.widgets import widget_flows
+from qa_agents.learning_agent.browser_actions_kinds import opens_menu_on_right_click
 from qa_agents.learning_agent.executor import FIELD_VALUE, JOURNEY
 
 DEFAULT_IMPORTANCE = 1  # what only structure found and no LLM has ranked
+# A control whose HTML says how it is used, dragged or opened with a right click: used that way before the LLM's guesses at it,
+# which click or press keys on it and can't move it
+HOW_IT_IS_USED = 5
 EMPTY_FORM_IMPORTANCE = 2  # above that, as what a form requires says a lot about the site
 _NOT_ITEM_WORDS = {'home', 'about', 'contact', 'sign', 'login', 'register', 'account', 'cart', 'menu', 'more', 'next', 'previous',
                    'page', 'search', 'categories', 'category', 'privacy', 'terms', 'help', 'show', 'only', 'with', 'from', 'your', 'this'}
@@ -67,7 +71,8 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
         used.update(component_id(f) for f in fields)
         name = ', '.join(component_name(f) for f in usable[:4])
         if not any({component_id(f) for f in usable} <= done for done in filled.get(component_id(button), [])):
-            flows.append(ProposedFlow(f'Fill in {name} and use {component_name(button)}', DEFAULT_IMPORTANCE, [*[step_for(f) for f in usable], step_for(button)], '', 'normal', len(usable) < len(fields)))
+            flows.append(ProposedFlow(f'Fill in {name} and use {component_name(button)}', DEFAULT_IMPORTANCE, [*[step_for(f) for f in usable], step_for(button)],
+                                      SHOWS_MESSAGE, 'normal', len(usable) < len(fields), outcome=SUCCESS))  # sent properly, the site should take it
         if component_id(button) not in alone:
             # Everything left empty is how a site shows what it requires, on any kind of form
             flows.append(ProposedFlow(f'Use {component_name(button)} with nothing filled in', EMPTY_FORM_IMPORTANCE, [step_for(button)], SHOWS_MESSAGE, 'negative', outcome=ERROR))
@@ -87,14 +92,14 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
                    and c not in draggable]
         drag = {**step_for(draggable[-1], str(component_id(draggable[0]))), 'action': 'drag', 'to_name': component_name(draggable[0])}
         flows.append(ProposedFlow(f'Drag {component_name(draggable[-1])} onto {component_name(draggable[0])}' + (f' and use {component_name(buttons[0])}' if len(buttons) == 1 else ''),
-                                  DEFAULT_IMPORTANCE + 1, [drag, *([step_for(buttons[0])] if len(buttons) == 1 else [])]))
+                                  HOW_IT_IS_USED, [drag, *([step_for(buttons[0])] if len(buttons) == 1 else [])],
+                                  *((SHOWS_MESSAGE, 'normal', False, SUCCESS) if len(buttons) == 1 else ())))
     for control in controls:
         if control.get('unnamed') and not (control.get('attributes') or {}).get('href'):
             continue  # the safety rules won't click it, so it would only use up a turn
         # Something that says it has a menu but isn't a button or a link opens it on a right click, like a file in a list
-        popup = str((control.get('attributes') or {}).get('aria-haspopup') or '').lower()
-        if popup in ('menu', 'true') and str(control.get('tag_name')).lower() not in ('button', 'a', 'select') and str(control.get('role')).lower() not in ('button', 'link', 'combobox')                 and not any(s.get('action') == 'right_click' and s['component'] == component_id(control) for flow in memory.flows() for s in flow.steps):
-            flows.append(ProposedFlow(f'Open the menu of {component_name(control)}', DEFAULT_IMPORTANCE + 1, [{**step_for(control), 'action': 'right_click'}]))
+        if opens_menu_on_right_click(control) and not any(s.get('action') == 'right_click' and s['component'] == component_id(control) for flow in memory.flows() for s in flow.steps):
+            flows.append(ProposedFlow(f'Open the menu of {component_name(control)}', HOW_IT_IS_USED, [{**step_for(control), 'action': 'right_click'}]))
         if action_kind(control) == 'click' and not is_plain_text(control) and component_id(control) not in used | in_flows:
             flows.append(ProposedFlow(f'See what {component_name(control)} does', DEFAULT_IMPORTANCE, [step_for(control)]))
     return flows
@@ -348,7 +353,9 @@ class Explorer:
         """Planned at the start, while the session is fresh. A confirm run gets what produces its need queued just before it."""
         queue: list[tuple[str, LearnedFlow]] = []
         flows = self.memory.flows()
-        for kind, flow in self.memory.experiments.plan(self.facts):
+        # A visit sent to one page checks what is on that page first, as the budget for checks may run out before the rest
+        sent_to = page_type_of(self.start_url) if urlsplit(self.start_url).path.strip('/') else None
+        for kind, flow in sorted(self.memory.experiments.plan(self.facts), key=lambda planned: planned[1].page != sent_to):
             if kind == CONFIRM:
                 for fact in self.memory.state.missing_for(flow.id, self.facts):
                     producer = self.memory.state.producer_for(fact, flows)

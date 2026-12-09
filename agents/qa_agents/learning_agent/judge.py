@@ -52,6 +52,8 @@ class Judge:
             # A file that arrives empty, or isn't what its name says, is a download that didn't work, as a person opening it finds
             if broken := [f'{Path(f).name}: {why}' for f in downloaded if (why := download_problem(f))]:
                 verdict, result_text = DID_NOT_WORK, f"{result_text}, but {'; '.join(broken[:2])}"[:300]
+            elif self.flow_intent == 'normal' and verdict in (UNCLEAR, DID_NOT_WORK) and not tone:
+                verdict = WORKED  # a good file arriving is what a download link is for, whatever the page around it shows
         if tone == ERROR and self.flow_intent == 'normal':
             await self._tied_to_fields(flow, said, end, all_errors=self.tone_from_browser)  # every refusal teaches which value a field won't take, not only those asked about
         if verdict == WORKED and not self.tone_from_browser and GOES_TO_PAGE not in effects and await self._changes_by_itself(end):

@@ -293,7 +293,9 @@ class ContextBuilder:
         return (
             f'{INSTRUCTIONS}\n\n<site_data>\nJust done: {_without_tag(goal[:120]) or "an action"}\nLines that appeared after it:\n{listed}\n</site_data>\n\n'
             f'Goal: give one tone per line, {len(messages)} in all, in order: success if the site says something worked or was accepted, '
-            'error if it says something was wrong, missing or refused, neutral if it is neither, like ordinary content.'
+            'error if it says something was wrong, missing or refused, neutral if it is neither, like ordinary content. '
+            'Go by what each line says, not by what was meant: a line saying it was done or saved is success even when what was done '
+            'was meant to be refused.'
         )
 
     def from_the_person(self) -> str:

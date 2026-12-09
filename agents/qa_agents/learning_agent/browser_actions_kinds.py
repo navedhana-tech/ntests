@@ -142,3 +142,10 @@ def is_search_box(control: dict[str, Any]) -> bool:
     name = ' '.join(str(v) for v in (control.get('ax_name'), control.get('label'), attrs.get('aria-label'), attrs.get('name'), attrs.get('id'),
                                      attrs.get('placeholder')) if v)
     return str(control.get('tag_name') or '').lower() in ('input', 'textarea') and is_search(attrs, name)
+
+
+def opens_menu_on_right_click(control: dict[str, Any]) -> bool:
+    """Something that says it has a menu but isn't a button or a link opens it on a right click, like a file in a list."""
+    popup = str((control.get('attributes') or {}).get('aria-haspopup') or '').lower()
+    return (popup in ('menu', 'true') and str(control.get('tag_name')).lower() not in ('button', 'a', 'select')
+            and str(control.get('role')).lower() not in ('button', 'link', 'combobox'))

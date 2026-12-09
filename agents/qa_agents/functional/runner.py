@@ -85,6 +85,9 @@ def _took_write(observation: dict[str, Any]) -> bool:
     return any(call.rsplit(' ', 1)[-1].startswith('2') for call in observation['calls'])
 
 
+REVIEW_NOTE = ' (expected only from what the LLM inferred or saw once: review, not a bug)'
+
+
 def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, extra: dict[str, Any]) -> tuple[str, str]:
     """(status, what actually happened) for one case, from the observations its flows left, in order, the page just before and
     just after its last flow, and what the runner checked itself (endpoint answers, a reload)."""
@@ -96,7 +99,7 @@ def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, e
         return BLOCKED, f"setup step did not work: {failed_setup['goal'][:80]} ({'; '.join(failed_setup['reply'][:1]) or failed_setup['verdict']})"
     status, actual = _against_oracle(case, runs, last, before, after, extra)
     if status == FAILED and case.weight == REVIEW:
-        return INCONCLUSIVE, f'{actual} (expected only from what the LLM inferred or saw once: review, not a bug)'
+        return INCONCLUSIVE, f'{actual}{REVIEW_NOTE}'
     return status, actual
 
 
@@ -296,6 +299,21 @@ def _steps(memory: Any, runs: list[dict[str, Any]]) -> list[str]:
 
 async def run_case(case: TestCase, memory: Any, url: str, browser_factory: Any, out_dir: Path | None = None, session: int = 0,
                    attempt: int = 1, seconds: float = CASE_SECONDS) -> CaseResult:
+    """A case whose expected result was seen only once, like a flow that worked once while learning, and that fails, runs again
+    in a fresh browser: failing both times now, against once working, is a failure to report, no longer a guess to review."""
+    done = await _run_case_once(case, memory, url, browser_factory, out_dir, session, attempt, seconds)
+    # Only what was seen working: an expectation the LLM inferred, like a page needing sign-in, stays for review however often
+    if done.status != INCONCLUSIVE or not done.actual.endswith(REVIEW_NOTE) or attempt != 1 or not case.oracle.get('last_worked'):
+        return done
+    again = await _run_case_once(case, memory, url, browser_factory, out_dir, session, attempt, seconds)
+    if again.status == INCONCLUSIVE and again.actual.endswith(REVIEW_NOTE):
+        again.status = FAILED
+        again.actual = f"{again.actual.removesuffix(REVIEW_NOTE)} (twice now, where it worked once before)"
+    return again
+
+
+async def _run_case_once(case: TestCase, memory: Any, url: str, browser_factory: Any, out_dir: Path | None, session: int,
+                         attempt: int, seconds: float) -> CaseResult:
     """One case in a browser of its own, within a time limit. browser_factory() gives (agent, browser, close) on the test run's
     memory. A browser that won't start is the environment, so the case is blocked; running out of time leaves it not run."""
     began = time.monotonic()
