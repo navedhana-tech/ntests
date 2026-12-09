@@ -21,7 +21,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from pydantic import BaseModel, Field
 
 from qa_agents.functional.bugs import _classify_browser_error
-from qa_agents.functional.cases import REVIEW, TYPED, TestCase, key_paths, missing_paths
+from qa_agents.functional.cases import ECHO_LENGTH, echoed, REVIEW, TYPED, TestCase, key_paths, missing_paths
 from qa_agents.drivers.base import CONTROL_COVERED
 from qa_agents.knowledge.memory_graph import component_id, page_type_of
 from qa_agents.learning_agent.learning_memory import flow_id_of, sign_in_flow
@@ -164,7 +164,18 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
                 return PASSED, f'it worked, and {shown[0][:40]} shows on {page_type_of(url)}'
         return FAILED, f"it said it worked ({said}), but none of {', '.join(v[:30] for v in values)} shows on {', '.join(page_type_of(u) for u in oracle['reads_back'])}"
     if oracle.get('last_worked'):
-        return (PASSED, f'it worked: {said}') if last['verdict'] == 'worked' else (FAILED, f"{last['verdict'].replace('_', ' ')}: {said}")
+        if last['verdict'] != 'worked':
+            return FAILED, f"{last['verdict'].replace('_', ' ')}: {said}"
+        if oracle.get('echoes'):
+            # Its answer repeated what was entered before; an answer that leaves it out now dropped it, like "Booked for " with no day
+            values = [str(v) for v in last['typed'].values() if len(str(v)) >= ECHO_LENGTH and v != HIDDEN]
+            if values and not echoed(last):
+                answer = '; '.join(r for r in last['reply'] if not r.startswith('The server answered'))[:120] or 'nothing'
+                return FAILED, f"it said it worked, but its answer ({answer}) leaves out what was entered: {', '.join(v[:30] for v in values)}"
+        reloaded = extra.get('reloaded_items')
+        if oracle.get('order_kept') and reloaded is not None and reloaded != after.items:
+            return FAILED, f"it said it worked ({said}), but after a reload the list is back in another order: {' | '.join(reloaded[:3])}"[:300]
+        return PASSED, f'it worked: {said}'
     if oracle.get('refused'):
         accepted = last['tone'] == 'success' or (last['tone'] != 'error' and (_took_write(last) or (last['went_to'] and last['went_to'] != last['page'])))
         # The site refused this before and takes it now: a regression, whatever the runner made of the reply. Without that
@@ -361,12 +372,28 @@ def _sign_in_first(case: TestCase, memory: Any) -> str:
     return ways[0].id if refused or only_signed_in or any(SIGNED_IN in memory.state.of(f).requires for f in related) else ''
 
 
+def repeated_items(items: list[str]) -> list[str]:
+    """Numbered rows of a list that appear twice, like "Post 7" after scrolling: a feed or a pager that loaded a page again.
+    Only rows with a number count, as rows like "Reply" or a product sold in two sizes repeat by design."""
+    if len(items) < MIN_LIST:
+        return []
+    seen, twice = set(), []
+    for item in items:
+        key = ' '.join(item.split()).lower()
+        if len(key) >= 5 and re.search(r'\d', key) and key in seen and key not in twice:
+            twice.append(key)
+        seen.add(key)
+    return twice
+
+
 async def _check_page(case: TestCase, agent: Any, browser: Any, close: Any, memory: Any, site: str, out_dir: Path | None, result: Any) -> CaseResult:
     """A page case: open the page, signing in first if it needs it, and read what went wrong loading it."""
     shot = ''
     try:
         landed = await _signed_in_for(case.url, agent, browser, memory)
         await browser.settle()
+        if hasattr(browser, 'load_whole_page'):
+            await browser.load_whole_page()  # scrolled through, as a person looks at all of it: a feed loads its next pages
         page = await browser.read_page()
         broken = site_errors([page], site, everything=True, page_url=case.url)
         arrived = landed in _shown_for(memory, case.url)
@@ -379,6 +406,8 @@ async def _check_page(case: TestCase, agent: Any, browser: Any, close: Any, memo
     elif any(e.startswith('HTTP 405 ') and page_type_of(urlsplit(e.split()[2]).path) == page_type_of(urlsplit(case.url).path) for e in broken):
         # 405 Method Not Allowed to opening the address itself: the server says it only takes a form's data, so it is no page
         done = result(INCONCLUSIVE, 'the address only takes what a form sends (405 to opening it), so it is no page to load on its own')
+    elif repeated := repeated_items(page.items):
+        done = result(FAILED, f"its list shows the same item more than once, as a feed that loads a page twice does: {'; '.join(repeated[:2])}")
     else:
         done = result(FAILED if broken else PASSED, f"it did not load cleanly: {'; '.join(broken[:3])}" if broken else 'it loads cleanly')
     done.steps, done.console, done.screenshot = [f'Open {case.url}'], page.errors[:10], shot
@@ -468,6 +497,10 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
             else:
                 status, answer = await browser.send_again(call, call['body'], signed_out=True)
                 extra['resent'] = {'status': status, 'answer': answer}
+        if case.oracle.get('order_kept') and len(after.items) >= MIN_LIST:
+            await browser.open_url(after.url)
+            await browser.settle()
+            extra['reloaded_items'] = (await browser.read_page()).items
         if case.oracle.get('reload_keeps'):
             kept = {f for f in facts_from_storage(await browser.storage_state() or {}) if f.startswith(('cookie:', 'local:', 'session:'))}
             await browser.open_url(after.url)

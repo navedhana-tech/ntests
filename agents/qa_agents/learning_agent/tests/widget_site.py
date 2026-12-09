@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import quote, parse_qs, urlparse
 
 
 @dataclass
@@ -398,7 +398,7 @@ class WidgetSite:
             code = f'{secrets.randbelow(10 ** 6):06d}'
             self.pending[email] = (password, code)
             self._mail(email, 'Your confirmation code', f'Welcome! Your confirmation code is {code}. It expires in 15 minutes.')
-            return 303, 'text/html', b'', {'Location': f'/signup/confirm?email={email}'}
+            return 303, 'text/html', b'', {'Location': f'/signup/confirm?email={quote(email)}'}  # encoded: a '+' in an address would read back as a space
         if path == '/signup/confirm':
             email, code = text('email').lower(), text('code')
             waiting = self.pending.get(email)

@@ -1019,7 +1019,8 @@ class WebDriver(Driver):
         height, grew = None, 0
         for _ in range(rounds):
             # A page still loading may have no body yet: its height reads as 0, and the next round reads it again
-            new_height = await page.evaluate('() => { const h = document.body ? document.body.scrollHeight : 0; window.scrollTo(0, h); return String(h); }')
+            new_height = await page.evaluate('() => String(document.body ? document.body.scrollHeight : 0)')
+            await self._wheel_to(page, 'end')
             if new_height == height:
                 break
             grew += height is not None
@@ -1030,8 +1031,27 @@ class WebDriver(Driver):
                 if not any(c['status'] is None and c['at'] >= asked - 0.1 for c in self.calls):
                     break
                 await asyncio.sleep(0.25)
-        await page.evaluate('() => { window.scrollTo(0, 0); return "top"; }')
+        await self._wheel_to(page, 'top')
         return grew
+
+    async def _wheel_to(self, page: Any, where: str) -> None:
+        """Turns the wheel to the end of the page or back to its top, where the pointer is, as a person scrolls. A page whose
+        scrolling the wheel doesn't move, like one that scrolls an inner panel, is moved by the browser instead."""
+        try:
+            cdp = await self.session.get_or_create_cdp_session()
+            metrics = await cdp.cdp_client.send.Page.getLayoutMetrics(session_id=cdp.session_id)
+            view = metrics.get('cssLayoutViewport') or {}
+            width, height = view.get('clientWidth') or 1280, view.get('clientHeight') or 720
+            before = await page.evaluate('() => String(window.scrollY)')
+            delta = 10 ** 6 if where == 'end' else -10 ** 6
+            await cdp.cdp_client.send.Input.dispatchMouseEvent(params={'type': 'mouseWheel', 'x': self.cursor.x or width / 2, 'y': self.cursor.y or height / 2,
+                                                                       'deltaX': 0, 'deltaY': delta}, session_id=cdp.session_id)
+            await asyncio.sleep(0.15)
+            if await page.evaluate('() => String(window.scrollY)') != before:
+                return
+        except Exception:
+            pass
+        await page.evaluate('() => { window.scrollTo(0, %s); return "ok"; }' % ('document.body ? document.body.scrollHeight : 0' if where == 'end' else '0'))
 
     async def current_url(self) -> str:
         return await self.session.get_current_page_url()

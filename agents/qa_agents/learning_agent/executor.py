@@ -18,7 +18,7 @@ from qa_agents.drivers.base import AUTOMATION_FAILED, NOT_BY_KEYBOARD, CONTROL_C
 from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_search, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.sample_files import WRONG_FILE, forbidden_for, sample_for
-from qa_agents.learning_agent.test_inbox import is_code_field
+from qa_agents.learning_agent.test_inbox import address_on, is_code_field
 from qa_agents.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, LearnedFlow, sign_in_flow
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.understanding.field_rules import build_value, satisfies
@@ -304,7 +304,10 @@ class Executor:
         picked = await self.driver.use_control(option, '', shown.url)
         self.actions_left -= 1
         if picked.succeeded:
-            self.typed_this_flow[str(component_id(field))] = component_name(option)
+            # What the field holds now, as a person reads what the picker put in it: "2026-12-01" for the day "1" clicked
+            state = await self.driver.control_state(field) if hasattr(self.driver, 'control_state') else None
+            held = str((state or {}).get('value') or '').strip()
+            self.typed_this_flow[str(component_id(field))] = held or component_name(option)
         return picked
 
     async def _fill_and_retry(self, refused: ActionResult, control: dict[str, Any], step: dict[str, Any], page: PageView) -> ActionResult:
@@ -365,8 +368,11 @@ class Executor:
         if data is None or not (data.inbox or data.totp_secret):
             return
         account = self.memory.test_data.latest_account()
+        text = getattr(self, 'page_text', '') or page.text
+        # The address the page says the code went to, as a person reads "We sent a code to ...": else the account made last
+        to = address_on(page.url, text) or (account[0] if account else '')
         await self.driver.show_status(f'Reading the code for {name[:60]}')
-        self.one_time_code = await asyncio.to_thread(data.code_for, getattr(self, 'page_text', '') or page.text, name, account[0] if account else '')
+        self.one_time_code = await asyncio.to_thread(data.code_for, text, name, to)
         if self.one_time_code:
             say('note', f'    {name}: a one-time code was read from the {"authenticator" if len(self.one_time_code) == 6 and data.totp_secret else "test inbox"}')
 

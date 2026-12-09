@@ -1,0 +1,42 @@
+"""What a person checks after using a widget: the answer repeats what they entered, a list doesn't repeat itself, an order they
+saved survives a reload, and a control they can't press is a failure."""
+
+from types import SimpleNamespace
+
+from qa_agents.functional.cases import TestCase, echoed
+from qa_agents.functional.runner import FAILED, PASSED, judge, repeated_items
+
+
+def _run(typed, reply, verdict='worked'):
+    return {'flow': 'f', 'goal': 'Ship', 'typed': typed, 'reply': reply, 'verdict': verdict, 'tone': 'success', 'calls': [], 'went_to': '', 'page': '/combo'}
+
+
+def _case(**oracle):
+    return TestCase(kind='feature', title='Works: Ship', flows=['f'], oracle={'last_worked': True, **oracle}, expected='')
+
+
+def test_an_answer_that_repeated_what_was_entered_must_still_repeat_it():
+    learned = _run({'city': 'Amsterdam'}, ['The server answered 200 to POST /api/ship', 'Shipping to Amsterdam'])
+    assert echoed(learned) == ['Amsterdam']
+    assert echoed(_run({'city': 'Amsterdam'}, ['The server answered 200 to POST /api/ship'])) == [], 'the status line is not the answer'
+    page = SimpleNamespace(items=[], text='', url='http://x/combo')
+    assert judge(_case(echoes=True), [learned], page, page, {})[0] == PASSED
+    status, actual = judge(_case(echoes=True), [_run({'city': 'Paris'}, ['The server answered 200 to POST /api/ship', 'Shipping to'])], page, page, {})
+    assert status == FAILED and 'Paris' in actual
+    assert judge(_case(), [_run({'city': 'Paris'}, ['Shipping to'])], page, page, {})[0] == PASSED, 'only where it repeated it before'
+
+
+def test_numbered_rows_shown_twice_are_a_list_loaded_twice():
+    feed = [f'Post {n}' for n in range(1, 41)] + [f'Post {n}' for n in range(21, 41)]
+    assert repeated_items(feed)[:1] == ['post 21']
+    assert repeated_items(['Reply', 'Reply', 'Reply', 'Share']) == [], 'rows with no number repeat by design'
+    assert repeated_items(['Post 1', 'Post 1']) == [], 'too short to be a list'
+
+
+def test_a_saved_order_must_survive_a_reload():
+    after = SimpleNamespace(items=['Book the room', 'Write the report', 'Call the client'], text='', url='http://x/reorder')
+    run = _run({}, ['Saved order'])
+    case = _case(order_kept=True)
+    assert judge(case, [run], after, after, {'reloaded_items': list(after.items)})[0] == PASSED
+    status, actual = judge(case, [run], after, after, {'reloaded_items': ['Write the report', 'Call the client', 'Book the room']})
+    assert status == FAILED and 'reload' in actual

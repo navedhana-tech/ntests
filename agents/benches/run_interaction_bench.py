@@ -49,7 +49,7 @@ def gaps_of(site_dir: Path) -> tuple[list[str], dict[str, list[str]]]:
 async def main() -> int:
     parser = argparse.ArgumentParser(description='Score the agents on the widget site.')
     parser.add_argument('--widgets', nargs='*', help='Only these widgets; all by default')
-    parser.add_argument('--actions', type=int, default=12, help='Actions in each widget visit')
+    parser.add_argument('--actions', type=int, default=20, help='Actions in each widget visit')
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--keyboard-only', action='store_true', help='Use controls with the keyboard only')
     parser.add_argument('--vision', action='store_true', help='Let a vision model find controls that have no accessibility node')
@@ -79,6 +79,7 @@ async def main() -> int:
     os.environ.update(NTESTS_MAIL_SINK=str(widgets.mail_dir), NTESTS_TOTP_SECRET=TOTP_SECRET)
     used_by: dict[str, bool] = {}
     results, bugs, cases = [], [], []
+    fails_clean: set[str] = set()
     try:
         for name in chosen:
             widget = WIDGETS[name]
@@ -108,6 +109,15 @@ async def main() -> int:
                 results.append(result)
             bugs = triage(results, cases)
             await confirm(bugs, cases, lambda case: run_case(case, test_memory, url, factory, out_dir=run_dir, session=len(results) + 1, attempt=2))
+            # The control: each failure run again with no bug planted. One that fails on the working site too is a false alarm,
+            # whatever page it was on, not a bug found
+            widgets.bugs = set()
+            by_case = {c.id: c for c in cases}
+            for result in [r for r in results if r.status == FAILED]:
+                again = await run_case(by_case[result.case_id], test_memory, url, factory, out_dir=run_dir, session=len(results) + 2)
+                if again.status == FAILED:
+                    fails_clean.add(result.case_id)
+                    print(f'    also fails with no bug planted: {result.title[:80]}', flush=True)
             test_memory.close()
     finally:
         running.stop()
@@ -121,7 +131,7 @@ async def main() -> int:
         where = WIDGETS[next(n for n, w in WIDGETS.items() if w.page == page)].routes
         said = ' '.join([result.actual, *result.site_errors])
         return any(last == r or last.startswith(r + '/') for r in where) or any(r + ' ' in said + ' ' or r + '?' in said for r in where if r != page)
-    failures = [r for r in results if r.status == FAILED]
+    failures = [r for r in results if r.status == FAILED and r.case_id not in fails_clean]
     print('\n Widget              | used | bug planted                | found by')
     rows = []
     for name in chosen:
@@ -133,7 +143,7 @@ async def main() -> int:
         rows.append({'widget': name, 'used': used_by.get(name, False), 'gap': widget.gap, 'bug': widget.bug, 'found': bool(found)})
         print(f" {name:19} | {used:4} | {widget.bug or '-':26} | {found.title[:50] if found else '-'}")
     planted = [n for n in chosen if WIDGETS[n].bug]
-    false_alarms = [r for r in failures if not any(on_page(r, WIDGETS[n].page) for n in planted)]
+    false_alarms = [r for r in failures if not any(on_page(r, WIDGETS[n].page) for n in planted)] + [r for r in results if r.case_id in fails_clean]
     usable = [n for n in chosen if not WIDGETS[n].gap]
     print(f'\nUsed correctly: {sum(used_by.get(n, False) for n in usable)} of {len(usable)}; '
           f"CAPTCHA: {'reported as a gap' if any('captcha' in g.lower() for g in gaps) else 'not reported'}"

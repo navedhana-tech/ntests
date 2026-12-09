@@ -42,12 +42,22 @@ def totp(secret: str, at: float | None = None, step: int = 30, digits: int = 6) 
     return str((struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 10 ** digits).zfill(digits)
 
 
+def address_on(url: str, text: str = '') -> str:
+    """The email a page says it sent a code to: in its address, like ?email=..., else in its words. '' when there is none."""
+    from urllib.parse import unquote
+    found = re.search(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', unquote(url)) or re.search(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', text)
+    return found.group(0) if found else ''
+
+
 def is_code_field(control: dict[str, Any], name: str = '') -> bool:
     """A field for a one-time code, by HTML's own autocomplete token or by its words."""
     attrs = control.get('attributes') or {}
     if str(attrs.get('autocomplete') or '').strip().lower() == 'one-time-code':
         return True
-    if str(attrs.get('type') or '').lower() in ('email', 'password', 'hidden', 'file', 'checkbox', 'radio'):
+    if str(attrs.get('type') or '').lower() in ('email', 'password', 'hidden', 'file', 'checkbox', 'radio', 'submit', 'button'):
+        return False
+    # Something typed into: a button named "Confirm" or "Verify" is not where a code goes
+    if str(control.get('tag_name') or '').lower() not in ('input', 'textarea', '') and str(control.get('role') or '').lower() not in ('textbox', 'spinbutton'):
         return False
     words = ' '.join(str(v) for v in (name, control.get('ax_name'), attrs.get('name'), attrs.get('id'), attrs.get('placeholder'), attrs.get('aria-label')) if v)
     return bool(CODE_WORDS.search(words)) and not re.search(r'\b(postal|zip|post|country|area|promo|coupon|discount|voucher)\b', words, re.I)

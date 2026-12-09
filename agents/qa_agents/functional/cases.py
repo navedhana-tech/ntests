@@ -91,6 +91,8 @@ class _Knowledge:
         self.operations = package.read('behaviour/operations.json') if 'behaviour/operations.json' in package.manifest.get('files', []) else []
         # A form that worked once and then met what it made before (409 for the same email) still works: its last verdict says less
         self.worked = {o['flow'] for o in package.read('evidence/observations.json') if o['verdict'] == 'worked'}
+        # Flows whose answer, when they worked, repeated what was typed, like "Booked for 2026-12-15": it must still
+        self.echoes = {o['flow'] for o in package.read('evidence/observations.json') if o['verdict'] == 'worked' and echoed(o)}
 
     def setup_for(self, flow_id: str) -> list[str]:
         """What a flow needs run before it: the steps before it in the shortest journey holding it."""
@@ -123,13 +125,25 @@ def _workflows(k: _Knowledge) -> list[TestCase]:
     return cases
 
 
+ECHO_LENGTH = 4  # shorter values turn up in an answer by chance
+
+
+def echoed(observation: dict) -> list[str]:
+    """The values typed that the site's answer repeated, beyond the server's status line: "Shipping to Paris" for Paris."""
+    said = ' '.join(line for line in observation.get('reply') or [] if not line.startswith('The server answered')).lower()
+    return [str(v) for v in (observation.get('typed') or {}).values() if len(str(v)) >= ECHO_LENGTH and str(v) != '***' and str(v).lower() in said]
+
+
 def _features(k: _Knowledge) -> list[TestCase]:
     """Each normal flow that worked, run again after what it needs."""
     cases = []
     for flow in k.flows.values():
         if flow['intent'] == 'normal' and flow['verdict'] == 'worked':
             cases.append(TestCase(kind=FEATURE, title=f"Works: {flow['goal']}", flows=[*k.setup_for(flow['id']), flow['id']],
-                                  oracle={'last_worked': True}, expected=f"{flow['goal']} works, as it did before",
+                                  oracle={'last_worked': True, **({'echoes': True} if flow['id'] in k.echoes else {}),
+                                          # Moving items by hand, then saving, must survive a reload, as a person comes back to it
+                                          **({'order_kept': True} if any(s.get('action') == 'drag' for s in flow['steps']) else {})},
+                                  expected=f"{flow['goal']} works, as it did before" + (', and its answer repeats what was entered' if flow['id'] in k.echoes else ''),
                                   evidence=[k.outcome[flow['id']]['id']] if flow['id'] in k.outcome else [], weight=k.weight_of(flow['id']),
                                   pages=[flow['page']]))
     return cases

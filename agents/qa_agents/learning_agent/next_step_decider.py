@@ -229,7 +229,9 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     clicked_cells = {template_of.get(f.page, f.page) for f in all_flows if f.times_done and is_cell_probe(memory, f)}
     not_this_run = [f for f in not_this_run if not (is_cell_probe(memory, f) and template_of.get(f.page, f.page) in clicked_cells)]
     gain, tier = knowledge_gain(memory, all_flows), priority(memory, all_flows, facts)
-    not_this_run.sort(key=lambda f: (-tier(f), -gain(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
+    # An area where nothing was tried comes first (gain); then what is on the page in front, as a person finishes the page they
+    # are on before going elsewhere: opening another page costs a step
+    not_this_run.sort(key=lambda f: (-tier(f), -gain(f), f.page != here, -f.importance, tried[template_of.get(f.page, f.page)]))
     if not_this_run:
         return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
 

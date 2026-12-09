@@ -67,3 +67,12 @@ def test_a_captcha_is_never_sent_and_is_kept_as_a_gap(tmp_path):
     assert memory.coverage_gaps() == ['/contact: a CAPTCHA guards this page']
     memory.close()
     assert isinstance(refused, ActionResult)
+
+
+def test_the_code_goes_to_the_address_the_page_names_and_only_into_a_field():
+    from qa_agents.learning_agent.test_inbox import address_on, is_code_field
+    assert address_on('http://x/signup/confirm?email=test+r4@example.com') == 'test+r4@example.com', "a '+' in the address stays"
+    assert address_on('http://x/confirm', 'We sent a code to ada@mail.example.org.') == 'ada@mail.example.org'
+    assert address_on('http://x/confirm', 'Enter the code') == ''
+    assert is_code_field({'tag_name': 'input', 'attributes': {'name': 'code'}})
+    assert not is_code_field({'tag_name': 'button', 'ax_name': 'Confirm', 'attributes': {}}), 'a button named Confirm takes no code'

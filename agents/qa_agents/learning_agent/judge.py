@@ -292,7 +292,8 @@ class Judge:
                 created.append(f"The server answered {status}{' Created' if status == 201 else ''} to {c.get('method')} {urlsplit(str(c.get('url'))).path}")
         if created:
             self.tone_from_browser = True
-            return what_happened(start, end, [*messages, *created]), SUCCESS, created
+            # What the page said too, after the server's word: "Shipping to Paris" tells whether what was sent came back
+            return what_happened(start, end, [*messages, *created]), SUCCESS, [*created, *messages]
         return effects, (await self._tone_of(messages, flow.goal) if self._outcome(flow) else ''), messages
 
     def _outcome(self, flow: LearnedFlow) -> str:
