@@ -162,6 +162,7 @@ class Driver(ABC):
     allow_scripts = False
     upload_files: list[str] = []
     flow_intent = 'normal'
+    controls: list[dict[str, Any]] = []  # the records of the screen read last, as read_page() gave them
 
     # The contract
     @abstractmethod
@@ -207,7 +208,9 @@ class Driver(ABC):
 
     # What the agents call, built on the contract
     async def read_page(self) -> PageView:
-        return (await self.observe()).view()
+        view = (await self.observe()).view()
+        self.controls = view.controls
+        return view
 
     async def open_url(self, url: str) -> ActionResult:
         return await self.open(url)
