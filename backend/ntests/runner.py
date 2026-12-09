@@ -262,6 +262,8 @@ def builtin_command(agent: Agent, settings: Settings, project: Project, options:
     subcommand = 'learn' if learner else ('repair-tests' if on('repair', True) else 'export-tests') if agent.id == agents.PLAYWRIGHT         else 'test-api' if agent.id == agents.API_TESTER else 'test'
     folder = health.agent_dir(settings)
     command = [str(python), '-u', '-m', 'qa_agents.cli', subcommand, project.id, '--url', project.url, '--json']
+    if options.build.strip() and subcommand in ('test', 'test-api'):
+        command += ['--build', options.build.strip()]
     env = {'PYTHONPATH': health.python_path(folder), 'QA_WORKSPACE': str(paths.projects_dir())}
     headless, forms = (options.headless, options.allow_forms) if learner else (on('headless', True), on('allowForms', False))
     if forms:
@@ -394,7 +396,7 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
     run = Run(id=run_id, project_id=project.id, agent_id=_agent_of(options), group_id=options.group_id or run_id,
               plan_id=options.plan_id, status='running', visits=options.visits if learner else 0,
               actions=options.actions if learner else 0, headless=options.headless, allow_forms=options.allow_forms,
-              vision=options.vision, started_at=now(), pid=child.pid, log_path=str(log_path))
+              vision=options.vision, started_at=now(), pid=child.pid, log_path=str(log_path), build=options.build.strip())
     store.insert_run(run)
     with _lock:
         _watched.add(run_id)

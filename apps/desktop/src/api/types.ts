@@ -95,7 +95,7 @@ export interface Settings {
   managerLlmUrl: string;
 }
 
-export type RequirementKind = "functional" | "journey" | "discovery" | "accessibility" | "speed" | "visual" | "security" | "automation";
+export type RequirementKind = "functional" | "journey" | "discovery" | "accessibility" | "speed" | "visual" | "security" | "automation" | "api";
 
 /** One thing the client wants tested, as the Project manager planned it */
 export interface Requirement {
@@ -149,6 +149,9 @@ export interface TestPlan {
   /** The client report by requirement, in Markdown, once the job is over */
   report: string;
   endedAt: string;
+  /** The release gate's verdict on the job's build, like "No-go: build 41", once one was asked for (ntests gate) */
+  gate?: string;
+  gateReasons?: string[];
 }
 
 export interface Check {

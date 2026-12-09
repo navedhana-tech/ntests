@@ -19,6 +19,12 @@ def _number(x: float) -> str:
 def markdown(store: Store, project: Project) -> str:
     out = [f'# {project.name}: test report\n\n',
            f'- Site: {project.url}\n- Environment: {project.environment}\n- Report made: {now()}\n\n']
+    gates = store.gates(project.id, 1)
+    if gates:  # the release engineer's last verdict leads: whether the build may ship
+        v = gates[0]
+        out.append(f'## Release gate: {v.said} on build {v.build}\n\n' + ''.join(f'- Why not: {cell(r)}\n' for r in v.reasons)
+                   + ''.join(f'- Risk: {cell(r)}\n' for r in v.risks)
+                   + (f"- Not covered: {cell('; '.join(v.not_covered[:10]))}\n" if v.not_covered else '- Not covered: nothing\n') + '\n')
     plan = store.latest_test_plan(project.id)
     if plan and plan.report:
         out.append(plan.report + '\n')  # the Project manager's report by requirement first (manager.report)

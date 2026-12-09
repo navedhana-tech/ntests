@@ -239,6 +239,12 @@ def agent_report(project_id='', **_):
         return Site.agent_report(store.project(project_id))
 
 
+def release_gates(project_id='', **_):
+    """The release gate's verdicts on a client's builds, newest first."""
+    with _Open() as store:
+        return store.gates(project_id)
+
+
 def report_markdown(project_id='', **_):
     with _Open() as store:
         return report.markdown(store, store.project(project_id))
@@ -358,7 +364,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     'plan_tests': plan_tests, 'get_test_plan': get_test_plan, 'update_test_plan': update_test_plan, 'sign_off': sign_off,
     'stop_run': stop_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
     'list_findings': list_findings, 'triage_finding': triage_finding, 'pending_approvals': pending_approvals,
-    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown,
+    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates,
     'export_report': export_report, 'data_folder': data_folder, 'notifications': notifications,
     'mark_notifications_read': mark_notifications_read, 'clear_notifications': clear_notifications, 'about': about,
     'disk_use': disk_use, 'delete_old_logs': delete_old_logs, 'diagnostics': diagnostics, 'export_projects': export_projects,

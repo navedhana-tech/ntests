@@ -81,6 +81,7 @@ class RunOptions:
     # runs one step after another unless it says otherwise; []: at the start, beside the first step
     after: list[int] | None = None
     focus: str = ''  # what to work on, sent as a hint at start (a staff member steers by its words)
+    build: str = ''  # the build under test: the run is tagged with it, and a tester's results too
     files: dict[str, str] = field(default_factory=dict)  # files left in the run's inbox, by name, like assignment.md
 
 
@@ -103,6 +104,7 @@ class Run:
     exit_code: int | None = None
     pid: int | None = None
     summary: str = ''  # why it ended, in a sentence
+    build: str = ''  # the build it tested, for the release gate (gate.py)
 
 
 @dataclass
@@ -180,13 +182,14 @@ class Requirement:
     """One thing the client wants tested, as the Project manager planned it (manager.py)."""
     id: str
     text: str
-    kind: str  # functional, journey, discovery, accessibility, speed, visual, security or automation
+    kind: str  # functional, journey, discovery, accessibility, speed, visual, security, automation or api
     agent: str = ''  # the staff member who takes it; empty: nobody on the team covers it (open_role says who would)
     open_role: str = ''  # the open role that would cover it, when nobody does, or does only part of it
     partial: bool = False  # the agent covers only part of it, like the Site analyst's automatic accessibility checks
     passing: str = ''  # what passing means
     needs: list[str] = field(default_factory=list)  # what it needs from you: forms, login
     note: str = ''  # why it was planned so, in the Project manager's words
+    priority: str = 'P0'  # P0 must pass for a release (gate.py); P1 and P2 are reported, not required
     # After the work: passed, failed, blocked (couldn't be tested, and why) or not_covered; empty until the team reports back
     status: str = ''
     evidence: list[Evidence] = field(default_factory=list)
@@ -219,6 +222,8 @@ class TestPlan:
     signed_at: str = ''
     report: str = ''  # the client report by requirement, in Markdown, once the job is over (manager.report)
     ended_at: str = ''
+    gate: str = ''  # the release gate's verdict on the job's build (gate.py), like "No-go: build 41", once one is asked for
+    gate_reasons: list[str] = field(default_factory=list)
 
     @staticmethod
     def from_wire(data: dict[str, Any]) -> TestPlan:

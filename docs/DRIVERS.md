@@ -63,6 +63,18 @@ Some extras have answers that are right for a platform without them, so the agen
 | `place_refusal` | Nothing refused. |
 | `field_problems`, `text_around_fields` | Nothing found. |
 
+## The API driver
+
+`drivers/api.py` is the contract over HTTP, for the API tester (`qa test-api`, `functional/api_tests.py`):
+
+- **Screens** are the endpoints of the learned API catalog, and of an OpenAPI file given with `--openapi`.
+- **Acting** sends one request.
+- **Signals** are the answers (`network`) and their timings.
+- **The gate** judges each request as a link to its address, so the host must be the same. A DELETE needs the
+  project's `allow_delete`, and any write needs forms to be allowed.
+- **The session** comes from a browser that ran the learned sign-in (`load_state` takes its cookies), or from the
+  headers given with `--header`.
+
 ## Limits for now
 
 - **Knowledge stays web-shaped:** the knowledge layer still keys a control by its tag and attributes. A control from

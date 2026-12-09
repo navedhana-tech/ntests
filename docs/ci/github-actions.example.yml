@@ -1,0 +1,47 @@
+# An example only: the release gate in a GitHub Actions job. Copy it to .github/workflows/ in the app's own repository and
+# adapt it. It runs on a self-hosted runner where ntests is installed and the project already exists and has been learned
+# (ntests project add ..., then a first run), because the agents need the local model, a browser and what they learned.
+#
+# Each build is tested with its commit as the build id; the gate then says Go, Go with risks or No-go, writes JUnit XML for
+# the test report and a Markdown report for the job summary, and fails the job on No-go (exit code 3).
+name: Release gate
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  gate:
+    runs-on: [self-hosted, ntests]
+    timeout-minutes: 90
+    env:
+      CLIENT: Admin            # the ntests project to test
+      BUILD: ${{ github.sha }} # the build id the results are tagged with
+    steps:
+      - name: Deploy the build to staging
+        run: echo "Deploy ${BUILD} to the staging site the project points at"   # your own deploy step
+
+      - name: Functional tests
+        run: ntests run "$CLIENT" --agent functional --build "$BUILD" --headless --no-fail
+        # or, with the agents' own command line: qa test "$CLIENT" --build "$BUILD"
+
+      - name: API tests
+        run: ntests run "$CLIENT" --agent api --build "$BUILD" --headless --no-fail
+        # or: qa test-api "$CLIENT" --build "$BUILD" [--openapi openapi.yaml]
+
+      - name: Release gate
+        run: ntests gate "$CLIENT" --build "$BUILD" --junit gate.xml --report gate.md --fail-on no-go
+
+      - name: Gate report in the job summary
+        if: always()
+        run: cat gate.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gate-${{ github.sha }}
+          path: |
+            gate.xml
+            gate.md

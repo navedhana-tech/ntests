@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from ntests import Error, __version__, api, findings, health, housekeeping, paths, plans, report, runner, secrets
+from ntests import Error, __version__, api, findings, gate, health, housekeeping, paths, plans, report, runner, secrets
 from ntests.agents import LEARNER
 from ntests.events import Event
 from ntests.knowledge import Site
@@ -135,7 +135,7 @@ def cmd_run(store: Store, a) -> int:
     options = RunOptions(visits=settings.default_visits if a.visits is None else a.visits,
                          actions=settings.default_actions if a.actions is None else a.actions,
                          headless=a.headless or settings.default_headless, allow_forms=a.forms, vision=a.vision, agent=a.agent or '',
-                         values={k: _value(v) for k, v in (p.split('=', 1) for p in a.set)})
+                         values={k: _value(v) for k, v in (p.split('=', 1) for p in a.set)}, build=a.build or '')
     updates: queue.Queue = queue.Queue()
     started = runner.start(store, paths.app_db(), project, options, updates.put)
     if a.json:
@@ -293,6 +293,29 @@ def cmd_findings(store: Store, a) -> int:
     return 0
 
 
+NO_GO_EXIT = 3
+
+
+def cmd_gate(store: Store, a) -> int:
+    """The release gate on a build: Go and Go with risks exit 0 (risks too with --fail-on risks), No-go exits 3."""
+    project = store.find_project(a.project)
+    verdict = gate.judge(store, project, a.build, run_id=a.run or '', job_id=a.job or '')
+    text = gate.markdown(verdict, project.name)
+    if a.junit:
+        Path(a.junit).write_text(gate.junit(verdict), encoding='utf-8')
+    if a.report:
+        Path(a.report).write_text(text, encoding='utf-8')
+    if a.json:
+        print(json.dumps(wire(verdict), ensure_ascii=False))
+    else:
+        print(color('32' if verdict.verdict == gate.GO else '33' if verdict.verdict == gate.RISKS else '31', f'{verdict.said}: build {verdict.build}'))
+        for line in [*(f'  why: {r}' for r in verdict.reasons), *(f'  risk: {r}' for r in verdict.risks),
+                     *(f'  not covered: {n}' for n in verdict.not_covered)]:
+            print(line)
+    stops = verdict.verdict == gate.NO_GO or (a.fail_on == 'risks' and verdict.verdict == gate.RISKS)
+    return NO_GO_EXIT if stops else 0
+
+
 def _write_or_print(text: str, output: str | None) -> int:
     if output:
         Path(output).write_text(text, encoding='utf-8')
@@ -361,6 +384,7 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument('--json', action='store_true', help='One JSON object per line, for CI tools: each event, then the result')
     run.add_argument('--agent', help='The agent to run, by id; the site learner when not given. See: ntests agents')
     run.add_argument('--set', action='append', default=[], metavar='NAME=VALUE', help='An option of the agent, like --set level=AAA')
+    run.add_argument('--build', help='The build under test: the run and its results are tagged with it, for ntests gate')
 
     plan = sub.add_parser('plan', help='Saved test plans: agents run one after another, by hand, from CI or on a schedule')
     plan_sub = plan.add_subparsers(dest='action', required=True)
@@ -379,6 +403,17 @@ def parser() -> argparse.ArgumentParser:
     plan_remove = plan_sub.add_parser('remove')
     plan_remove.add_argument('project')
     plan_remove.add_argument('plan')
+
+    gated = sub.add_parser('gate', help='The release gate: Go, Go with risks or No-go on a build, from its test results. Exit 0, or 3 for No-go')
+    gated.add_argument('project', help='The client: a project name or id')
+    gated.add_argument('--build', required=True, help='The build, as its tests were tagged (qa test --build, or a run of the app)')
+    which = gated.add_mutually_exclusive_group()
+    which.add_argument('--run', help='A run of the app to judge the build by, tagged with it')
+    which.add_argument('--job', help='A job (runs started together) to judge the build by, its signed-off plan included')
+    gated.add_argument('--junit', metavar='FILE', help='Write JUnit XML: one testcase per case or requirement, and one for the verdict')
+    gated.add_argument('--report', metavar='FILE', help='Write a Markdown report that leads with the verdict and its reasons')
+    gated.add_argument('--fail-on', choices=('no-go', 'risks'), default='no-go', help='Exit 3 on No-go only (default), or on risks too')
+    gated.add_argument('--json', action='store_true')
 
     sub.add_parser('runs', help="List a project's runs").add_argument('project')
     sub.add_parser('show', help="What the agents understood about a project's site").add_argument('project')
@@ -431,7 +466,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f'Deleted {housekeeping.delete_old_logs(store, a.days)} run logs older than {a.days} days')
             return 0
         return {'doctor': cmd_doctor, 'agents': cmd_agents, 'settings': cmd_settings, 'project': cmd_project, 'run': cmd_run,
-                'plan': cmd_plan, 'runs': cmd_runs, 'show': cmd_show, 'findings': cmd_findings, 'serve': cmd_serve}[command](store, a)
+                'plan': cmd_plan, 'runs': cmd_runs, 'show': cmd_show, 'findings': cmd_findings, 'serve': cmd_serve, 'gate': cmd_gate}[command](store, a)
     except (Error, Failed, OSError) as e:
         print(f'error: {e}', file=sys.stderr)
         return 1

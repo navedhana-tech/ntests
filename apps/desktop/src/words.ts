@@ -2,7 +2,7 @@
  * The testing company's words, in one place (docs/desktop/FACTORY-REDESIGN.md): sites are clients, agents are staff
  * with a role, runs are work orders, plans are lines, findings are bug tickets. The API keeps its own names.
  */
-import { Briefcase, ClipboardCheck, Code2, Compass, Eye, Gauge, HardHat, Accessibility, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Briefcase, ClipboardCheck, Code2, Compass, Eye, Gauge, HardHat, Accessibility, ShieldCheck, Webhook, type LucideIcon } from "lucide-react";
 
 export const WORDS = {
   client: "client",
@@ -56,6 +56,12 @@ export const ROLES: Record<string, Role> = {
     desk: "Testing",
     icon: ClipboardCheck,
     does: "I turn what the analyst learned into test cases and run them.",
+  },
+  api: {
+    title: "API tester",
+    desk: "Testing",
+    icon: Webhook,
+    does: "I test the site's API on the server itself: answers, sign-in, bad input, limits and read-back, with no server errors or stack traces.",
   },
   playwright: {
     title: "Automation engineer",
