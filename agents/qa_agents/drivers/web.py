@@ -58,6 +58,8 @@ LONG_PRESS_SECONDS = 0.8  # held longer than a click, as a touch screen's press-
 FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back', 'keyboard_only', 'vision', 'agent_cursor')
 DRAG_STEPS = 8  # mouse moves between press and release: sortable lists react to movement, not to a jump
 MAX_WAIT_SECONDS = 10
+_FORM_WAITS_JS = 'function() { return !!this.form && !this.form.checkValidity(); }'  # a send button whose form isn't filled in yet
+_TICKED_JS = 'function() { return String(this.checked) + this.getAttribute("aria-checked"); }'
 _LIVE_STATE_JS = """function() {
     const box = this.getBoundingClientRect(), style = getComputedStyle(this);
     return {
@@ -698,16 +700,20 @@ class WebDriver(Driver):
         if action == 'input':
             await self._type_into(control, value, 'keys')
             return ActionResult(True, content='typed with the keyboard')
-        if action_kind(control) == 'input' or str(control.get('tag_name')).lower() == 'iframe' or str((control.get('attributes') or {}).get('contenteditable')).lower() == 'true':
-            return ActionResult(True, content='focused with the keyboard')  # clicking a field or a frame only puts the focus there
-        before = await self._fingerprint()
+        if (action_kind(control) == 'input' or str(control.get('tag_name')).lower() in ('iframe', 'label')
+                or str((control.get('attributes') or {}).get('contenteditable')).lower() == 'true'):
+            return ActionResult(True, content='focused with the keyboard')  # clicking a field, its label or a frame only puts the focus there
+        # A box ticked changes nothing on the page but itself, so its own state is part of what is compared
+        before = f"{await self._fingerprint()}|{await self._live_state(control, _TICKED_JS)}"
         kind = str((control.get('attributes') or {}).get('type') or '').lower()
         first = 'Space' if kind in ('checkbox', 'radio') or str(control.get('role')).lower() in ('checkbox', 'radio', 'switch') else 'Enter'
         for key in (first, 'Space' if first == 'Enter' else 'Enter'):
             await self._key(key)
             await asyncio.sleep(0.3)
-            if await self._fingerprint() != before:
+            if f"{await self._fingerprint()}|{await self._live_state(control, _TICKED_JS)}" != before:
                 return ActionResult(True, content=f'used with {key}')
+        if await self._live_state(control, _FORM_WAITS_JS) in (True, 'true'):
+            return ActionResult(True, content='used with Enter: its form asks for its fields first')  # as it would for a click
         return self._keyboard_finding(control, 'keyboard-no-response', 'has the focus but does nothing on Enter or Space', url)
 
     async def _click_by_sight(self, control: dict[str, Any], url: str) -> ActionResult:
