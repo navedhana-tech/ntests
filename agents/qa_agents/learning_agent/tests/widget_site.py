@@ -195,10 +195,13 @@ class WidgetSite:
                         'style="border:1px solid #888;min-height:60px"></div><button onclick="send(\'/api/note\',{text:document.getElementById(\'note\').innerText},\'result\')">'
                         'Save note</button><p id="result" role="status"></p>')
         if path == '/canvas':
-            script = ('const c=document.getElementById("c"),x=c.getContext("2d");x.fillStyle="#2a6";x.fillRect(40,30,120,50);x.fillStyle="#fff";'
-                      'x.font="20px sans-serif";x.fillText("Start",72,62);c.onclick=e=>{const r=c.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;'
-                      'if(px>=40&&px<=160&&py>=30&&py<=80)send("/api/start",{},"result");};')
-            return page('Game', '<p>Press Start to begin.</p><canvas id="c" width="200" height="110"></canvas><p id="result" role="status"></p>', script)
+            # Start sits in a corner and a title fills the middle, so a click on the canvas's middle misses it
+            script = ('const c=document.getElementById("c"),x=c.getContext("2d");x.fillStyle="#eee";x.fillRect(0,0,360,170);'
+                      'x.fillStyle="#333";x.font="22px sans-serif";x.fillText("Space Game",120,60);'
+                      'x.fillStyle="#2a6";x.fillRect(230,105,110,50);x.fillStyle="#fff";x.font="20px sans-serif";x.fillText("Start",260,137);'
+                      'c.onclick=e=>{const r=c.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;'
+                      'if(px>=230&&px<=340&&py>=105&&py<=155)send("/api/start",{},"result");};')
+            return page('Game', '<p>Press Start to begin.</p><canvas id="c" width="360" height="170"></canvas><p id="result" role="status"></p>', script)
         if path == '/date':
             days = ''.join(f'<button type="button" data-d="2026-12-{d:02d}">{d}</button>' for d in range(1, 32))
             script = ('const f=document.getElementById("when"),p=document.getElementById("days");f.onclick=()=>p.hidden=false;'

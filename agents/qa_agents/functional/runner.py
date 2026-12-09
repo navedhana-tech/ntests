@@ -552,7 +552,7 @@ def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headle
                                                         defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
         browser = await start_web_driver(url, gate, headless=headless, files_dir=run_dir / 'agent_files', downloads_path=run_dir / 'agent_files' / 'downloads',
                                          storage_state=session_file(site_dir) if keep_session else None, allow_forms=allow_forms,
-                                         approvals=Approvals(site_dir, wait_seconds=ask_before_risky) if ask_before_risky else None)
+                                         approvals=Approvals(site_dir, wait_seconds=ask_before_risky) if ask_before_risky else None, vision=vision_from_env())
         agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities().actions, has_login=True), url, profile,
                               test_password=made_up_password_for(site_dir))
         return agent, browser, browser.close

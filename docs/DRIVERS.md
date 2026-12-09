@@ -96,3 +96,11 @@ Some extras have answers that are right for a platform without them, so the agen
 
 Tests: `agents/qa_agents/tests/test_fake_driver.py` runs the learner and the functional tester on an in-memory app with
 no browser.
+
+### Canvas and vision
+
+A canvas has no parts the agents can read. With `VISION_LLM_BASE_URL` set (its own setting, apart from the text model; the local model started with `start_llm.ps1 -Vision` works), a click on a canvas shows the vision model the canvas and the flow's goal, clicks where it points, and counts only if the page changed. Without it the canvas's middle is clicked and the page gets a coverage gap. No hosted model is used unless its address is set.
+
+### Keyboard only
+
+`--keyboard-only` (qa learn, the learner, the interaction bench) reaches each control with Tab and uses it with Enter, Space, typing or Shift+F10. What the keys can't reach or use, and what only a drag or a press and hold does, is an accessibility finding on that page.

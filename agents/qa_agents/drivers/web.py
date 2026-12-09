@@ -23,6 +23,7 @@ from qa_agents.exploration.safety import ExplorationSafetyGate, SafetyDecisionSt
 from qa_agents.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
 from qa_agents.knowledge.memory_graph import component_id, component_name
+from qa_agents.llm.vision import NO_VISION_GAP
 from qa_agents.drivers.base import landed, AUTOMATION_FAILED, CAPTCHA, CAPTCHA_GAP, NOT_BY_KEYBOARD, CONTROL_ACTIONS, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, GATE_NAMES, Action, ActionResult, Capabilities, Driver, PageView, Screen
 from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
@@ -53,7 +54,7 @@ MAX_TABS = 80  # Tab presses to reach a control before it counts as out of the k
 KEYS = {'Tab': ('Tab', 9, ''), 'Enter': ('Enter', 13, '\r'), 'Space': (' ', 32, ' '), 'F10': ('F10', 121, ''), 'ArrowDown': ('ArrowDown', 40, ''),
         'Backspace': ('Backspace', 8, '')}
 LONG_PRESS_SECONDS = 0.8  # held longer than a click, as a touch screen's press-and-hold
-FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back', 'keyboard_only')
+FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back', 'keyboard_only', 'vision')
 DRAG_STEPS = 8  # mouse moves between press and release: sortable lists react to movement, not to a jump
 MAX_WAIT_SECONDS = 10
 _LIVE_STATE_JS = """function() {
@@ -164,6 +165,18 @@ _HAS_FOCUS_JS = """function() {
     return !!active && (active === this || this.contains(active));
 }"""
 _FILES_JS = 'function() { return this.files ? this.files.length : -1; }'
+
+
+def _cropped(png: bytes, left: float, top: float, width: float, height: float) -> bytes:
+    """The part of a screenshot where an element is, so a vision model looks at it alone. The whole picture without Pillow."""
+    try:
+        from PIL import Image
+        image = Image.open(io.BytesIO(png))
+        out = io.BytesIO()
+        image.crop((int(left), int(top), int(left + width), int(top + height))).save(out, 'PNG')
+        return out.getvalue()
+    except Exception:
+        return png
 
 
 def _typed(value: str) -> str:
@@ -367,6 +380,9 @@ class WebDriver(Driver):
         self._drags_heard: set[int] = set()  # CDP clients already listening for that
         self._dragged: dict[str, Any] | None = None
         self.captcha = ''  # what showed the page read last has a CAPTCHA
+        self.vision: Any = None  # a vision model, for a control only a picture shows (qa_agents/llm/vision.py)
+        self.wanted = ''  # what the flow running now means to do, said to the vision model
+        self.gaps_seen: list[tuple[str, str]] = []  # (page, why) the agents could not cover, for the memory
         self.keyboard_only = False  # every control reached with Tab and used with keys, as a person who can't use a mouse
         self.keyboard_findings: list[dict[str, Any]] = []  # what the keyboard could not reach or use, for the page's quality
         self.opener: str | None = None  # the tab a visit started in, while it is in one a control opened
@@ -463,6 +479,8 @@ class WebDriver(Driver):
             await self.show_status(f'{ACTION_WORDS[action]} {component_name(control)[:60]}')
             if self.keyboard_only and action in ('click', 'input'):
                 return await self._by_keyboard(action, control, _typed(value), url)
+            if action == 'click' and str(control.get('tag_name')).lower() == 'canvas':
+                return await self._click_by_sight(control, url)
         if action == 'send_keys' and 'enter' in str(params.get('keys')).lower() and self.flow_intent == 'normal' and await self._focused_field_is_empty():
             return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True)  # Enter submits, so it passes the same rule as a button
         if action == 'wait':
@@ -611,6 +629,46 @@ class WebDriver(Driver):
             if await self._fingerprint() != before:
                 return ActionResult(True, content=f'used with {key}')
         return self._keyboard_finding(control, 'keyboard-no-response', 'has the focus but does nothing on Enter or Space', url)
+
+    async def _click_by_sight(self, control: dict[str, Any], url: str) -> ActionResult:
+        """A canvas has no parts a screen reader or the agents can read: the vision model is shown it and says where what the flow
+        wants is, the click goes there, and the page must change, or the click did not land on anything. With no vision model,
+        its middle is clicked, as before, and the canvas is a coverage gap."""
+        start = await self._centre(control)
+        if start is None:
+            return ActionResult(False, error=f'{component_name(control)} has no place on screen')
+        cdp, x, y = start
+        if self.vision is None:
+            self.gaps_seen.append((url, NO_VISION_GAP))
+            for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
+                await self._mouse(cdp, kind, x, y)
+            return ActionResult(True, content='clicked the middle of the canvas: no vision model to find its parts')
+        node = self._nodes.get(control.get('index'))
+        quads = (await cdp.cdp_client.send.DOM.getContentQuads(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)).get('quads') or []
+        left, top = min(quads[0][0::2]), min(quads[0][1::2])
+        width, height = max(quads[0][0::2]) - left, max(quads[0][1::2]) - top
+        shot = await self.session.get_current_page()
+        picture = base64.b64decode(await shot.screenshot(format='png'))
+        picture = _cropped(picture, left, top, width, height)
+        target = self.wanted or component_name(control)
+        try:
+            point = await asyncio.to_thread(self.vision.point, picture, target)
+        except Exception as e:
+            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'the vision model did not answer: {e}'[:200])
+        if point is None:
+            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'the vision model saw nothing that would {target[:80]}')
+        before = await self._fingerprint()
+        at_x, at_y = left + point[0] * width, top + point[1] * height
+        for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
+            await self._mouse(cdp, kind, at_x, at_y)
+        await self.settle(1.5)
+        if await self._fingerprint() == before:
+            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'clicked where the vision model pointed ({point[0]:.2f}, {point[1]:.2f}), and nothing changed')
+        return ActionResult(True, content=f'clicked where the vision model saw it ({point[0]:.2f}, {point[1]:.2f} of the canvas)')
+
+    def take_gaps(self) -> list[tuple[str, str]]:
+        found, self.gaps_seen = self.gaps_seen, []
+        return found
 
     def take_keyboard_findings(self) -> list[dict[str, Any]]:
         found, self.keyboard_findings = self.keyboard_findings, []
@@ -1216,7 +1274,7 @@ class WebDriver(Driver):
 
 async def start_web_driver(url: str, gate: ExplorationSafetyGate, *, headless: bool, files_dir: Any, downloads_path: Any, storage_state: Any = None,
                            allow_forms: bool = False, allow_scripts: bool = False, upload_files: list[str] | None = None, extraction_llm: Any = None,
-                           approvals: Approvals | None = None, keyboard_only: bool = False) -> WebDriver:
+                           approvals: Approvals | None = None, keyboard_only: bool = False, vision: Any = None) -> WebDriver:
     """A browser of its own on the site, every page load guarded and every call recorded. Its close() ends the browser."""
     from browser_use.browser import BrowserProfile
 
@@ -1230,6 +1288,7 @@ async def start_web_driver(url: str, gate: ExplorationSafetyGate, *, headless: b
                            extraction_llm=extraction_llm, show_status=not headless)
         driver.approvals = approvals
         driver.keyboard_only = keyboard_only
+        driver.vision = vision
         await driver.guard_page_loads()
         await driver.capture_calls_and_errors()
         return driver

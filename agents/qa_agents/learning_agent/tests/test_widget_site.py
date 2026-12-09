@@ -110,7 +110,7 @@ def _use_every_widget(page, url, mail_dir):
     page.click('text=Save note')
     page.wait_for_selector('text=Saved note')
     page.goto(url + 'canvas')
-    page.mouse.click(*(lambda b: (b['x'] + 100, b['y'] + 55))(page.locator('canvas').bounding_box()))
+    page.mouse.click(*(lambda b: (b['x'] + 285, b['y'] + 130))(page.locator('canvas').bounding_box()))
     page.wait_for_selector('text=Started')
     page.goto(url + 'date')
     page.click('#when')

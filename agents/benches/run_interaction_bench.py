@@ -66,6 +66,8 @@ async def main() -> int:
     except LlmNotReady as e:
         print(f'Stopped before the site: {e}', flush=True)
         return 1
+    if args.vision:
+        os.environ.setdefault('VISION_LLM_BASE_URL', os.environ.get('LOCAL_LLM_BASE_URL', 'http://127.0.0.1:8080/v1'))  # the local model with its vision file
 
     site_dir = Path(tempfile.mkdtemp(prefix='interaction_bench_'))
     widgets = WidgetSite(site_dir / 'mail_sink')

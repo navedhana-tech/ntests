@@ -113,6 +113,7 @@ class Executor:
                 self.memory.finish_flow(flow, flow.status, f"could not find {step['name']}", failed=True)
                 return
             before = page
+            self.driver.wanted = flow.goal  # what a vision model is asked to find, where only a picture shows it
             result = await self._do_step(action, control, step, page)
             self.actions_left -= 1
             if result.refused == NEEDS_TEST_LOGIN:

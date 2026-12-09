@@ -53,6 +53,7 @@ from qa_agents.exploration.views import SiteProfile
 from qa_agents.drivers.web import start_web_driver
 from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.learning_agent import LearningAgent
+from qa_agents.llm.vision import vision_from_env
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor
 from qa_agents.learning_agent.prompt_library import load_library
@@ -92,6 +93,7 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
                 allow_scripts=args.allow_scripts, upload_files=args.upload_file, extraction_llm=llm,
                 approvals=Approvals(site_dir, wait_seconds=args.ask_before_risky) if getattr(args, 'ask_before_risky', 0) else None,
                 keyboard_only=getattr(args, 'keyboard_only', False),
+                vision=vision_from_env(),
             ), timeout=BROWSER_START_SECONDS)
             break
         except Exception as e:

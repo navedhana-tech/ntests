@@ -115,3 +115,31 @@ def test_html_alone_proposes_dragging_a_sortable_list_and_opening_a_context_menu
     drag = flows['Drag Book the room onto Write the report and use Save order']
     assert drag.steps[0]['action'] == 'drag' and drag.steps[0]['value'] == str(component_id(tasks[0])) and drag.steps[1]['name'] == 'Save order'
     assert flows['Open the menu of report.pdf 12 KB'].steps[0]['action'] == 'right_click'
+
+
+def test_vision_answers_are_read_as_a_point_and_no_vision_is_a_gap(monkeypatch):
+    import asyncio
+
+    from qa_agents.drivers.web import WebDriver
+    from qa_agents.llm.vision import NO_VISION_GAP, parse_point, vision_from_env
+
+    assert parse_point('{"x": 800, "y": 700, "found": true}') == (0.8, 0.7)
+    assert parse_point('<think>hm</think> The button is at (0.25, 0.5).') == (0.25, 0.5)
+    assert parse_point('{"found": false}') is None and parse_point('no idea') is None and parse_point('{"x": 5000, "y": 2}') is None
+    monkeypatch.delenv('VISION_LLM_BASE_URL', raising=False)
+    assert vision_from_env() is None, 'never a hosted model unless its address is set'
+    monkeypatch.setenv('VISION_LLM_BASE_URL', 'http://127.0.0.1:8080/v1/')
+    assert vision_from_env().base_url == 'http://127.0.0.1:8080/v1'
+
+    driver = WebDriver(None, None)
+    clicks = []
+
+    async def centre(control):
+        return object(), 10, 20
+
+    async def mouse(cdp, kind, x, y):
+        clicks.append((kind, x, y))
+    driver._centre, driver._mouse = centre, mouse
+    result = asyncio.run(driver._click_by_sight({'tag_name': 'canvas', 'ax_name': 'c'}, 'http://x/game'))
+    assert result.succeeded and clicks[-1] == ('mouseReleased', 10, 20)
+    assert driver.take_gaps() == [('http://x/game', NO_VISION_GAP)] and driver.take_gaps() == []

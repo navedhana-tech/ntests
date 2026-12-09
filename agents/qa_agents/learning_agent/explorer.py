@@ -246,6 +246,9 @@ class Explorer:
         for finding in self.driver.take_keyboard_findings() if hasattr(self.driver, 'take_keyboard_findings') else []:
             say('note', f"  Keyboard: {finding['example']}")
             self.memory.quality.add_issue(finding.pop('page'), finding)
+        for where, why in self.driver.take_gaps() if hasattr(self.driver, 'take_gaps') else []:
+            if self.memory.note_coverage_gap(page_type_of(where), why):
+                say('note', f'  {page_type_of(where)}: {why}')
         if getattr(page, 'captcha', '') and self.memory.note_coverage_gap(page_type_of(page.url), CAPTCHA_GAP):
             say('note', f'  {page_type_of(page.url)}: {CAPTCHA_GAP} (found {page.captcha})')
         self.page_text = page.text  # read before secrets are hidden: a login the page offers is typed from it, never stored
