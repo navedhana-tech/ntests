@@ -63,14 +63,15 @@ ADMIN_CAUGHT_BY = {
     'email_not_required_on_server': lambda r: r.kind == 'validation' and 'email' in r.title.lower() and 'empty' in r.title.lower() and 'add' in r.title.lower(),
     'add_not_kept': lambda r: r.title.startswith('Saved and shown: Add') and 'none of' in r.actual,
     'name_limit_30': lambda r: r.kind == 'validation' and 'name' in r.title.lower() and '40' in r.title,
-    'edit_signed_out': lambda r: r.kind == 'access' and 'save' in r.title.lower() and 'accepted' in r.actual,
+    # An access case on the edit, whatever the LLM called its flow ("Select 'Viewer' as the role..."): its request names it
+    'edit_signed_out': lambda r: r.kind == 'access' and 'accepted' in r.actual and ('save' in r.title.lower() or 'PATCH /api/staff' in r.actual),
     'total_not_updated': lambda r: 'total' in (r.title + r.actual).lower(),
 }
 ADMIN_TESTED_BY = {
     'email_not_required_on_server': lambda c: c.kind == 'validation' and 'email' in c.title.lower() and 'empty' in c.title.lower() and 'add' in c.title.lower(),
     'add_not_kept': lambda c: c.title.startswith('Saved and shown: Add'),
     'name_limit_30': lambda c: c.kind == 'validation' and 'name' in c.title.lower() and '40' in c.title,
-    'edit_signed_out': lambda c: c.kind == 'access' and 'save' in c.title.lower(),
+    'edit_signed_out': lambda c: c.kind == 'access' and ('save' in c.title.lower() or any('/edit' in p for p in c.pages)),
     'total_not_updated': lambda c: 'total' in (c.title + c.expected).lower(),
 }
 SITES = {'chain': (ChainSite, CHAIN_CAUGHT_BY, CHAIN_TESTED_BY), 'admin': (AdminSite, ADMIN_CAUGHT_BY, ADMIN_TESTED_BY)}
