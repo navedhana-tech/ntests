@@ -143,6 +143,8 @@ def _validation(k: _Knowledge) -> list[TestCase]:
     for flow in k.flows.values():
         if flow['intent'] != 'negative' or (flow['verdict'] != 'worked' and flow['id'] not in accepted):
             continue
+        if str((flow['steps'] or [{}])[-1].get('component') or '').startswith('component:a:'):
+            continue  # following a link sends nothing to refuse: "Attempt to log in" that only opened the sign-in page
         cases.append(TestCase(kind=VALIDATION, title=f"Refuses: {flow['goal']}", flows=[*k.setup_for(flow['id']), flow['id']],
                               oracle={'refused': True, 'refused_before': flow['id'] not in accepted},
                               expected=f"The site refuses it: {flow['goal']}", evidence=[f"flow:{flow['id']}"],

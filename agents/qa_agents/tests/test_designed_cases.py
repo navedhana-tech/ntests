@@ -213,7 +213,6 @@ def test_a_case_whose_flow_was_refused_for_want_of_a_session_signs_in_first(tmp_
     memory = LearningMemory(tmp_path, 'site')
     flow = {f.goal: f.id for f in memory.flows()}
     case = lambda *flows, fresh=False: TestCase(kind='feature', title='t', flows=list(flows), oracle={}, expected='', fresh_session=fresh)
-    assert _sign_in_first(case(flow['Book a seat']), memory) == '', 'never refused for want of a session'
     memory.state.learn(flow['Book a seat'], 'did_not_work', set(), set(), refused_unauthorised=True)
     assert _sign_in_first(case(flow['Book a seat']), memory) == flow['Sign in'], 'sign-up makes accounts: it is no way in'
     assert _sign_in_first(case(flow['Book a seat'], fresh=True), memory) == '', 'meant to start signed out'
@@ -233,3 +232,24 @@ def test_a_page_showing_a_record_only_in_reply_to_its_own_button_is_no_place_to_
     shown = lambda how: [c.title for c in build_cases(_accounts_site(tmp_path / how.replace(' ', '_'), booking={'message': 'Seat booked'}, bookings_shown=how))]
     assert 'Saved and shown: Book seat reads back on /bookings' in shown('on load')
     assert not [t for t in shown('on demand') if t.startswith('Saved and shown: Book seat')], 'the page shows it after its button only'
+
+
+def test_a_flow_only_ever_done_signed_in_signs_in_first_though_never_refused(tmp_path):
+    """The agent signed in before it first booked, so no 401 was ever seen: a case runs it as it was seen to work."""
+    from qa_agents.functional.runner import _sign_in_first
+    _accounts_site(tmp_path, booking={'message': 'Seat booked'})  # booked with the session's facts before it
+    memory = LearningMemory(tmp_path, 'site')
+    book = next(f.id for f in memory.flows() if f.goal == 'Book a seat')
+    sign_in = next(f.id for f in memory.flows() if f.goal == 'Sign in')
+    assert _sign_in_first(TestCase(kind='feature', title='t', flows=[book], oracle={}, expected=''), memory) == sign_in
+    memory.close()
+
+
+def test_following_a_link_is_no_refusal_check(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    link = 'component:a:sign in:/signin'
+    memory.add_flow('http://x/', 'Attempt to log in', 2, [{'component': link, 'name': 'Sign in', 'value': ''}], 'llm', '', 'negative')
+    memory.finish_flow(memory.flows()[0], 'done', 'stayed', verdict='worked')
+    package = KnowledgePackage(export(memory, tmp_path / 'knowledge'))
+    memory.close()
+    assert not [c for c in build_cases(package) if c.title.startswith('Refuses:')]

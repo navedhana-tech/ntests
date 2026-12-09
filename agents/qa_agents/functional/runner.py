@@ -352,8 +352,12 @@ def _sign_in_first(case: TestCase, memory: Any) -> str:
     # A designed check never ran while learning: the flows that use the same button speak for it
     button = {f.id: str(f.steps[-1].get('component') or '') for f in flows if f.steps}
     related = {f for f in button if button[f] and button[f] in {button.get(c) for c in case.flows}} | set(case.flows)
-    refused = any(c.endswith((' 401', ' 403')) for f in related for o in memory.observations._rows('AND flow = ?', (f,)) for c in o['calls'])
-    return ways[0].id if refused or any(SIGNED_IN in memory.state.of(f).requires for f in related) else ''
+    runs = [o for f in related for o in memory.observations._rows('AND flow = ?', (f,))]
+    refused = any(c.endswith((' 401', ' 403')) for o in runs for c in o['calls'])
+    # Or it was only ever done signed in, as when the agent signed in before it first tried: run as it was seen to work
+    worked = [o for o in runs if o['verdict'] == 'worked']
+    only_signed_in = bool(worked) and all(SIGNED_IN in o['facts_before'] for o in worked)
+    return ways[0].id if refused or only_signed_in or any(SIGNED_IN in memory.state.of(f).requires for f in related) else ''
 
 
 async def _check_page(case: TestCase, agent: Any, browser: Any, close: Any, memory: Any, site: str, out_dir: Path | None, result: Any) -> CaseResult:
