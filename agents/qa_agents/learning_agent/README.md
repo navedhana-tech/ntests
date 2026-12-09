@@ -14,7 +14,10 @@ opening a browser, so no result is ever measured against a dead model.
 
 ```
 run_learning_agent.py        Command line: sets up the LLM, browser and safety rules, repeats runs
-  learning_agent.py          The loop: read page, decide, run a flow, save what happened
+  learning_agent.py          The loop: read the screen, decide, run a flow, save what happened, through any Driver
+    explorer.py              What to do next: read and record the screen, ask the LLM about what is new, pick a flow
+    executor.py              Doing a flow through the driver: find each step's control, the value to type, use it
+    judge.py                 Verdicts: what a flow did, from the screen and the driver's signals, and what it teaches
     task_groups.py           Which fields each submit-type button acts on
     flow_verdict.py          Judges from evidence whether a flow did what was expected
     page_features.py         What kinds of things a page has, read from HTML

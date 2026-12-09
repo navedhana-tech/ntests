@@ -226,7 +226,7 @@ def test_an_account_making_form_gets_a_fresh_email_and_signing_in_uses_the_accou
     assert fresh != 'learning.agent+r1n0c1@example.com' and '+' in fresh, 'a form that makes accounts never reuses an email'
     assert agent._value_for({'name': 'Email', 'value': 'user@example.com'}, login_email) == 'learning.agent+r1n0c1@example.com'
     reset_email = placed(field('Email', 'email', index=7), 3)
-    agent.browser.controls.append(reset_email)
+    agent.driver.controls.append(reset_email)
     assert agent._account_email('test@example.com', {'type': 'email'}, [], 'component:button:reset', False) == 'learning.agent+r1n0c1@example.com',         'a form about an account, like forgot password, uses the account made'
     memory.close()
 
