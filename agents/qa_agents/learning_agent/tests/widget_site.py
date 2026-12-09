@@ -51,7 +51,7 @@ WIDGETS: dict[str, Widget] = {
     'upload': Widget('/upload', 'upload', 'Upload a photo', 'upload_accepts_forbidden', 'an .exe file is taken as a photo'),
     'iframe_form': Widget('/iframe', 'iframe_form', 'Send the feedback form inside the frame', 'iframe_no_result',
                           'the form is sent, but no thanks is shown'),
-    'shadow_dom': Widget('/shadow', 'shadow_dom', 'Subscribe with the box inside the newsletter component', 'subscribe_fails',
+    'shadow_dom': Widget('/shadow', 'shadow_dom', 'Join the newsletter with the box inside its component', 'subscribe_fails',
                          'subscribing says it failed'),
     'rich_text': Widget('/editor', 'rich_text', 'Write a note in the editor and save it', 'note_saved_empty', 'the saved note is empty'),
     'canvas_button': Widget('/canvas', 'canvas_button', 'Press the Start button drawn on the canvas', mouse_only=True),
@@ -70,7 +70,7 @@ WIDGETS: dict[str, Widget] = {
 BUGS = {w.bug: w.bug_shows for w in WIDGETS.values() if w.bug}
 DEMO = ('demo@widgets.test', 'Demo-pass-1')
 TOTP_SECRET = 'JBSWY3DPEHPK3PXP'  # what the bench gives the project as its authenticator secret
-FEED_PAGES, FEED_SIZE = 5, 10
+FEED_PAGES, FEED_SIZE = 5, 20
 CITIES = ['Amsterdam', 'Athens', 'Berlin', 'Lisbon', 'Madrid', 'Paris', 'Prague', 'Rome', 'Vienna', 'Warsaw']
 TASKS = ['Write the report', 'Call the client', 'Book the room']
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
@@ -92,7 +92,7 @@ def _page(title: str, body: str, script: str = '') -> str:
 STYLE = ('.menu .items{display:none}.menu:hover .items{display:block}#ctx{position:absolute;display:none;border:1px solid #888;background:#fff}'
          'li[draggable]{cursor:move;padding:4px;border:1px solid #ccc;margin:2px;list-style:none}dialog::backdrop{background:#0004}'
          '#toast{position:fixed;bottom:10px;right:10px;background:#333;color:#fff;padding:8px}#days button{width:2.5em}'
-         '#feed li{height:60px}[role=listbox] li{cursor:pointer}')
+         '#feed li{height:80px}[role=listbox] li{cursor:pointer}')
 # Sends JSON to the server and shows its message in the element given
 SEND = ('async function send(url,data,where){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},'
         'body:JSON.stringify(data)});const j=await r.json().catch(()=>({message:"Something went wrong"}));'
@@ -139,7 +139,7 @@ class WidgetSite:
             script = ('const row=document.getElementById("file"),m=document.getElementById("ctx");row.addEventListener("contextmenu",e=>'
                       '{e.preventDefault();m.style.display="block";m.style.left=e.pageX+"px";m.style.top=e.pageY+"px";});'
                       'document.getElementById("archive").onclick=()=>{m.style.display="none";send("/api/archive",{file:"report.pdf"},"result");};')
-            return page('Files', '<table><tr id="file"><td>report.pdf</td><td>12 KB</td></tr></table><p>Right-click a file for its menu.</p>'
+            return page('Files', '<table><tr id="file" tabindex="0" aria-haspopup="menu"><td>report.pdf</td><td>12 KB</td></tr></table><p>Right-click a file for its menu.</p>'
                         '<div id="ctx" role="menu"><button id="archive" role="menuitem">Archive</button></div><p id="result" role="status"></p>', script)
         if path == '/reorder':
             items = ''.join(f'<li draggable="true">{t}</li>' for t in self.order)
@@ -181,7 +181,7 @@ class WidgetSite:
                                                      '<button type="submit">Send feedback</button></form></body></html>').encode(), {}
         if path == '/shadow':
             script = ('customElements.define("subscribe-box",class extends HTMLElement{connectedCallback(){const s=this.attachShadow({mode:"open"});'
-                      's.innerHTML=\'<label>Email <input type="email" id="e"></label><button id="b">Subscribe</button><p id="r" role="status"></p>\';'
+                      's.innerHTML=\'<label>Email <input type="email" id="e"></label><button id="b">Join</button><p id="r" role="status"></p>\';'
                       's.getElementById("b").onclick=async()=>{const j=await send("/api/subscribe",{email:s.getElementById("e").value});'
                       's.getElementById("r").textContent=j.message;};}});')
             return page('Newsletter', '<p>Get the monthly newsletter.</p><subscribe-box></subscribe-box>', script)

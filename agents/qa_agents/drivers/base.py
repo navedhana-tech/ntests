@@ -52,7 +52,7 @@ def landed(wanted: str, got: str) -> bool:
 CONTROL_ACTIONS = ('click', 'input', 'select_dropdown')
 # Only read the page, move around it, or use the agent's own folder of files
 NO_SITE_EFFECT_ACTIONS = (
-    'done', 'go_back', 'wait', 'switch', 'close', 'extract', 'search_page', 'find_elements', 'scroll', 'find_text',
+    'done', 'go_back', 'wait', 'switch', 'close', 'scroll_to_end', 'extract', 'search_page', 'find_elements', 'scroll', 'find_text',
     'screenshot', 'save_as_pdf', 'dropdown_options', 'write_file', 'replace_file', 'read_file',
 )
 
@@ -254,7 +254,7 @@ class Driver(ABC):
             decision = self.safety_gate.evaluate_action(action, params, control or {}, url)
         elif action == 'hover':
             return None if control else ActionResult(False, error='hover needs a control')  # pointing changes nothing a click would
-        elif action in ('double_click', 'right_click'):
+        elif action in ('double_click', 'right_click', 'long_press'):
             decision = self.safety_gate.evaluate_action('click', params, control or {}, url)  # still a click on what it says
         elif action == 'drag':
             # Dropping can reorder or move a record, so both ends meet the rule a click on them would: no dragging onto "Delete"

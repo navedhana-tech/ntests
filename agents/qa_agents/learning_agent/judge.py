@@ -14,7 +14,7 @@ from qa_agents.knowledge.memory_graph import component_id, component_name, page_
 from qa_agents.drivers.base import PageView
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.form_checks import WRONG_PASSWORD
-from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SUCCESS, UNCLEAR, WORKED, judge_flow, new_downloads, what_happened
+from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SUCCESS, UNCLEAR, WORKED, download_problem, judge_flow, new_downloads, what_happened
 from qa_agents.learning_agent.learning_memory import DONE, LearnedFlow
 from qa_agents.learning_agent.task_groups import is_submit_type
 from qa_agents.learning_agent.next_step_decider import flow_action
@@ -49,6 +49,9 @@ class Judge:
             result_text = f'{result_text} | site said ({tone}): {"; ".join(said[:2])}'[:300]
         if downloaded := new_downloads(start, end):
             result_text = f"{result_text} | downloaded {', '.join(Path(f).name for f in downloaded[:3])}"[:300]
+            # A file that arrives empty, or isn't what its name says, is a download that didn't work, as a person opening it finds
+            if broken := [f'{Path(f).name}: {why}' for f in downloaded if (why := download_problem(f))]:
+                verdict, result_text = DID_NOT_WORK, f"{result_text}, but {'; '.join(broken[:2])}"[:300]
         if tone == ERROR and self.flow_intent == 'normal':
             await self._tied_to_fields(flow, said, end, all_errors=self.tone_from_browser)  # every refusal teaches which value a field won't take, not only those asked about
         if verdict == WORKED and not self.tone_from_browser and GOES_TO_PAGE not in effects and await self._changes_by_itself(end):

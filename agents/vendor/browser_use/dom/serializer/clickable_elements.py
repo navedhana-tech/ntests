@@ -177,6 +177,9 @@ class ClickableElementDetector:
 			interactive_attributes = {'onclick', 'onmousedown', 'onmouseup', 'onkeydown', 'onkeyup', 'tabindex'}
 			if any(attr in node.attributes for attr in interactive_attributes):
 				return True
+			# Something a person can pick up and drag, like an item of a list sorted by hand (ntests)
+			if node.attributes.get('draggable') == 'true':
+				return True
 
 			# Check for interactive ARIA roles
 			if 'role' in node.attributes:
@@ -240,7 +243,7 @@ class ClickableElementDetector:
 					return True
 
 		# Final fallback: cursor style indicates interactivity (for cases Chrome missed)
-		if node.snapshot_node and node.snapshot_node.cursor_style and node.snapshot_node.cursor_style == 'pointer':
+		if node.snapshot_node and node.snapshot_node.cursor_style and node.snapshot_node.cursor_style in ('pointer', 'grab', 'move'):
 			return True
 
 		return False

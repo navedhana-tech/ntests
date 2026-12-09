@@ -102,7 +102,7 @@ def _use_every_widget(page, url, mail_dir):
     page.wait_for_timeout(300)
     page.goto(url + 'shadow')
     page.fill('subscribe-box >> input', 'ada@example.com')  # Playwright's CSS goes through open shadow roots
-    page.click('subscribe-box >> text=Subscribe')
+    page.click('subscribe-box >> text=Join')
     page.wait_for_timeout(300)
     page.goto(url + 'editor')
     page.click('#note')

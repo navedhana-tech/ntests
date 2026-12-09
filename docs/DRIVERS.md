@@ -63,6 +63,16 @@ Some extras have answers that are right for a platform without them, so the agen
 | `place_refusal` | Nothing refused. |
 | `field_problems`, `text_around_fields` | Nothing found. |
 
+## What the web driver does like a person
+
+- **Read-back.** After typing, choosing or uploading, the driver reads the control back. A value that didn't land is tried another way: a click into the field and the text inserted, then key by key; a choice by its option text; a file put straight into the field. What real keys leave in a focused field, like a mask dropping letters, is the site's doing. If nothing lands, the step is `AUTOMATION_FAILED`: it is not used, and nothing after it is learned as the site's behaviour.
+- **Mouse and touch.** `hover`, `right_click`, `double_click`, `long_press` and `drag` (press, move in steps, release; an HTML5 drag is handed over by Chrome). An element marked `draggable` counts as a control.
+- **Tabs and windows.** A control that opens a tab or a popup window moves the driver there, so its answer is read where it shows. Opening the next page closes them and goes back to the first tab.
+- **Downloads.** A downloaded file is checked as a person opening it would: saved, not empty, of the type its name says, readable as that type. A broken one makes the flow not work.
+- **Uploads.** With no file given, a small valid file is made of a type the field accepts (`learning_agent/sample_files.py`). A field that names its types also gets a check with a file of another type, which must be refused.
+- **Frames and shadow DOM.** Controls inside same-origin iframes and open shadow roots are in the controls tree like any other.
+- **Endless lists.** Reading a page scrolls until it stops growing, waiting for what each scroll asked the server for, up to a cap. `scroll_to_end` goes further when a flow needs the end.
+
 ## The API driver
 
 `drivers/api.py` is the contract over HTTP, for the API tester (`qa test-api`, `functional/api_tests.py`):

@@ -7,6 +7,7 @@ import json
 import os
 import re
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -15,6 +16,7 @@ from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_n
 from qa_agents.drivers.base import AUTOMATION_FAILED, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, PageView
 from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_search, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
+from qa_agents.learning_agent.sample_files import WRONG_FILE, forbidden_for, sample_for
 from qa_agents.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, LearnedFlow, sign_in_flow
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.understanding.field_rules import build_value, satisfies
@@ -193,10 +195,21 @@ class Executor:
             # A file picker is often hidden behind a styled button, so clicking it gets nowhere. It takes a file the person allowed,
             # through browser-use's upload; with none, it is left empty as a person would leave an optional photo (a required one
             # is then refused by the form, which is what the flow learns)
+            accept = str(((control or {}).get('attributes') or {}).get('accept') or '')
+            folder = getattr(self.driver, 'files_dir', None)
+            samples = Path(folder) / 'samples' if folder else None
             files = getattr(self.driver, 'upload_files', None)
-            if not files:
-                return ActionResult(True, content='left empty: no file to upload was given')
-            return await self.driver.perform('upload_file', control, files[0], page.url)
+            if step.get('value') == WRONG_FILE:
+                path = forbidden_for(accept, samples) if samples else None
+                if path is None:
+                    return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error='no file this field refuses could be made')
+            else:  # a file the person gave, else a small one made of a type the field accepts
+                path = files[0] if files else (sample_for(accept, samples) if samples else None)
+                if path is None:
+                    return ActionResult(True, content='left empty: no file to upload was given')
+            if files is not None and str(path) not in files:
+                files.append(str(path))  # browser-use uploads only files on its list
+            return await self.driver.perform('upload_file', control, str(path), page.url)
         # A button or a link is never a dropdown, whatever value a plan gave it: only a box drawn by script, like a div, is
         picker = (control is not None and action_kind(control) == 'click' and not is_submit_type(control) and str(control.get('tag_name')).lower() not in ('a', 'button')
                   and str(control.get('role')).lower() not in ('button', 'link'))

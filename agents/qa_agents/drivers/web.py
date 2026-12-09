@@ -47,7 +47,10 @@ def _field_names(post_data: str | None) -> list[str]:
 # Done here with the mouse, as browser-use has no such actions: what a person does with a menu that opens on hover, or a list
 # sorted by dragging. Each passes the gate and the same readiness check as a click
 OWN_ACTIONS = {'hover': {'params': [], 'needs_control': True}, 'drag': {'params': ['to'], 'needs_control': True},
-               'double_click': {'params': [], 'needs_control': True}, 'right_click': {'params': [], 'needs_control': True}}
+               'double_click': {'params': [], 'needs_control': True}, 'right_click': {'params': [], 'needs_control': True},
+               'long_press': {'params': [], 'needs_control': True}, 'scroll_to_end': {'params': [], 'needs_control': False}}
+LONG_PRESS_SECONDS = 0.8  # held longer than a click, as a touch screen's press-and-hold
+FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back')
 DRAG_STEPS = 8  # mouse moves between press and release: sortable lists react to movement, not to a jump
 MAX_WAIT_SECONDS = 10
 _LIVE_STATE_JS = """function() {
@@ -171,10 +174,11 @@ def _typed(value: str) -> str:
     return value
 
 
-ACTION_WORDS = {'click': 'Clicking', 'input': 'Typing into', 'select_dropdown': 'Choosing in', 'hover': 'Pointing at', 'drag': 'Dragging', 'double_click': 'Double-clicking', 'right_click': 'Right-clicking'}
+ACTION_WORDS = {'long_press': 'Pressing and holding', 'scroll_to_end': 'Scrolling to the end of', 'click': 'Clicking', 'input': 'Typing into', 'select_dropdown': 'Choosing in', 'hover': 'Pointing at', 'drag': 'Dragging', 'double_click': 'Double-clicking', 'right_click': 'Right-clicking'}
 READY_LOOKS = 6
 READY_WAIT_SECONDS = 0.5
-MAX_SCROLL_ROUNDS = 5  # an endless feed would otherwise never finish
+MAX_SCROLL_ROUNDS = 8  # an endless feed would otherwise never finish
+MAX_SCROLL_TO_END_ROUNDS = 40  # when asked to reach the end of one
 WHOLE_PAGE = 10_000_000  # px beyond the viewport still read: every page, however long
 TOO_LITTLE_TEXT = 50  # characters, below which the page's meaning must be in pictures
 
@@ -339,6 +343,7 @@ class WebDriver(Driver):
         self.allow_scripts = allow_scripts
         self.upload_files = upload_files or []
         self.file_system = FileSystem(files_dir) if files_dir else None
+        self.files_dir = files_dir  # where files the agent makes, like samples to upload, are kept
         self.extraction_llm = extraction_llm
         self.show_status_line = show_status
         self.status = ''
@@ -353,6 +358,7 @@ class WebDriver(Driver):
         self._drag_data: Any = None  # what Chrome handed over when an HTML5 drag started, to drop it where the mouse goes
         self._drags_heard: set[int] = set()  # CDP clients already listening for that
         self._dragged: dict[str, Any] | None = None
+        self.opener: str | None = None  # the tab a visit started in, while it is in one a control opened
         self.errors_seen: list[str] = []  # JavaScript errors and failed requests, as pages were read
         self.dialogs: list[str] = []  # what the site asked in its own boxes, and the answer given
         if hasattr(session, 'answer_dialogs_with'):
@@ -385,7 +391,7 @@ class WebDriver(Driver):
                 for name, action in self.tools.registry.registry.actions.items()
             },
             **OWN_ACTIONS,
-        }, ('network', 'console', 'dialogs', 'timings'))
+        }, FEATURES)
 
     async def open(self, target: str) -> ActionResult:
         return await self.open_url(target)
@@ -482,7 +488,11 @@ class WebDriver(Driver):
         return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'the file did not land in {component_name(control)[:60]}')
 
     async def _own_action(self, action: str, control: dict[str, Any] | None, value: str, url: str) -> ActionResult:
-        """Hover, or drag onto the control whose index is the value."""
+        """Hover, press and hold, double or right click, scroll to the end of an endless list, or drag onto the control whose
+        index is the value."""
+        if action == 'scroll_to_end':
+            loaded = await self.load_whole_page(rounds=MAX_SCROLL_TO_END_ROUNDS)
+            return ActionResult(True, content=f'scrolled to the end: the page grew {loaded} time(s)')
         target = next((c for c in self.controls if str(c.get('index')) == str(value)), None) if action == 'drag' else None
         if action == 'drag' and target is None:
             return ActionResult(False, error='where to drag it is not on the page')
@@ -502,6 +512,12 @@ class WebDriver(Driver):
             cdp, x, y = start
             if action == 'hover':
                 await self._mouse(cdp, 'mouseMoved', x, y)
+                return ActionResult(True)
+            if action == 'long_press':
+                await self._mouse(cdp, 'mouseMoved', x, y)
+                await self._mouse(cdp, 'mousePressed', x, y)
+                await asyncio.sleep(LONG_PRESS_SECONDS)
+                await self._mouse(cdp, 'mouseReleased', x, y)
                 return ActionResult(True)
             if action in ('double_click', 'right_click'):
                 button, count = ('right', 1) if action == 'right_click' else ('left', 2)
@@ -609,20 +625,29 @@ class WebDriver(Driver):
             )
         watchdog._dom_service.viewport_threshold = WHOLE_PAGE
 
-    async def load_whole_page(self) -> None:
-        """Scrolls to the bottom and back, so content that loads on scrolling exists before the page is read."""
+    async def load_whole_page(self, rounds: int = MAX_SCROLL_ROUNDS) -> int:
+        """Scrolls to the bottom and back, so content that loads on scrolling exists before the page is read: until the page stops
+        growing, or rounds have passed, as an endless feed never stops. A request the scroll started is waited for, as a feed
+        asks its server for the next items. Gives how many times the page grew."""
         page = await self.session.get_current_page()
         if page is None:
-            return
-        height = None
-        for _ in range(MAX_SCROLL_ROUNDS):
+            return 0
+        height, grew = None, 0
+        for _ in range(rounds):
             # A page still loading may have no body yet: its height reads as 0, and the next round reads it again
             new_height = await page.evaluate('() => { const h = document.body ? document.body.scrollHeight : 0; window.scrollTo(0, h); return String(h); }')
             if new_height == height:
                 break
+            grew += height is not None
             height = new_height
+            asked = time.time()
             await asyncio.sleep(0.4)
+            for _ in range(8):  # what the scroll asked the server for, answered
+                if not any(c['status'] is None and c['at'] >= asked - 0.1 for c in self.calls):
+                    break
+                await asyncio.sleep(0.25)
         await page.evaluate('() => { window.scrollTo(0, 0); return "top"; }')
+        return grew
 
     async def current_url(self) -> str:
         return await self.session.get_current_page_url()
@@ -820,13 +845,61 @@ class WebDriver(Driver):
         )
 
     async def open_url(self, url: str) -> ActionResult:
+        await self.back_to_first_tab()
         return await self.perform('navigate', None, url, url)
+
+    async def _tab_ids(self) -> list[str]:
+        try:
+            return [t.target_id for t in await self.session.get_tabs()]
+        except Exception:
+            return []
+
+    async def switch_target(self, target_id: str | None) -> ActionResult:
+        """Moves to another tab or window, like one a link or a button just opened; None: the one opened last."""
+        from browser_use.browser.events import SwitchTabEvent
+        try:
+            event = self.session.event_bus.dispatch(SwitchTabEvent(target_id=target_id))
+            await event
+            await event.event_result(raise_if_any=False, raise_if_none=False)
+            return ActionResult(True, content=f'now in {await self.current_url()}')
+        except Exception as e:
+            return ActionResult(False, error=f'could not switch tab: {e}'[:200])
+
+    async def _follow_new_tab(self, before: list[str]) -> str:
+        """A control that opened a tab or a window shows its answer there, as a person's eyes go to it: the driver moves there.
+        Gives its address, or '' when nothing opened."""
+        for _ in range(6):  # a window a script opens takes a moment to register
+            new = [t for t in await self._tab_ids() if t not in before]
+            if new:
+                self.opener = self.opener or self.session.agent_focus_target_id
+                await self.switch_target(new[-1])
+                await self.settle()
+                return await self.current_url()
+            await asyncio.sleep(0.2)
+        return ''
+
+    async def back_to_first_tab(self) -> None:
+        """Closes the tabs and windows the visit opened and goes back to the one it started in, so each flow starts there."""
+        if not self.opener:
+            return
+        from browser_use.browser.events import CloseTabEvent
+        opener, self.opener = self.opener, None
+        for tab in await self._tab_ids():
+            if tab != opener:
+                try:
+                    await self.session.event_bus.dispatch(CloseTabEvent(target_id=tab))
+                except Exception:
+                    pass
+        await self.switch_target(opener)
 
     async def _use(self, control: dict[str, Any], value: str, current_url: str) -> ActionResult:
         """The action HTML says this control takes."""
         kind = action_kind(control)
         is_secret = kind == 'input' and str((control.get('attributes') or {}).get('type') or '').lower() == 'password' and bool(value)
+        tabs = await self._tab_ids() if kind == 'click' else []
         result = await self.perform(kind, control, value, current_url, is_secret)
+        if result.succeeded and kind == 'click' and tabs and (opened := await self._follow_new_tab(tabs)):
+            return ActionResult(True, content=f'opened a new tab or window: {opened}')
         if result.succeeded and kind == 'click' and (control.get('attributes') or {}).get('href'):
             await self._let_link_navigate(current_url)
         if result.succeeded and kind in ('input', 'select_dropdown') and value:
