@@ -146,3 +146,12 @@ def test_a_designed_flow_joins_the_test_runs_memory_and_types_what_the_flow_befo
     assert ran[-1].steps[0]['value'] == 'Asha Rao 7', 'the search typed what the record was made with'
     assert done.status == PASSED, done.actual
     memory.close()
+
+
+def test_a_value_typed_before_proves_nothing_when_a_new_one_is_missing():
+    """The name is planned the same each time, so it shows for a record made earlier; the fresh email is this record's own."""
+    case = build_cases.__globals__['TestCase'](kind='feature', title='t', flows=['a'], oracle={'reads_back': ['http://x/list']}, expected='')
+    last = {'flow': 'a', 'verdict': 'worked', 'reply': [], 'tone': 'success', 'typed': {'name': 'Alice Johnson', 'email': 'alice+r3@example.com'},
+            'calls': [], 'went_to': '', 'page': ''}
+    judged = lambda before: _against_oracle(case, [last], last, None, None, {'read_back': {'http://x/list': 'Alice Johnson alice@example.com'}, 'typed_before': before})[0]
+    assert judged({'Alice Johnson'}) == FAILED and judged(set()) == PASSED

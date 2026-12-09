@@ -143,6 +143,8 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         if last['verdict'] != 'worked':
             return FAILED, f"{last['verdict'].replace('_', ' ')}: {said}"
         values = [str(v) for v in last['typed'].values() if len(str(v)) >= MIN_SHOWN and v != HIDDEN]
+        # A value typed before, like a name planned the same each time, may show for a record made then: only a new one proves this
+        values = [v for v in values if v not in extra.get('typed_before', set())] or values
         if not values:
             return INCONCLUSIVE, 'it worked, but nothing distinctive was typed to look for'
         for url, text in (extra.get('read_back') or {}).items():
@@ -398,6 +400,7 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         await agent.run_flows(flows[-1:], open_start=False)
         after = await browser.read_page()
         if case.oracle.get('reads_back'):
+            extra['typed_before'] = {str(v) for o in memory.observations._rows('AND id <= ?', (start,)) for v in o['typed'].values()}
             extra['read_back'] = {}
             for url in case.oracle['reads_back']:  # where the result should show, read in the same session
                 await browser.open_url(url)
