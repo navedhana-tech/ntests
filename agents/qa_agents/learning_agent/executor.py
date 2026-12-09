@@ -534,7 +534,10 @@ class Executor:
             if key not in self.api_calls_seen and call.get('method') not in ('GET', 'OPTIONS') and host in str(call.get('url')):
                 self.memory.see_api_call(control, str(call.get('method')), str(call.get('url')), call.get('status'))
             self.api_calls_seen.add(key)
-        return [m for m in messages if 2 < len(m) <= 200 and m.lower() not in {component_name(c).lower() for c in after.controls}]
+        # What the agent typed, still in an editor that shows it as text, like a note's box, is its own words, not the site's reply
+        own = {' '.join(line.split()).lower() for value in self.typed_this_flow.values() for line in str(value).splitlines() if line.strip()}
+        return [m for m in messages if 2 < len(m) <= 200 and m.lower() not in {component_name(c).lower() for c in after.controls}
+                and ' '.join(m.split()).lower() not in own]
 
     def _is_form_step(self, step: dict[str, Any], page: PageView) -> bool:
         control, _ = find_control(step.get('component') or '', [], page.controls)

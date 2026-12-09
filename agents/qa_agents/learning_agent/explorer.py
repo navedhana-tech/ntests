@@ -194,7 +194,7 @@ class Explorer:
             if kind not in (JOURNEY, 'setup'):
                 self.memory.experiments.record(kind, flow, verdict)
             return True
-        step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts, self.loops, hints.focus())
+        step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts, self.loops, hints.focus(), self.start_url)
         if step.kind == FINISHED:
             retry = self._retry_due()
             if retry is None:

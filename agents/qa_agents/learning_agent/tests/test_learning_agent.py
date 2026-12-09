@@ -1399,12 +1399,16 @@ def test_a_result_names_what_was_entered_but_never_a_password(tmp_path):
 def test_after_sending_a_form_the_reply_on_the_next_page_is_read():
     """Like a login answered on another page: the lines that page adds are the reply, the layout both share is not."""
     agent = LearningAgent.__new__(LearningAgent)
-    agent.test_password, agent.site_profile, agent.api_calls_seen = '', None, set()
+    agent.test_password, agent.site_profile, agent.api_calls_seen, agent.typed_this_flow = '', None, set(), {}
     agent.memory = SimpleNamespace(see_messages=lambda control, lines: None)
     before = view('http://x/', text='Menu\nLog in to your bank')
     after = view('http://x/login', text='Menu\nError!\nThe username and password could not be verified.')
     assert agent._record_what_appeared(button('Log In'), before, after) == ['Error!', 'The username and password could not be verified.']
     assert agent._record_what_appeared({**button('About'), 'tag_name': 'a', 'role': 'link', 'attributes': {'href': '/about'}}, before, after) == [], 'a link only opens content'
+    agent.typed_this_flow = {'note': 'A longer note'}
+    editor = view('http://x/', text='Menu\nA longer note\nSaved note: A longer note')
+    assert agent._record_what_appeared(button('Save note'), view('http://x/', text='Menu'), editor) == ['Saved note: A longer note'], \
+        'the note still in its box is what the agent typed, not a reply'
 
 
 class RegisterBrowser(FakeBrowser):
@@ -2189,4 +2193,17 @@ def test_a_form_gets_its_full_flow_while_the_llms_flows_leave_a_field_out(tmp_pa
     assert 'Fill in Full name, Role and use Save changes' in goals, 'the name was never going to be sent'
     memory.add_flow('http://x/', 'Change both', 4, [step(name), step(role), step(save)], 'llm', '', 'normal')
     assert not [g for g in (f.goal for f in structural_flows([name, role, save], 'http://x/', memory)) if g.startswith('Fill in')]
+    memory.close()
+
+
+def test_a_visit_sent_to_a_page_uses_that_page_before_the_rest_of_the_site(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    for url in ('http://x/home', 'http://x/leave', 'http://x/files'):
+        memory.see_page(url, 'T', [])
+        memory.remember_page_meaning(url, 'A page')
+    memory.add_flow('http://x/leave', 'apply for leave', 5, [{'component': 'component:button:#c', 'name': 'C', 'value': ''}], 'llm')
+    memory.add_flow('http://x/files', 'archive a file', 2, [{'component': 'component:button:#d', 'name': 'D', 'value': ''}], 'llm')
+    assert decide_next_step(memory, 'http://x/home', [], set(), set()).flow.goal == 'apply for leave'
+    assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/files').flow.goal == 'archive a file', 'though less important'
+    assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/').flow.goal == 'apply for leave', "the home is the whole site"
     memory.close()

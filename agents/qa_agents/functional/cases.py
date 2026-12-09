@@ -144,7 +144,9 @@ def _features(k: _Knowledge) -> list[TestCase]:
                                           # Moving items by hand, then saving, must survive a reload, as a person comes back to it
                                           **({'order_kept': True} if any(s.get('action') == 'drag' for s in flow['steps']) else {})},
                                   expected=f"{flow['goal']} works, as it did before" + (', and its answer repeats what was entered' if flow['id'] in k.echoes else ''),
-                                  evidence=[k.outcome[flow['id']]['id']] if flow['id'] in k.outcome else [], weight=k.weight_of(flow['id']),
+                                  evidence=[k.outcome[flow['id']]['id']] if flow['id'] in k.outcome else [],
+                                  # An answer seen repeating what was entered is itself observed, so leaving it out is no guess
+                                  weight=CONFIRMABLE if flow['id'] in k.echoes else k.weight_of(flow['id']),
                                   pages=[flow['page']]))
     return cases
 

@@ -40,3 +40,16 @@ def test_a_saved_order_must_survive_a_reload():
     assert judge(case, [run], after, after, {'reloaded_items': list(after.items)})[0] == PASSED
     status, actual = judge(case, [run], after, after, {'reloaded_items': ['Write the report', 'Call the client', 'Book the room']})
     assert status == FAILED and 'reload' in actual
+
+
+def test_a_link_to_a_file_is_no_page_to_open():
+    from qa_agents.knowledge.memory_graph import is_file_link
+    assert is_file_link({'attributes': {'href': '/files/report.csv'}})
+    assert is_file_link({'attributes': {'href': '/export', 'download': ''}})
+    assert not is_file_link({'attributes': {'href': '/reports'}})
+
+
+def test_a_length_rule_with_no_number_makes_no_one_letter_check():
+    from qa_agents.learning_agent.form_checks import _wrong_value
+    assert _wrong_value({}, [('min_length', ''), ('required', '')]) is None, '"write something first" is required, not a length'
+    assert _wrong_value({}, [('min_length', '3')]) == 'x'

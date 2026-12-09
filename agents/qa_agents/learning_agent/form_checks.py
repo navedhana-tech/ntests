@@ -35,7 +35,9 @@ def _wrong_value(field: dict[str, Any], rules: list[tuple[str, str]]) -> str | N
     wrong = WRONG_FOR_KIND.get(_kind_of(attrs))
     if wrong is None and (attrs.get('pattern') or attrs.get('minlength')):
         wrong = '~' if attrs.get('pattern') else 'x'
-    return wrong or next((WRONG_FOR_RULE[rule] for rule, _ in rules if rule in WRONG_FOR_RULE), None)
+    # 'x' breaks a least length of 2 or more only: "write something first" taught a length rule with no number, which is required
+    breaks = lambda rule, arg: rule in WRONG_FOR_RULE and (rule != 'min_length' or (str(arg).isdigit() and int(arg) > 1))
+    return wrong or next((WRONG_FOR_RULE[rule] for rule, arg in rules if breaks(rule, arg)), None)
 
 
 def form_checks(button: dict[str, Any], fields: list[dict[str, Any]], rules_of: Any, can_sign_in: bool) -> list[ProposedFlow]:

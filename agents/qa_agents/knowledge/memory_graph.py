@@ -118,6 +118,15 @@ def confidence(support: int, contradict: int) -> float:
     return (support + 1) / (support + contradict + 2)
 
 
+FILE_TYPES = ('.csv', '.pdf', '.zip', '.xlsx', '.xls', '.docx', '.doc', '.pptx', '.txt', '.gz', '.tar', '.ics', '.apk', '.dmg', '.exe', '.msi')
+
+
+def is_file_link(meta: dict[str, Any]) -> bool:
+    """A link that downloads a file, like "Download the report": no page to open, but a control a person clicks and gets a file from."""
+    attrs = meta.get('attributes') or {}
+    return 'download' in attrs or urlsplit(str(attrs.get('href') or '')).path.lower().endswith(FILE_TYPES)
+
+
 @dataclass
 class Learned:
     new_edges: list[str] = field(default_factory=list)
@@ -198,7 +207,7 @@ class SiteMemory:
                        in_form=bool(meta.get('in_form')) or None, **declared(meta))
             self._edge(page, CONTAINS, component)
             href = (meta.get('attributes') or {}).get('href')
-            if isinstance(href, str) and href and not href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
+            if isinstance(href, str) and href and not href.startswith(('#', 'javascript:', 'mailto:', 'tel:')) and not is_file_link(meta):
                 destination = urljoin(url, href)
                 if urlsplit(destination).netloc == urlsplit(url).netloc:
                     target = f'{PAGE}:{page_type_of(destination)}'

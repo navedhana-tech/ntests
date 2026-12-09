@@ -312,7 +312,7 @@ _SURVEY_JS = """() => {
     }
     best = best || options;
     const items = best ? [...best.el.children].filter(c => kind(c) === best.k && c.getClientRects().length)
-        .map(c => (c.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 150)).filter(Boolean).slice(0, 30) : [];
+        .map(c => (c.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 150)).filter(Boolean).slice(0, 200) : [];  // 200: a feed scrolled through is checked for rows shown twice
     // The page's structure as tag paths outside navigation, for telling pages built from one template apart from others
     const structure = [], skip = new Set(['NAV', 'HEADER', 'FOOTER', 'SCRIPT', 'STYLE', 'SVG', 'NOSCRIPT']);
     const walk = (el, path, depth) => {

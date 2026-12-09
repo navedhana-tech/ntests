@@ -192,7 +192,11 @@ _EVIDENCE_JS = r"""() => {
     return {
         forms, errors: (window.__explorationErrors || []).concat(failed),
         title: document.title,
-        text: (document.body ? document.body.innerText : '').slice(0, 20000),
+        // A frame's text from the same site is on the page a person sees, like the thanks a form in a frame shows; another
+        // site's frame can't be read from here
+        text: [document.body ? document.body.innerText : '', ...[...document.querySelectorAll('iframe')].map(f => {
+            try { return f.contentDocument && f.contentDocument.body ? f.contentDocument.body.innerText : ''; } catch (e) { return ''; }
+        })].filter(Boolean).join('\n').slice(0, 20000),
         calls: window.__explorationCalls || [],
         load_ms: load ? Math.round(load.duration) : null,
     };

@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from browser_use.agent.views import ActionLoopDetector, compute_action_hash
 from qa_agents.knowledge.memory_graph import page_type_of
@@ -177,9 +178,10 @@ class NextStep:
 
 
 def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, Any]], urls_tried: set[str], pages_asked_this_run: set[str], facts: set[str] | None = None,
-                     loops: ActionLoopDetector | None = None, focus: set[str] | None = None) -> NextStep:
+                     loops: ActionLoopDetector | None = None, focus: set[str] | None = None, start: str = '') -> NextStep:
     """`focus` is the words of what a person hinted mid-run (hints.py): flows and pages naming them come right after what a
-    person asked through triage."""
+    person asked through triage. `start` is the address the visit was sent to: one sent to a page of its own, not the site's
+    home, is about that page, so what is on it comes before the rest of the site, as a person sent to a page uses it first."""
     new_controls = memory.controls_not_understood(controls)
     here = page_type_of(url)
     if memory.page_meaning(url) is None or (memory.needs_rethinking(url) and here not in pages_asked_this_run):
@@ -212,8 +214,6 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     # The whole site comes first: a page nobody has seen could matter more than anything on this one
     # Probably another copy of a template already understood, like the 5th category page: opened only when nothing else is left
     unopened.sort(key=lambda g: memory.templates.likely_known(g['url']))
-    if unopened:
-        return NextStep(OPEN_PAGE, url=unopened[0]['url'])
 
     all_flows = memory.flows()
     not_this_run = [f for f in all_flows if f.status == TODO and f.last_run < memory.run and not memory.only_reopens_known_pages(f) and _negative_may_run(f, all_flows, memory.run)]
@@ -231,7 +231,10 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     gain, tier = knowledge_gain(memory, all_flows), priority(memory, all_flows, facts)
     # An area where nothing was tried comes first (gain); then what is on the page in front, as a person finishes the page they
     # are on before going elsewhere: opening another page costs a step
-    not_this_run.sort(key=lambda f: (-tier(f), -gain(f), f.page != here, -f.importance, tried[template_of.get(f.page, f.page)]))
+    sent_to = page_type_of(start) if urlsplit(start).path.strip('/') else None
+    not_this_run.sort(key=lambda f: (f.page != sent_to, -tier(f), -gain(f), f.page != here, -f.importance, tried[template_of.get(f.page, f.page)]))
+    if unopened and not (not_this_run and not_this_run[0].page == sent_to):
+        return NextStep(OPEN_PAGE, url=unopened[0]['url'])
     if not_this_run:
         return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
 

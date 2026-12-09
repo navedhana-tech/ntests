@@ -80,7 +80,8 @@ class Observations:
         lowered = text.lower()
         for row in self._rows("AND typed != '{}'"):
             for field, value in row['typed'].items():
-                if row['page'] != page and len(str(value)) >= MIN_FOLLOWED and str(value).lower() in lowered:
+                # As a whole word: a code 555123 inside the phone number 5551234567 is a coincidence of digits, not that code shown
+                if row['page'] != page and len(str(value)) >= MIN_FOLLOWED and re.search(rf'(?<!\w){re.escape(str(value).lower())}(?!\w)', lowered):
                     found[(field, row['page'])] = None
         for field, source in found:
             self.db.execute('INSERT INTO data_flow VALUES (?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET seen = seen + 1', (self.website, field, source, page))
