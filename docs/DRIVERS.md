@@ -103,7 +103,7 @@ A canvas has no parts the agents can read. With `VISION_LLM_BASE_URL` set (its o
 
 ### Keyboard only
 
-`--keyboard-only` (qa learn, the learner, the interaction bench) reaches each control with Tab and uses it with Enter, Space, typing or Shift+F10. What the keys can't reach or use, and what only a drag or a press and hold does, is an accessibility finding on that page.
+`--keyboard-only` (qa learn, the learner, the interaction bench) reaches each control with Tab and uses it with Enter, Space, typing or Shift+F10. What the keys can't reach or use, and what only a drag or a press and hold does, is an accessibility finding on that page. A typing field, its label or a frame is only focused, as a click would do. A read-only field is treated as a picker, so it must open on Enter or Space. A key counts as answered when the page changes: its text, including a same-site frame's text, the URL, a request, a new tab, a download, or the control's own checked state. A send button whose form still needs its fields also counts as answered. A finding stays on the page until the page is used with the keyboard again.
 
 ### The agent's own pointer
 
