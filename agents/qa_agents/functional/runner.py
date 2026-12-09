@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from qa_agents.functional.bugs import _classify_browser_error
 from qa_agents.functional.cases import REVIEW, TYPED, TestCase, key_paths, missing_paths
+from qa_agents.drivers.base import CONTROL_COVERED
 from qa_agents.knowledge.memory_graph import component_id, page_type_of
 from qa_agents.learning_agent.learning_memory import flow_id_of, sign_in_flow
 from qa_agents.learning_agent.understanding.data_checks import in_order
@@ -473,6 +474,11 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
             extra['reload_lost'] = kept - facts_from_storage(await browser.storage_state() or {})
         runs = memory.observations._rows('AND id > ?', (start,))
         status, actual = judge(case, runs, before, after, extra)
+        # A control that worked before and now lies under something no way out closes, like a see-through layer, is one a person
+        # can't press either: the site's fault, named by what covers it
+        ran = next((f for f in memory.flows() if f.id == flows[-1]), None)
+        if ran is not None and ran.last_run == memory.run and ran.last_result.startswith(f'not used: {CONTROL_COVERED}'):
+            status, actual = FAILED, f"a person can't use it: {ran.last_result.removeprefix('not used: ')}"[:300]
         # Whatever the case expected, a server error or a JavaScript error on the site while it ran is a fault of the site
         check_status = status
         broken = site_errors([before, after], site) if status not in (BLOCKED, NOT_RUN) else []
@@ -538,6 +544,7 @@ def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headle
     from qa_agents.llm.inference import local_llm
     from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
     from qa_agents.drivers.web import start_web_driver
+    from qa_agents.llm.vision import vision_from_env
     from qa_agents.learning_agent.approvals import Approvals
     from qa_agents.learning_agent.learning_agent import LearningAgent
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor

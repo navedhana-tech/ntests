@@ -1960,31 +1960,33 @@ def test_a_value_is_read_back_and_tried_another_way_before_the_tool_is_said_to_h
     actions = WebDriver(None, None)
     box = {'tag_name': 'input', 'ax_name': 'Name', 'attributes': {'type': 'text'}, 'index': 1}
 
-    def driven(holds, focus=True, read_only=False):
-        """holds: what the field holds after the first way, then after each other way tried."""
+    def driven(holds, focus=True, read_only=False, typed='keys'):
+        """holds: what the field holds after the agent's own typing, then after each other way tried."""
         shown, ways = list(holds), []
 
-        async def typed(*_, **__):
+        async def typed_in(*_, **__):
+            actions._typed_way = typed  # how the agent's own typing went: keys, a paste, or no focus ('none')
             return ActionResult(True)
 
-        async def live_state(control, script=None):
+        async def live_state(control, script=None, *args):
             return {'value': shown[0], 'chosen': '', 'read_only': read_only}
 
         async def type_into(control, text, way):
             ways.append(way)
             shown.pop(0)
             return focus
-        actions.perform, actions._live_state, actions._type_into = typed, live_state, type_into
+        actions.perform, actions._live_state, actions._type_into = typed_in, live_state, type_into
         return asyncio.run(actions.use_control(box, 'Asha', 'http://x/')), ways
 
     assert driven(['Asha'])[0].succeeded and driven(['Asha'])[1] == [], 'it landed: nothing else tried'
     result, ways = driven(['', 'Asha'])
-    assert result.succeeded and ways == ['insert']
-    result, ways = driven(['', '', 'Asha'])
-    assert result.succeeded and ways == ['insert', 'keys']
-    result, ways = driven(['', '', ''], focus=False)
-    assert result.refused == AUTOMATION_FAILED and not result.succeeded and ways == ['insert', 'keys']
-    assert driven(['', '', ''])[0].succeeded, "what real keys leave in the focused field is the site's doing, like a mask dropping letters"
+    assert result.succeeded and ways == ['insert'], 'typed key by key, then pasted'
+    result, ways = driven(['', ''])
+    assert result.succeeded and ways == ['insert'], "what real keys leave in the focused field is the site's doing, like a mask dropping letters"
+    result, ways = driven(['', 'Asha'], typed='insert')
+    assert result.succeeded and ways == ['keys'], 'a long text pasted, then typed'
+    result, ways = driven(['', '', ''], focus=False, typed='none')
+    assert result.refused == AUTOMATION_FAILED and not result.succeeded and ways == ['keys', 'insert']
     assert driven([''], read_only=True)[0].refused == AUTOMATION_FAILED
 
 
@@ -2002,18 +2004,24 @@ def test_a_choice_and_a_file_are_read_back_too():
             chosen[0] = 'Paris'
         return ActionResult(True)
 
-    async def live_state(control, script=None):
+    async def live_state(control, script=None, *args):
         return {'value': 'p1', 'chosen': chosen[0], 'read_only': False}
-    actions.perform, actions._live_state = perform, live_state
-    assert asyncio.run(actions.use_control(menu, 'Paris', 'http://x/')).succeeded and sent == ['Paris', '{"text": "Paris"}']
+
+    async def by_keys(control, value):
+        sent.append(f'keys:{value}')
+        chosen[0] = 'Paris'
+        return ActionResult(True)
+    actions.perform, actions._live_state, actions._select = perform, live_state, by_keys
+    assert asyncio.run(actions.use_control(menu, 'Paris', 'http://x/')).succeeded and sent == ['Paris', 'keys:Paris']
     chosen[0], sent[:] = '', []
     actions.perform = lambda *a, **k: asyncio.sleep(0, ActionResult(True))
+    actions._select = lambda *a, **k: asyncio.sleep(0, ActionResult(True))
     assert asyncio.run(actions.use_control(menu, 'Paris', 'http://x/')).refused == AUTOMATION_FAILED
 
     files = {'tag_name': 'input', 'ax_name': 'Photo', 'attributes': {'type': 'file'}, 'index': 3}
     counts = [0, 0]
 
-    async def file_count(control, script=None):
+    async def file_count(control, script=None, *args):
         return counts.pop(0)
     actions._live_state, actions._nodes = file_count, {}
     assert asyncio.run(actions._file_landed(files, 'photo.png', ActionResult(True))).refused == AUTOMATION_FAILED

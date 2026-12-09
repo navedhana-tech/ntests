@@ -24,6 +24,7 @@ from qa_agents.exploration.state_engine import StateEngine
 from browser_use.filesystem.file_system import FileSystem
 from qa_agents.knowledge.memory_graph import component_id, component_name
 from qa_agents.llm.vision import NO_VISION_GAP
+from qa_agents.drivers.cursor import CURSOR_JS, HIDE_CURSOR_JS, LONG_TEXT, Cursor, point_in_quad
 from qa_agents.drivers.base import landed, AUTOMATION_FAILED, CAPTCHA, CAPTCHA_GAP, NOT_BY_KEYBOARD, CONTROL_ACTIONS, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, GATE_NAMES, Action, ActionResult, Capabilities, Driver, PageView, Screen
 from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
@@ -54,7 +55,7 @@ MAX_TABS = 80  # Tab presses to reach a control before it counts as out of the k
 KEYS = {'Tab': ('Tab', 9, ''), 'Enter': ('Enter', 13, '\r'), 'Space': (' ', 32, ' '), 'F10': ('F10', 121, ''), 'ArrowDown': ('ArrowDown', 40, ''),
         'Backspace': ('Backspace', 8, '')}
 LONG_PRESS_SECONDS = 0.8  # held longer than a click, as a touch screen's press-and-hold
-FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back', 'keyboard_only', 'vision')
+FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back', 'keyboard_only', 'vision', 'agent_cursor')
 DRAG_STEPS = 8  # mouse moves between press and release: sortable lists react to movement, not to a jump
 MAX_WAIT_SECONDS = 10
 _LIVE_STATE_JS = """function() {
@@ -165,6 +166,50 @@ _HAS_FOCUS_JS = """function() {
     return !!active && (active === this || this.contains(active));
 }"""
 _FILES_JS = 'function() { return this.files ? this.files.length : -1; }'
+# Where in the control a person's pointer would press: the share of its box asked for if that point is the control's own,
+# else another point in it. A control with no box of its own, like a styled checkbox, is pressed through its label. A
+# point another element lies on, like a see-through layer, is never pressed: the cover is named instead
+_AIM_JS = """function(fx, fy) {
+    let el = this, box = this.getBoundingClientRect(), via = '';
+    if ((box.width === 0 || box.height === 0) && this.labels) {
+        const label = [...this.labels].find(l => l.getClientRects().length);
+        if (label) { el = label; box = label.getBoundingClientRect(); via = 'label'; }
+    }
+    if (box.width === 0 || box.height === 0) return {ok: false, covered_by: ''};
+    const within = (node, holder) => { for (let n = node; n; n = n.parentNode || n.host) if (n === holder) return true; return false; };
+    const hitAt = (x, y) => {
+        let hit = document.elementFromPoint(x, y);
+        while (hit && hit.shadowRoot) { const deeper = hit.shadowRoot.elementFromPoint(x, y); if (!deeper || deeper === hit) break; hit = deeper; }
+        return hit;
+    };
+    const own = hit => !!hit && (within(hit, el) || within(hit, this) || within(el, hit) || [...(this.labels || [])].some(l => within(hit, l)));
+    let first = null;
+    for (const [a, b] of [[fx, fy], [0.5, 0.5], [0.3, 0.5], [0.7, 0.5], [0.5, 0.3], [0.5, 0.7]]) {
+        const x = box.left + a * box.width, y = box.top + b * box.height;
+        if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+        const hit = hitAt(x, y);
+        if (own(hit)) return {ok: true, fx: a, fy: b, via};
+        first = first || hit;
+    }
+    if (!first) return {ok: false, covered_by: '', out_of_view: true};
+    let cover = first;
+    for (let n = first; n && n !== document.body; n = n.parentElement) {
+        const position = getComputedStyle(n).position;
+        if (position === 'fixed' || position === 'sticky' || n.getAttribute('role') === 'dialog' || n.tagName === 'DIALOG') cover = n;
+    }
+    const name = cover.tagName.toLowerCase() + (cover.id ? '#' + cover.id : '') + (typeof cover.className === 'string' && cover.className.trim() ? '.' + cover.className.trim().split(/\\s+/)[0] : '');
+    const text = (cover.innerText || cover.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
+    return {ok: false, covered_by: text ? `${name} "${text}"` : name, via};
+}"""
+_LABEL_JS = 'function() { return [...(this.labels || [])].find(l => l.getClientRects().length) || null; }'
+# The option a choice names, by its text or value, and which is chosen now: a choice is made with the keys, as a person does
+_OPTION_JS = """function(wanted) {
+    const norm = t => String(t || '').toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, '');
+    const w = norm(wanted), options = [...this.options];
+    let i = options.findIndex(o => norm(o.text) === w || norm(o.value) === w);
+    if (i < 0) i = options.findIndex(o => w && (norm(o.text).startsWith(w) || norm(o.text).includes(w)));
+    return {wanted: i, now: this.selectedIndex, disabled: i >= 0 && options[i].disabled};
+}"""
 
 
 def _cropped(png: bytes, left: float, top: float, width: float, height: float) -> bytes:
@@ -177,6 +222,28 @@ def _cropped(png: bytes, left: float, top: float, width: float, height: float) -
         return out.getvalue()
     except Exception:
         return png
+
+
+def segment_keys(kind: str, value: str, language: str = 'en-US') -> str:
+    """The keys for an ISO date or time in a date or time field, part by part in the order the browser shows them."""
+    us = language.lower() in ('en-us', 'en')
+    if kind == 'datetime-local':
+        date, _, time_part = value.partition('T')
+    else:
+        date, time_part = (value, '') if kind == 'date' else ('', value)
+    typed = ''
+    if date:
+        parts = date.split('-')
+        if len(parts) != 3:
+            return value
+        year, month, day = parts
+        typed += (month + day if us else day + month) + year
+    if time_part:
+        hour, _, minute = time_part[:5].partition(':')
+        if not (hour.isdigit() and minute.isdigit()):
+            return value
+        typed += f"{(int(hour) % 12) or 12:02d}{minute}{'P' if int(hour) >= 12 else 'A'}" if us else hour + minute
+    return typed
 
 
 def _typed(value: str) -> str:
@@ -272,7 +339,7 @@ _SURVEY_JS = """() => {
     // A CAPTCHA, by the widgets every provider ships and the words every one uses
     const captchaFrame = [...document.querySelectorAll('iframe')].find(f => /recaptcha|hcaptcha|turnstile|captcha|arkoselabs|funcaptcha/i.test(f.src || ''));
     const captchaBox = document.querySelector('.g-recaptcha,.h-captcha,.cf-turnstile,[data-sitekey],[id*=captcha i],[class*=captcha i],[name*=captcha i],img[alt*=captcha i]');
-    const captchaWords = /\\b(captcha|i'?m not a robot|verify (that )?you are (a )?human|are you a robot)\\b/i.exec(document.body ? document.body.innerText : '');
+    const captchaWords = /\\b(i'?m not a robot|verify (that )?you are (a )?human|verify you are not a robot|are you a robot)\\b/i.exec(document.body ? document.body.innerText : '');
     const captcha = captchaFrame ? 'a CAPTCHA frame from ' + new URL(captchaFrame.src, location.href).hostname : captchaBox ? 'a CAPTCHA widget' : captchaWords ? 'the words "' + captchaWords[0] + '"' : '';
     return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items, structure, entities: {types: [...types].slice(0, 10), tables}, widgets, captcha});
 }"""
@@ -383,6 +450,9 @@ class WebDriver(Driver):
         self.vision: Any = None  # a vision model, for a control only a picture shows (qa_agents/llm/vision.py)
         self.wanted = ''  # what the flow running now means to do, said to the vision model
         self.gaps_seen: list[tuple[str, str]] = []  # (page, why) the agents could not cover, for the memory
+        self.cursor = Cursor('fast')  # the agent's own pointer, moved with page input events only, never the computer's mouse
+        self.show_cursor = False  # drawn in the page as a coloured arrow named "agent", when a person watches
+        self._typed_way = 'none'  # how the last input was typed: keys, or pasted for a long text
         self.keyboard_only = False  # every control reached with Tab and used with keys, as a person who can't use a mouse
         self.keyboard_findings: list[dict[str, Any]] = []  # what the keyboard could not reach or use, for the page's quality
         self.opener: str | None = None  # the tab a visit started in, while it is in one a control opened
@@ -481,6 +551,14 @@ class WebDriver(Driver):
                 return await self._by_keyboard(action, control, _typed(value), url)
             if action == 'click' and str(control.get('tag_name')).lower() == 'canvas':
                 return await self._click_by_sight(control, url)
+            # browser-use's own click and typing fall back to element.click() and setting values by script, which no person can
+            # do: every click, keystroke and choice goes through the page's input events, with the agent's pointer
+            if action == 'click':
+                return await self._click(control)
+            if action == 'input':
+                return await self._input(control, _typed(value))
+            if action == 'select_dropdown':
+                return await self._select(control, value)
         if action == 'send_keys' and 'enter' in str(params.get('keys')).lower() and self.flow_intent == 'normal' and await self._focused_field_is_empty():
             return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True)  # Enter submits, so it passes the same rule as a button
         if action == 'wait':
@@ -541,25 +619,23 @@ class WebDriver(Driver):
         if self.keyboard_only and control is not None:
             return await self._by_keyboard(action, control, '', url)
         try:
-            start = await self._centre(control)
+            start = await self._aim(control)
+            if isinstance(start, ActionResult):
+                return start
             if start is None:
                 return ActionResult(False, error=f'{component_name(control or {})} has no place on screen')
             cdp, x, y = start
+            await self._move_to(cdp, x, y)
             if action == 'hover':
-                await self._mouse(cdp, 'mouseMoved', x, y)
+                await asyncio.sleep(self.cursor.settle_pause() + 0.15)  # a menu that opens on pointing waits to see the pointer rest
                 return ActionResult(True)
             if action == 'long_press':
-                await self._mouse(cdp, 'mouseMoved', x, y)
-                await self._mouse(cdp, 'mousePressed', x, y)
-                await asyncio.sleep(LONG_PRESS_SECONDS)
-                await self._mouse(cdp, 'mouseReleased', x, y)
+                await self._press(cdp, x, y, hold=LONG_PRESS_SECONDS)
                 return ActionResult(True)
             if action in ('double_click', 'right_click'):
                 button, count = ('right', 1) if action == 'right_click' else ('left', 2)
-                await self._mouse(cdp, 'mouseMoved', x, y)
                 for clicks in range(1, count + 1):  # a double click is two clicks, the second counted as such
-                    await self._mouse(cdp, 'mousePressed', x, y, button=button, clicks=clicks)
-                    await self._mouse(cdp, 'mouseReleased', x, y, button=button, clicks=clicks)
+                    await self._press(cdp, x, y, button=button, clicks=clicks)
                 return ActionResult(True)
             self._dragged = control
             return await self._drag(cdp, x, y, target)
@@ -640,15 +716,14 @@ class WebDriver(Driver):
         cdp, x, y = start
         if self.vision is None:
             self.gaps_seen.append((url, NO_VISION_GAP))
-            for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
-                await self._mouse(cdp, kind, x, y)
+            await self._move_to(cdp, x, y)
+            await self._press(cdp, x, y)
             return ActionResult(True, content='clicked the middle of the canvas: no vision model to find its parts')
         node = self._nodes.get(control.get('index'))
         quads = (await cdp.cdp_client.send.DOM.getContentQuads(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)).get('quads') or []
         left, top = min(quads[0][0::2]), min(quads[0][1::2])
         width, height = max(quads[0][0::2]) - left, max(quads[0][1::2]) - top
-        shot = await self.session.get_current_page()
-        picture = base64.b64decode(await shot.screenshot(format='png'))
+        picture = base64.b64decode(await self.screenshot() or '')
         picture = _cropped(picture, left, top, width, height)
         target = self.wanted or component_name(control)
         try:
@@ -659,8 +734,8 @@ class WebDriver(Driver):
             return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'the vision model saw nothing that would {target[:80]}')
         before = await self._fingerprint()
         at_x, at_y = left + point[0] * width, top + point[1] * height
-        for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
-            await self._mouse(cdp, kind, at_x, at_y)
+        await self._move_to(cdp, at_x, at_y)
+        await self._press(cdp, at_x, at_y)
         await self.settle(1.5)
         if await self._fingerprint() == before:
             return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'clicked where the vision model pointed ({point[0]:.2f}, {point[1]:.2f}), and nothing changed')
@@ -687,12 +762,181 @@ class WebDriver(Driver):
         if decision.decision != SafetyDecisionStatus.ALLOWED or node is None:
             return not_ready
         cdp = await self.session.cdp_client_for_node(node)
-        await self._mouse(cdp, 'mouseMoved', way['x'], way['y'])
-        await self._mouse(cdp, 'mousePressed', way['x'], way['y'])
-        await self._mouse(cdp, 'mouseReleased', way['x'], way['y'])
+        await self._move_to(cdp, way['x'], way['y'])
+        await self._press(cdp, way['x'], way['y'])
         self.dialogs = [*self.dialogs[-19:], f"closed what covered {component_name(control)[:40]}: pressed {way['label']}"]
         await asyncio.sleep(0.3)
         return await self._precondition_refusal(control, sending)
+
+    async def _bring_into_view(self, cdp: Any, backend_node_id: int) -> list[Any]:
+        """Scrolls with the wheel, where the pointer is, until the element's middle is on screen, as a person scrolls to what they
+        want: a few turns at most, then straight to it if the wheel moved something else, like a side panel. Gives its quads."""
+        params = {'backendNodeId': backend_node_id}
+        quads: list[Any] = []
+        for _ in range(6):
+            quads = (await cdp.cdp_client.send.DOM.getContentQuads(params=params, session_id=cdp.session_id)).get('quads') or []
+            if not quads:
+                break
+            metrics = await cdp.cdp_client.send.Page.getLayoutMetrics(session_id=cdp.session_id)
+            view = metrics.get('cssLayoutViewport') or metrics.get('layoutViewport') or {}
+            width, height = view.get('clientWidth') or 1280, view.get('clientHeight') or 720
+            middle = sum(quads[0][1::2]) / 4
+            if 0 <= middle <= height:
+                return quads
+            at_x = min(max(self.cursor.x if self.cursor.x is not None else width / 2, 1), width - 1)
+            at_y = min(max(self.cursor.y if self.cursor.y is not None else height / 2, 1), height - 1)
+            await cdp.cdp_client.send.Input.dispatchMouseEvent(params={'type': 'mouseWheel', 'x': at_x, 'y': at_y, 'deltaX': 0, 'deltaY': middle - height / 2},
+                                                               session_id=cdp.session_id)
+            await asyncio.sleep(0.15 if self.cursor.human else 0.06)
+        await cdp.cdp_client.send.DOM.scrollIntoViewIfNeeded(params=params, session_id=cdp.session_id)
+        return (await cdp.cdp_client.send.DOM.getContentQuads(params=params, session_id=cdp.session_id)).get('quads') or []
+
+    async def _aim(self, control: dict[str, Any] | None, at: tuple[float, float] | None = None, through_covers: bool = False) -> Any:
+        """Where the pointer presses the control: (cdp, x, y) at a point of its own box, an ActionResult when something else lies
+        over it there (never pressed through), or None when it has no place on screen."""
+        node = self._nodes.get((control or {}).get('index'))
+        if node is None:
+            return None
+        cdp = await self.session.cdp_client_for_node(node)
+        quads = await self._bring_into_view(cdp, node.backend_node_id)
+        fx, fy = at or self.cursor.aim()
+        aim = await self._live_state(control, _AIM_JS, fx, fy)
+        if not isinstance(aim, dict):  # can't be asked, as in some frames: the middle of Chrome's own box for it
+            return (cdp, *point_in_quad(quads[0], 0.5, 0.5)) if quads else None
+        if not aim.get('ok') and not through_covers:
+            if aim.get('covered_by'):
+                return ActionResult(False, refused=CONTROL_COVERED, deferred=True, error=f"covered by {aim['covered_by']}"[:200])
+            return None
+        fx, fy = (aim.get('fx', fx), aim.get('fy', fy)) if aim.get('ok') else (0.5, 0.5)
+        if aim.get('via') == 'label':
+            quads = await self._label_quads(cdp, control)
+        return (cdp, *point_in_quad(quads[0], fx, fy)) if quads else None
+
+    async def _label_quads(self, cdp: Any, control: dict[str, Any]) -> list[Any]:
+        node = self._nodes.get(control.get('index'))
+        try:
+            resolved = await cdp.cdp_client.send.DOM.resolveNode(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
+            label = await cdp.cdp_client.send.Runtime.callFunctionOn(params={'objectId': resolved['object']['objectId'], 'functionDeclaration': _LABEL_JS},
+                                                                     session_id=cdp.session_id)
+            described = await cdp.cdp_client.send.DOM.describeNode(params={'objectId': label['result']['objectId']}, session_id=cdp.session_id)
+            return await self._bring_into_view(cdp, described['node']['backendNodeId'])
+        except Exception:
+            return []
+
+    async def _move_to(self, cdp: Any, x: float, y: float, held: bool = False, least: int = 0) -> None:
+        """The pointer goes along a path to (x, y), as a hand moves a mouse: the page sees every point, so a menu that opens on
+        movement, or a list that follows a drag, reacts as it would for a person."""
+        points = self.cursor.path(x, y)
+        if len(points) < least:  # a drag moves in small steps whatever the pace: sortable lists follow movement, not jumps
+            x0, y0 = self.cursor.x, self.cursor.y
+            points = [(x0 + (x - x0) * i / least, y0 + (y - y0) * i / least) for i in range(1, least + 1)]
+        for px, py in points:
+            await self._mouse(cdp, 'mouseMoved', px, py, held=held)
+            self.cursor.arrived(px, py)
+            await self._draw_cursor(px, py)
+            if pause := self.cursor.step_pause() or (0.03 if held else 0):
+                await asyncio.sleep(pause)
+
+    async def _press(self, cdp: Any, x: float, y: float, button: str = 'left', clicks: int = 1, hold: float = 0) -> None:
+        if pause := self.cursor.settle_pause():
+            await asyncio.sleep(pause)
+        await self._draw_cursor(x, y, pressed=True)
+        await self._mouse(cdp, 'mousePressed', x, y, button=button, clicks=clicks)
+        if hold or self.cursor.human:
+            await asyncio.sleep(hold or self.cursor.rng.uniform(0.05, 0.11))
+        await self._mouse(cdp, 'mouseReleased', x, y, button=button, clicks=clicks)
+
+    async def _draw_cursor(self, x: float, y: float, pressed: bool = False) -> None:
+        if not self.show_cursor:
+            return
+        try:
+            page = await self.session.get_current_page()
+            if page is not None:
+                await page.evaluate(CURSOR_JS, x, y, pressed)
+        except Exception:
+            pass  # a page in the middle of loading has none for a moment: drawn again on the next move
+
+    async def _hide_cursor(self, hidden: bool) -> None:
+        if not self.show_cursor:
+            return
+        try:
+            page = await self.session.get_current_page()
+            if page is not None:
+                await page.evaluate(HIDE_CURSOR_JS, hidden)
+        except Exception:
+            pass
+
+    async def _click(self, control: dict[str, Any]) -> ActionResult:
+        """A click as a person makes one: the pointer goes to a point of the control's own, and presses there. Something lying
+        over that point, even a see-through layer, takes a person's click: it is named and never clicked through."""
+        name = component_name(control)[:60]
+        try:
+            aim = await self._aim(control)
+            if isinstance(aim, ActionResult):
+                return aim
+            if aim is None:
+                return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{name} has no place on screen to click')
+            cdp, x, y = aim
+            await self._move_to(cdp, x, y)
+            await self._press(cdp, x, y)
+        except Exception as e:
+            return ActionResult(False, error=str(e)[:200])
+        return ActionResult(True, content=f'clicked {name}')
+
+    async def _input(self, control: dict[str, Any], text: str) -> ActionResult:
+        """Typed as a person types: a click into the field, what was there selected and deleted, then the keys one by one; a long
+        text is pasted. Read back after (_read_back), which tries the other way if it didn't land."""
+        way = 'insert' if len(text) > LONG_TEXT else 'keys'
+        try:
+            focused = await self._type_into(control, text, way)
+        except Exception as e:
+            return ActionResult(False, error=str(e)[:200])
+        self._typed_way = way if focused else 'none'
+        if not focused:
+            covered = await self._aim(control)
+            if isinstance(covered, ActionResult):
+                return covered
+            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{component_name(control)[:60]} did not take the focus')
+        return ActionResult(True, content=f'typed into {component_name(control)[:60]}')
+
+    async def _select(self, control: dict[str, Any], value: str) -> ActionResult:
+        """A choice in a list, as a person makes it: the list pressed, then the arrow keys to the option. Never set by script."""
+        wanted = value
+        try:
+            parsed = json.loads(value) if value.startswith('{') else None
+            wanted = str(parsed.get('text') or parsed.get('value') or '') if isinstance(parsed, dict) else value
+        except ValueError:
+            pass
+        name = component_name(control)[:60]
+        where = await self._live_state(control, _OPTION_JS, wanted)
+        if not isinstance(where, dict) or where.get('wanted', -1) < 0:
+            return ActionResult(False, error=f"{name} has no option '{wanted[:40]}'")
+        if where.get('disabled'):
+            return ActionResult(False, error=f"'{wanted[:40]}' is switched off in {name}")
+        node = self._nodes.get(control.get('index'))
+        cdp = await self.session.cdp_client_for_node(node)
+        if self.keyboard_only:
+            if not await self._focus_by_keys(control):
+                return self._keyboard_finding(control, 'keyboard-unreachable', 'cannot be reached with the Tab key', '')
+        else:
+            aim = await self._aim(control)
+            if not isinstance(aim, tuple):
+                return aim if isinstance(aim, ActionResult) else ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{name} has no place on screen')
+            _, x, y = aim
+            await self._move_to(cdp, x, y)
+            await self._press(cdp, x, y)  # opens the list; the arrow keys move in it either way
+            if await self._live_state(control, _HAS_FOCUS_JS) is not True:
+                return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{name} did not take the focus')
+        steps = where['wanted'] - max(where.get('now', 0), 0)
+        key = ('ArrowDown', 40) if steps >= 0 else ('ArrowUp', 38)
+        for _ in range(abs(steps)):
+            await cdp.cdp_client.send.Input.dispatchKeyEvent(params={'type': 'rawKeyDown', 'key': key[0], 'code': key[0], 'windowsVirtualKeyCode': key[1]}, session_id=cdp.session_id)
+            await cdp.cdp_client.send.Input.dispatchKeyEvent(params={'type': 'keyUp', 'key': key[0], 'code': key[0], 'windowsVirtualKeyCode': key[1]}, session_id=cdp.session_id)
+            if pause := self.cursor.key_pause():
+                await asyncio.sleep(pause)
+        # Enter on a closed list could send the form, so the open list is left as a person moves on to the next field: Tab
+        await self._key('Tab')
+        return ActionResult(True, content=f"chose '{wanted[:40]}' in {name}")
 
     async def _centre(self, control: dict[str, Any] | None) -> tuple[Any, float, float] | None:
         """Where the control's middle is on screen, after bringing it into view. From Chrome's own layout, so a control in an
@@ -730,21 +974,18 @@ class WebDriver(Driver):
         try:
             # Moving the mouse can move the page: a menu open under it closes and everything below shifts. So the mouse goes to
             # the item first, and the press is where the item is once the page has settled
-            await self._mouse(cdp, 'mouseMoved', x, y)
             await asyncio.sleep(0.15)
-            settled = await self._centre(self._dragged)
-            if settled is not None:
+            settled = await self._aim(self._dragged)
+            if isinstance(settled, tuple):
                 _, x, y = settled
-                await self._mouse(cdp, 'mouseMoved', x, y)
+                await self._move_to(cdp, x, y)
             await self._mouse(cdp, 'mousePressed', x, y)
-            end = await self._centre(target)
-            if end is None:
+            end = await self._aim(target, through_covers=True)
+            if not isinstance(end, tuple):
                 await self._mouse(cdp, 'mouseReleased', x, y)
                 return ActionResult(False, error=f'{component_name(target)} has no place on screen')
             _, to_x, to_y = end
-            for step in range(1, DRAG_STEPS + 1):
-                await self._mouse(cdp, 'mouseMoved', x + (to_x - x) * step / DRAG_STEPS, y + (to_y - y) * step / DRAG_STEPS, held=True)
-                await asyncio.sleep(0.03)
+            await self._move_to(cdp, to_x, to_y, held=True, least=DRAG_STEPS)
             if self._drag_data is not None:
                 for kind in ('dragEnter', 'dragOver', 'drop'):
                     await client.send.Input.dispatchDragEvent(params={'type': kind, 'x': to_x, 'y': to_y, 'data': self._drag_data}, session_id=cdp.session_id)
@@ -806,9 +1047,13 @@ class WebDriver(Driver):
         page = await self.session.get_current_page()
         if page is None:
             return None
-        await self._draw_status('')  # the LLM should see the site, not our status line
-        shot = await page.screenshot()
-        await self._draw_status(self.status)
+        await self._draw_status('')  # the LLM and the visual checks see the site, not our status line or pointer
+        await self._hide_cursor(True)
+        try:
+            shot = await page.screenshot()
+        finally:
+            await self._draw_status(self.status)
+            await self._hide_cursor(False)
         return shot
 
     async def small_screenshot(self, width: int = 640) -> bytes | None:
@@ -833,7 +1078,7 @@ class WebDriver(Driver):
             pass  # without Pillow, or for an image it can't read, the full-size JPEG is still small enough
         return shot
 
-    async def _live_state(self, control: dict[str, Any], script: str = _LIVE_STATE_JS) -> Any:
+    async def _live_state(self, control: dict[str, Any], script: str = _LIVE_STATE_JS, *args: Any) -> Any:
         """What the element really holds right now. None if it can't be read, like inside some iframes."""
         node = self._nodes.get(control.get('index'))
         if node is None:
@@ -842,7 +1087,8 @@ class WebDriver(Driver):
             cdp = await self.session.cdp_client_for_node(node)
             resolved = await cdp.cdp_client.send.DOM.resolveNode(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
             result = await cdp.cdp_client.send.Runtime.callFunctionOn(
-                params={'objectId': resolved['object']['objectId'], 'functionDeclaration': script, 'returnByValue': True}, session_id=cdp.session_id,
+                params={'objectId': resolved['object']['objectId'], 'functionDeclaration': script, 'returnByValue': True,
+                        **({'arguments': [{'value': a} for a in args]} if args else {})}, session_id=cdp.session_id,
             )
             return result['result']['value']
         except Exception:
@@ -1009,17 +1255,18 @@ class WebDriver(Driver):
         except Exception as e:
             return ActionResult(False, error=f'could not switch tab: {e}'[:200])
 
-    async def _follow_new_tab(self, before: list[str]) -> str:
+    async def _follow_new_tab(self, before: list[str], likely: bool = True) -> str:
         """A control that opened a tab or a window shows its answer there, as a person's eyes go to it: the driver moves there.
-        Gives its address, or '' when nothing opened."""
-        for _ in range(6):  # a window a script opens takes a moment to register
+        Gives its address, or '' when nothing opened. A link that says it opens one is given longer, so every other click isn't
+        slowed by waiting for a window that never comes."""
+        for _ in range(12 if likely else 3):  # a window a script opens takes a moment to register
             new = [t for t in await self._tab_ids() if t not in before]
             if new:
                 self.opener = self.opener or self.session.agent_focus_target_id
                 await self.switch_target(new[-1])
                 await self.settle()
                 return await self.current_url()
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.1)
         return ''
 
     async def back_to_first_tab(self) -> None:
@@ -1042,7 +1289,8 @@ class WebDriver(Driver):
         is_secret = kind == 'input' and str((control.get('attributes') or {}).get('type') or '').lower() == 'password' and bool(value)
         tabs = await self._tab_ids() if kind == 'click' else []
         result = await self.perform(kind, control, value, current_url, is_secret)
-        if result.succeeded and kind == 'click' and tabs and (opened := await self._follow_new_tab(tabs)):
+        likely = bool((control.get('attributes') or {}).get('target')) or 'window' in component_name(control).lower()
+        if result.succeeded and kind == 'click' and tabs and (opened := await self._follow_new_tab(tabs, likely)):
             return ActionResult(True, content=f'opened a new tab or window: {opened}')
         if result.succeeded and kind == 'click' and (control.get('attributes') or {}).get('href'):
             await self._let_link_navigate(current_url)
@@ -1064,14 +1312,15 @@ class WebDriver(Driver):
         if landed(wanted, state['chosen'] if kind == 'select_dropdown' else state['value']):
             return result
         if kind == 'select_dropdown':
-            again = await self.perform('select_dropdown', control, json.dumps({'text': wanted}), url)
+            again = await self._select(control, wanted)
             state = await self._live_state(control) if again.succeeded else state
             if state and landed(wanted, state['chosen']):
                 return again
             return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f"{VALUE_DID_NOT_LAND}: {component_name(control)[:60]} shows '{(state or {}).get('chosen', '')[:40]}'")
         if state.get('read_only'):
             return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{component_name(control)[:60]} is read-only: it is set through its own picker')
-        for way in ('insert', 'keys'):
+        typed_by_keys = self._typed_way == 'keys'  # the agent's own keys already went to the focused field
+        for way in ('keys', 'insert') if self._typed_way == 'none' else ('keys',) if self._typed_way == 'insert' else ('insert',):
             focused = await self._type_into(control, wanted, way)
             state = await self._live_state(control)
             if state is None:
@@ -1079,22 +1328,33 @@ class WebDriver(Driver):
             if landed(wanted, state['value']) or (way == 'keys' and focused):
                 self.dialogs = [*self.dialogs[-19:], f"{component_name(control)[:40]}: the value landed only when {'inserted after a click' if way == 'insert' else 'typed key by key'}"]
                 return ActionResult(True, content=result.content)
+        if typed_by_keys:
+            # Real keys into the focused field and a paste both left something else: that is the site's doing, like a mask
+            return ActionResult(True, content=result.content)
         return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{VALUE_DID_NOT_LAND}: {component_name(control)[:60]}')
 
     async def _type_into(self, control: dict[str, Any], text: str, way: str) -> bool:
         """Clicks into the control, empties it with select-all and delete, and puts the text in: inserted at once, as a paste
         does, or key by key. Gives whether the control had the focus, so keys went to it and nowhere else."""
-        start = await self._centre(control)
-        if start is None:
-            return False
-        cdp, x, y = start
+        kind = str((control.get('attributes') or {}).get('type') or '').lower()
+        segmented = kind in ('date', 'time', 'datetime-local')
         if self.keyboard_only:
+            node = self._nodes.get(control.get('index'))
+            if node is None:
+                return False
+            cdp = await self.session.cdp_client_for_node(node)
             focused = await self._focus_by_keys(control)
         else:
-            await self._mouse(cdp, 'mouseMoved', x, y)
-            await self._mouse(cdp, 'mousePressed', x, y)
-            await self._mouse(cdp, 'mouseReleased', x, y)
+            # A date or time field is typed from its first part, so it is pressed near its left edge, where that part is
+            start = await self._aim(control, at=(0.08, 0.5) if segmented else None)
+            if not isinstance(start, tuple):
+                return False
+            cdp, x, y = start
+            await self._move_to(cdp, x, y)
+            await self._press(cdp, x, y)
             focused = await self._live_state(control, _HAS_FOCUS_JS) is True
+        if segmented and way == 'keys':
+            text = await self._segment_keys(kind, text)
         if not focused:
             return False
         send = lambda params: cdp.cdp_client.send.Input.dispatchKeyEvent(params=params, session_id=cdp.session_id)
@@ -1106,10 +1366,26 @@ class WebDriver(Driver):
             await cdp.cdp_client.send.Input.insertText(params={'text': text}, session_id=cdp.session_id)
         else:
             for char in text:
-                await send({'type': 'keyDown', 'key': char, 'text': char, 'unmodifiedText': char})
-                await send({'type': 'keyUp', 'key': char})
+                if char == '\n':
+                    await send({'type': 'keyDown', 'key': 'Enter', 'code': 'Enter', 'windowsVirtualKeyCode': 13, 'text': '\r', 'unmodifiedText': '\r'})
+                    await send({'type': 'keyUp', 'key': 'Enter', 'code': 'Enter', 'windowsVirtualKeyCode': 13})
+                else:
+                    await send({'type': 'keyDown', 'key': char, 'text': char, 'unmodifiedText': char})
+                    await send({'type': 'keyUp', 'key': char})
+                if pause := self.cursor.key_pause():
+                    await asyncio.sleep(pause)
         await asyncio.sleep(0.1)
         return True
+
+    async def _segment_keys(self, kind: str, value: str) -> str:
+        """What a person types into a date or time field for an ISO value: its parts in the order the browser shows them, as
+        12/09/2026 in the US and 09/12/2026 elsewhere, and a time's hour on a 12-hour clock with A or P where it shows one."""
+        page = await self.session.get_current_page()
+        try:
+            language = str(await page.evaluate('() => navigator.language') or 'en-US') if page else 'en-US'
+        except Exception:
+            language = 'en-US'
+        return segment_keys(kind, value, language)
 
     async def _let_link_navigate(self, url_before: str) -> None:
         """A single-page app changes its URL a moment after the click."""
@@ -1274,7 +1550,7 @@ class WebDriver(Driver):
 
 async def start_web_driver(url: str, gate: ExplorationSafetyGate, *, headless: bool, files_dir: Any, downloads_path: Any, storage_state: Any = None,
                            allow_forms: bool = False, allow_scripts: bool = False, upload_files: list[str] | None = None, extraction_llm: Any = None,
-                           approvals: Approvals | None = None, keyboard_only: bool = False, vision: Any = None) -> WebDriver:
+                           approvals: Approvals | None = None, keyboard_only: bool = False, vision: Any = None, pace: str | None = None) -> WebDriver:
     """A browser of its own on the site, every page load guarded and every call recorded. Its close() ends the browser."""
     from browser_use.browser import BrowserProfile
 
@@ -1289,6 +1565,8 @@ async def start_web_driver(url: str, gate: ExplorationSafetyGate, *, headless: b
         driver.approvals = approvals
         driver.keyboard_only = keyboard_only
         driver.vision = vision
+        driver.cursor = Cursor(pace or ('fast' if headless else 'human'))  # benches fast; a watched run at a person's pace
+        driver.show_cursor = not headless  # the agent's own pointer drawn in the page, never the computer's
         await driver.guard_page_loads()
         await driver.capture_calls_and_errors()
         return driver

@@ -53,6 +53,7 @@ async def main() -> int:
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--keyboard-only', action='store_true', help='Use controls with the keyboard only')
     parser.add_argument('--vision', action='store_true', help='Let a vision model find controls that have no accessibility node')
+    parser.add_argument('--pace', choices=['fast', 'human'], default='fast', help="The agent's pointer and typing speed")
     parser.add_argument('--no-bugs', action='store_true', help='Only score using the widgets')
     parser.add_argument('--label', default='')
     args = parser.parse_args()
@@ -84,7 +85,7 @@ async def main() -> int:
             print(f'\n=== {name}: {widget.task} ===', flush=True)
             options = argparse.Namespace(url=url + widget.page.lstrip('/'), actions=args.actions, headless=args.headless, allow_forms=True,
                                          allow_scripts=False, upload_file=[], vision=args.vision, no_prompt_library=False,
-                                         allow_test_passwords=True, keyboard_only=args.keyboard_only)
+                                         allow_test_passwords=True, keyboard_only=args.keyboard_only, pace=args.pace)
             try:
                 (await asyncio.wait_for(run_once(options, site_dir, HOST, None), timeout=600)).close()
             except Exception as e:  # one widget's visit failing is that widget not used, not the bench stopped

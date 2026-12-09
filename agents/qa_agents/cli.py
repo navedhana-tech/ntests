@@ -304,7 +304,7 @@ def _learn_options(project: Project, args: argparse.Namespace) -> argparse.Names
                               allow_forms=bool(config.get('allow_forms')) or is_local_dev_host(config['url']), allow_scripts=False,
                               upload_file=config.get('upload_files') or [], vision=False, no_prompt_library=False, allow_test_passwords=True,
                               keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0),
-                              keyboard_only=getattr(args, 'keyboard_only', False))
+                              keyboard_only=getattr(args, 'keyboard_only', False), pace=getattr(args, 'pace', None))
 
 
 async def learn(project: Project, args: argparse.Namespace) -> int:
@@ -900,6 +900,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--visits', type=int, help="Visits (default: the project's, 2)")
     p.add_argument('--actions', type=int, help=f"Most actions per visit (default: the project's, {DEFAULT_ACTIONS})")
     p.add_argument('--keyboard-only', action='store_true', help='Reach and use every control with the keyboard only; what it cannot is an accessibility finding')
+    p.add_argument('--pace', choices=['fast', 'human'], help="The agent's pointer and typing speed (default: human when watched, else fast)")
     watch(p)
     driven(p)
 

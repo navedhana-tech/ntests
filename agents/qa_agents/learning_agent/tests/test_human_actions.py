@@ -137,7 +137,7 @@ def test_vision_answers_are_read_as_a_point_and_no_vision_is_a_gap(monkeypatch):
     async def centre(control):
         return object(), 10, 20
 
-    async def mouse(cdp, kind, x, y):
+    async def mouse(cdp, kind, x, y, **_):
         clicks.append((kind, x, y))
     driver._centre, driver._mouse = centre, mouse
     result = asyncio.run(driver._click_by_sight({'tag_name': 'canvas', 'ax_name': 'c'}, 'http://x/game'))

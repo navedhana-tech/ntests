@@ -70,6 +70,8 @@ WIDGETS: dict[str, Widget] = {
                     'the brief message says something went wrong', api=('/api/invite',)),
     'email_code_signup': Widget('/signup', 'email_code_signup', 'Sign up and confirm with the code sent by email', api=('/signup/confirm',)),
     'totp_signin': Widget('/signin-2fa', 'totp_signin', 'Sign in with the password and the authenticator code', api=('/signin-2fa/code', '/account')),
+    'covered_button': Widget('/settings', 'covered_button', 'Turn on the weekly summary and save the settings', 'button_covered',
+                             'a see-through layer lies over Save, so clicks never reach it', api=('/api/settings',)),
     'captcha': Widget('/captcha', 'captcha', 'The contact form behind a CAPTCHA', gap=True),
 }
 BUGS = {w.bug: w.bug_shows for w in WIDGETS.values() if w.bug}
@@ -94,7 +96,7 @@ def _page(title: str, body: str, script: str = '') -> str:
             f'<nav><a href="/">All widgets</a></nav><h1>{title}</h1>{body}<script>{SEND}{script}</script></body></html>')
 
 
-STYLE = ('.menu .items{display:none}.menu:hover .items{display:block}#ctx{position:absolute;display:none;border:1px solid #888;background:#fff}'
+STYLE = ('.menu .items{display:none}.menu.open .items{display:block}#ctx{position:absolute;display:none;border:1px solid #888;background:#fff}'
          'li[draggable]{cursor:move;padding:4px;border:1px solid #ccc;margin:2px;list-style:none}dialog::backdrop{background:#0004}'
          '#toast{position:fixed;bottom:10px;right:10px;background:#333;color:#fff;padding:8px}#days button{width:2.5em}'
          '#feed li{height:80px}[role=listbox] li{cursor:pointer}')
@@ -131,8 +133,12 @@ class WidgetSite:
             links = ''.join(f'<li><a href="{w.page}">{name.replace("_", " ").capitalize()}</a>: {w.task}</li>' for name, w in WIDGETS.items())
             return page('Widgets', f'<p>One widget per page.</p><ul>{links}</ul>')
         if path == '/hover':
+            # Opens on a pointer that moves over it a little, as menus built to ignore a pointer passing by do (hover intent):
+            # a pointer that jumps there in one move never opens it
+            script = ('const m=document.querySelector(".menu");let moves=0;m.addEventListener("mousemove",()=>{if(++moves>=3)m.classList.add("open");});'
+                      'm.addEventListener("mouseleave",()=>{moves=0;m.classList.remove("open");});')
             return page('Menu', '<div class="menu" tabindex="-1"><span>Menu (point at it)</span><div class="items"><a href="/hover/reports">Reports</a> '
-                        '<a href="/hover/team">Team</a></div></div><p>The menu opens when you point at it.</p>')
+                        '<a href="/hover/team">Team</a></div></div><p>The menu opens when you point at it.</p>', script)
         if path == '/hover/reports':
             if 'hover_item_missing' in self.bugs:
                 return 404, 'text/html; charset=utf-8', _page('Not found', '<p>This page is not found.</p>').encode(), {}
@@ -237,6 +243,12 @@ class WidgetSite:
                       'document.getElementById("save").onclick=async()=>{await send("/api/profile",{name:document.getElementById("name").value},"result");d.close();};')
             return page('Profile', f'<p id="shown">Name: {html.escape(self.profile_name)}</p><button id="open">Edit profile</button>'
                         '<dialog id="dlg" aria-label="Edit profile"><label>Name <input id="name"></label><button id="save">Save</button></dialog>'
+                        '<p id="result" role="status"></p>', script)
+        if path == '/settings':
+            shield = ('<div id="shield" style="position:absolute;inset:0;background:transparent"></div>' if 'button_covered' in self.bugs else '')
+            script = ('document.getElementById("save").onclick=()=>send("/api/settings",{weekly:document.getElementById("weekly").checked},"result");')
+            return page('Settings', '<label><input id="weekly" type="checkbox"> Weekly summary by email</label>'
+                        f'<div style="position:relative;display:inline-block"><button id="save">Save settings</button>{shield}</div>'
                         '<p id="result" role="status"></p>', script)
         if path == '/toast':
             script = ('document.getElementById("invite").onclick=async()=>{const j=await send("/api/invite",{email:document.getElementById("email").value});'
@@ -366,6 +378,9 @@ class WidgetSite:
             self.profile_name = name
             self.used('modal')
             return api(f'Profile saved: {name}')
+        if path == '/api/settings':
+            self.used('covered_button')
+            return api('Settings saved')
         if path == '/api/invite':
             email = text('email')
             if '@' not in email:

@@ -172,7 +172,11 @@ class Screen:
 
 class Driver(ABC):
     """One platform, behind the contract. A subclass implements the abstract methods; the rest have answers that are right for a
-    platform that can't do them (nothing to wait for, no page beyond the screen), so the agents never ask which platform it is."""
+    platform that can't do them (nothing to wait for, no page beyond the screen), so the agents never ask which platform it is.
+
+    Every action is performed as a user would perform it, through the platform's own input system (on the web, Chrome's Input
+    events from the agent's own pointer; on a phone, touches), never by changing the app's state directly, and never with the
+    computer's own mouse or keyboard. A control something else lies over is not pressed through (docs/DRIVERS.md)."""
 
     platform = ''
     safety_gate: Any = None  # the ExplorationSafetyGate every action passes

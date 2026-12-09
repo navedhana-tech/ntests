@@ -66,7 +66,9 @@ def test_every_page_is_there_and_the_server_parts_record_use(site):
 def _use_every_widget(page, url, mail_dir):
     """A person's way through each widget, with a script: what the agents must learn to do."""
     page.goto(url + 'hover')
-    page.hover('text=Menu (point at it)')
+    box = page.locator('text=Menu (point at it)').bounding_box()
+    page.mouse.move(box['x'] + 5, box['y'] + 5)
+    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2, steps=5)  # a pointer that moves over it
     page.click('text=Reports')
     page.goto(url + 'context')
     page.click('text=report.pdf', button='right')
@@ -135,6 +137,10 @@ def _use_every_widget(page, url, mail_dir):
     page.fill('#name', 'Ada Lovelace')
     page.click('#save')
     page.wait_for_selector('#result:not(:empty)')
+    page.goto(url + 'settings')
+    page.check('#weekly')
+    page.click('text=Save settings')
+    page.wait_for_selector('text=Settings saved')
     page.goto(url + 'toast')
     page.fill('#email', 'friend@example.com')
     page.click('text=Send invite')
@@ -176,6 +182,12 @@ def test_a_person_can_use_every_widget_and_each_bug_shows(tmp_path):
             with page.expect_download() as download:
                 page.click('text=Download the report')
             assert open(download.value.path(), 'rb').read() == b''
+            page.goto(url + 'hover')
+            page.hover('text=Menu (point at it)')  # one jump, no movement over it: the menu stays shut
+            assert not page.locator('text=Reports').is_visible()
+            page.goto(url + 'settings')
+            assert page.evaluate('() => { const b = document.getElementById("save").getBoundingClientRect(); '
+                                 'return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2).id; }') == 'shield'
             page.goto(url + 'combo')
             page.type('#city', 'Pa')
             page.click('[role=option]:has-text("Paris")')

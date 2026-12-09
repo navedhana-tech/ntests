@@ -44,6 +44,7 @@ class FakeDriver(Driver):
         self.calls: list[dict[str, Any]] = []
         self.ids = itertools.count(1)
         self.closed = False
+        self.pointer: list[str] = []  # where the pointer went: the control each action used, as a real driver's input events do
 
     def _call(self, method: str, path: str, status: int, body: dict[str, Any] | None = None) -> None:
         self.calls.append({'method': method, 'url': f'http://app.test{path}', 'fields': list(body or {}), 'status': status, 'id': str(next(self.ids)),
@@ -92,6 +93,7 @@ class FakeDriver(Driver):
             return await self.open(HOME)
         if control is None:
             return ActionResult(False, error='not on the screen')
+        self.pointer.append(control.id)
         if action.kind in ('type', 'clear'):
             self.values[control.id] = action.value if action.kind == 'type' else ''
             return ActionResult(True)
@@ -202,7 +204,15 @@ def test_the_tester_drafts_and_runs_cases_on_it_and_finds_what_is_not_kept(tmp_p
         driver = FakeDriver(app)
         return LearningAgent(driver, test_memory, LlmAdvisor(None, test_memory), HOME, test_password='Made-up-1'), driver, driver.close
 
+    drivers = []
+
+    async def factory():
+        driver = FakeDriver(app)
+        drivers.append(driver)
+        return LearningAgent(driver, test_memory, LlmAdvisor(None, test_memory), HOME, test_password='Made-up-1'), driver, driver.close
+
     results = [asyncio.run(run_case(case, test_memory, HOME, factory)) for case in cases]
+    assert any(d.pointer for d in drivers), 'every action goes to a control through the pointer'
     statuses = {r.status for r in results}
     assert PASSED in statuses, [(r.title, r.status, r.actual) for r in results]
     assert not [r for r in results if r.status == 'not run'], [(r.title, r.actual) for r in results if r.status == 'not run']
