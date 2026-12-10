@@ -173,8 +173,11 @@ def cmd_plan(store: Store, a) -> int:
         return 0
     if a.action == 'add':
         settings = store.settings()
-        steps = [RunOptions(agent=agent, visits=settings.default_visits, actions=settings.default_actions, headless=True) for agent in a.step]
-        plan = plans.save(store, Plan(project_id=project.id, name=a.name, steps=steps, schedule=a.schedule, stop_on_failure=not a.keep_going))
+        values = {'suite': a.suite} if a.suite else {}
+        steps = [RunOptions(agent=agent, visits=settings.default_visits, actions=settings.default_actions, headless=True, values=dict(values),
+                            build=a.build or '') for agent in a.step]
+        plan = plans.save(store, Plan(project_id=project.id, name=a.name, steps=steps, schedule=a.schedule, stop_on_failure=not a.keep_going,
+                                      gate=a.gate))
         print(f'Added plan {plan.name} ({plan.id})')
         return 0
     plan = named(a.plan)
@@ -309,6 +312,20 @@ def cmd_findings(store: Store, a) -> int:
 NO_GO_EXIT = 3
 
 
+def cmd_quarantine(store: Store, a) -> int:
+    """The flaky cases the gate found, and the owner's decision on each: quarantined cases count as a risk, not a No-go."""
+    project = store.find_project(a.project)
+    listed = gate.decide_quarantine(store, project.id, a.item, a.decision, a.note or '') if a.item else store.quarantine(project.id)
+    if a.json:
+        print(json.dumps(listed, ensure_ascii=False))
+        return 0
+    for item_id, entry in listed.items():
+        print(f"{entry.get('decision', ''):<12} {entry.get('title', '')[:70]:<70} {item_id}")
+    if not listed:
+        print('No flaky cases yet.')
+    return 0
+
+
 def cmd_gate(store: Store, a) -> int:
     """The release gate on a build: Go and Go with risks exit 0 (risks too with --fail-on risks), No-go exits 3."""
     project = store.find_project(a.project)
@@ -413,6 +430,9 @@ def parser() -> argparse.ArgumentParser:
     plan_add.add_argument('--step', action='append', required=True)
     plan_add.add_argument('--schedule', default='', help='hourly, "daily HH:MM" or "weekdays HH:MM"; runs while the app or ntests serve is open')
     plan_add.add_argument('--keep-going', action='store_true', help='Run the next steps even when one fails')
+    plan_add.add_argument('--suite', choices=('smoke', 'full'), help="The testers' suite: smoke, the main journeys only, or full (default)")
+    plan_add.add_argument('--gate', action='store_true', help='When it ends, the release gate judges its runs; kept in the build history')
+    plan_add.add_argument('--build', help='The build its runs are tagged with; a dated one when not given and --gate is')
     plan_run = plan_sub.add_parser('run', help='Run a plan now and stream every step. Exit codes as for run')
     plan_run.add_argument('project')
     plan_run.add_argument('plan')
@@ -421,6 +441,13 @@ def parser() -> argparse.ArgumentParser:
     plan_remove = plan_sub.add_parser('remove')
     plan_remove.add_argument('project')
     plan_remove.add_argument('plan')
+
+    held = sub.add_parser('quarantine', help='Flaky cases, and your decision on each: quarantined (a risk only), kept or pending')
+    held.add_argument('project')
+    held.add_argument('item', nargs='?', help='The case, by the id this lists')
+    held.add_argument('decision', nargs='?', choices=('pending', 'quarantined', 'kept'))
+    held.add_argument('--note', help='Why, for the build history')
+    held.add_argument('--json', action='store_true')
 
     gated = sub.add_parser('gate', help='The release gate: Go, Go with risks or No-go on a build, from its test results. Exit 0, or 3 for No-go')
     gated.add_argument('project', help='The client: a project name or id')
@@ -484,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f'Deleted {housekeeping.delete_old_logs(store, a.days)} run logs older than {a.days} days')
             return 0
         return {'doctor': cmd_doctor, 'agents': cmd_agents, 'settings': cmd_settings, 'project': cmd_project, 'run': cmd_run, 'resume': cmd_resume,
-                'plan': cmd_plan, 'runs': cmd_runs, 'show': cmd_show, 'findings': cmd_findings, 'serve': cmd_serve, 'gate': cmd_gate}[command](store, a)
+                'plan': cmd_plan, 'runs': cmd_runs, 'show': cmd_show, 'findings': cmd_findings, 'serve': cmd_serve, 'gate': cmd_gate, 'quarantine': cmd_quarantine}[command](store, a)
     except (Error, Failed, OSError) as e:
         print(f'error: {e}', file=sys.stderr)
         return 1

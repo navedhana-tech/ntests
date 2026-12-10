@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from datetime import time as clock
 from pathlib import Path
 
-from ntests import Error, runner
+from ntests import Error, gate, runner
 from ntests.models import Plan, Run, RunOptions
 from ntests.runner import Ended, Listener, PlanEnded
 from ntests.store import Store, new_id, now
@@ -159,6 +159,14 @@ def start(store: Store, db_path: Path, plan: Plan, listener: Listener) -> Run:
         ok = ok and not skipped
         end_store = Store(db_path)
         try:
+            if plan.gate:  # a nightly line ends with the gate's verdict on what it ran, kept in the build history
+                build = next((s.build.strip() for s in plan.steps if s.build.strip()), '') or f'{plan.name}-{datetime.now():%Y%m%d-%H%M}'
+                try:
+                    verdict = gate.judge(end_store, project, build, job_id=group_id)
+                    summary += f'\nRelease gate on build {build}: {verdict.said}'
+                    ok = ok and verdict.verdict != gate.NO_GO
+                except Error as e:
+                    summary += f'\nRelease gate on build {build}: not judged, {e.message}'
             end_store.notify('pass' if ok else 'fail', f"{project.name}: plan {plan.name} {'finished' if ok else 'stopped early'}",
                              summary, project.id, group_id)
         finally:

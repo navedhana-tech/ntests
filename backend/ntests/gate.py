@@ -177,6 +177,9 @@ def decide(project_id: str, build: str, items: list[Item], tickets: list[Ticket]
     for i in items:
         if quality(i.kind) and i.status in ('failed', 'flaky'):
             risks.append(f'{i.kind.capitalize()} problem: {i.title}')
+    held = [i.title for i in items if i.status == 'quarantined']
+    if held:
+        risks.append(f'Quarantined as flaky by the owner, not counted: {", ".join(held[:5])}')
     not_covered = [f'{i.title} ({i.status.replace("_", " ")})' for i in items if i.status in ('not_covered', 'inconclusive', 'blocked')]
     if not items:
         reasons.append('Nothing was tested on this build')
@@ -184,6 +187,35 @@ def decide(project_id: str, build: str, items: list[Item], tickets: list[Ticket]
     verdict = NO_GO if reasons else RISKS if risks else GO
     return Verdict(project_id, build, verdict, reasons, list(dict.fromkeys(risks)), not_covered, items, tickets, round(rate, 4),
                    last_passing.build if last_passing else '', at=at)
+
+
+PENDING, QUARANTINED, KEPT = 'pending', 'quarantined', 'kept'  # the owner's decision on a flaky case
+DECISIONS = (PENDING, QUARANTINED, KEPT)
+
+
+def hold_quarantined(store: Any, project_id: str, items: list[Item], at: str) -> None:
+    """Lists each newly flaky case for the owner to decide on, and marks those the owner quarantined: their failures are
+    shown as a risk and stop nothing, until the owner keeps them again."""
+    listed = store.quarantine(project_id)
+    new = {i.id: {'title': i.title, 'decision': PENDING, 'note': '', 'at': at} for i in items if i.status == 'flaky' and i.id not in listed}
+    if new:
+        store.save_quarantine(project_id, {**listed, **new})
+    held = {k for k, v in listed.items() if v.get('decision') == QUARANTINED}
+    for i in items:
+        if i.id in held and i.status in ('failed', 'flaky', 'blocked', 'inconclusive'):
+            i.status = 'quarantined'
+
+
+def decide_quarantine(store: Any, project_id: str, item_id: str, decision: str, note: str = '') -> dict[str, dict]:
+    if decision not in DECISIONS:
+        raise Error('invalid', f"A decision is {', '.join(DECISIONS)}.")
+    listed = store.quarantine(project_id)
+    if item_id not in listed:
+        raise Error('not_found', f'No flaky case {item_id}')
+    from ntests.store import now
+    listed[item_id] = {**listed[item_id], 'decision': decision, 'note': note.strip()[:300], 'at': now()}
+    store.save_quarantine(project_id, listed)
+    return listed
 
 
 def judge(store: Any, project: Project, build: str, run_id: str = '', job_id: str = '', rules: Rules | None = None) -> Verdict:
@@ -218,6 +250,7 @@ def judge(store: Any, project: Project, build: str, run_id: str = '', job_id: st
         raise Error('not_found', f'No results for build {build} of {project.name}: run the tests with --build {build}, or name a --run or --job')
     last = next((v for v in store.gates(project.id) if v.build != build and v.verdict in (GO, RISKS)), None)
     from ntests.store import now
+    hold_quarantined(store, project.id, items, now())
     verdict = decide(project.id, build, items, tickets, last, rules or store.gate_rules(project.id), now())
     verdict.sources = [str(f) for f in files] + [f'test plan {p.id}' for p in plans]
     store.save_gate(verdict)

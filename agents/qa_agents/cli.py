@@ -38,7 +38,7 @@ from qa_agents.exploration.safety import is_local_dev_host
 from qa_agents.exploration.views import SiteProfile
 from qa_agents.functional import playwright_export, playwright_repair
 from qa_agents.functional.bugs import write_bug_reports
-from qa_agents.functional.cases import build_cases
+from qa_agents.functional.cases import ACCESS, CONFIRMABLE, FEATURE, WORKFLOW, build_cases
 from qa_agents.functional.report import write_report
 from qa_agents.functional.runner import FAILED, CaseResult, browser_factory, copy_memory, run_case
 from qa_agents.functional.triage import CONFIRMED, confirm, triage
@@ -549,6 +549,18 @@ def _assigned_first(cases: list) -> list:
     return sorted(named, key=about, reverse=True) + ([] if only and named else [c for c in cases if not about(c)])
 
 
+SMOKE_KINDS, SMOKE_MOST = (WORKFLOW, FEATURE, ACCESS), 15
+
+
+def suite_of(cases: list, suite: str) -> list:
+    """The smoke suite: the main journeys and features, and who may reach what, by what was seen working, at most 15 so it
+    runs in minutes. Full, or none named, is every case. A requirement's suite is --feature in its words."""
+    if suite != 'smoke':
+        return cases
+    picked = [c for c in cases if c.kind in SMOKE_KINDS and c.weight == CONFIRMABLE]
+    return (picked or [c for c in cases if c.kind in SMOKE_KINDS] or cases)[:SMOKE_MOST]
+
+
 CHECKPOINT = 'checkpoint.jsonl'  # one finished case per line, so a run cut short carries on from the next case
 
 
@@ -576,7 +588,9 @@ async def test(project: Project, args: argparse.Namespace) -> int:
     url, feature = config['url'], args.feature or ''
     allow_forms = bool(config.get('allow_forms')) or is_local_dev_host(url)
     profile = project.profile()
-    slug = re.sub(r'[^\w]+', '-', feature.lower()).strip('-')
+    suite = getattr(args, 'suite', None) or 'full'
+    slug = re.sub(r'[^\w]+', '-', feature.lower()).strip('-') + ('-smoke' if suite == 'smoke' else '')
+    slug = slug.strip('-')
     resumed = unfinished_run(project, slug) if getattr(args, 'resume', False) else None
     run_dir = resumed or project.runs_dir / (datetime.now().strftime('%Y%m%d-%H%M%S') + (f'-{slug}' if slug else ''))
     try:
@@ -612,7 +626,7 @@ async def test(project: Project, args: argparse.Namespace) -> int:
         shutil.rmtree(run_dir, ignore_errors=True)
         return COULD_NOT
 
-    cases = _assigned_first(cases)
+    cases = _assigned_first(suite_of(cases, suite))
     console.print(f"Test cases drafted: {write_report(cases, package, run_dir / 'test_cases.html', url, feature=feature)}")
     kept = run_dir / 'memory'
     memory = LearningMemory(kept if resumed and (kept / 'site_memory.db').exists() else copy_memory(project.dir, run_dir), project.host)
@@ -666,6 +680,7 @@ async def test(project: Project, args: argparse.Namespace) -> int:
         'project': project.name,
         'url': url,
         'feature': feature,
+        'suite': suite,
         'build': getattr(args, 'build', None) or '',
         'results': [r.model_dump() for r in results],
         'bugs': [b.model_dump() for b in bugs],
@@ -1074,6 +1089,7 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument('--visits', type=int, help='Visits when it learns first')
         p.add_argument('--actions', type=int)
         p.add_argument('--no-confirm', action='store_true', help="Don't re-run each bug in a clean browser to confirm it")
+        p.add_argument('--suite', choices=('smoke', 'full'), help='smoke: the main journeys only, at most 15 cases; full: every case (default)')
         p.add_argument('--resume', action='store_true', help='Carry on the last run of this feature that was cut short, from the cases it had not finished')
         p.add_argument(
             '--requirements',

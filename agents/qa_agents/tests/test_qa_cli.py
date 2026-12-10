@@ -141,3 +141,16 @@ def test_a_test_run_cut_short_carries_on_from_the_cases_it_had_not_finished(home
     saved = json.loads((cut / 'results.json').read_text(encoding='utf-8'))
     assert [r['case_id'] for r in saved['results']] == ['c0', 'c1', 'c2']
     assert qa_cli.unfinished_run(project, '') is None, 'a finished run is not resumed again'
+
+
+def test_the_smoke_suite_is_the_main_journeys_seen_working_and_full_is_everything():
+    from qa_agents.functional.cases import TestCase
+
+    def case(n, kind, weight='confirmable'):
+        return TestCase(id=f'c{n}', kind=kind, title=f'Case {n}', flows=[], oracle={}, expected='works', weight=weight)
+
+    cases = [case(0, 'validation'), case(1, 'workflow'), case(2, 'feature', 'review'), case(3, 'access'), *[case(n, 'feature') for n in range(4, 24)]]
+    smoke = qa_cli.suite_of(cases, 'smoke')
+    assert [c.id for c in smoke[:2]] == ['c1', 'c3'] and len(smoke) == qa_cli.SMOKE_MOST
+    assert all(c.kind != 'validation' and c.weight == 'confirmable' for c in smoke)
+    assert qa_cli.suite_of(cases, 'full') == cases and qa_cli.suite_of(cases[:1], 'smoke') == cases[:1], 'no journey known: every case'

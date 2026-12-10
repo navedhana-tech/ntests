@@ -49,7 +49,7 @@ def test_agents_are_the_built_in_ones_and_the_folders_added(tmp_path, monkeypatc
     assert (found[11].role, found[11].desk, found[0].role) == ('Accessibility auditor', 'Accessibility', ''), 'a contractor picks its title'
     assert '40 characters' in found[14].checks[0].detail
     assert found[0].builtin and found[0].enabled and found[1].builtin
-    assert (len(found[0].options), len(found[1].options)) == (4, 5)
+    assert (len(found[0].options), len(found[1].options)) == (4, 6)
     assert found[0].folder.endswith('agents'), 'a checkout finds its own agents folder'
     assert not found[11].enabled and found[11].ready, "an agent that's off still says whether it could run"
     assert found[12].checks[0].detail.startswith(agents.MANIFEST) and 'built-in' in found[13].checks[0].detail
@@ -240,6 +240,8 @@ def test_a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process(tmp_pat
         store, Plan(project_id=project.id, name='Nightly', steps=[options, RunOptions(agent='example-checker')], schedule='daily 02:00')
     )
 
+    summaries = []
+
     def run_plan():
         updates = queue.Queue()
         first = plans.start(store, db, plan, updates.put)
@@ -252,6 +254,7 @@ def test_a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process(tmp_pat
                 ended.append(update.run)
             if isinstance(update, PlanEnded):
                 assert update.group_id == first.group_id
+                summaries.append(update.summary)
                 return update.ok, ended
 
     ok, ended = run_plan()
@@ -259,6 +262,13 @@ def test_a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process(tmp_pat
     assert ended[1].started_at >= ended[0].ended_at, 'the second step starts after the first ends'
     assert all(r.plan_id == plan.id and r.group_id == ended[0].group_id for r in ended)
     assert store.plan(plan.id).last_started_at is not None
+    assert 'Release gate' not in summaries[-1]
+
+    # A gated line ends with the gate's word on the build it ran; with no tester's results, it says it could not judge
+    plan.gate = True
+    plan = plans.save(store, plan)
+    ok, ended = run_plan()
+    assert 'Release gate on build Nightly-' in summaries[-1] and 'not judged' in summaries[-1], summaries[-1]
 
     monkeypatch.setenv('NTESTS_FAKE_FAIL', '1')
     ok, ended = run_plan()

@@ -92,6 +92,7 @@ def _builtins() -> list[Agent]:
                  'each failure in a clean one to confirm the bug.', 'test', [
                      _option('feature', 'Feature', 'text', '', 'Only this feature, in your words: "sign in", "checkout". Empty tests everything known'),
                      _option('learnFirst', 'Learn first', 'bool', False, 'Learn the site before testing it'),
+                     _option('smoke', 'Smoke suite only', 'bool', False, 'Only the main journeys seen working, at most 15 cases: minutes, not hours'),
                      _option('confirm', 'Confirm bugs', 'bool', True, 'Re-run each failure in a clean browser before calling it a bug'),
                      replace(HIDE), replace(FORMS)], ['functional']),
         _builtin(API_TESTER, 'API tester', "Tests the site's API straight on the server: each endpoint's answer against what was learned (or an "

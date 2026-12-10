@@ -325,6 +325,9 @@ def builtin_command(agent: Agent, settings: Settings, project: Project, options:
             command += ['--feature', feature.strip()]
         if on('resume', False):
             command.append('--resume')
+        suite = 'smoke' if on('smoke', False) else values.get('suite')
+        if suite in ('smoke', 'full'):
+            command += ['--suite', suite]
         if on('learnFirst', False):
             command.append('--learn-first')
         if not on('confirm', True):

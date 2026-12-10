@@ -130,6 +130,7 @@ class Plan:
     id: str = ''
     schedule: str = ''  # empty, "hourly", "daily HH:MM" or "weekdays HH:MM", in local time
     stop_on_failure: bool = True
+    gate: bool = False  # when it ends, the release gate judges its runs, as the build its steps name or a dated one
     last_started_at: str | None = None
     created_at: str = ''
     running: bool = False  # running in this process now; filled in when listed

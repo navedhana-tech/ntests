@@ -13,7 +13,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
-from ntests import Error, agents, findings, health, housekeeping, manager, paths, plans, report, runner, secrets
+from ntests import Error, agents, findings, gate, health, housekeeping, manager, paths, plans, report, runner, secrets
 from ntests.events import parse_all
 from ntests.knowledge import Site
 from ntests.models import Plan, ProjectInput, RunOptions, Settings, TestData, TestPlan, from_wire, wire
@@ -279,6 +279,17 @@ def release_gates(project_id='', **_):
         return store.gates(project_id)
 
 
+def quarantine(project_id='', **_):
+    """A client's flaky cases, by gate item id, with the owner's decision on each."""
+    with _Open() as store:
+        return store.quarantine(project_id)
+
+
+def decide_quarantine(project_id='', item_id='', decision='', note='', **_):
+    with _Open() as store:
+        return gate.decide_quarantine(store, project_id, item_id, decision, note)
+
+
 def report_markdown(project_id='', **_):
     with _Open() as store:
         return report.markdown(store, store.project(project_id))
@@ -399,7 +410,8 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     'stop_run': stop_run,
     'resume_run': resume_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
     'list_findings': list_findings, 'triage_finding': triage_finding, 'pending_approvals': pending_approvals,
-    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'test_data': test_data, 'save_test_data': save_test_data,
+    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'quarantine': quarantine,
+    'decide_quarantine': decide_quarantine, 'test_data': test_data, 'save_test_data': save_test_data,
     'export_report': export_report, 'data_folder': data_folder, 'notifications': notifications,
     'mark_notifications_read': mark_notifications_read, 'clear_notifications': clear_notifications, 'about': about,
     'disk_use': disk_use, 'delete_old_logs': delete_old_logs, 'diagnostics': diagnostics, 'export_projects': export_projects,

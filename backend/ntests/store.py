@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 ADDED = [('runs', "agent_id TEXT NOT NULL DEFAULT 'learning'"), ('runs', "group_id TEXT NOT NULL DEFAULT ''"),
          ('runs', "plan_id TEXT NOT NULL DEFAULT ''"), ('triage', 'visit INTEGER NOT NULL DEFAULT 0'),
          ('projects', "platform TEXT NOT NULL DEFAULT 'web'"), ('runs', "build TEXT NOT NULL DEFAULT ''"),
-         ('runs', "options TEXT NOT NULL DEFAULT ''")]
+         ('runs', "options TEXT NOT NULL DEFAULT ''"), ('plans', 'gate INTEGER NOT NULL DEFAULT 0')]
 PLATFORMS = ('web', 'android', 'api')
 
 _counter = itertools.count()
@@ -76,7 +76,7 @@ def _run(row: sqlite3.Row) -> Run:
 
 def _plan(row: sqlite3.Row) -> Plan:
     return Plan.from_wire({'id': row['id'], 'projectId': row['project_id'], 'name': row['name'], 'steps': _json(row['steps'], []),
-                           'schedule': row['schedule'], 'stopOnFailure': bool(row['stop_on_failure']),
+                           'schedule': row['schedule'], 'stopOnFailure': bool(row['stop_on_failure']), 'gate': bool(row['gate']),
                            'lastStartedAt': row['last_started_at'], 'createdAt': row['created_at']})
 
 
@@ -225,10 +225,10 @@ class Store:
     def save_plan(self, plan: Plan) -> None:
         """Adds the plan, or replaces the one with its id. When it last started is kept by the app, not by an edit."""
         self.db.execute(
-            'INSERT INTO plans (id, project_id, name, steps, schedule, stop_on_failure, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) '
+            'INSERT INTO plans (id, project_id, name, steps, schedule, stop_on_failure, gate, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) '
             'ON CONFLICT DO UPDATE SET name = excluded.name, steps = excluded.steps, schedule = excluded.schedule, '
-            'stop_on_failure = excluded.stop_on_failure',
-            (plan.id, plan.project_id, plan.name, _dumps(wire(plan.steps)), plan.schedule, int(plan.stop_on_failure), plan.created_at))
+            'stop_on_failure = excluded.stop_on_failure, gate = excluded.gate',
+            (plan.id, plan.project_id, plan.name, _dumps(wire(plan.steps)), plan.schedule, int(plan.stop_on_failure), int(plan.gate), plan.created_at))
 
     # --- test plans (manager.py) -------------------------------------------------------------------------------------
 
@@ -277,6 +277,16 @@ class Store:
     def save_test_inbox(self, project_id: str, inbox: dict) -> None:
         self.db.execute('INSERT INTO settings VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
                         (f'test_inbox:{project_id}', _dumps(inbox)))
+
+    def quarantine(self, project_id: str) -> dict[str, dict]:
+        """A client's flaky cases, by gate item id: what the owner decided for each (gate.py)."""
+        row = self.db.execute('SELECT value FROM settings WHERE key = ?', (f'quarantine:{project_id}',)).fetchone()
+        listed = _json(row['value'], {}) if row else {}
+        return listed if isinstance(listed, dict) else {}
+
+    def save_quarantine(self, project_id: str, listed: dict[str, dict]) -> None:
+        self.db.execute('INSERT INTO settings VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
+                        (f'quarantine:{project_id}', _dumps(listed)))
 
     def save_gate_rules(self, project_id: str, rules) -> None:
         self.db.execute('INSERT INTO settings VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
