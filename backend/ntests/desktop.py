@@ -33,6 +33,30 @@ TEXT_FILES = ('json', 'md', 'txt', 'log')  # all the screens save or open
 WINDOW = {'width': 1280, 'height': 760}
 
 
+def _desktop_area() -> tuple[int, int, int, int] | None:
+    """Left, top, width and height of all the screens together, or None where Windows can't say."""
+    if sys.platform != 'win32':
+        return None
+    try:
+        import ctypes
+        metric = ctypes.windll.user32.GetSystemMetrics
+        return metric(76), metric(77), metric(78), metric(79)  # SM_XVIRTUALSCREEN, Y, CX, CY
+    except (AttributeError, OSError):
+        return None
+
+
+def on_screen(place: dict, area: tuple[int, int, int, int] | None) -> dict:
+    """The saved place, without its position when that would put the title bar out of sight (a screen unplugged, or a
+    place saved while minimized); with no position the window opens centred."""
+    if 'x' not in place or 'y' not in place:
+        return {k: v for k, v in place.items() if k in ('width', 'height')}
+    left, top, width, height = area or (0, 0, 1 << 15, 1 << 15)
+    x, y = place['x'], place['y']
+    if left - 100 <= x <= left + width - 200 and top <= y <= top + height - 60:
+        return place
+    return {k: v for k, v in place.items() if k in ('width', 'height')}
+
+
 def _lock_file() -> Path:
     return paths.data_dir() / 'desktop.json'
 
@@ -85,7 +109,7 @@ class App:
     def _saved_place(self) -> dict:
         try:
             saved = json.loads((paths.data_dir() / 'window.json').read_text(encoding='utf-8'))
-            return {k: int(v) for k, v in saved.items() if k in ('width', 'height', 'x', 'y')}
+            return on_screen({k: int(v) for k, v in saved.items() if k in ('width', 'height', 'x', 'y')}, _desktop_area())
         except (OSError, ValueError, TypeError, AttributeError):
             return {}
 
@@ -104,7 +128,8 @@ class App:
         events.minimized += lambda: setattr(self, 'minimized', True)
         events.restored += lambda: setattr(self, 'minimized', False)
         events.resized += lambda width, height: self.place.update(width=width, height=height)
-        events.moved += lambda x, y: self.place.update(x=x, y=y)
+        # A minimized window reports a place far off screen (-32000, scaled): kept, the next start would open out of sight
+        events.moved += lambda x, y: None if self.minimized or x <= -10000 or y <= -10000 else self.place.update(x=x, y=y)
 
     def _closing(self):
         """Closing while agents run would leave them running unseen: the screens ask whether to stop them or keep them going
