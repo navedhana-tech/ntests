@@ -132,5 +132,5 @@ class Observations:
             goal = next((r['goal'] for r in self._rows('AND flow = ?', (flow,))), '?')
             lines.append(f'Answer depends on {fact} (seen {times}x): {goal[:45]} says "{said_with[:40]}" with it, "{said_without[:40]}" without')
         for item in self.data_flow()[:6]:
-            lines.append(f"Data flows: {field_names.get(item['field'], item['field'])[:30]} typed on {item['from_page']} shows on {item['to_page']} ({item['seen']}x)")
+            lines.append(f"Data flows: {(field_names.get(item['field']) or item['field'])[:30]} typed on {item['from_page']} shows on {item['to_page']} ({item['seen']}x)")
         return lines

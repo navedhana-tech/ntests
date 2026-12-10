@@ -1,3 +1,5 @@
+# pyright: reportAttributeAccessIssue=false
+# A part of LearningAgent: what it reads on self is the whole agent's, which the checker can't see from one part
 """
 Verdicts: what a flow did, from the evidence on the screen and in the driver's signals, and what that teaches.
 """

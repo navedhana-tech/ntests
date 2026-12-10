@@ -271,7 +271,7 @@ class SiteMemory:
             # What has no name, like a divider, an icon or a spinner, is decoration: it still counts for "the whole page changed" above,
             # but it is nothing a control reveals or hides. On a real site these were most of the graph, and most were contradicted
             decoration = lambda m: bool(m.get('unnamed')) and str(m.get('tag_name')).lower() not in ('input', 'select', 'textarea')  # a field with no label is still a field
-            named_appeared = {t for t in appeared if not decoration(after_metas[t])}
+            named_appeared = {t for t in appeared if t and not decoration(after_metas[t])}
             named_gone = {t for t in gone if not decoration(before_metas[t])}
             renamed = sum(1 for key in set(before_metas) & set(after_metas) if component_name(before_metas[key]) != component_name(after_metas[key]))
             # Most of a page changing at one URL is a global switch, like a language or theme. Not to be repeated.
@@ -422,7 +422,7 @@ class SiteMemory:
         if node is None:
             return {'known': False, 'tried': 0, 'effects': []}
         effects = []
-        for row in self.edges_from(component):
+        for row in self.edges_from(str(component)):
             if row['relation'] in (CONTAINS, LINKS_TO):
                 continue
             target = self.node(row['dst'])

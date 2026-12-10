@@ -63,7 +63,7 @@ def _event_from(value: Any) -> Event | None:
         if name not in _TYPES or (_camel(name) != key and key != 'type'):
             continue
         kind = _TYPES[name]
-        optional = '| None' in kind
+        optional = '| None' in str(kind)
         if v is None and optional:
             continue
         if kind.startswith('int'):

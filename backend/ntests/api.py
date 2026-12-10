@@ -184,6 +184,8 @@ def get_test_plan(project_id='', **_):
 
 
 def update_test_plan(test_plan=None, **_):
+    if test_plan is None:
+        raise Error('invalid', 'A test plan to save is needed')
     with _Open() as store:
         return manager.update(store, test_plan)
 

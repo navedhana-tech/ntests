@@ -63,7 +63,7 @@ from qa_agents.paths import DATA_HOME
 def build_safety_gate(url: str, profile: SiteProfile | None, allow_forms: bool, allow_test_passwords: bool = False) -> ExplorationSafetyGate:
     parts = urlsplit(url)
     return ExplorationSafetyGate(DomainPolicyConfig(
-        authorized_hostnames=[parts.hostname],
+        authorized_hostnames=[parts.hostname or ''],
         allow_custom_ports=parts.port is not None,
         defer_ambiguous_submissions=not allow_forms,
         allow_credentials=allow_test_passwords or bool(profile and profile.credentials),
@@ -188,7 +188,7 @@ async def main() -> int:
     parser.add_argument('--workspace', default=str(DATA_HOME / 'learning'))
     args = parser.parse_args()
     if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
 
     host = urlsplit(args.url).hostname
     if not host:

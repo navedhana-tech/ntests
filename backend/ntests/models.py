@@ -37,7 +37,7 @@ def wire(value: Any) -> Any:
 
 def from_wire(cls: type[T], data: dict[str, Any]) -> T:
     """A dataclass from camelCase JSON: missing fields keep their defaults, unknown ones are ignored."""
-    names = {f.name for f in dataclasses.fields(cls) if f.init}
+    names = {f.name for f in dataclasses.fields(cls) if f.init}  # pyright: ignore[reportArgumentType]
     return cls(**{_snake(k): v for k, v in data.items() if _snake(k) in names})
 
 

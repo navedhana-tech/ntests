@@ -115,7 +115,8 @@ class PlaywrightWebDriver(Driver):
         self.document_status: int | None = None
         self._responses: dict[int, Any] = {}
         self._pending: set[Any] = set()
-        self._playwright = self._browser = None
+        self._playwright: Any = None
+        self._browser: Any = None
         self._watch(page)
 
     # ------------------------------------------------------------------------------------------------ what the page reports
@@ -315,7 +316,7 @@ class PlaywrightWebDriver(Driver):
         if where is None:
             return ActionResult(False, error=CONTROL_NOT_READY)
         await self._move(where['x'] + where['w'] / 2, where['y'] + where['h'] / 2)
-        handle = await self.page.evaluate_handle('(i) => window.__ntqControls[i]', int(control['index']))
+        handle = await self.page.evaluate_handle('(i) => window.__ntqControls[i]', int((control or {})['index']))
         element = handle.as_element()
         try:
             await element.select_option(label=value)

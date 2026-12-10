@@ -1,3 +1,5 @@
+# pyright: reportAttributeAccessIssue=false
+# A part of LearningAgent: what it reads on self is the whole agent's, which the checker can't see from one part
 """
 What to do next: reading the screen, recording what is new, asking the LLM about it, and picking the next flow.
 """
@@ -81,7 +83,7 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
             continue
         used.update(component_id(f) for f in fields)
         name = ', '.join(component_name(f) for f in usable[:4])
-        if not any({component_id(f) for f in usable} <= done for done in filled.get(component_id(button), [])):
+        if not any({component_id(f) for f in usable} <= done for done in filled.get(component_id(button) or '', [])):
             flows.append(ProposedFlow(f'Fill in {name} and use {component_name(button)}', DEFAULT_IMPORTANCE, [*[step_for(f) for f in usable], step_for(button)],
                                       SHOWS_MESSAGE, 'normal', len(usable) < len(fields), outcome=SUCCESS))  # sent properly, the site should take it
         if component_id(button) not in alone:
@@ -104,7 +106,7 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
         drag = {**step_for(draggable[-1], str(component_id(draggable[0]))), 'action': 'drag', 'to_name': component_name(draggable[0])}
         flows.append(ProposedFlow(f'Drag {component_name(draggable[-1])} onto {component_name(draggable[0])}' + (f' and use {component_name(buttons[0])}' if len(buttons) == 1 else ''),
                                   HOW_IT_IS_USED, [drag, *([step_for(buttons[0])] if len(buttons) == 1 else [])],
-                                  *((SHOWS_MESSAGE, 'normal', False, SUCCESS) if len(buttons) == 1 else ())))
+                                  *((SHOWS_MESSAGE, 'normal', False, SUCCESS) if len(buttons) == 1 else ())))  # pyright: ignore[reportArgumentType]
     for control in controls:
         if control.get('unnamed') and not (control.get('attributes') or {}).get('href'):
             continue  # the safety rules won't click it, so it would only use up a turn
@@ -232,11 +234,11 @@ class Explorer:
         elif step.kind == OPEN_PAGE:
             say('page_opened', f'  Opening a page not seen yet: {step.url}', text=step.url)
             self.urls_tried.add(step.url)  # some never open, like a download, so one try per run
-            await self._open_unseen_page(step.url, page)
+            await self._open_unseen_page(step.url or '', page)
             landed = await self.driver.current_url()
             # Showing another page instead is where that address leads, so it isn't opened again on every visit. The start page is
             # left out: being sent there usually means the session ended, and the page is still to be opened once signed in again
-            if page_type_of(landed) not in (page_type_of(step.url), page_type_of(self.start_url)):
+            if page_type_of(landed) not in (page_type_of(step.url or ''), page_type_of(self.start_url)):
                 self.memory.mark_redirect(step.url, landed)
         else:
             retry = self._retry_due() if self.checking_spent < self.checking_budget else None

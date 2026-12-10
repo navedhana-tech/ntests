@@ -116,7 +116,7 @@ class ImapInbox:
             ids = (found[0] or b'').split()[-30:]
             mails = []
             for number in reversed(ids):
-                _, data = box.fetch(number, '(BODY.PEEK[])')
+                _, data = box.fetch(number.decode(), '(BODY.PEEK[])')
                 raw = next((part[1] for part in data if isinstance(part, tuple)), b'')
                 mail = _Mail(raw)
                 if mail.at >= since:

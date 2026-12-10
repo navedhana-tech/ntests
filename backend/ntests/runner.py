@@ -573,7 +573,8 @@ def _watch_silence(run_id: str, log: _Log, seen: list[Event], listener: Listener
                 )
                 log.write(line)
                 event = events.parse_v2(line)
-                seen.append(event)
+                if event is not None:
+                    seen.append(event)
                 listener(Line(run_id, line, event))
                 return
 
@@ -616,7 +617,7 @@ def stop(store: Store, run_id: str) -> Run:
 
             def kill_late() -> None:
                 time.sleep(CANCEL_GRACE)
-                if _talking(run_id):
+                if _talking(run_id) and run.pid:
                     kill_tree(run.pid)
 
             threading.Thread(target=kill_late, daemon=True).start()

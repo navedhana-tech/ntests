@@ -294,7 +294,7 @@ class PreCommitNavigationEnforcer:
 
         try:
             await self.intercept_request(
-                url=url,
+                url=str(url or ''),
                 resource_type=resource_type,
                 response_status_code=status_code,
                 request_id=request_id,

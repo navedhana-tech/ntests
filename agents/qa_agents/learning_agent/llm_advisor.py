@@ -185,7 +185,7 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
         # A button of its own in the form, like an "Add" that is no HTML submit, is how the flow sends it: kept as planned
         own_button = any(action_kind(c) == 'click' and (str(c.get('tag_name')).lower() == 'button' or str(c.get('role')).lower() == 'button')
                          and box is not None and box in (c.get('ancestors') or []) for c in used[filled[0]:]) if filled else False
-        if submit is not None and not own_button:
+        if filled and submit is not None and not own_button:
             # Filling a form and never sending it tests nothing: small models forget the button, or click a column heading
             # instead. The form's own submit goes right after its last field, and what came after is left out, like any form flow
             if len(steps) > filled[0]:

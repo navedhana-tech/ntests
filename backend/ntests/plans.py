@@ -45,7 +45,7 @@ def due(schedule: tuple[str, clock | None], last: datetime, at: datetime) -> boo
         return at - last >= timedelta(minutes=59)
     if kind == 'weekdays' and at.weekday() >= 5:
         return False
-    slot = datetime.combine(at.date(), slot_time)
+    slot = datetime.combine(at.date(), slot_time or clock())
     return at >= slot > last
 
 
@@ -122,7 +122,7 @@ def start(store: Store, db_path: Path, plan: Plan, listener: Listener) -> Run:
 
     def go_on() -> None:
         running = {first.id: 0}  # run id -> its step
-        ended: dict[int, Run] = {}
+        ended: dict[int, Run | None] = {}
         results, ok, halted = [], True, False
         not_started = set(range(1, len(plan.steps)))
         step_store = Store(db_path)

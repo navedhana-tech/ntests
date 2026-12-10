@@ -182,7 +182,7 @@ class LearningMemory(SiteMemory):
         self.db.execute("DELETE FROM page_meanings WHERE website = ? AND purpose = ''", (self.website,))
         self.db.commit()
 
-    def remember_controls_understood(self, controls: list[dict[str, Any]], avoid: set[str] = frozenset()) -> None:
+    def remember_controls_understood(self, controls: list[dict[str, Any]], avoid: set[str] | frozenset[str] = frozenset()) -> None:
         for control in controls:
             component = component_id(control)
             if component:
@@ -291,7 +291,7 @@ class LearningMemory(SiteMemory):
             self.db.execute('UPDATE learned_flows SET importance = MAX(1, MIN(5, importance + ?)) WHERE website = ? AND id = ?', (change, self.website, flow.id))
             self.db.commit()
 
-    def remember_overview(self, purpose: str, journeys: list[str], questions: list[str], rules: list[str] = ()) -> None:
+    def remember_overview(self, purpose: str, journeys: list[str], questions: list[str], rules: list[str] | tuple[str, ...] = ()) -> None:
         self.db.execute(
             'INSERT OR REPLACE INTO site_overview VALUES (?, ?, ?, ?, ?, ?, ?)',
             (self.website, self.run, purpose, json.dumps(journeys), json.dumps(questions), self._evidence_fingerprint(), json.dumps(list(rules))),
@@ -542,7 +542,7 @@ class LearningMemory(SiteMemory):
         """Kinds of component seen in flows against kinds used: a second measure of how much of what the site can do was explored."""
         flows = self.flows()
         kinds = self.widgets.kinds_of(flows)
-        tried = {kinds.get(s.get('component')) for f in flows if f.times_done for s in f.steps}
+        tried = {kinds.get(s.get('component') or '') for f in flows if f.times_done for s in f.steps}
         return {'component_kinds_seen': len(set(kinds.values())), 'component_kinds_tried': len(tried & set(kinds.values()))}
 
     def count_activity(self, activity: str) -> None:

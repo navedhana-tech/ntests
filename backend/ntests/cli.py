@@ -489,7 +489,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     a = parser().parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding='utf-8', errors='replace')  # site text can be in any language
+        stream.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]  # site text can be in any language
     store = Store.open_default()
     try:
         runner.recover(store)

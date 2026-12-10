@@ -96,7 +96,7 @@ def picture_difference(before_png: bytes, after_png: bytes) -> float:
         small.append(image.resize((PICTURE_WIDTH, max(1, round(image.height * PICTURE_WIDTH / image.width)))))
     height = min(small[0].height, small[1].height)
     a, b = (s.crop((0, 0, PICTURE_WIDTH, height)) for s in small)
-    changed = ImageChops.difference(a, b).point(lambda value: 255 if value > 40 else 0).histogram()[255]
+    changed = ImageChops.difference(a, b).point(lambda value: 255 if value > 40 else 0).histogram()[255]  # pyright: ignore[reportOperatorIssue]
     return round(changed / (PICTURE_WIDTH * height), 3)
 
 

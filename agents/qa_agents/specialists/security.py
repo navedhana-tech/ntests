@@ -170,7 +170,7 @@ async def probe(base: str, query_fields: list[tuple[str, str]], records: list[st
                 gaps.append('IDOR: needs two test accounts that can sign in (security_accounts)')
             else:
                 try:
-                    faults += await _idor(client, base, records, sessions)
+                    faults += await _idor(client, base, records, [s for s in sessions if s])
                 except httpx.HTTPError as e:
                     gaps.append(f'IDOR: the site stopped answering ({e.__class__.__name__})')
     return faults, gaps

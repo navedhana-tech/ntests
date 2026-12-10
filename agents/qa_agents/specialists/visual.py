@@ -50,7 +50,7 @@ def difference(before: bytes, after: bytes, masks: list[list[int]]) -> tuple[flo
     if a.size != b.size:
         return 1.0, [0, 0, *b.size]
     blur = ImageFilter.GaussianBlur(1)
-    changed = ImageChops.difference(a.filter(blur), b.filter(blur)).convert('L').point(lambda v: 255 if v > 24 else 0)
+    changed = ImageChops.difference(a.filter(blur), b.filter(blur)).convert('L').point(lambda v: 255 if v > 24 else 0)  # pyright: ignore[reportOperatorIssue]
     count = changed.histogram()[255]
     if count < MIN_PIXELS:
         return 0.0, None

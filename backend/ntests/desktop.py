@@ -19,6 +19,7 @@ import threading
 import urllib.request
 import webbrowser
 from pathlib import Path
+from typing import Any
 
 import webview
 
@@ -77,8 +78,8 @@ class App:
         self.backend.listeners.append(self._ended)
         self.page = VITE if dev else self.backend.url
         self.hidden = self.minimized = self.quitting = False
-        self.place = dict(WINDOW, **self._saved_place())
-        self.window: webview.Window | None = None
+        self.place: dict[str, Any] = dict(WINDOW, **self._saved_place())
+        self.window: Any = None  # made in open(), before anything uses it
         self.tray = None
 
     # --- the window -------------------------------------------------------------------------------------------------
@@ -218,6 +219,7 @@ class Bridge:
         path = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
         if not path:
             return None
+        path = str(path)
         if Path(path).suffix.lower().lstrip('.') not in TEXT_FILES:
             raise ValueError(f"Only {', '.join(TEXT_FILES)} files")
         Path(path).write_text(text, encoding='utf-8')

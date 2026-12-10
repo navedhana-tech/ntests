@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from qa_agents.functional.cases import ACCESS, CONFIRMABLE, REVIEW, VALIDATION, TestCase, key_paths, missing_paths
+from qa_agents.functional.cases import ACCESS, CONFIRMABLE, REVIEW, VALIDATION, TestCase, Weight, key_paths, missing_paths
 from qa_agents.functional.runner import BLOCKED, FAILED, INCONCLUSIVE, PASSED, CaseResult
 from qa_agents.knowledge.memory_graph import page_type_of
 from qa_agents.learning_agent.understanding.api_catalog import resource_of
@@ -170,7 +170,8 @@ def _fill(value: Any, unique: str) -> Any:
 
 def _fields_of(endpoint: dict[str, Any], operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The fields the form sending this request declares, matched to the request's field names: required, limits."""
-    request = endpoint.get('request') if isinstance(endpoint.get('request'), dict) else {}
+    request = endpoint.get('request')
+    request = request if isinstance(request, dict) else {}
     found = []
     for op in operations:
         if op.get('submit', {}).get('request') != f"{endpoint['method']} {endpoint['route']}":
@@ -194,12 +195,12 @@ def draft(endpoints: list[dict[str, Any]], operations: list[dict[str, Any]] | No
     make = lambda create: {'method': 'POST', 'route': create['route'], 'sent_as': create.get('sent_as') or 'application/json',
                            'body': {k: value_for(k, v) for k, v in (create.get('request') or {}).items()}}
 
-    def add(kind: str, title: str, spec: dict[str, Any], expected: str, endpoint: dict[str, Any], weight: str = CONFIRMABLE) -> None:
+    def add(kind: str, title: str, spec: dict[str, Any], expected: str, endpoint: dict[str, Any], weight: Weight = CONFIRMABLE) -> None:
         cases.append(TestCase(kind=kind, title=title, flows=[], oracle={API: spec}, expected=expected, evidence=[f"api:{endpoint['method']} {endpoint['route']}"],
                               weight=weight, pages=[endpoint['route']], technique=spec['technique']))
 
     for e in endpoints:
-        method, route, request = e['method'], e['route'], e.get('request') if isinstance(e.get('request'), dict) else {}
+        method, route, request = e['method'], e['route'], e.get('request') or {}
         name = f'{method} {route}'
         if method == 'DELETE' or (method in WRITES and not allow_writes):
             continue

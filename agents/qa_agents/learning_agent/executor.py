@@ -1,3 +1,5 @@
+# pyright: reportAttributeAccessIssue=false
+# A part of LearningAgent: what it reads on self is the whole agent's, which the checker can't see from one part
 """
 Doing a flow through the driver: finding each step's control on the screen, the value to type, and using it.
 """
@@ -152,7 +154,7 @@ class Executor:
                 page = await self._take_a_suggestion(control, step, before, page, flow.steps[number + 1:])
             # An action with no control, like scroll, gets a place in the graph too, so what it reveals is learned
             subject = control or {'tag_name': 'page', 'ax_name': action}
-            learned = self.memory.record_action(subject, before.url, page.url, before.controls, page.controls, result.succeeded, action or action_kind(control))
+            learned = self.memory.record_action(subject, before.url, page.url, before.controls, page.controls, result.succeeded, action or action_kind(subject))
             self.taught_by_flow += len(learned.new_edges)
             messages = self._record_what_appeared(subject, before, page)
             all_messages += messages
@@ -233,9 +235,11 @@ class Executor:
         )
         # A planned value says it is a dropdown; with none, a normal flow still picks one where the control looks like a dropdown,
         # as an empty one would only get the form refused. A negative flow may leave it empty on purpose
-        if not action and picker and (step.get('value') or (self.flow_intent == 'normal' and _looks_like_a_dropdown(control))):
-            return await self._choose(control, str(step.get('value') or ''), page)
         if not action:
+            if control is None:
+                return ActionResult(False, error=f"{step.get('name') or 'that control'} is not on the page")
+            if picker and (step.get('value') or (self.flow_intent == 'normal' and _looks_like_a_dropdown(control))):
+                return await self._choose(control, str(step.get('value') or ''), page)
             await self._read_code_for(control, step['name'], page)
             result = await self.driver.use_control(control, self._value_for(step, control), page.url)
             if result.refused == AUTOMATION_FAILED and 'read-only' in result.error and self.flow_intent == 'normal':
@@ -246,7 +250,7 @@ class Executor:
         if action == 'drag':
             # The value names where it goes, as a component, found the way any step's control is
             to = {'component': str(step.get('value') or ''), 'name': str(step.get('to_name') or step.get('value') or '')}
-            target = await self._locate(to, page, self.flow_running) if to['component'] else None
+            target = await self._locate(to, page, self.flow_running) if to['component'] and self.flow_running else None
             if target is None:
                 return ActionResult(False, error=f"could not find {to['name']} to drag onto")
             return await self.driver.perform('drag', control, str(target.get('index')), page.url)
@@ -447,7 +451,7 @@ class Executor:
             chosen = step.get('value') if step.get('value') in options else (options[-1] if options else '')
             if chosen:
                 self.chosen_this_flow.append(chosen)
-            return chosen  # chosen, not typed: a search word is checked against results, an option isn't
+            return str(chosen or '')  # chosen, not typed: a search word is checked against results, an option isn't
         if (offered := self._offered_login(step, control, kind)) is not None:
             return offered
         made = (

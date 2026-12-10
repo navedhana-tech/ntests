@@ -43,7 +43,7 @@ def facts_from_storage(state: dict[str, Any]) -> set[str]:
 WRITE_METHODS = ('POST', 'PUT', 'PATCH', 'DELETE')  # HTTP's unsafe methods. GET, HEAD, OPTIONS and QUERY only read
 
 
-def accepted_write_facts(calls: list[dict[str, Any]], background: set[str] = frozenset()) -> set[str]:
+def accepted_write_facts(calls: list[dict[str, Any]], background: set[str] | frozenset[str] = frozenset()) -> set[str]:
     """A write the server accepted leaves something on the server, like a new account: one fact per kind of request. Writes the
     site makes by itself, like an analytics beacon on every page, are background and say nothing about what was done."""
     facts = {f"accepted:{c.get('method')} {page_type_of(urlsplit(str(c.get('url'))).path)}" for c in calls

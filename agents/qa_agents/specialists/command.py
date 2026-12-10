@@ -138,7 +138,7 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
                 elif not getattr(args, 'test_environment', False):
                     gaps.append('active probes: not run, as only a test environment the client owns may be probed (--test-environment)')
                 else:
-                    records = sorted({*record_addresses(memory_db, project.host), *(config.get('record_addresses') or [])})
+                    records = sorted({*record_addresses(memory_db, project.host), *(str(a) for a in config.get('record_addresses') or [])})
                     say(f'  Probes: {len(fields)} address fields, {len(records)} record addresses, on {parts.hostname} only')
                     probed, more = await security.probe(url, sorted(fields), records, config.get('security_accounts') or [])
                     faults, gaps = faults + probed, gaps + more

@@ -745,7 +745,7 @@ def _from_run(r: Requirement, run, want: set[str], found: dict, check: Check | N
     checked = check(r, more) if more else None
     if checked and checked[0]:
         shown = checked[2] if len(checked) > 2 else more[0][0]
-        return 'passed', [Evidence(f'Worked: {_name(shown)}', run.id), Evidence(f'Checked against "passes when": {checked[1]}', run.id)]
+        return 'passed', [Evidence(f'Worked: {_name(shown)}', run.id), Evidence(f'Checked against "passes when": {checked[1]}', run.id)]  # pyright: ignore[reportGeneralTypeIssues]
     return got
 
 

@@ -335,7 +335,7 @@ class ExplorationSafetyGate:
             reason_code='UNAUTHORIZED_HOSTNAME',
             rationale=(
                 f"Destination hostname '{norm_host}' is not in authorized hostnames "
-                f"(authorized: {sorted(norm_auth_hosts)})"
+                f"(authorized: {sorted(h for h in norm_auth_hosts if h)})"
             ),
             rule_name='domain_allowlist',
             candidate_id=candidate_id,

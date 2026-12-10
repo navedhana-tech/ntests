@@ -12,7 +12,7 @@ import contextlib
 import io
 import json
 import time
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 import browser_use.agent.service  # noqa: F401  # tools and agent import each other, so the agent has to load first
@@ -477,7 +477,7 @@ class WebDriver(Driver):
         self.tools = Tools()
         self.state_engine = StateEngine(knowledge_store=None)  # only its element extraction is used, which stores nothing
         self.controls: list[dict[str, Any]] = []
-        self._nodes: dict[int, Any] = {}
+        self._nodes: dict[Any, Any] = {}
         self.flow_intent = 'normal'
         self.approvals: Approvals | None = None  # set to ask a person before a risky action instead of refusing it
         self.left_empty: set[str] = set()  # optional fields the agent chose not to fill in this flow, so they don't stop the submit
@@ -620,7 +620,7 @@ class WebDriver(Driver):
         if action == 'wait':
             seconds = str(params.get('seconds') or '')
             params['seconds'] = min(int(seconds) if seconds.isdigit() else 3, MAX_WAIT_SECONDS)  # whoever planned it, a wait never crashes
-        secrets = None
+        secrets: Any = None
         if is_secret:  # browser-use then keeps the value out of its logs
             params['text'], secrets = '<secret>value</secret>', {'value': value}
         try:
@@ -716,7 +716,7 @@ class WebDriver(Driver):
             'modifiers': modifiers,
         }
         await cdp.cdp_client.send.Input.dispatchKeyEvent(
-            params={**down, **({'text': text, 'unmodifiedText': text} if text else {})}, session_id=cdp.session_id
+            params=cast(Any, {**down, **({'text': text, 'unmodifiedText': text} if text else {})}), session_id=cdp.session_id
         )
         await cdp.cdp_client.send.Input.dispatchKeyEvent(
             params={'type': 'keyUp', 'key': key, 'code': down['code'], 'windowsVirtualKeyCode': code, 'modifiers': modifiers},
@@ -831,7 +831,7 @@ class WebDriver(Driver):
             await self._move_to(cdp, x, y)
             await self._press(cdp, x, y)
             return ActionResult(True, content='clicked the middle of the canvas: no vision model to find its parts')
-        node = self._nodes.get(control.get('index'))
+        node = self._nodes[control.get('index')]
         quads = (await cdp.cdp_client.send.DOM.getContentQuads(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)).get(
             'quads'
         ) or []
@@ -932,8 +932,8 @@ class WebDriver(Driver):
             quads = await self._label_quads(cdp, control)
         return (cdp, *point_in_quad(quads[0], fx, fy)) if quads else None
 
-    async def _label_quads(self, cdp: Any, control: dict[str, Any]) -> list[Any]:
-        node = self._nodes.get(control.get('index'))
+    async def _label_quads(self, cdp: Any, control: dict[str, Any] | None) -> list[Any]:
+        node = self._nodes[(control or {}).get('index')]
         try:
             resolved = await cdp.cdp_client.send.DOM.resolveNode(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
             label = await cdp.cdp_client.send.Runtime.callFunctionOn(
@@ -949,7 +949,7 @@ class WebDriver(Driver):
         movement, or a list that follows a drag, reacts as it would for a person."""
         points = self.cursor.path(x, y)
         if len(points) < least:  # a drag moves in small steps whatever the pace: sortable lists follow movement, not jumps
-            x0, y0 = self.cursor.x, self.cursor.y
+            x0, y0 = x if self.cursor.x is None else self.cursor.x, y if self.cursor.y is None else self.cursor.y
             points = [(x0 + (x - x0) * i / least, y0 + (y - y0) * i / least) for i in range(1, least + 1)]
         for px, py in points:
             await self._mouse(cdp, 'mouseMoved', px, py, held=held)
@@ -1034,7 +1034,7 @@ class WebDriver(Driver):
             return ActionResult(False, error=f"{name} has no option '{wanted[:40]}'")
         if where.get('disabled'):
             return ActionResult(False, error=f"'{wanted[:40]}' is switched off in {name}")
-        node = self._nodes.get(control.get('index'))
+        node = self._nodes[control.get('index')]
         cdp = await self.session.cdp_client_for_node(node)
         if self.keyboard_only:
             if not await self._focus_by_keys(control):
@@ -1074,7 +1074,7 @@ class WebDriver(Driver):
         if node is None:
             return None
         cdp = await self.session.cdp_client_for_node(node)
-        params = {'backendNodeId': node.backend_node_id}
+        params: Any = {'backendNodeId': node.backend_node_id}
         await cdp.cdp_client.send.DOM.scrollIntoViewIfNeeded(params=params, session_id=cdp.session_id)
         quads = (await cdp.cdp_client.send.DOM.getContentQuads(params=params, session_id=cdp.session_id)).get('quads') or []
         if not quads:
@@ -1097,7 +1097,7 @@ class WebDriver(Driver):
             session_id=cdp.session_id,
         )
 
-    async def _drag(self, cdp: Any, x: float, y: float, target: dict[str, Any]) -> ActionResult:
+    async def _drag(self, cdp: Any, x: float, y: float, target: dict[str, Any] | None) -> ActionResult:
         """Press, move in steps, release, as a hand does. A list sorted by script follows the mouse; an HTML5 drag (draggable=true)
         doesn't start from synthetic moves in a headless browser, so Chrome is asked to hand the drag over and it is dropped on the
         target the same way a real one would be."""
@@ -1119,7 +1119,7 @@ class WebDriver(Driver):
             end = await self._aim(target, through_covers=True)
             if not isinstance(end, tuple):
                 await self._mouse(cdp, 'mouseReleased', x, y)
-                return ActionResult(False, error=f'{component_name(target)} has no place on screen')
+                return ActionResult(False, error=f'{component_name(target or {})} has no place on screen')
             _, to_x, to_y = end
             await self._move_to(cdp, to_x, to_y, held=True, least=DRAG_STEPS)
             if self._drag_data is not None:
@@ -1130,7 +1130,7 @@ class WebDriver(Driver):
             await self._mouse(cdp, 'mouseReleased', to_x, to_y)
         finally:
             await client.send.Input.setInterceptDrags(params={'enabled': False}, session_id=cdp.session_id)
-        return ActionResult(True, content=f'dropped on {component_name(target)}')
+        return ActionResult(True, content=f'dropped on {component_name(target or {})}')
 
     def _read_beyond_the_viewport(self) -> None:
         """browser-use skips elements over 1000 px off screen, which suits an LLM choosing one action but not learning a whole page.
@@ -1361,21 +1361,21 @@ class WebDriver(Driver):
             pass  # without Pillow, or for an image it can't read, the full-size JPEG is still small enough
         return shot
 
-    async def _live_state(self, control: dict[str, Any], script: str = _LIVE_STATE_JS, *args: Any) -> Any:
+    async def _live_state(self, control: dict[str, Any] | None, script: str = _LIVE_STATE_JS, *args: Any) -> Any:
         """What the element really holds right now. None if it can't be read, like inside some iframes."""
-        node = self._nodes.get(control.get('index'))
+        node = self._nodes.get((control or {}).get('index'))
         if node is None:
             return None
         try:
             cdp = await self.session.cdp_client_for_node(node)
-            resolved = await cdp.cdp_client.send.DOM.resolveNode(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
-            result = await cdp.cdp_client.send.Runtime.callFunctionOn(
-                params={
+            resolved: Any = await cdp.cdp_client.send.DOM.resolveNode(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
+            result: Any = await cdp.cdp_client.send.Runtime.callFunctionOn(
+                params=cast(Any, {
                     'objectId': resolved['object']['objectId'],
                     'functionDeclaration': script,
                     'returnByValue': True,
                     **({'arguments': [{'value': a} for a in args]} if args else {}),
-                },
+                }),
                 session_id=cdp.session_id,
             )
             return result['result']['value']
@@ -1912,7 +1912,7 @@ async def start_web_driver(
         browser_profile=BrowserProfile(
             headless=headless,
             keep_alive=False,
-            allowed_domains=[urlsplit(url).hostname],
+            allowed_domains=[urlsplit(url).hostname or ''],
             minimum_wait_page_load_time=0.3,
             wait_for_network_idle_page_load_time=0.7,
             storage_state=storage_state,

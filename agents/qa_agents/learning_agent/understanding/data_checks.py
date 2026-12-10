@@ -78,4 +78,4 @@ class DataChecks:
 
     def summary(self, goals: dict[str, str]) -> list[str]:
         rows = self.db.execute('SELECT flow, kind, passed, detail FROM data_checks WHERE website = ? ORDER BY passed, run DESC LIMIT 10', (self.website,)).fetchall()
-        return [f"Data check ({'passed' if r['passed'] else 'FAILED'}): {goals.get(r['flow'], r['flow'])[:50]}: {r['detail'][:100]}" for r in rows]
+        return [f"Data check ({'passed' if r['passed'] else 'FAILED'}): {(goals.get(r['flow']) or r['flow'])[:50]}: {r['detail'][:100]}" for r in rows]

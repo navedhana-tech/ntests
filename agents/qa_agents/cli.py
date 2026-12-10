@@ -766,7 +766,7 @@ async def test_api(project: Project, args: argparse.Namespace) -> int:
     headers = dict(h.split(':', 1) for h in args.header or [] if ':' in h)
     headers = {k.strip(): v.strip() for k, v in headers.items()}
     memory = LearningMemory(copy_memory(project.dir, run_dir), project.host) if package else None
-    sign_in = None
+    sign_in = None  # pyright: ignore[reportAssignmentType]
     if package and not headers:
         factory = browser_factory(url, memory, project.dir, run_dir, headless=not args.watch, allow_forms=allow_forms, profile=project.profile())
         learned_way = browser_sign_in(package, factory)
@@ -1185,7 +1185,7 @@ def _version() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
     # On Windows a browser's pipes closed at exit print "I/O operation on closed pipe" tracebacks that mean nothing: hidden
     default_hook = sys.unraisablehook
     sys.unraisablehook = lambda u: None if 'closed pipe' in str(u.exc_value) else default_hook(u)

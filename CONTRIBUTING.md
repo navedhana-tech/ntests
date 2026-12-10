@@ -20,8 +20,10 @@ cd backend; python -m pytest -q; cd ..
 cd apps\desktop; pnpm build; cd ..\..                            # type-checks the screens, then builds them
 ```
 
-CI also type-checks the Python with pyright in basic mode (`pyrightconfig.json`). Fix what it finds; silence a single
-line with a reason only when the checker is wrong.
+CI also type-checks the Python with pyright in basic mode (`pyrightconfig.json`; `python -m pyright -p pyrightconfig.json`
+locally, installed with the dev extras). It reports 0 errors: keep it there. Fix what it finds; silence a single line with a
+reason only when the checker is wrong. Tests are left out, as their fakes stand in for drivers by shape, and the learning
+agent's parts (judge, explorer, executor) don't check attributes, which live on the whole agent.
 
 Changes to how the agents find, judge or report things also run the benches in `agents/benches` (local sites with
 answer keys) and keep each at its bar: every planted bug found that was found before, and no false alarm.

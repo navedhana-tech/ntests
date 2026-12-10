@@ -24,6 +24,7 @@ from qa_agents.learning_agent.understanding.site_state import SIGNED_IN
 WORKFLOW, FEATURE, VALIDATION, ACCESS, DATA, API, COMPONENT, BEHAVIOUR, PAGE = (
     'workflow', 'feature', 'validation', 'access', 'data', 'api', 'component', 'behaviour', 'page')
 CONFIRMABLE, REVIEW = 'confirmable', 'review'
+Weight = Literal['confirmable', 'review']
 MAX_CALLERS_OF_A_FEATURE = 3  # controls or page loads calling one endpoint; more is the site's background, like analytics
 
 
@@ -99,7 +100,7 @@ class _Knowledge:
         holding = sorted((j['steps'] for j in self.journeys if flow_id in j['steps']), key=len)
         return holding[0][:holding[0].index(flow_id)] if holding else []
 
-    def weight_of(self, flow_id: str) -> str:
+    def weight_of(self, flow_id: str) -> Weight:
         claim = self.outcome.get(flow_id)
         return CONFIRMABLE if claim and claim['status'] == OBSERVED else REVIEW
 
@@ -401,7 +402,7 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
                     'outcome': outcome, 'expect': 'shows_message'}
 
         def check(technique: str, goal: str, steps: list[dict[str, Any]], expected: str, field: dict[str, Any], refused: bool = True,
-                  weight: str = CONFIRMABLE) -> None:
+                  weight: Weight = CONFIRMABLE) -> None:
             designed = plan(goal, steps, 'error' if refused else 'success')
             if designed['id'] in covered:
                 return
@@ -431,13 +432,13 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
                       f"Refused: {wrong!r} is not what {name} takes, by {_source(field, 'pattern' if field.get('pattern') else 'type')}", field)
             text = field['type'] in PLAIN_TEXT
             limits = dict(field['rules'])
-            shortest = field.get('minlength') or limits.get('min_length')
-            longest = field.get('maxlength') or limits.get('max_length')
-            if text and str(shortest or '').isdigit() and int(shortest) > 1:
+            shortest = str(field.get('minlength') or limits.get('min_length') or '')
+            longest = str(field.get('maxlength') or limits.get('max_length') or '')
+            if text and shortest.isdigit() and int(shortest) > 1:
                 n = int(shortest)
                 check('boundary', f'Enter {n - 1} characters in {name} (fewest {n}) and use {op["name"]}', [*others(field), step(field, 'a' * (n - 1))],
                       f'Refused: {name} takes at least {n} characters, by {_source(field, "minlength")}', field)
-            if text and str(longest or '').isdigit():
+            if text and longest.isdigit():
                 n = int(longest)
                 if field.get('maxlength') is None:  # HTML's maxlength stops typing at n, so one more is testable only where the site says it
                     check('boundary', f'Enter {n + 1} characters in {name} (most {n}) and use {op["name"]}', [*others(field), step(field, 'a' * (n + 1))],
