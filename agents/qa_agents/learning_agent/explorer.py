@@ -389,9 +389,10 @@ class Explorer:
         """Planned at the start, while the session is fresh. A confirm run gets what produces its need queued just before it."""
         queue: list[tuple[str, LearnedFlow]] = []
         flows = self.memory.flows()
-        # A visit sent to one page checks what is on that page first, as the budget for checks may run out before the rest
+        # A visit sent to one page checks only what is on that page (and what a check there needs first): checks elsewhere would
+        # take the budget the page was given, and wait for a visit of their own
         sent_to = page_type_of(self.start_url) if urlsplit(self.start_url).path.strip('/') else None
-        for kind, flow in sorted(self.memory.experiments.plan(self.facts), key=lambda planned: planned[1].page != sent_to):
+        for kind, flow in [planned for planned in self.memory.experiments.plan(self.facts) if sent_to is None or planned[1].page == sent_to]:
             if kind == CONFIRM:
                 for fact in self.memory.state.missing_for(flow.id, self.facts):
                     producer = self.memory.state.producer_for(fact, flows)
