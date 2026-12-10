@@ -39,7 +39,7 @@ def test_practice_sites_need_every_finding_reviewed_and_under_two_percent_false(
     out = tmp_path / 'run'
     out.mkdir()
     summary = {f's{i}': {'steps': {k: {} for k in range(8)}, 'confirmed': [{'title': f't{i}{j}'} for j in range(20)]} for i in range(5)}
-    (tmp_path / 'real_sites_results.jsonl').write_text(json.dumps({'out': str(out), 'summary': summary}) + '\n', encoding='utf-8')
+    (tmp_path / 'real_sites_results.jsonl').write_text(json.dumps({'out': str(out), 'forms': True, 'summary': summary}) + '\n', encoding='utf-8')
     monkeypatch.setattr(readiness, 'WORKSPACE', tmp_path)
     assert 'not reviewed' in readiness.practice_sites()[2]
     review = {s: {f['title']: 'real' for f in v['confirmed']} for s, v in summary.items()}

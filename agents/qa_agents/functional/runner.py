@@ -593,9 +593,9 @@ def copy_memory(site_dir: Path, run_dir: Path) -> Path:
 
 
 def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headless: bool = False, allow_forms: bool = True, profile: Any = None,
-                    keep_session: bool = False, ask_before_risky: int = 0, keyboard_only: bool = False) -> Any:
+                    keep_session: bool = False, ask_before_risky: int = 0, keyboard_only: bool = False, passwords: bool = True) -> Any:
     """What run_case() calls for each case: a browser of its own, with the learning agent's safety gate and runner on the test
-    run's memory. Forms only where the caller allows them, as for the learning agent."""
+    run's memory. Forms only where the caller allows them, as for the learning agent; passwords (so accounts) only with passwords."""
     from qa_agents.drivers.web import start_web_driver
     from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
     from qa_agents.learning_agent.approvals import Approvals
@@ -611,7 +611,7 @@ def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headle
 
     async def start() -> tuple[Any, Any, Any]:
         gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname or ''], allow_custom_ports=parts.port is not None,
-                                                        defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
+                                                        defer_ambiguous_submissions=not allow_forms, allow_credentials=passwords or bool(profile and profile.credentials)))
         browser = await start_web_driver(url, gate, headless=headless, files_dir=run_dir / 'agent_files', downloads_path=run_dir / 'agent_files' / 'downloads',
                                          storage_state=session_file(site_dir) if keep_session else None, allow_forms=allow_forms,
                                          approvals=Approvals(site_dir, wait_seconds=ask_before_risky) if ask_before_risky else None, vision=vision_from_env(),

@@ -109,10 +109,10 @@ def keyboard_bar(records: list[dict]) -> int:
 
 def practice_sites() -> Line:
     what = 'Practice sites: false alarms under 2%'
-    full = [r for r in history('real_sites_results.jsonl') if len(r.get('summary') or {}) == 5
+    full = [r for r in history('real_sites_results.jsonl') if r.get('forms') and len(r.get('summary') or {}) >= 5
             and all(len(site.get('steps') or {}) >= 8 for site in r['summary'].values())]
     if not full:
-        return what, False, 'no full run of the five sites (benches/run_real_sites.py)'
+        return what, False, 'no full run of the practice sites with forms on (benches/run_real_sites.py --forms)'
     run = full[-1]
     out = Path(run['out'])
     review_path = out / 'review.json'

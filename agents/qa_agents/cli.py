@@ -145,7 +145,8 @@ def cmd_project_add(args: argparse.Namespace) -> int:
     host = urlsplit(args.url).hostname
     if not host:
         raise SystemExit('The url must be absolute, like https://www.example.com/')
-    project.save({'name': args.name, 'url': args.url, 'host': host, 'allow_forms': args.allow_forms, 'upload_files': args.upload_file,
+    project.save({'name': args.name, 'url': args.url, 'host': host, 'allow_forms': args.allow_forms, 'no_accounts': args.no_accounts,
+                  'upload_files': args.upload_file,
                   'field_values': {}, 'visits': args.visits, 'actions': args.actions, 'created': datetime.now().isoformat(timespec='seconds')})
     console.print(f'Added project [bold]{args.name}[/] for {args.url} (forms {"allowed" if args.allow_forms else "not allowed"}).')
     console.print(f'Next: qa project login {args.name}   (if the site needs a login), then: qa learn {args.name}')
@@ -159,6 +160,8 @@ def cmd_project_edit(args: argparse.Namespace) -> int:
         config['url'], config['host'] = args.url, urlsplit(args.url).hostname or config['host']
     if args.allow_forms is not None:
         config['allow_forms'] = args.allow_forms
+    if args.no_accounts is not None:
+        config['no_accounts'] = args.no_accounts
     config['upload_files'] = [f for f in config.get('upload_files', []) + args.upload_file if f not in args.no_upload_file]
     for field in args.field or []:
         keyword, _, value = field.partition('=')
@@ -168,6 +171,12 @@ def cmd_project_edit(args: argparse.Namespace) -> int:
             config[key] = getattr(args, key)
     project.save(config)
     return cmd_project_show(argparse.Namespace(name=args.name))
+
+
+def _passwords(config: dict) -> bool:
+    """May the agents type passwords, so make test accounts and sign in with them? Yes, unless the project says no accounts
+    (forms on a site somebody else runs, say). A login the owner saved is typed either way: the profile carries it."""
+    return not config.get('no_accounts')
 
 
 def _given_password(args: argparse.Namespace) -> str:
@@ -195,7 +204,8 @@ def _given_project(args: argparse.Namespace) -> Project:
     config = project.load() if project.exists else {'name': args.name, 'upload_files': [], 'visits': 2, 'actions': DEFAULT_ACTIONS,
                                                     'created': datetime.now().isoformat(timespec='seconds')}
     fields = dict(item.split('=', 1) for item in args.field if '=' in item)
-    project.save({**config, 'url': args.url, 'host': host, 'allow_forms': args.allow_forms, 'field_values': fields or config.get('field_values') or {}})
+    project.save({**config, 'url': args.url, 'host': host, 'allow_forms': args.allow_forms, 'no_accounts': args.no_accounts,
+                  'field_values': fields or config.get('field_values') or {}})
     return project
 
 
@@ -249,7 +259,7 @@ def cmd_project_list(args: argparse.Namespace) -> int:
 def cmd_project_show(args: argparse.Namespace) -> int:
     project = need(args.name)
     config, info = project.load(), _summary(project)
-    rows = [('Site', config['url']), ('Forms', 'allowed' if config.get('allow_forms') else 'not allowed'),
+    rows = [('Site', config['url']), ('Forms', 'allowed' if config.get('allow_forms') else 'not allowed'), ('Test accounts', 'none' if config.get('no_accounts') else 'allowed'),
             ('Login', f"saved ({project.login().get('username')})" if project.login() else 'none'),
             ('Upload files', ', '.join(config.get('upload_files') or []) or 'none'),
             ('Fixed field values', ', '.join(f'{k}={v}' for k, v in (config.get('field_values') or {}).items()) or 'none'),
@@ -302,7 +312,7 @@ def _learn_options(project: Project, args: argparse.Namespace) -> argparse.Names
     config = project.load()
     return argparse.Namespace(url=config['url'], actions=args.actions or config.get('actions', DEFAULT_ACTIONS), headless=not args.watch,
                               allow_forms=bool(config.get('allow_forms')) or is_local_dev_host(config['url']), allow_scripts=False,
-                              upload_file=config.get('upload_files') or [], vision=False, no_prompt_library=False, allow_test_passwords=True,
+                              upload_file=config.get('upload_files') or [], vision=False, no_prompt_library=False, allow_test_passwords=_passwords(config),
                               keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0),
                               keyboard_only=getattr(args, 'keyboard_only', False), pace=getattr(args, 'pace', None))
 
@@ -636,7 +646,7 @@ async def test(project: Project, args: argparse.Namespace) -> int:
         project.dir,
         run_dir,
         headless=not args.watch,
-        allow_forms=allow_forms,
+        allow_forms=allow_forms, passwords=_passwords(config),
         profile=profile,
         keep_session=not getattr(args, 'fresh_browser', False),
         ask_before_risky=getattr(args, 'ask_before_risky', 0),
@@ -745,6 +755,7 @@ async def test_api(project: Project, args: argparse.Namespace) -> int:
     catalog = package.read('application_data/api_catalog.json') if package else []
     operations = package.read('behaviour/operations.json') if package and 'behaviour/operations.json' in package.manifest.get('files', []) else []
     endpoints = endpoints_from(catalog, read_openapi(args.openapi) if args.openapi else None)
+    allow_forms = allow_forms and _passwords(config)  # ponytail: no accounts means no API writes at all; skip only sign-up endpoints if writes are wanted
     cases = draft(endpoints, operations, allow_writes=allow_forms)
     if not cases:
         events.emit('fatal', 'No API test cases: no endpoint is known. Learn the site, or give --openapi')
@@ -768,7 +779,8 @@ async def test_api(project: Project, args: argparse.Namespace) -> int:
     memory = LearningMemory(copy_memory(project.dir, run_dir), project.host) if package else None
     sign_in = None  # pyright: ignore[reportAssignmentType]
     if package and not headers:
-        factory = browser_factory(url, memory, project.dir, run_dir, headless=not args.watch, allow_forms=allow_forms, profile=project.profile())
+        factory = browser_factory(url, memory, project.dir, run_dir, headless=not args.watch, allow_forms=allow_forms, profile=project.profile(),
+                                  passwords=_passwords(config))
         learned_way = browser_sign_in(package, factory)
 
         async def sign_in() -> dict | None:
@@ -1006,6 +1018,7 @@ def parser() -> argparse.ArgumentParser:
         """What a program that runs the agents, like the desktop app, passes instead of keeping a qa project up to date itself."""
         p.add_argument('--url', help='Make the project, or update it, with this start URL first')
         p.add_argument('--allow-forms', action='store_true', help='With --url: the site may be sent forms')
+        p.add_argument('--no-accounts', action='store_true', help='No test accounts: never type a password, so no sign-ups and no signing in, unless you saved a login')
         p.add_argument('--field', action='append', default=[], metavar='NAME=VALUE', help='With --url: a value a field must get. Repeat for more')
         p.add_argument('--json', action='store_true', help='Also print what happens as JSON lines (docs/AGENT_PROTOCOL.md)')
 
@@ -1015,6 +1028,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('name')
     p.add_argument('url', help='Where the agents start, like the home or sign-in page')
     p.add_argument('--allow-forms', action='store_true', help='Let the agents send forms and make test accounts. Only for sites you may test')
+    p.add_argument('--no-accounts', action='store_true', help='No test accounts: never type a password, so no sign-ups and no signing in, unless you saved a login')
     p.add_argument('--upload-file', action='append', default=[], help='A file the agents may upload, like a photo. Repeat for more')
     p.add_argument('--visits', type=int, default=2, help='Visits per qa learn (default 2)')
     p.add_argument('--actions', type=int, default=DEFAULT_ACTIONS, help=f'Most actions per visit (default {DEFAULT_ACTIONS})')
@@ -1023,6 +1037,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--url')
     p.add_argument('--allow-forms', dest='allow_forms', action='store_true', default=None)
     p.add_argument('--no-forms', dest='allow_forms', action='store_false')
+    p.add_argument('--no-accounts', dest='no_accounts', action='store_true', default=None)
+    p.add_argument('--accounts', dest='no_accounts', action='store_false')
     p.add_argument('--upload-file', action='append', default=[])
     p.add_argument('--no-upload-file', action='append', default=[])
     p.add_argument('--field', action='append', help='A value to type in fields matching a keyword: --field "phone=5550100"')
