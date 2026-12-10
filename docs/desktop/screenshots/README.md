@@ -71,3 +71,9 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 64-restyle-overview-dark.jpg | A project's Overview in the calmer look: status dots in place of coloured top bars (demo data) |
 | 65-restyle-home-light.jpg | Home in the light theme (demo data) |
 | 66-restyle-bugs-light.jpg | The Bugs board in the light theme: severity shows on the badge only (demo data) |
+| 67-lab-home.jpg | The "Quality lab" look the person picked: deep navy, violet for the agent, teal for passing work, Sora and IBM Plex Mono, the icon rail (demo data) |
+| 68-lab-overview.jpg | A project's Overview in the Quality lab look: the No-go surface, status dots, mono labels (demo data) |
+| 69-lab-release.jpg | The Release tab: the gate's verdict large under a RELEASE GATE label (demo data) |
+| 70-lab-office-list.jpg | The Live office: the staff strip with status rings (violet working, amber needs you, teal done today), then each person (demo data) |
+| 71-lab-run.jpg | A test run: the conversation, and on the right the agent's screen in a browser frame, the brief and progress (demo data) |
+| 72-lab-home-light.jpg | Home in the light theme of the same look (demo data) |

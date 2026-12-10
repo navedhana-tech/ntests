@@ -5,7 +5,7 @@ import type { Agent, Plan, Run } from "../../api/types";
 import { PageHeader, useApp } from "../../components/Shell";
 import { StaffCard } from "../../components/staff";
 import { Button, duration, timeAgo } from "../../components/ui";
-import { roleOf } from "../../words";
+import { roleOf, STAFF_STATES } from "../../words";
 import { SetupCard } from "../Home";
 import { nowDoing } from "../workorder/say";
 import { atAGlance, nextStart, staffNow, STUCK_SECONDS, type Live, type Watched } from "./live";
@@ -14,8 +14,8 @@ import { Office } from "./Office";
 
 type View = "office" | "list";
 const VIEW_KEY = "ntests.floor.view";
-/** The Floor's view, remembered on this computer; the List for anyone who asked for less motion, until they choose. */
-const firstView = (): View => (localStorage.getItem(VIEW_KEY) as View | null) ?? (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "list" : "office");
+/** The Floor's view, remembered on this computer; the List until someone picks the Office. */
+const firstView = (): View => (localStorage.getItem(VIEW_KEY) as View | null) ?? "list";
 
 const QUIET = ["output", "summary"];
 
@@ -92,6 +92,31 @@ function ComingUp({ plans, runs }: { plans: Plan[]; runs: Run[] }) {
   );
 }
 
+/** Everyone on duty as one row of chips; the ring says what they're doing: violet working, amber needs you, teal done today. */
+function StaffStrip({ agents, live, now }: { agents: Agent[]; live: Live; now: number }) {
+  const navigate = useNavigate();
+  const today = new Date(now).toDateString();
+  return (
+    <div className="staff-strip" role="list" aria-label="The team now">
+      {agents.filter((a) => a.enabled).map((a) => {
+        const role = roleOf(a);
+        const { state, jobs, last } = staffNow(a, live, now);
+        const done = state === "free" && last?.status === "completed" && new Date(last.endedAt ?? last.startedAt).toDateString() === today;
+        const ring = done ? "pass" : STAFF_STATES[state].tone;
+        const word = done ? "Done today" : STAFF_STATES[state].label;
+        const initials = role.title.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+        return (
+          <button key={a.folder + a.id} role="listitem" className={`staff-chip ring-${ring}${state === "working" ? " staff-chip-live" : ""}`}
+            onClick={() => navigate(jobs[0] ? `/runs/${jobs[0].detail.run.id}` : "/team")} title={`${role.title}: ${word}`}>
+            <span className="staff-chip-avatar" aria-hidden="true">{initials}</span>
+            <span className="staff-chip-text"><span className="truncate">{role.title}</span><span className="staff-chip-state">{word}</span></span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /** The home screen: what needs you, who is working on what right now, today, and what's coming up. */
 export function Floor() {
   const { live, projects, openNewProject } = useApp();
@@ -118,6 +143,7 @@ export function Floor() {
       <PageHeader title="Live office" subtitle="What your team is doing right now, and what waits on you."
         actions={projects.length === 0 ? <Button kind="primary" onClick={openNewProject}><Plus size={15} /> Add a project</Button> : undefined} />
       <SetupCard />
+      {live.agents && <StaffStrip agents={staff} live={live} now={now} />}
       <section aria-labelledby="needs-you">
         <h2 className="section-title" id="needs-you">Needs you{needs.length > 0 && <span className="count-pill">{needs.length}</span>}</h2>
         <NeedsList needs={needs} empty="Nothing needs you right now." />

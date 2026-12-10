@@ -33,6 +33,7 @@ function Verdict({ v }: { v: ReleaseVerdict }) {
       <section className={`card release-call release-${c.tone}`} aria-label={`Build ${v.build}: ${c.label}`}>
         <Icon size={22} className={`tone-${c.tone}`} />
         <div className="grow">
+          <div className="label release-eyebrow">Release gate</div>
           <div className="release-word">{c.label} <span className="muted">· build {v.build}</span></div>
           <p className="muted">{c.says}</p>
           <p className="small muted">Decided {timeAgo(v.at)}{v.comparedWith ? ` · compared with build ${v.comparedWith}, the last that passed` : " · no earlier build passed to compare with"}</p>

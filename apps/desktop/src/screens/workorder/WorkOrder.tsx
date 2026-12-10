@@ -212,10 +212,10 @@ export function WorkOrder() {
                 <Stat label="Didn't work" value={count((e) => e.verdict === "did_not_work" && e.kind === "flow_result")} tone="fail" />
                 <Stat label="Held back" hint="Actions the safety rules refused, like paying or deleting" value={count((e) => e.kind === "refused")} tone="warn" />
                 <Stat label="Rules learned" value={count((e) => e.kind === "understood" && !!e.rule)} />
-                <Stat label="Tickets filed" value={findings.length} tone={findings.length ? "fail" : undefined} />
+                <Stat label="Bugs filed" value={findings.length} tone={findings.length ? "fail" : undefined} />
               </> : <>
                 <Stat label="Pages checked" value={count((e) => e.kind === "page_understood")} />
-                <Stat label="Tickets filed" value={findings.length} tone={findings.length ? "fail" : undefined} />
+                <Stat label="Bugs filed" value={findings.length} tone={findings.length ? "fail" : undefined} />
                 <Stat label="High" value={findings.filter((e) => e.severity === "high").length} tone="fail" />
                 <Stat label="Medium" value={findings.filter((e) => e.severity === "medium" || !e.severity).length} tone="warn" />
                 <Stat label="Low" value={findings.filter((e) => e.severity === "low").length} />

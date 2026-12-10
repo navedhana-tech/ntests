@@ -54,9 +54,15 @@ export function AgentScreen({ runId, events, running }: { runId: string; events:
   if (!latest) return null;
   return (
     <div className="card agent-screen">
-      <h3><Monitor size={15} /> {running ? "On their screen" : "Last on their screen"}</h3>
-      {src ? <img src={src} alt={`The page ${latest.text || ""} as the agent saw it`} /> : <div className="agent-screen-empty small muted">Loading the picture…</div>}
-      <span className="small muted mono truncate">{latest.text}</span>
+      <div className="agent-screen-head">
+        {running && <span className="live-dot" aria-hidden="true" />}
+        <h3><Monitor size={15} /> {running ? "On their screen" : "Last on their screen"}</h3>
+        <span className="label faint">{running ? "Live" : "Saved"} · {shots.length} shot{shots.length === 1 ? "" : "s"}</span>
+      </div>
+      <div className="browser-frame">
+        <div className="browser-bar" aria-hidden="true"><i /><i /><span className="browser-url mono truncate">{latest.text || "the page"}</span></div>
+        {src ? <img src={src} alt={`The page ${latest.text || ""} as the agent saw it`} /> : <div className="agent-screen-empty small muted">Loading the picture…</div>}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
-import { Activity, Bug, Circle, ClipboardList, Factory, FolderPlus, Home as HomeIcon, Inbox as InboxIcon, LayoutGrid, ListOrdered, Search, Settings as SettingsIcon, Users, type LucideIcon } from "../icons";
+import { Bug, ClipboardList, Factory, Home as HomeIcon, Inbox as InboxIcon, LayoutGrid, ListOrdered, Search, Settings as SettingsIcon, Users, type LucideIcon } from "../icons";
 import { VIEWS, useViewAsState, type ViewAs } from "./viewAs";
 import { Guide } from "./Guide";
 import { HelpCircle } from "../icons";
@@ -79,18 +79,10 @@ export function useApp(): AppContext {
 export function Logo({ size = 22 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="7" style={{ fill: "var(--text)" }} />
-      <path d="M9 23V9l7 9" fill="none" style={{ stroke: "var(--bg)" }} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="m16 18 7-9v14" fill="none" style={{ stroke: "var(--bg)" }} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <rect width="32" height="32" rx="9" style={{ fill: "var(--accent)" }} />
+      <path d="M10 23v-9.5a4.5 4.5 0 0 1 9 0V23" fill="none" style={{ stroke: "var(--accent-ink)" }} strokeWidth="3.2" strokeLinecap="round" />
     </svg>
   );
-}
-
-function projectDot(p: ProjectSummary): { tone: string; label: string } {
-  if (p.running) return { tone: "info", label: "The team is working on it now" };
-  if (!p.overview) return { tone: "muted", label: "Nobody has visited it yet" };
-  if (p.overview.flowsBroken > 0 || p.openFindings > 0) return { tone: "fail", label: `${p.openFindings} new bug${p.openFindings === 1 ? "" : "s"}` };
-  return { tone: "pass", label: "No new bugs" };
 }
 
 export function Shell() {
@@ -147,7 +139,6 @@ export function Shell() {
   const model = health?.checks.find((c) => c.name === "Model");
   const [viewAs, setViewAs] = useViewAsState();
   const value: AppContext = { projects, reloadProjects, health, reloadHealth, toast, openNewProject: () => setNewProject(true), live, viewAs, setViewAs };
-  const client = viewAs === "client";
 
   return (
     <Ctx.Provider value={value}>
@@ -165,42 +156,28 @@ export function Shell() {
             <ThemeButton choice={theme.choice} cycle={theme.cycle} />
           </div>
         </header>
-        <nav className="sidebar" aria-label="Main">
+        <nav className="rail" aria-label="Main">
           {MENU[viewAs].map((group, g) => (
-            <div key={g} className="nav-group">
+            <div key={g} className="rail-group">
               {group.map((id) => {
                 const n = NAV[id];
                 const Icon = n.icon;
+                const count = n.count && waiting > 0 ? waiting : 0;
                 return (
-                  <NavLink key={id} to={n.to} end={n.end} className="nav-item">
-                    <Icon size={16} /> <span className="grow">{n.label}</span>
-                    {n.count && waiting > 0 && <span className="nav-count" aria-label={`${waiting} waiting on you`}>{waiting}</span>}
+                  <NavLink key={id} to={n.to} end={n.end} className="rail-item" title={n.label} aria-label={count ? `${n.label}, ${count} waiting on you` : n.label}>
+                    <Icon size={20} />
+                    {count > 0 && <span className="rail-count" aria-hidden="true">{count}</span>}
+                    <span className="rail-tip" aria-hidden="true">{n.label}</span>
                   </NavLink>
                 );
               })}
             </div>
           ))}
-          <div className="nav-section">
-            <span>Projects</span>
-            {!client && <button className="icon-btn" title="New project" aria-label="New project" onClick={() => setNewProject(true)}><FolderPlus size={15} /></button>}
-          </div>
-          <div className="nav-projects">
-            {projects.length === 0 && <p className="nav-empty">No projects yet.</p>}
-            {projects.map((p) => {
-              const dot = projectDot(p);
-              return (
-                <NavLink key={p.project.id} to={`/p/${p.project.id}`} className="nav-item nav-project" title={dot.label}>
-                  {p.running ? <Activity size={13} className={`tone-${dot.tone} pulse`} /> : <Circle size={9} className={`dot tone-${dot.tone}`} fill="currentColor" />}
-                  <span className="truncate">{p.project.name}</span>
-                </NavLink>
-              );
-            })}
-          </div>
-          <div className="sidebar-foot">
-            <NavLink to="/settings" className="nav-item"><SettingsIcon size={16} /> Settings</NavLink>
-            <button className="health-line" onClick={() => navigate("/settings")} title={model?.detail}>
-              <Circle size={8} fill="currentColor" className={health === undefined ? "tone-muted" : health?.ready ? (model?.ok ? "tone-pass" : "tone-warn") : "tone-fail"} />
-              {health === undefined ? "Checking readiness" : !health ? "Backend not answering" : !health.ready ? "The team needs setting up" : model?.ok ? "Team ready, model answering" : "Team ready, model starts with a test run"}
+          <div className="rail-foot">
+            <NavLink to="/settings" className="rail-item" title="Settings" aria-label="Settings"><SettingsIcon size={20} /><span className="rail-tip" aria-hidden="true">Settings</span></NavLink>
+            <button className="rail-health" onClick={() => navigate("/settings")} title={health === undefined ? "Checking readiness" : !health ? "Backend not answering" : !health.ready ? "The team needs setting up" : model?.ok ? "Team ready, model answering" : "Team ready, model starts with a test run"}
+              aria-label="Team readiness">
+              <span className={`rail-health-dot ${health === undefined ? "tone-muted" : health?.ready ? (model?.ok ? "tone-pass" : "tone-warn") : "tone-fail"}`} />
             </button>
           </div>
         </nav>
