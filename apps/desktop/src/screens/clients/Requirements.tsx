@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Briefcase, CheckCircle2, FileText, Plus, Radio, Send, ShieldAlert, ShieldCheck, Trash2, Undo2 } from "../../icons";
+import { Briefcase, CheckCircle2, FileText, Plus, Radio, Send, ShieldAlert, ShieldCheck, Trash2, Undo2, Upload } from "../../icons";
+import { readRequirements } from "./readFile";
 import { api } from "../../api/client";
 import type { Agent, Project, Question, Requirement, RequirementKind, TestPlan } from "../../api/types";
 import { useApp } from "../../components/Shell";
@@ -42,6 +43,20 @@ export function Requirements({ project }: { project: Project }) {
   const [plan, setPlan] = useState<TestPlan | null>();
   const [draft, setDraft] = useState<TestPlan>();
   const [text, setText] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [reading, setReading] = useState("");
+  const takeFile = async (file: File) => {
+    setReading(file.name);
+    try {
+      const read = await readRequirements(file);
+      setText((t) => (t.trim() ? `${t.trim()}\n\n${read}` : read).slice(0, 20000));
+      toast(`Read ${file.name}: check the text, then hand it over`, "pass");
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    } finally {
+      setReading("");
+    }
+  };
   const [writing, setWriting] = useState(false);
   const [busy, setBusy] = useState<"" | "plan" | "save" | "sign">("");
 
@@ -108,7 +123,15 @@ export function Requirements({ project }: { project: Project }) {
           {plan && <Button small kind="ghost" onClick={() => setWriting(false)}><Undo2 size={13} /> Back to the plan</Button>}
         </div>
         <p>What does the client want tested? Paste their user stories, acceptance criteria or release notes, one requirement per line if you can. I'll plan who tests what and ask what I need to know. Nothing starts before you sign the plan off.</p>
-        <textarea className="input" rows={10} value={text} placeholder={EXAMPLE} maxLength={20000} onChange={(e) => setText(e.target.value)} aria-label="The client's requirements" />
+        <div className={`drop-zone${dragging ? " dragging" : ""}`} onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
+          onDrop={(e) => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f) void takeFile(f); }}>
+          <textarea className="input" rows={10} value={text} placeholder={EXAMPLE} maxLength={20000} onChange={(e) => setText(e.target.value)} aria-label="The client's requirements" />
+          <div className="drop-bar small muted">
+            <Upload size={13} /> Or drop a Word, PDF, Markdown or text file here, or
+            <label className="link">choose one<input type="file" hidden accept=".docx,.pdf,.md,.markdown,.txt,.csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) void takeFile(f); e.target.value = ""; }} /></label>
+            {reading && <span>· reading {reading}…</span>}
+          </div>
+        </div>
         <div className="toolbar">
           <span className="small muted grow">I read them with the local model, which can take a minute.</span>
           <Button kind="primary" busy={busy === "plan"} disabled={!text.trim()} onClick={handOver}><Send size={14} /> Hand to the Project manager</Button>

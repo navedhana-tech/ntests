@@ -174,3 +174,11 @@ def test_the_server_answers_only_with_its_token_from_an_allowed_origin_and_serve
         connection.close()
     finally:
         backend.stop()
+
+
+def test_judge_build_needs_results_and_a_name(home):
+    shop = _project()
+    with pytest.raises(Error, match='No results for build 42'):
+        api.dispatch('judge_build', {'projectId': shop['id'], 'build': '42'})
+    with pytest.raises(Error, match='Name the build'):
+        api.dispatch('judge_build', {'projectId': shop['id'], 'build': ' '})

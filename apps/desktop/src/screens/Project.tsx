@@ -10,10 +10,12 @@ import { useRole } from "../components/staff";
 import { PlansTab } from "./Plans";
 import { FlowsTab, JourneysTab, LearnedTab, PagesTab } from "./Knowledge";
 import { FindingsTab } from "./Findings";
-import { ProjectSettings } from "./ProjectSettings";
+import { ProjectSettings, TestDataTab } from "./ProjectSettings";
 import { Requirements } from "./clients/Requirements";
 import { Coverage } from "./clients/Coverage";
 import { ProjectOverview } from "./clients/ProjectOverview";
+import { Builds } from "./clients/Builds";
+import { SiteMapGrid } from "./clients/SiteMap";
 import { Release } from "./clients/Release";
 import { openExternal } from "./util";
 
@@ -128,14 +130,14 @@ function RunsTab({ project }: { project: ProjectT }) {
   );
 }
 
-type Tab = "overview" | "requirements" | "coverage" | "release" | "tickets" | "sitemap" | "history" | "lines" | "report" | "settings";
-type SiteView = "flows" | "pages" | "journeys" | "learned";
+type Tab = "overview" | "requirements" | "coverage" | "release" | "builds" | "tickets" | "sitemap" | "history" | "lines" | "report" | "data" | "settings";
+type SiteView = "map" | "flows" | "pages" | "journeys" | "learned";
 /** Tabs before the client page was regrouped, so old links (notifications, bookmarks) still land well */
 const OLD: Record<string, [Tab, SiteView?]> = {
   brief: ["overview"], findings: ["tickets"], runs: ["history"], plans: ["lines"],
   flows: ["sitemap", "flows"], pages: ["sitemap", "pages"], journeys: ["sitemap", "journeys"], learned: ["sitemap", "learned"],
 };
-const TABS: Tab[] = ["overview", "settings", "requirements", "coverage", "release", "tickets", "sitemap", "history", "lines", "report"];
+const TABS: Tab[] = ["overview", "settings", "requirements", "coverage", "release", "builds", "tickets", "sitemap", "history", "lines", "report", "data"];
 
 /** How the site's results changed between visits: what broke and what was fixed, newest visit first. */
 function Changes({ u }: { u: Understanding }) {
@@ -189,7 +191,7 @@ export function Project() {
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab") ?? "overview";
   const [tab, oldView] = OLD[asked] ?? [TABS.includes(asked as Tab) ? (asked as Tab) : "overview"];
-  const view = (params.get("view") as SiteView) ?? oldView ?? "flows";
+  const view = (params.get("view") as SiteView) ?? oldView ?? "map";
   const setTab = (t: Tab, v?: SiteView) => setParams(v ? { tab: t, view: v } : { tab: t }, { replace: true });
   const navigate = useNavigate();
   const { projects, toast, live, viewAs } = useApp();
@@ -231,18 +233,20 @@ export function Project() {
     requirements: { label: "Requirements" },
     coverage: { label: "What was tested" },
     release: { label: "Release" },
+    builds: { label: "Builds and trends" },
     tickets: { label: "Bugs", count: summary?.openFindings },
     sitemap: { label: "Site map", count: u?.pages.length },
     history: { label: "Test runs" },
     lines: { label: "Pipelines" },
     report: { label: "Report" },
+    data: { label: "Logins and data" },
     settings: { label: "Settings" },
   };
   // Each kind of user's tabs, most used first; a tab reached by a link shows even when the view leaves it out
   const order: Record<typeof viewAs, Tab[]> = {
-    client: ["overview", "release", "tickets", "coverage", "report"],
-    manager: ["overview", "requirements", "coverage", "release", "tickets", "lines", "history", "report", "settings"],
-    developer: ["overview", "tickets", "history", "sitemap", "coverage", "release", "lines", "settings"],
+    client: ["overview", "release", "builds", "tickets", "coverage", "report"],
+    manager: ["overview", "requirements", "coverage", "release", "builds", "tickets", "sitemap", "lines", "history", "report", "data", "settings"],
+    developer: ["overview", "tickets", "history", "builds", "sitemap", "coverage", "release", "lines", "data", "settings"],
   };
   const shown = order[viewAs].includes(tab) ? order[viewAs] : [...order[viewAs], tab];
   const tabs = shown.map((id) => ({ id, ...all[id] }));
@@ -293,8 +297,10 @@ export function Project() {
         <Coverage u={u} runs={(live.runs ?? []).filter((r) => r.projectId === p.id)} tickets={tickets.data ?? []}
           onStart={(agent) => setRunOpen({ agent })} onTests={playwright} testsBusy={testsBusy} />
       ) : tab === "release" ? <Release project={p} /> :
+        tab === "builds" ? <Builds project={p} u={u} /> :
         tab === "tickets" ? <FindingsTab project={p} /> :
         tab === "lines" ? <PlansTab project={p} /> :
+        tab === "data" ? <TestDataTab project={p} testAccounts={u?.testAccounts ?? []} onSaved={project.reload} /> :
         tab === "report" ? <Report project={p} /> :
         tab === "history" ? (
           <div className="stack">
@@ -305,11 +311,11 @@ export function Project() {
         ) : needsU((u) => (
           <div className="stack">
             <div className="segmented" role="tablist" aria-label="Site map">
-              {([["flows", "Flows"], ["pages", "Pages"], ["journeys", "Journeys"], ["learned", "What the analyst learned"]] as [SiteView, string][]).map(([id, label]) => (
+              {([["map", "Map"], ["flows", "Flows"], ["pages", "Pages"], ["journeys", "Journeys"], ["learned", "What the analyst learned"]] as [SiteView, string][]).map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={view === id} className={view === id ? "active" : ""} onClick={() => setTab("sitemap", id)}>{label}</button>
               ))}
             </div>
-            {view === "pages" ? <PagesTab u={u} /> : view === "journeys" ? <JourneysTab u={u} /> : view === "learned" ? <LearnedTab project={p} u={u} /> : <FlowsTab u={u} />}
+            {view === "map" ? <SiteMapGrid u={u} tickets={tickets.data ?? []} onOpenPage={() => setTab("sitemap", "pages")} /> : view === "pages" ? <PagesTab u={u} /> : view === "journeys" ? <JourneysTab u={u} /> : view === "learned" ? <LearnedTab project={p} u={u} /> : <FlowsTab u={u} />}
           </div>
         ))}
       {runOpen && <RunModal project={p} agent={runOpen.agent} onClose={() => setRunOpen(false)} />}

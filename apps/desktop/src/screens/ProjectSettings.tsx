@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { KeyRound, Lock, Mail, Plus, Trash2, X } from "../icons";
+import { KeyRound, Lock, Mail, Plus, Trash2, Users, X } from "../icons";
 import { api } from "../api/client";
 import type { Project, ProjectInput, TestData } from "../api/types";
 import { useApp } from "../components/Shell";
@@ -123,6 +123,34 @@ function FieldValues({ value, onChange }: { value: Record<string, string>; onCha
   );
 }
 
+/** A project's test login, test inbox and fixed values, and the accounts the Site analyst met, as one tab. */
+export function TestDataTab({ project, testAccounts, onSaved }: { project: Project; testAccounts: [string, number][]; onSaved: () => void }) {
+  const { toast } = useApp();
+  const saveValues = async (fieldValues: Record<string, string>) => {
+    try {
+      await api.updateProject(project.id, { name: project.name, url: project.url, environment: project.environment, allowForms: project.allowForms, fieldValues, notes: project.notes });
+      onSaved();
+      toast("Saved", "pass");
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    }
+  };
+  return (
+    <div className="stack narrow">
+      <Logins project={project} onChanged={onSaved} />
+      <div className="card">
+        <h3><Users size={15} /> Roles</h3>
+        <p className="muted small">The kinds of account the Site analyst met on the site, and how often. Testing what each role, like admin, editor or viewer, may see and do needs one login per role: the team signs in with the one test login above for now.</p>
+        {testAccounts.length ? (
+          <ul className="list">{testAccounts.map(([who, n]) => <li key={who} className="row"><strong>{who}</strong><span className="grow" /><span className="muted small">seen {n} {n === 1 ? "time" : "times"}</span></li>)}</ul>
+        ) : <p className="muted small">None met yet.</p>}
+      </div>
+      <TestInbox project={project} />
+      <FieldValues value={project.fieldValues} onChange={saveValues} />
+    </div>
+  );
+}
+
 export function ProjectSettings({ project, onSaved }: { project: Project; onSaved: () => void }) {
   const { reloadProjects, toast } = useApp();
   const navigate = useNavigate();
@@ -158,9 +186,11 @@ export function ProjectSettings({ project, onSaved }: { project: Project; onSave
         <ProjectForm value={input} onChange={setInput} />
         <div className="card-foot"><span className="grow" /><Button kind="primary" onClick={() => save()} busy={busy} disabled={!input.name.trim() || !!urlProblem(input.url)}>Save changes</Button></div>
       </div>
-      <Logins project={project} onChanged={onSaved} />
-      <TestInbox project={project} />
-      <FieldValues value={input.fieldValues} onChange={(fieldValues) => { const next = { ...input, fieldValues }; setInput(next); save(next); }} />
+      <div className="card">
+        <h3><KeyRound size={15} /> Logins and test data</h3>
+        <p className="muted small">The test login, the test inbox and fixed values have their own tab now.</p>
+        <div className="card-foot"><span className="grow" /><Button onClick={() => navigate(`/p/${project.id}?tab=data`)}>Open Logins and data</Button></div>
+      </div>
       <div className="card card-danger">
         <h3>Remove this project</h3>
         <p className="muted small">Removes the project, its test runs, bug decisions and saved logins.</p>

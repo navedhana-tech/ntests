@@ -6,6 +6,7 @@ import { useApp } from "../../components/Shell";
 import { RoleBadge, useRole } from "../../components/staff";
 import { TICKET_KINDS, TicketCard } from "../../components/TicketCard";
 import { Badge, Button, Empty, Modal } from "../../components/ui";
+import { BugDetail } from "../../components/BugDetail";
 
 /** A bug ticket and the client it's about. */
 export type Ticket = Finding & { projectId: string };
@@ -145,12 +146,13 @@ export function Board({ tickets, showClient, onTriage }: {
         </div>
       )}
       {opened && (
-        <Modal wide title={`Ticket on ${clientName(opened.projectId)}`} onClose={() => setOpen(undefined)}
+        <Modal wide title={`Bug on ${clientName(opened.projectId)}`} onClose={() => setOpen(undefined)}
           footer={<Button kind="ghost" onClick={() => navigate(`/p/${opened.projectId}`)}>Open the project</Button>}>
           <TicketCard finding={opened} filedBy={role(opened.agent)} onTriage={async (status, note) => {
             await onTriage(opened, status, note);
             setOpen(undefined);
           }} />
+          <BugDetail finding={opened} projectId={opened.projectId} filedBy={role(opened.agent).title} agentId={opened.agent} />
         </Modal>
       )}
     </div>

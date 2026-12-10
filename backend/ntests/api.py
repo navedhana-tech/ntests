@@ -292,6 +292,12 @@ def decide_quarantine(project_id='', item_id='', decision='', note='', **_):
         return gate.decide_quarantine(store, project_id, item_id, decision, note)
 
 
+def judge_build(project_id='', build='', run_id='', **_):
+    """The release gate's verdict on a build, from the runs tagged with it or the run named; kept in the build history."""
+    with _Open() as store:
+        return gate.judge(store, store.project(project_id), build, run_id=run_id)
+
+
 def report_markdown(project_id='', **_):
     with _Open() as store:
         return report.markdown(store, store.project(project_id))
@@ -412,7 +418,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     'stop_run': stop_run,
     'resume_run': resume_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
     'list_findings': list_findings, 'triage_finding': triage_finding, 'pending_approvals': pending_approvals,
-    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'quarantine': quarantine,
+    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'judge_build': judge_build, 'quarantine': quarantine,
     'decide_quarantine': decide_quarantine, 'test_data': test_data, 'save_test_data': save_test_data,
     'export_report': export_report, 'data_folder': data_folder, 'notifications': notifications,
     'mark_notifications_read': mark_notifications_read, 'clear_notifications': clear_notifications, 'about': about,
@@ -422,7 +428,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
 }
 
 # The arguments a command may take, by their camelCase name, with the type each must have (None: any JSON)
-_TEXT = ('text', 'path', 'id', 'projectId', 'runId', 'findingId', 'keyword', 'value', 'status', 'note', 'imapHost', 'imapUser', 'imapPassword', 'totpSecret')
+_TEXT = ('text', 'path', 'id', 'projectId', 'runId', 'build', 'findingId', 'keyword', 'value', 'status', 'note', 'imapHost', 'imapUser', 'imapPassword', 'totpSecret')
 _FLAGS = ('vision', 'forgetSite', 'enabled', 'allowed', 'quick')
 _COUNTS = ('days', 'limit', 'offset', 'imapPort')
 _SHAPES = {'input': ProjectInput, 'options': RunOptions, 'settings': Settings}

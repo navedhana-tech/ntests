@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Check, Copy, ShieldAlert, ShieldCheck, ShieldX } from "../../icons";
+import { Check, Copy, Gauge, ShieldAlert, ShieldCheck, ShieldX } from "../../icons";
 import { api } from "../../api/client";
 import type { GateItem, Project, ReleaseCall, ReleaseVerdict } from "../../api/types";
 import { useApp } from "../../components/Shell";
-import { Badge, Empty, ErrorBox, Loading, Stat, timeAgo, useLoad } from "../../components/ui";
+import { useRole } from "../../components/staff";
+import { Badge, Button, Empty, ErrorBox, Field, Loading, Modal, Stat, timeAgo, useLoad } from "../../components/ui";
 
 const CALL: Record<ReleaseCall, { label: string; tone: string; icon: typeof ShieldCheck; says: string }> = {
   go: { label: "Go", tone: "pass", icon: ShieldCheck, says: "Nothing found stops this build. Ship it." },
@@ -101,14 +102,65 @@ function Verdict({ v }: { v: ReleaseVerdict }) {
   );
 }
 
-/** How to get a verdict: the gate runs from the command line, on work tagged with a build. */
-function HowTo({ project }: { project: Project }) {
+/** Judges a build from here: the build's name and the test run it is judged on, newest finished first. */
+function JudgeBuild({ project, onClose, onJudged }: { project: Project; onClose: () => void; onJudged: () => void }) {
+  const { toast } = useApp();
+  const runs = useLoad(() => api.listRuns(project.id, 30), [project.id]);
+  const role = useRole();
+  // Testers' finished runs first: the Site analyst's visits leave nothing the gate can weigh
+  const done = (runs.data ?? []).filter((r) => r.status !== "running")
+    .sort((a, b) => Number(!a.agentId || a.agentId === "learning") - Number(!b.agentId || b.agentId === "learning") || Number(a.status !== "completed") - Number(b.status !== "completed"));
+  const [build, setBuild] = useState("");
+  const [runId, setRunId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const run = runId || done[0]?.id || "";
+  const judge = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const v = await api.judgeBuild(project.id, build.trim(), run);
+      toast(`Build ${v.build}: ${CALL[v.verdict].label}`, v.verdict === "go" ? "pass" : v.verdict === "no_go" ? "fail" : "info");
+      onJudged();
+      onClose();
+    } catch (e) {
+      const said = (e as Error).message;
+      setError(said.startsWith("No results for build") ? "That test run left no results the gate can weigh. Pick a run by a tester, like the Functional tester, or one a pipeline ran from the test plan." : said);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Judge this build" onClose={onClose} footer={<>
+      <Button kind="ghost" onClick={onClose}>Cancel</Button>
+      <Button kind="primary" onClick={judge} busy={busy} disabled={!build.trim() || !run}><Gauge size={14} /> Judge it</Button>
+    </>}>
+      <div className="stack">
+        <p className="muted">The release gate weighs what the team found on this build: every P0 requirement passed, no confirmed high bug, no new regression, few flaky tests. The verdict is kept in the build history.</p>
+        <Field label="Build" hint="The version or commit you are about to ship, like 1.4.2 or a1b2c3d.">
+          <input className="input mono" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="1.4.2" autoFocus />
+        </Field>
+        <Field label="Judged on the test run" hint="Its results are tagged with the build.">
+          <select className="input" value={run} onChange={(e) => setRunId(e.target.value)} disabled={!done.length}>
+            {!done.length && <option>No finished test run yet</option>}
+            {done.map((r) => <option key={r.id} value={r.id}>{new Date(r.startedAt).toLocaleString()} · {role(r.agentId || "learning").title} · {r.status}</option>)}
+          </select>
+        </Field>
+        {error && <p className="tone-fail selectable">{error}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+/** How to get a verdict: from here, or from the command line on work tagged with a build. */
+function HowTo({ project, onJudge }: { project: Project; onJudge: () => void }) {
   const { toast } = useApp();
   const command = `ntests gate "${project.name}" --build <build id>`;
   return (
     <Empty icon={<ShieldCheck size={28} />} title="No build judged yet" action={
       <>
-        <p>Tag the team's work with the build (<span className="mono">ntests run --build</span>), then ask for the verdict from your pipeline:</p>
+        <Button kind="primary" onClick={onJudge}><Gauge size={14} /> Judge this build</Button>
+        <p>Or from your pipeline: tag the team's work with the build (<span className="mono">ntests run --build</span>), then ask for the verdict from your pipeline:</p>
         <button className="code-copy mono" onClick={() => navigator.clipboard.writeText(command).then(() => toast("Copied", "pass"))}>
           {command} <Copy size={13} />
         </button>
@@ -124,15 +176,18 @@ function HowTo({ project }: { project: Project }) {
 export function Release({ project }: { project: Project }) {
   const { data, error, loading, reload } = useLoad(() => api.releaseGates(project.id), [project.id]);
   const [picked, setPicked] = useState(0);
+  const [judging, setJudging] = useState(false);
+  const judge = judging && <JudgeBuild project={project} onClose={() => setJudging(false)} onJudged={() => { setPicked(0); reload(); }} />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (loading && !data) return <Loading />;
-  if (!data?.length) return <HowTo project={project} />;
+  if (!data?.length) return <><HowTo project={project} onJudge={() => setJudging(true)} />{judge}</>;
   const v = data[Math.min(picked, data.length - 1)];
   return (
     <div className="release">
+      {judge}
       <Verdict v={v} />
       <aside className="card release-builds" aria-label="Builds">
-        <h3>Builds</h3>
+        <div className="card-title-row"><h3>Builds</h3><Button small kind="primary" onClick={() => setJudging(true)}><Gauge size={13} /> Judge a build</Button></div>
         <ul>
           {data.map((b, i) => (
             <li key={`${b.build}-${b.at}`}>

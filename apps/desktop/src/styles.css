@@ -854,3 +854,31 @@ kbd { font: 11px var(--mono); background: var(--raised); border: 1px solid var(-
 .live-now .browser-frame img { aspect-ratio: 16 / 9; object-fit: cover; object-position: top; }
 .live-now-empty { flex-direction: row; align-items: center; gap: 12px; padding: 14px 16px; border-style: dashed; }
 .row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+
+/* Builds and trends: one flat bar per visit */
+.tone-bg-pass { background: var(--pass); } .tone-bg-fail { background: var(--fail); } .tone-bg-warn { background: var(--warn); } .tone-bg-muted { background: var(--line-strong); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 3px 0 8px; vertical-align: 0; }
+.trend { display: flex; align-items: flex-end; gap: 4px; height: 180px; padding-top: 8px; }
+.trend-col { flex: 1; min-width: 8px; max-width: 40px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 4px; }
+.trend-bar { display: flex; flex-direction: column; border-radius: 2px; overflow: hidden; min-height: 2px; }
+.trend-bar span { display: block; }
+.trend-label { font: 10px var(--mono); color: var(--faint); text-align: center; }
+
+/* Site map: a tile per page, its left edge saying what testing found */
+.map-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.map-tile { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; text-align: left; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: 4px; cursor: pointer; min-width: 0; }
+.map-tile:hover { background: var(--hover); }
+.map-bugs { border-left-color: var(--fail); } .map-fine { border-left-color: var(--pass); }
+.map-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.map-purpose { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.map-facts { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); }
+
+/* A bug's window: how it broke, step by step, and what to do next */
+.bug-detail { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.steps-replay { margin: 6px 0; padding-left: 22px; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.steps-replay li::marker { color: var(--faint); font-family: var(--mono); }
+
+/* Requirements: paste, or drop a file */
+.drop-zone { display: flex; flex-direction: column; border-radius: 4px; outline: 1px dashed transparent; outline-offset: 3px; }
+.drop-zone.dragging { outline-color: var(--accent); }
+.drop-bar { display: flex; align-items: center; gap: 6px; padding-top: 6px; }

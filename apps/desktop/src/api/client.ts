@@ -134,6 +134,8 @@ export const api = {
   agentReport: (projectId: string) => call<string | null>("agent_report", { projectId }),
   /** The release gate's verdicts on a client's builds, newest first (made by `ntests gate`) */
   releaseGates: (projectId: string) => call<ReleaseVerdict[]>("release_gates", { projectId }),
+  /** The release gate's verdict on a build, from the run named (tagged with the build); kept in the build history */
+  judgeBuild: (projectId: string, build: string, runId: string) => call<ReleaseVerdict>("judge_build", { projectId, build, runId }),
   reportMarkdown: (projectId: string) => call<string>("report_markdown", { projectId }),
   exportReport: (projectId: string) => call<string>("export_report", { projectId }),
   dataFolder: () => call<string>("data_folder"),
