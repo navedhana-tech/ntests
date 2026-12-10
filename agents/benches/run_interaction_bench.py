@@ -155,9 +155,15 @@ async def main() -> int:
         for bug in bugs:
             print(f'  {bug.id} {bug.severity:8} {bug.status:22} {bug.title[:90]}')
     print(f'Coverage gaps reported: {gaps}')
+    keyboard_score = None
     if args.keyboard_only:
         mouse_only = [n for n in chosen if WIDGETS[n].mouse_only]
         reported = [n for n in mouse_only if any(p == WIDGETS[n].page or p.startswith(WIDGETS[n].page + '/') for p in keyboard)]
+        # A page reported that holds no mouse-only widget is the keyboard check's false alarm
+        wrong = [p for p in keyboard if not any(p == WIDGETS[n].page or p.startswith(WIDGETS[n].page + '/') for n in mouse_only)]
+        keyboard_score = {'found': len(reported), 'planted': len(mouse_only), 'false_alarms': len(wrong), 'alarms': wrong}
+        if wrong:
+            print(f'Keyboard-only false alarms: {", ".join(wrong)}')
         print(f'Keyboard-only: {len(reported)} of {len(mouse_only)} mouse-only widgets reported ({", ".join(reported) or "none"}); '
               f'missed: {", ".join(sorted(set(mouse_only) - set(reported))) or "none"}')
         for page, found in sorted(keyboard.items()):
@@ -165,7 +171,8 @@ async def main() -> int:
     history = DATA_HOME / 'interaction_bench_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
         output.write(json.dumps({'at': datetime.now(UTC).isoformat(), 'label': args.label, 'keyboard_only': args.keyboard_only,
-                                 'rows': rows, 'false_alarms': len(false_alarms), 'gaps': gaps, 'keyboard': keyboard, 'events': widgets.events}) + '\n')
+                                 'rows': rows, 'false_alarms': len(false_alarms), 'gaps': gaps, 'keyboard': keyboard, 'keyboard_score': keyboard_score,
+                                 'events': widgets.events}) + '\n')
     print(f'Saved to {history}; site folder {site_dir}')
     return 0
 

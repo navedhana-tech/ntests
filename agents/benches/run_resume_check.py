@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 AGENTS = Path(__file__).resolve().parents[1]
@@ -97,6 +98,10 @@ def main() -> int:
         for what, ok in checks.items():
             print(f"{'ok  ' if ok else 'FAIL'} {what}")
         print(f'{len(saved)} saved before the kill, {len(ids)} results in all; log: {log}')
+        from qa_agents.paths import DATA_HOME
+        with open(DATA_HOME / 'resume_check_results.jsonl', 'a', encoding='utf-8') as out:
+            out.write(json.dumps({'at': datetime.now(UTC).isoformat(), 'saved_before_kill': len(saved), 'results': len(ids), 'cases': total,
+                                  'checks': checks, 'passed': all(checks.values()), 'log': str(log)}) + '\n')
         return 0 if all(checks.values()) else 1
     finally:
         site.stop()
