@@ -70,6 +70,22 @@ def test_a_flow_needing_a_missing_state_gets_its_producer_run_first(tmp_path):
     memory.close()
 
 
+def test_a_refused_input_is_not_a_missing_state(tmp_path):
+    """Upload refused a file of the wrong type, then took a good one after a sign-in: the sign-in is not what it needed."""
+    memory = LearningMemory(tmp_path, 'site')
+    upload = button('Upload', 'upload')
+    memory.remember_controls_understood([upload])
+    memory.add_flow('http://x/upload', 'Upload a photo', 3, [{'component': component_id(upload), 'name': 'Upload', 'value': ''}], 'llm')
+    flow = memory.flows()[0]
+    memory.state.learn(flow.id, 'did_not_work', set(), set(), refused_input=True)
+    memory.state.learn(flow.id, 'worked', {'signed_in', 'cookie:session'}, {'signed_in', 'cookie:session'})
+    assert memory.state.of(flow.id).requires == []
+    # Refused for want of a session (401 or 403) still is one
+    memory.state.learn(flow.id, 'did_not_work', set(), set(), refused_unauthorised=True, refused_input=True)
+    assert memory.state.of(flow.id).requires == ['signed_in']
+    memory.close()
+
+
 class StoringBasketBrowser(FakeBrowser):
     """The basket lives in the browser's storage, as on many sites: Review says empty until Add has stored something."""
 

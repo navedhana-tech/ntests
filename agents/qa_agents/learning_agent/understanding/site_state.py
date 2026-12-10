@@ -91,12 +91,16 @@ class SiteState:
         )
         self.db.commit()
 
-    def learn(self, flow_id: str, verdict: str, before: set[str], after: set[str], refused_unauthorised: bool = False) -> None:
-        """What one run of a flow says about the state it needs and leaves behind."""
+    def learn(self, flow_id: str, verdict: str, before: set[str], after: set[str], refused_unauthorised: bool = False, refused_input: bool = False) -> None:
+        """What one run of a flow says about the state it needs and leaves behind. A failure where the site refused what was sent,
+        like a file of the wrong type, says nothing about state: it is neither a need learned when it later works, nor against one."""
         state = self.of(flow_id)
         gained = after - before
         if gained:
             state.produces = sorted(set(state.produces) | gained)
+        if verdict == 'did_not_work' and refused_input and not refused_unauthorised:
+            self._save(flow_id, state)
+            return
         if verdict == 'did_not_work':
             if refused_unauthorised and SIGNED_IN not in before:
                 # 401 or 403 means the server wants to know who is asking, whatever language the page is in

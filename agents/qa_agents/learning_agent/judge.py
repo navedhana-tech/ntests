@@ -78,7 +78,7 @@ class Judge:
         self._revise_beliefs(flow, verdict, self.taught_by_flow)
         # The site now holds something new: kept in the browser (cookies, storage), or accepted by its server, like a new account
         accepted = [c for c in end.api_calls if c not in start.api_calls and c.get('method') not in ('GET', 'OPTIONS') and 200 <= (c.get('status') or 0) < 400]
-        changed_facts = await self._learn_state(flow, verdict, start, end)
+        changed_facts = await self._learn_state(flow, verdict, start, end, refused_input=tone == ERROR)
         changed_session = bool(accepted) or changed_facts or (bool(self.state_before) and await self.driver.session_state() != self.state_before)
         if changed_session:
             self.done_this_session.append(flow.id)
@@ -188,7 +188,7 @@ class Judge:
         facts = facts_from_storage(await self.driver.storage_state() or {}) | self.memory.state.server_facts()
         return facts | {SIGNED_IN} if self.signed_in else facts
 
-    async def _learn_state(self, flow: LearnedFlow, verdict: str, start: PageView, end: PageView) -> bool:
+    async def _learn_state(self, flow: LearnedFlow, verdict: str, start: PageView, end: PageView, refused_input: bool = False) -> bool:
         """What this flow needed and changed. Signing in is a flow with a password that worked and left something in the browser,
         like a session token. Registering usually leaves nothing there, so it isn't taken for signing in."""
         new_calls = [c for c in end.api_calls if c not in start.api_calls]
@@ -260,7 +260,7 @@ class Judge:
             if sign_in is not None:
                 self.retried_after_sign_in.add(flow.id)
                 self.experiment_queue[:0] = [('setup', sign_in), ('setup', flow)]
-        self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
+        self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised, refused_input=refused_input and not refused_session)
         if self.submitted is not None:
             self.memory.state.note_touched(
                 flow.id, {page_type_of(urlsplit(str(c.get('url'))).path) for c in new_calls if str(c.get('method')).upper() in WRITE_METHODS}
