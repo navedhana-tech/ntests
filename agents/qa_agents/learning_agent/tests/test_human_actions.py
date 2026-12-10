@@ -100,6 +100,41 @@ def test_keyboard_only_reaches_with_tab_uses_with_keys_and_reports_what_it_canno
     memory.close()
 
 
+
+def test_keyboard_only_opens_a_read_only_picker_by_its_choices_showing_never_by_typing():
+    import asyncio
+
+    from qa_agents.drivers.base import NOT_BY_KEYBOARD
+    from qa_agents.drivers.web import WebDriver
+
+    driver = WebDriver(None, None)
+    driver.keyboard_only = True
+    shown = {'count': 3, 'opens_on': None}
+    typed = []
+
+    async def focus(control):
+        return True
+
+    async def key(name, modifiers=0):
+        if name == shown['opens_on']:
+            shown['count'] = 34  # a calendar's days
+
+    async def visible():
+        return shown['count']
+
+    async def read_only(control, script='', *args):
+        return 'readOnly' in script
+
+    async def type_into(control, value, way):
+        typed.append(value)
+    driver._focus_by_keys, driver._key, driver._visible_controls, driver._live_state, driver._type_into = focus, key, visible, read_only, type_into
+    day = {'tag_name': 'input', 'ax_name': 'Day', 'attributes': {}}
+    run = lambda action: asyncio.run(driver._by_keyboard(action, day, '2026-12-05', 'http://x/date'))
+    assert run('input').refused == NOT_BY_KEYBOARD and not typed, 'a picker the keys do not open is a finding, and nothing is typed into it'
+    shown['opens_on'] = 'Space'
+    assert run('click').succeeded, 'its days showing on Space is it opening'
+    assert driver.take_keyboard_findings()[0]['rule'] == 'keyboard-no-response'
+
 def test_html_alone_proposes_dragging_a_sortable_list_and_opening_a_context_menu(tmp_path):
     from qa_agents.knowledge.memory_graph import component_id
     from qa_agents.learning_agent.explorer import structural_flows

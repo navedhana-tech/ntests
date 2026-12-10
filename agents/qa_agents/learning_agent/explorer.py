@@ -365,6 +365,9 @@ class Explorer:
         # Then one journey end to end, the one run least recently
         self.journey, self.journey_verdicts = self.memory.journeys.next_to_run(), []
         by_id = {f.id: f for f in flows}
+        # A visit sent to one page is about that page: a journey elsewhere would take its budget, so only one through it runs
+        if self.journey is not None and sent_to and all(by_id[step].page != sent_to for step in self.journey.steps if step in by_id):
+            self.journey = None
         if self.journey is not None:
             say('journey', f'  Journey planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)', text=f'planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)')
             steps = [by_id[step] for step in self.journey.steps if step in by_id]

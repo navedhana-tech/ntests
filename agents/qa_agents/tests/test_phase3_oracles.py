@@ -116,3 +116,22 @@ def test_what_the_keyboard_could_not_do_stands_after_a_later_visit(tmp_path):
     rules = {i['rule'] for q in memory.quality.latest() for i in q['issues']}
     assert rules == {'keyboard-drag-only', 'missing-label'}
     memory.close()
+
+
+def test_a_visit_sent_to_one_page_runs_no_journey_that_misses_it(tmp_path):
+    from qa_agents.learning_agent.learning_agent import LearningAgent
+    from qa_agents.learning_agent.learning_memory import LearningMemory
+    from qa_agents.learning_agent.llm_advisor import LlmAdvisor
+    from qa_agents.learning_agent.understanding.journeys import Journey
+
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/combo', 'Ship to a city', 5, [{'component': 'ship'}], 'llm')
+    memory.add_flow('http://x/canvas', 'Start the game', 5, [{'component': 'start'}], 'llm')
+    ship, start = (next(f for f in memory.flows() if f.goal == g) for g in ('Ship to a city', 'Start the game'))
+    for page, through in (('http://x/canvas', None), ('http://x/combo', ship.id)):
+        memory.journeys.next_to_run = lambda: Journey('j', 'Ship somewhere', [ship.id])
+        agent = LearningAgent(None, memory, LlmAdvisor(None, memory), page)
+        agent.facts = set()
+        agent._plan_experiments()
+        assert (agent.journey.steps[0] if agent.journey else None) == through
+    memory.close()

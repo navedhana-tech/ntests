@@ -706,13 +706,13 @@ class WebDriver(Driver):
             return ActionResult(True, content='opened its menu with Shift+F10')
         if action == 'double_click':
             return self._keyboard_finding(control, 'keyboard-double-click-only', 'needs a double click', url)
-        if action == 'input':
-            await self._type_into(control, value, 'keys')
-            return ActionResult(True, content='typed with the keyboard')
         # Clicking a field, its label or a frame only puts the focus there. A read-only field is no such field: it is a picker,
-        # like a calendar, and must open with Enter or Space as it does on a click
+        # like a calendar, typed into by no one, and must open with Enter or Space as it does on a click
         attrs = control.get('attributes') or {}
         picker = action_kind(control) == 'input' and await self._live_state(control, 'function() { return !!this.readOnly; }') in (True, 'true')
+        if action == 'input' and not picker:
+            await self._type_into(control, value, 'keys')
+            return ActionResult(True, content='typed with the keyboard')
         if ((action_kind(control) == 'input' and not picker) or str(control.get('tag_name')).lower() in ('iframe', 'label')
                 or str(attrs.get('contenteditable')).lower() == 'true'):
             return ActionResult(True, content='focused with the keyboard')
