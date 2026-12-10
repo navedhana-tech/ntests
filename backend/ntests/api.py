@@ -147,6 +147,11 @@ def start_run(options: RunOptions, project_id='', listener: Listener = lambda u:
         return runner.start(store, paths.app_db(), store.project(project_id), options, listener)
 
 
+def resume_run(run_id='', listener: Listener = lambda u: None, **_):
+    with _Open() as store:
+        return runner.resume(store, paths.app_db(), run_id, listener)
+
+
 def stop_run(run_id='', **_):
     with _Open() as store:
         return runner.stop(store, run_id)
@@ -391,7 +396,8 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     'list_projects': list_projects, 'get_project': get_project, 'create_project': create_project, 'update_project': update_project,
     'delete_project': delete_project, 'save_login': save_login, 'remove_login': remove_login, 'start_run': start_run,
     'plan_tests': plan_tests, 'get_test_plan': get_test_plan, 'update_test_plan': update_test_plan, 'sign_off': sign_off,
-    'stop_run': stop_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
+    'stop_run': stop_run,
+    'resume_run': resume_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
     'list_findings': list_findings, 'triage_finding': triage_finding, 'pending_approvals': pending_approvals,
     'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'test_data': test_data, 'save_test_data': save_test_data,
     'export_report': export_report, 'data_folder': data_folder, 'notifications': notifications,

@@ -6,6 +6,7 @@ the log. The contract is in docs/ARCHITECTURE.md."""
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 import os
 import re
@@ -26,6 +27,7 @@ from ntests.store import Store, new_id, now
 
 CANCEL_GRACE = 30  # seconds a protocol 2 agent gets to stop by itself after a cancel, before it is killed
 INBOX_NAME = re.compile(r'[a-z][a-z0-9-]{0,40}\.md')  # an inbox file's name: no folders, nothing hidden
+CUT_SHORT = 75  # the exit code of an agent that stopped part way for a reason outside the site (qa_agents.cli)
 SILENCE = 60  # seconds of silence after which an agent that sends heartbeats (every 15 s) is presumed stuck
 
 
@@ -321,6 +323,8 @@ def builtin_command(agent: Agent, settings: Settings, project: Project, options:
         feature = values.get('feature')
         if isinstance(feature, str) and feature.strip():
             command += ['--feature', feature.strip()]
+        if on('resume', False):
+            command.append('--resume')
         if on('learnFirst', False):
             command.append('--learn-first')
         if not on('confirm', True):
@@ -458,6 +462,7 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
         pid=child.pid,
         log_path=str(log_path),
         build=options.build.strip(),
+        options=dataclasses.asdict(options),
     )
     store.insert_run(run)
     with _lock:
@@ -492,9 +497,12 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
             reader.join()
         log.file.close()
         summary = events.ending(seen, code, own_words)
+        status = 'completed' if code == 0 else 'interrupted' if cut_short(seen, code, log_path) else 'failed'
+        if status == 'interrupted':
+            summary = f'Cut short before it finished (exit code {code}). Resume it to carry on: what it did so far is kept.'
         ended_store = Store(db_path)
         try:
-            ended_store.finish_run(run_id, 'completed' if code == 0 else 'failed', code, summary)
+            ended_store.finish_run(run_id, status, code, summary)
             with _lock:
                 _watched.discard(run_id)
             ended = ended_store.run(run_id)
@@ -505,6 +513,39 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
 
     threading.Thread(target=wait, daemon=True).start()
     return run
+
+
+def cut_short(seen: list[Event], code: int | None, log_path: Path) -> bool:
+    """An agent killed from outside, like by a crash of the machine or a person ending its process, or one that said it stopped
+    part way (exit 75): it never said it was done or why it could not start, and did not fail in its own code (a traceback)."""
+    if code == CUT_SHORT:
+        return True
+    if any(e.kind in ('done', 'fatal') for e in seen):
+        return False
+    try:
+        return 'Traceback (most recent call last)' not in log_path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return True
+
+
+RESUMABLE = ('stopped', 'interrupted', 'failed')
+
+
+def resume(store: Store, db_path: Path, run_id: str, listener: Listener) -> Run:
+    """Carries on a run that ended early, as a new run in its group: a tester from the cases it had not finished, the learner
+    with the visits it had left. Others start again, as their work is short."""
+    old = store.run(run_id)
+    if old.status not in RESUMABLE:
+        raise Error('conflict', f'Only a run that stopped early can be resumed; this one is {old.status}.')
+    if not old.options:
+        raise Error('invalid', 'This run is older than resuming: start it again instead.')
+    options = RunOptions(**old.options)
+    if old.agent_id == LEARNER:
+        options.visits = max(1, options.visits - sum(e.kind == 'visit' for e in events_of(old)))
+    else:
+        options.values = {**options.values, 'resume': True}
+    options.group_id, options.after = old.group_id, None
+    return start(store, db_path, store.project(old.project_id), options, listener)
 
 
 def _watch_silence(run_id: str, log: _Log, seen: list[Event], listener: Listener, heard: _Heard) -> None:

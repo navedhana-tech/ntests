@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS notifications (
 # Columns added after the first release; an app.db made before gets them when opened
 ADDED = [('runs', "agent_id TEXT NOT NULL DEFAULT 'learning'"), ('runs', "group_id TEXT NOT NULL DEFAULT ''"),
          ('runs', "plan_id TEXT NOT NULL DEFAULT ''"), ('triage', 'visit INTEGER NOT NULL DEFAULT 0'),
-         ('projects', "platform TEXT NOT NULL DEFAULT 'web'"), ('runs', "build TEXT NOT NULL DEFAULT ''")]
+         ('projects', "platform TEXT NOT NULL DEFAULT 'web'"), ('runs', "build TEXT NOT NULL DEFAULT ''"),
+         ('runs', "options TEXT NOT NULL DEFAULT ''")]
 PLATFORMS = ('web', 'android', 'api')
 
 _counter = itertools.count()
@@ -69,7 +70,8 @@ def _run(row: sqlite3.Row) -> Run:
     return Run(id=row['id'], project_id=row['project_id'], agent_id=row['agent_id'], group_id=row['group_id'], plan_id=row['plan_id'],
                status=row['status'], visits=row['visits'], actions=row['actions'], headless=bool(row['headless']),
                allow_forms=bool(row['allow_forms']), vision=bool(row['vision']), started_at=row['started_at'], ended_at=row['ended_at'],
-               exit_code=row['exit_code'], pid=row['pid'], log_path=row['log_path'], summary=row['summary'] or '', build=row['build'] or '')
+               exit_code=row['exit_code'], pid=row['pid'], log_path=row['log_path'], summary=row['summary'] or '', build=row['build'] or '',
+               options=_json(row['options'], {}))
 
 
 def _plan(row: sqlite3.Row) -> Plan:
@@ -178,7 +180,7 @@ class Store:
 
     def insert_run(self, run: Run) -> None:
         row = dataclasses.asdict(run)
-        row.update(headless=int(run.headless), allow_forms=int(run.allow_forms), vision=int(run.vision))
+        row.update(headless=int(run.headless), allow_forms=int(run.allow_forms), vision=int(run.vision), options=json.dumps(run.options))
         self.db.execute(f"INSERT INTO runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
 
     def set_run_pid(self, id: str, pid: int) -> None:

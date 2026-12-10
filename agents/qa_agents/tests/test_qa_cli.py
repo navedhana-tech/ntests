@@ -99,3 +99,45 @@ def test_a_login_given_in_the_environment_is_used_and_never_written(home, monkey
     profile = qa_cli.Project('shop').profile()
     assert profile.value_for('Password') == 's3cret!' and profile.value_for('Email') == 'tester@example.com'
     assert not qa_cli.Project('shop').login_file.exists()
+
+
+def test_a_test_run_cut_short_carries_on_from_the_cases_it_had_not_finished(home, monkeypatch):
+    import argparse
+    import asyncio
+    from types import SimpleNamespace
+
+    from qa_agents.functional.cases import TestCase
+    from qa_agents.functional.runner import CaseResult
+
+    qa_cli.main(['project', 'add', 'shop', 'http://localhost:9/'])
+    project = qa_cli.Project('shop')
+    (project.dir / 'site_memory.db').write_bytes(b'')
+    cases = [TestCase(id=f'c{n}', kind='workflow', title=f'Case {n}', flows=[], pages=['/'], oracle={}, expected='works') for n in range(3)]
+    ran = []
+
+    async def run_case(case, *_, **__):
+        ran.append(case.id)
+        return CaseResult(case_id=case.id, title=case.title, kind=case.kind, status='passed', actual='ok', weight='confirmable', expected='works')
+
+    monkeypatch.setattr(qa_cli, 'ensure_llm_ready', lambda *a, **k: None)
+    monkeypatch.setattr(qa_cli, 'build_cases', lambda *a: list(cases))
+    monkeypatch.setattr(qa_cli, 'run_case', run_case)
+    monkeypatch.setattr(qa_cli, 'browser_factory', lambda *a, **k: None)
+    monkeypatch.setattr(qa_cli, 'KnowledgePackage', lambda path: SimpleNamespace(path=path))
+    monkeypatch.setattr(qa_cli, 'LearningMemory', lambda *a, **k: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(qa_cli, 'write_report', lambda *a, **k: project.dir / 'report.html')
+    monkeypatch.setattr(qa_cli, 'triage', lambda results, cases: [])
+    # A run killed after its first case: its knowledge and checkpoint are there, its results never written
+    cut = project.runs_dir / '20261210-010203'
+    (cut / 'knowledge').mkdir(parents=True)
+    done = CaseResult(case_id='c0', title='Case 0', kind='workflow', status='passed', actual='ok', weight='confirmable', expected='works')
+    (cut / qa_cli.CHECKPOINT).write_text(done.model_dump_json() + '\n{"case_id": "c1", "tit', encoding='utf-8')
+    assert qa_cli.unfinished_run(project, '') == cut and qa_cli.unfinished_run(project, 'sign-in') is None
+
+    args = argparse.Namespace(feature='', learn_first=False, no_learning=True, no_confirm=True, watch=False, resume=True, build='',
+                              username=None, password=None)
+    assert asyncio.run(qa_cli.test(project, args)) == qa_cli.DONE
+    assert ran == ['c1', 'c2'], 'the finished case is not run again; the half-written one is'
+    saved = json.loads((cut / 'results.json').read_text(encoding='utf-8'))
+    assert [r['case_id'] for r in saved['results']] == ['c0', 'c1', 'c2']
+    assert qa_cli.unfinished_run(project, '') is None, 'a finished run is not resumed again'

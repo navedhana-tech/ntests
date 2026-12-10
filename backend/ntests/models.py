@@ -118,6 +118,7 @@ class Run:
     pid: int | None = None
     summary: str = ''  # why it ended, in a sentence
     build: str = ''  # the build it tested, for the release gate (gate.py)
+    options: dict[str, Any] = field(default_factory=dict)  # the RunOptions it started with, so it can be resumed
 
 
 @dataclass

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { ArrowLeft, Square, Users } from "lucide-react";
+import { ArrowLeft, Play, Square, Users } from "lucide-react";
 import { api, onRunUpdate } from "../../api/client";
 import type { RunDetail, RunEvent } from "../../api/types";
 import { PageHeader, useApp } from "../../components/Shell";
@@ -136,6 +136,20 @@ export function WorkOrder() {
       setStopping(false);
     }
   };
+  // A run that ended early carries on as a new work order: a tester from its unfinished cases, the analyst with its visits left
+  const resumable = ["stopped", "interrupted", "failed"].includes(run.status);
+  const resume = async () => {
+    setStopping(true);
+    try {
+      const r = await api.resumeRun(run.id);
+      reloadProjects();
+      navigate(`/runs/${r.id}`);
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    } finally {
+      setStopping(false);
+    }
+  };
   const openTickets = () => navigate(`/p/${project.id}?tab=tickets`);
   const typing = running && !everyone ? {
     agent: run.agentId,
@@ -149,6 +163,7 @@ export function WorkOrder() {
         title={<><button className="icon-btn" onClick={() => navigate(`/p/${project.id}`)} aria-label="Back to the client"><ArrowLeft size={16} /></button> {project.name} <RunStatusBadge status={run.status} /></>}
         subtitle={<>{plan ? `Line ${plan.name}` : job ? "Job" : "Work order"} · {me.title} · started {new Date(run.startedAt).toLocaleString()} · {duration(run.startedAt, run.endedAt)}</>}
         actions={running ? <Button kind="danger" onClick={stop} busy={stopping}><Square size={13} /> Stop {me.title}</Button> :
+          resumable ? <Button onClick={resume} busy={stopping}><Play size={13} /> Resume where it stopped</Button> :
           learner ? <Button onClick={() => navigate(`/p/${project.id}`)}>See what the analyst learned</Button> :
           <Button onClick={openTickets}>See the bug tickets</Button>}
       />

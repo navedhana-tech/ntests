@@ -149,6 +149,20 @@ def cmd_run(store: Store, a) -> int:
     return follow(updates, store, project, a.json, a.no_fail, False)
 
 
+def cmd_resume(store: Store, a) -> int:
+    """Carries on a run that stopped early: from its last unfinished case, or with the visits it had left."""
+    old = store.run(a.run)
+    project = store.project(old.project_id)
+    updates: queue.Queue = queue.Queue()
+    started = runner.resume(store, paths.app_db(), old.id, updates.put)
+    if a.json:
+        print(json.dumps({'type': 'Started', 'run': wire(started)}, ensure_ascii=False), flush=True)
+    else:
+        print(f'Run {started.id} carries on {old.id} of {project.name}. Log: {started.log_path}')
+    _stop_on_ctrl_c(lambda s: runner.stop(s, started.id), 'Stopped. What the agents did so far is kept.')
+    return follow(updates, store, project, a.json, a.no_fail, False)
+
+
 def cmd_plan(store: Store, a) -> int:
     project = store.find_project(a.project)
     named = lambda name: next((p for p in store.plans(project.id) if p.name.lower() == name.lower() or p.id == name), None)
@@ -385,6 +399,11 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument('--set', action='append', default=[], metavar='NAME=VALUE', help='An option of the agent, like --set level=AAA')
     run.add_argument('--build', help='The build under test: the run and its results are tagged with it, for ntests gate')
 
+    resumed = sub.add_parser('resume', help='Carry on a run that stopped early, was cut short or failed, from where it got to')
+    resumed.add_argument('run', help='The run id, as ntests runs lists it')
+    resumed.add_argument('--no-fail', action='store_true', help='Exit 0 even when flows did not work')
+    resumed.add_argument('--json', action='store_true', help='One JSON object per line, for CI tools')
+
     plan = sub.add_parser('plan', help='Saved test plans: agents run one after another, by hand, from CI or on a schedule')
     plan_sub = plan.add_subparsers(dest='action', required=True)
     plan_sub.add_parser('list').add_argument('project')
@@ -464,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
         if command == 'clean':
             print(f'Deleted {housekeeping.delete_old_logs(store, a.days)} run logs older than {a.days} days')
             return 0
-        return {'doctor': cmd_doctor, 'agents': cmd_agents, 'settings': cmd_settings, 'project': cmd_project, 'run': cmd_run,
+        return {'doctor': cmd_doctor, 'agents': cmd_agents, 'settings': cmd_settings, 'project': cmd_project, 'run': cmd_run, 'resume': cmd_resume,
                 'plan': cmd_plan, 'runs': cmd_runs, 'show': cmd_show, 'findings': cmd_findings, 'serve': cmd_serve, 'gate': cmd_gate}[command](store, a)
     except (Error, Failed, OSError) as e:
         print(f'error: {e}', file=sys.stderr)

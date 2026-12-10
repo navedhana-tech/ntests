@@ -102,6 +102,8 @@ export const api = {
     call<TestData>("save_test_data", { projectId, ...data }),
   startRun: (projectId: string, options: RunOptions) => call<Run>("start_run", { projectId, options }),
   stopRun: (runId: string) => call<Run>("stop_run", { runId }),
+  /** Carries on a run that ended early, as a new run in its group */
+  resumeRun: (runId: string) => call<Run>("resume_run", { runId }),
   /** The Project manager's draft test plan from a client's requirements; asks the model, so it can take a minute */
   planTests: (projectId: string, text: string) => call<TestPlan>("plan_tests", { projectId, text }),
   getTestPlan: (projectId: string) => call<TestPlan | null>("get_test_plan", { projectId }),

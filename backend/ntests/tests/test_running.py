@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from ntests import Error, agents, findings, health, housekeeping, paths, plans, runner
+from ntests.events import Event
 from ntests.knowledge import Site
 from ntests.models import Plan, ProjectInput, RunOptions, Settings
 from ntests.runner import Ended, Line, PlanEnded
@@ -195,6 +196,23 @@ def test_a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process(tmp_pat
     assert not runner.pid_alive(slow.pid), "stopping ends the agent's process"
     assert store.run(slow.id).status == 'stopped', "its watcher doesn't overwrite how it ended"
 
+    # A run killed from outside, like by a crash, is interrupted, not failed; resumed, it carries on in its group
+    updates = queue.Queue()
+    killed = runner.start(store, db, project, options, updates.put)
+    time.sleep(0.8)
+    runner.kill_tree(killed.pid)
+    cut = _until(updates, lambda u: isinstance(u, Ended), 'the killed run ends').run
+    assert cut.status == 'interrupted' and 'Resume' in cut.summary, cut.summary
+    assert cut.options['visits'] == 2
+    monkeypatch.setenv('NTESTS_FAKE_DELAY', '0.01')
+    updates = queue.Queue()
+    again = runner.resume(store, db, cut.id, updates.put)
+    assert again.group_id == cut.group_id and again.id != cut.id
+    assert 1 <= again.visits <= 2, 'the learner gets the visits it had left'
+    assert _until(updates, lambda u: isinstance(u, Ended), 'the resumed run ends').run.status == 'completed'
+    with pytest.raises(Error):
+        runner.resume(store, db, again.id, lambda u: None)  # a finished run has nothing left to do
+
     # An added agent runs beside the learner, in one group, with its options from agent.json
     monkeypatch.setenv('NTESTS_FAKE_DELAY', '0.01')
     installed = paths.agents_dir() / 'example-checker'
@@ -284,6 +302,17 @@ def test_a_person_talks_to_a_running_agent_and_sees_its_screen(tmp_path, monkeyp
     assert [e.text for e in kept if e.kind == 'hint'] == ['Look at the contact form'], 'the log keeps who said what'
     with pytest.raises(Exception, match='ended'):
         runner.hint(store, run.id, 'too late')
+
+
+def test_a_run_is_cut_short_only_when_it_ended_without_saying_so(tmp_path):
+    log = tmp_path / 'r.log'
+    log.write_text('visit 1\n', encoding='utf-8')
+    said = lambda kind: [Event(kind=kind, text='')]
+    assert runner.cut_short([], 1, log), 'killed: no word of its end'
+    assert runner.cut_short(said('done'), runner.CUT_SHORT, log), 'it said it stopped part way'
+    assert not runner.cut_short(said('done'), 1, log) and not runner.cut_short(said('fatal'), 1, log)
+    log.write_text('Traceback (most recent call last):\n  boom\n', encoding='utf-8')
+    assert not runner.cut_short([], 1, log), 'a crash in its own code is a failure'
 
 
 def test_an_agent_cant_put_words_in_a_persons_mouth():

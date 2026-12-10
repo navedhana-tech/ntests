@@ -40,7 +40,7 @@ from qa_agents.functional import playwright_export, playwright_repair
 from qa_agents.functional.bugs import write_bug_reports
 from qa_agents.functional.cases import build_cases
 from qa_agents.functional.report import write_report
-from qa_agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
+from qa_agents.functional.runner import FAILED, CaseResult, browser_factory, copy_memory, run_case
 from qa_agents.functional.triage import CONFIRMED, confirm, triage
 from qa_agents.learning_agent import hints
 from qa_agents.learning_agent.knowledge import KnowledgePackage, export
@@ -51,6 +51,7 @@ from qa_agents.paths import AGENTS_DIR, DATA_HOME, python_path
 
 HOME = Path(os.environ.get('QA_WORKSPACE') or DATA_HOME / 'projects').resolve()
 DONE, BUGS, COULD_NOT = 0, 1, 2
+CUT_SHORT = 75  # stopped part way for a reason outside the site, like the model server gone: resume it (EX_TEMPFAIL)
 DEFAULT_ACTIONS = 150  # a business app has a dozen modules: opening their pages alone takes ~30 actions, and each feature needs several
 SECONDS_PER_ACTION = 20  # an LLM call on a new page takes ~15 s on the local model
 
@@ -548,6 +549,27 @@ def _assigned_first(cases: list) -> list:
     return sorted(named, key=about, reverse=True) + ([] if only and named else [c for c in cases if not about(c)])
 
 
+CHECKPOINT = 'checkpoint.jsonl'  # one finished case per line, so a run cut short carries on from the next case
+
+
+def unfinished_run(project: Project, slug: str) -> Path | None:
+    """The newest test run of this feature that was cut short: its cases began, its results were never written."""
+    name = re.compile(r'\d{8}-\d{6}' + (f'-{re.escape(slug)}' if slug else ''))
+    runs = [p for p in project.runs_dir.glob('*') if name.fullmatch(p.name) and (p / 'knowledge').is_dir() and not (p / 'results.json').exists()]
+    return max(runs, key=lambda p: p.name, default=None)
+
+
+def read_checkpoint(run_dir: Path) -> list[CaseResult]:
+    """The cases a run finished; a line half-written when it was killed is skipped, and that case runs again."""
+    path, done = run_dir / CHECKPOINT, []
+    for line in path.read_text(encoding='utf-8').splitlines() if path.exists() else []:
+        try:
+            done.append(CaseResult.model_validate_json(line))
+        except ValueError:
+            continue
+    return done
+
+
 async def test(project: Project, args: argparse.Namespace) -> int:
     _save_given_login(project, args)
     config = project.load()
@@ -555,7 +577,8 @@ async def test(project: Project, args: argparse.Namespace) -> int:
     allow_forms = bool(config.get('allow_forms')) or is_local_dev_host(url)
     profile = project.profile()
     slug = re.sub(r'[^\w]+', '-', feature.lower()).strip('-')
-    run_dir = project.runs_dir / (datetime.now().strftime('%Y%m%d-%H%M%S') + (f'-{slug}' if slug else ''))
+    resumed = unfinished_run(project, slug) if getattr(args, 'resume', False) else None
+    run_dir = resumed or project.runs_dir / (datetime.now().strftime('%Y%m%d-%H%M%S') + (f'-{slug}' if slug else ''))
     try:
         ensure_llm_ready()
     except LlmNotReady as e:
@@ -565,16 +588,18 @@ async def test(project: Project, args: argparse.Namespace) -> int:
     console.print(
         f"\n[bold]Testing {project.name}[/]{f' (feature: {feature})' if feature else ''}; forms {'allowed' if allow_forms else 'not allowed'}"
     )
-    if not (project.dir / 'site_memory.db').exists() or args.learn_first:
+    if resumed:
+        events.say('note', f'Carrying on the run cut short in {resumed.name}, from the cases it had not finished')
+    elif not (project.dir / 'site_memory.db').exists() or args.learn_first:
         if args.no_learning:
             console.print(f'Nothing is learned about {project.name} yet. Run: qa learn {project.name}')
             return COULD_NOT
         if await learn(project, args) == COULD_NOT:
             return COULD_NOT
-    package = _snapshot(project, run_dir)
+    package = KnowledgePackage(run_dir / 'knowledge') if resumed else _snapshot(project, run_dir)
     requirements = json.loads(Path(args.requirements).read_text(encoding='utf-8')) if getattr(args, 'requirements', None) else None
     cases = build_cases(package, feature or None, requirements)
-    if not cases and feature and not args.no_learning:
+    if not cases and feature and not args.no_learning and not resumed:
         console.print(f'\nNothing known matches "{feature}": learning more first')
         await learn(project, args)
         package = _snapshot(project, run_dir)
@@ -589,7 +614,8 @@ async def test(project: Project, args: argparse.Namespace) -> int:
 
     cases = _assigned_first(cases)
     console.print(f"Test cases drafted: {write_report(cases, package, run_dir / 'test_cases.html', url, feature=feature)}")
-    memory = LearningMemory(copy_memory(project.dir, run_dir), project.host)
+    kept = run_dir / 'memory'
+    memory = LearningMemory(kept if resumed and (kept / 'site_memory.db').exists() else copy_memory(project.dir, run_dir), project.host)
     factory = browser_factory(
         url,
         memory,
@@ -602,11 +628,19 @@ async def test(project: Project, args: argparse.Namespace) -> int:
         ask_before_risky=getattr(args, 'ask_before_risky', 0),
         keyboard_only=getattr(args, 'keyboard_only', False),
     )
-    results = []
+    results = read_checkpoint(run_dir) if resumed else []
+    finished = {r.case_id for r in results}
     try:
         for number, case in enumerate(cases, 1):
             if events.cancelled():
                 break  # stopped by a person: the cases run so far are reported
+            if case.id in finished:
+                continue
+            try:
+                ensure_llm_ready()  # a model server that died mid-run is started again; one that can't be ends the run, to resume later
+            except LlmNotReady as e:
+                events.say('note', f'Stopped after {len(results)} of {len(cases)} cases, as the model stopped answering: {e}. Resume to carry on')
+                return CUT_SHORT
             # A driving program reads each case as JSON lines; printing the text too would show every case twice
             if not events.on():
                 console.print(f'\n[{number}/{len(cases)}] {case.kind}: {case.title[:90]}', markup=False)
@@ -617,6 +651,8 @@ async def test(project: Project, args: argparse.Namespace) -> int:
             if not events.on():
                 console.print(f'    [{colour}]{result.status.upper()}[/]: {result.actual[:150]}')
             results.append(result)
+            with (run_dir / CHECKPOINT).open('a', encoding='utf-8') as checkpoint:
+                checkpoint.write(result.model_dump_json() + '\n')
         bugs = triage(results, cases)
         if bugs and not args.no_confirm:
             console.print(f'\nRe-running the shortest case of each of {len(bugs)} bugs in a clean browser')
@@ -1038,6 +1074,7 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument('--visits', type=int, help='Visits when it learns first')
         p.add_argument('--actions', type=int)
         p.add_argument('--no-confirm', action='store_true', help="Don't re-run each bug in a clean browser to confirm it")
+        p.add_argument('--resume', action='store_true', help='Carry on the last run of this feature that was cut short, from the cases it had not finished')
         p.add_argument(
             '--requirements',
             help='A JSON file of what fields must hold, by operation and field name, checked as well as what '
