@@ -48,7 +48,6 @@ SESSION_NAME = re.compile(r'sess|sid\b|^sid|token|auth|jwt|login|remember', re.I
 SITE_WIDE = ('header/', 'cookie/', 'secret-in-page')
 CHECKED = [*(r for r, _s, _w in HEADERS.values()), 'header/frame-protection', 'header/strict-transport-security', 'cookie/httponly', 'cookie/secure',
            'cookie/samesite', 'mixed-content', 'secret-in-page', 'verbose-error', 'directory-listing']
-PROBES = ['idor', 'reflected-input', 'sql-error']
 MARKER = 'ntq7x'  # sent as <i>ntq7x</i>: harmless markup that only comes back unescaped where input is echoed as markup
 
 

@@ -76,33 +76,6 @@ class PreCommitNavigationEnforcer:
         await self._enable_cdp_fetch_interception()
         self._is_attached = True
 
-    @property
-    def is_active(self) -> bool:
-        """Returns True if pre-commit navigation interception is attached and active."""
-        return self._is_attached
-
-    def verify_coverage(self, target_id: str | None = None) -> bool:
-        """
-        Verifies that navigation interception covers the target/tab session.
-        If interception cannot be confirmed, fails closed.
-        """
-        if not self._is_attached:
-            return False
-        return not (self.safety_gate.policy.network_isolation_mode == 'strict_isolation' and not self._interception_enabled)
-
-    async def detach(self) -> None:
-        """Detaches event bus listeners and clears registered interception sessions."""
-        event_bus = getattr(self.browser_session, 'event_bus', None)
-        if event_bus is not None and hasattr(event_bus, 'off'):
-            try:
-                event_bus.off(NavigateToUrlEvent, self.on_NavigateToUrlEvent)
-                event_bus.off(TabCreatedEvent, self.on_TabCreatedEvent)
-            except Exception:
-                pass
-        self._is_attached = False
-        self._interception_enabled = False
-        self._registered_session_ids.clear()
-        logger.debug("[PreCommitNavigationEnforcer] Successfully detached pre-commit enforcer")
 
     def _get_fetch_patterns(self) -> list[dict[str, Any]]:
         """Returns optimal CDP Fetch interception patterns based on network isolation mode."""

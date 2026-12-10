@@ -11,15 +11,6 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-def _outside_iframes(node: Any) -> bool:
-    """A page-level Playwright locator can't reach into an iframe without a frame locator."""
-    parent = getattr(node, 'parent_node', None)
-    while parent is not None:
-        if str(getattr(parent, 'tag_name', '') or '').lower() == 'iframe':
-            return False
-        parent = getattr(parent, 'parent_node', None)
-    return True
-
 
 def _ax_field(node: Any, field: str) -> str:
     return str(getattr(getattr(node, 'ax_node', None), field, '') or '')
@@ -64,50 +55,6 @@ class _CssLocator:
         elements = await self._page.get_elements_by_css_selector(self._selector)
         result = await elements[0].evaluate(f'() => ({function_source})(this)')
         return json.loads(result) if result else {}
-
-
-class LivePageLocators:
-    """
-    Lets RuntimeLocatorValidator, which expects a Playwright page, run on a Browser Use page.
-    Role, label, placeholder and xpath lookups read the selector map, so they cost no browser calls.
-    """
-
-    def __init__(self, page: Any, current_url: str, selector_map: dict[int, Any]):
-        self._page = page
-        self._url = current_url
-        self._nodes = [n for n in selector_map.values() if _outside_iframes(n)]
-
-    def url(self) -> str:
-        return self._url
-
-    def get_by_test_id(self, value: str) -> _CssLocator:
-        return _CssLocator(self._page, f'[data-testid="{value}"]')
-
-    def get_by_label(self, value: str) -> _NodeLocator:
-        wanted = value.lower()
-        fields = ('input', 'select', 'textarea', 'button')
-        return _NodeLocator([
-            n for n in self._nodes
-            if str(n.tag_name or '').lower() in fields and wanted in _ax_field(n, 'name').lower()
-        ])
-
-    def get_by_placeholder(self, value: str) -> _NodeLocator:
-        wanted = value.lower()
-        return _NodeLocator([n for n in self._nodes if wanted in str((n.attributes or {}).get('placeholder') or '').lower()])
-
-    def get_by_role(self, role: str, name: str | None = None) -> _NodeLocator:
-        role = role.removeprefix('role=')
-        wanted = (name or '').lower()
-        return _NodeLocator([
-            n for n in self._nodes
-            if _ax_field(n, 'role') == role and wanted in _ax_field(n, 'name').lower()
-        ])
-
-    def locator(self, selector: str) -> _NodeLocator | _CssLocator:
-        if selector.startswith('xpath='):
-            xpath = selector.removeprefix('xpath=').lstrip('/')
-            return _NodeLocator([n for n in self._nodes if str(n.xpath or '').lstrip('/') == xpath])
-        return _CssLocator(self._page, selector)
 
 
 # Collects errors from the moment each document starts, since they cannot be read afterwards.
@@ -208,10 +155,3 @@ async def collect_page_evidence(page: Any) -> dict[str, Any]:
     return json.loads(await page.evaluate(_EVIDENCE_JS))
 
 
-async def focused_field_holds(page: Any, text: str) -> bool:
-    """Whether the focused field now contains the text typed into it."""
-    result = await page.evaluate(
-        '(text) => { const e = document.activeElement; return !!e && (e.value === text || e.textContent === text); }',
-        text,
-    )
-    return str(result).lower() == 'true'

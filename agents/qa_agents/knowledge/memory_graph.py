@@ -318,10 +318,6 @@ class SiteMemory:
             (self.website, self.run, seq, page_type_of(url), component, component_name(meta), action, outcome, '[]'),
         )
 
-    def remember_understanding(self, purpose: str, main_flows: list[str]) -> None:
-        """The current reading of what the site is for. It's replaced as more is learned."""
-        self.db.execute('INSERT OR REPLACE INTO understanding VALUES (?, ?, ?, ?)', (self.website, purpose, json.dumps(main_flows), self.run))
-        self.db.commit()
 
     def understanding(self) -> dict[str, Any]:
         row = self.db.execute('SELECT * FROM understanding WHERE website = ?', (self.website,)).fetchone()

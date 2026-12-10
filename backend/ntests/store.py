@@ -183,8 +183,6 @@ class Store:
         row.update(headless=int(run.headless), allow_forms=int(run.allow_forms), vision=int(run.vision), options=json.dumps(run.options))
         self.db.execute(f"INSERT INTO runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
 
-    def set_run_pid(self, id: str, pid: int) -> None:
-        self.db.execute('UPDATE runs SET pid = ? WHERE id = ?', (pid, id))
 
     def finish_run(self, id: str, status: str, exit_code: int | None, summary: str) -> None:
         """Ends a run once. A run already ended, like one the user stopped, keeps its status."""

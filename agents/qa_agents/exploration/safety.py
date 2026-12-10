@@ -181,9 +181,6 @@ class ExplorationSafetyGate:
         self.policy = policy or DomainPolicyConfig()
         self._audit_log: list[SafetyDecision] = []
 
-    def set_authorized_hostnames(self, hostnames: list[str]) -> None:
-        """Updates the authorized hostnames for the active session."""
-        self.policy.authorized_hostnames = list(hostnames)
 
     def get_audit_log(self) -> list[SafetyDecision]:
         """Returns the in-memory audit log of safety decisions."""
@@ -705,23 +702,4 @@ class ExplorationSafetyGate:
         self.log_decision(decision)
         return decision
 
-    def evaluate_candidate(
-        self,
-        candidate: Any,
-        current_url: str | None = None,
-        run_id: str | None = None,
-    ) -> SafetyDecision:
-        """Helper to evaluate a CandidateAction model directly."""
-        action_type = getattr(candidate, 'action_type', 'unknown')
-        action_params = getattr(candidate, 'action_params', {}) or {}
-        target_metadata = getattr(candidate, 'target_metadata', {}) or {}
-        candidate_id = getattr(candidate, 'candidate_id', None)
-        return self.evaluate_action(
-            action_type=action_type,
-            action_params=action_params,
-            target_metadata=target_metadata,
-            current_url=current_url,
-            candidate_id=candidate_id,
-            run_id=run_id,
-        )
 

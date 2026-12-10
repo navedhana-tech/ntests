@@ -593,19 +593,3 @@ def build_cases(package: KnowledgePackage, feature: str | None = None, requireme
     return sorted(unique, key=lambda c: (c.weight != CONFIRMABLE, order.index(c.kind)))
 
 
-def cases_to_markdown(cases: list[TestCase], package: KnowledgePackage) -> str:
-    goals = {f['id']: f['goal'] for f in package.read('behaviour/flows.json')}
-    lines = [
-        f"# Test cases for {package.manifest['website']}",
-        '',
-        f'{len(cases)} cases from knowledge version {package.manifest["knowledge_version"]}.',
-        '',
-        '| Case | Kind | Can confirm a bug | Steps | Expected |',
-        '| :--- | :--- | :--- | :--- | :--- |',
-    ]
-    for case in cases:
-        steps = ' → '.join(goals.get(f, f)[:40] for f in case.flows)
-        lines.append(
-            f"| {case.title[:70]} | {case.kind} | {'yes' if case.weight == CONFIRMABLE else 'review only'} | {steps} | {case.expected[:90]} |"
-        )
-    return '\n'.join(lines) + '\n'
