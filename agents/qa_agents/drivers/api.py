@@ -66,7 +66,8 @@ class ApiDriver(Driver):
             return ActionResult(False, refused='DELETE_NOT_ALLOWED', deferred=True)
         if method in WRITES and not self.allow_forms:
             return ActionResult(False, refused='FORMS_NOT_ALLOWED', deferred=True)
-        if method not in ('GET', 'HEAD', 'OPTIONS', 'DELETE', *WRITES):
+        # QUERY is HTTP's safe read with a body (a search sent as JSON), read-only as GET is
+        if method not in ('GET', 'HEAD', 'OPTIONS', 'QUERY', 'DELETE', *WRITES):
             return ActionResult(False, refused='ACTION_NOT_REVIEWED')
         return None
 

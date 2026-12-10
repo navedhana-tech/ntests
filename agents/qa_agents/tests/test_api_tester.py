@@ -89,6 +89,8 @@ def test_the_driver_keeps_to_the_site_and_its_leave():
         reads_only = ApiDriver(url, _gate(), [])
         assert asyncio.run(reads_only.request('GET', 'https://elsewhere.test/api/x'))['status'] is None
         assert asyncio.run(reads_only.request('POST', '/api/staff', {'name': 'x'}))['refused'] == 'FORMS_NOT_ALLOWED'
+        assert asyncio.run(reads_only.request('QUERY', '/api/staff', {'q': 'x'})).get('refused') is None, 'a safe read with a body'
+        assert asyncio.run(reads_only.request('TRACE', '/api/staff'))['refused'] == 'ACTION_NOT_REVIEWED'
         assert asyncio.run(ApiDriver(url, _gate(), [], allow_writes=True).request('DELETE', '/api/staff/1'))['refused'] == 'DELETE_NOT_ALLOWED'
         listed = asyncio.run(reads_only.request('GET', '/api/staff'))
         assert listed['status'] == 200 and listed['json']['total'] == 3 and reads_only.signals()['network'][-1] is listed
