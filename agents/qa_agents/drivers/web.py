@@ -141,7 +141,7 @@ _AROUND_FIELD_JS = """function() {
 # fell on padding) counts as the control. Shadow roots are looked into, as elementFromPoint stops at their host
 _HIT_TEST_JS = """function() {
     const inside = (box) => box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
-    if (!inside(this.getBoundingClientRect())) this.scrollIntoView({block: 'center', inline: 'center'});
+    if (!inside(this.getBoundingClientRect())) this.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
     const box = this.getBoundingClientRect();
     if (box.width === 0 || box.height === 0) return {in_view: false, covered_by: ''};
     const x = Math.min(Math.max(box.left + box.width / 2, 0), innerWidth - 1);
@@ -1197,7 +1197,7 @@ class WebDriver(Driver):
         except Exception:
             pass
         await page.evaluate(
-            '() => { window.scrollTo(0, %s); return "ok"; }' % ('document.body ? document.body.scrollHeight : 0' if where == 'end' else '0')
+            '() => { window.scrollTo({top: %s, left: 0, behavior: "instant"}); return "ok"; }' % ('document.body ? document.body.scrollHeight : 0' if where == 'end' else '0')
         )
 
     async def current_url(self) -> str:
@@ -1306,6 +1306,17 @@ class WebDriver(Driver):
         surface['link_answers'] = answers
         return surface
 
+    async def broken_images(self) -> list[dict[str, str]] | None:
+        from qa_agents.drivers.web_audit import BROKEN_IMAGES_JS
+
+        page = await self.session.get_current_page()
+        if page is None:
+            return None
+        try:
+            return json.loads(await page.evaluate(BROKEN_IMAGES_JS))
+        except Exception:
+            return None
+
     async def screen_picture(self, width: int, height: int) -> tuple[bytes, list[list[int]]] | None:
         """The viewport at this size as a PNG, without the agent's pointer or status line, and the boxes of what changes on its
         own (times, dates, frames, live regions): what a visual comparison masks."""
@@ -1319,7 +1330,7 @@ class WebDriver(Driver):
             params={'width': width, 'height': height, 'deviceScaleFactor': 1, 'mobile': width < 768}, session_id=cdp.session_id
         )
         try:
-            await page.evaluate('() => { window.scrollTo(0, 0); return document.fonts ? document.fonts.ready.then(() => 1) : 1; }')
+            await page.evaluate('() => { window.scrollTo({top: 0, left: 0, behavior: "instant"}); return document.fonts ? document.fonts.ready.then(() => 1) : 1; }')
             await asyncio.sleep(0.4)  # the layout settles at the new size
             masks = json.loads(await page.evaluate(MASKS_JS))
             shot = await self.screenshot()
