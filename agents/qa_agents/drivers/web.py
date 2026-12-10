@@ -541,6 +541,7 @@ class WebDriver(Driver):
 
     async def act(self, action: Action) -> ActionResult:
         """The gate runs inside, on browser-use's own parameters: in _perform and _own_action."""
+        await self._keep_pace()
         if action.as_the_control_takes and action.target is not None:
             return await self._use(action.target, action.value, action.where)
         known = action.kind in self.tools.registry.registry.actions or action.kind in OWN_ACTIONS
