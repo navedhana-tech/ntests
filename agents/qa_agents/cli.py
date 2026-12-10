@@ -971,6 +971,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--test-environment', action='store_true', help='The site is a test environment the client owns: only then may it be loaded or probed')
     p.add_argument('--load', type=int, default=0, metavar='USERS', help='With --test-environment: that many users at once (10 to 50), reads only')
     p.add_argument('--load-seconds', type=float, default=20, help='How long the load lasts (at most 60)')
+    p.add_argument('--browsers', help='compatibility: the browsers, the one the flows passed in first (default chrome,msedge,firefox,webkit)')
+    p.add_argument('--locales', help='localization: the languages to compare with the first (default de-DE,ar-SA,ja-JP)')
     p.add_argument('--allow-probes', action='store_true', help='With --test-environment: the security reviewer probes for IDOR, reflected input and SQL errors, reads only')
     p.add_argument('--build', help='The build these results are for, as the release gate reads them')
     watch(p)

@@ -361,6 +361,11 @@ class Driver(ABC):
         """The screen at this size as a PNG, with the boxes [left, top, right, bottom] of what changes on its own, to mask."""
         return None
 
+    async def layout_facts(self) -> dict[str, Any]:
+        """What the mobile and localization specialists judge: the screen's size, what sticks out, small targets and text, fixed
+        bars, cut-off text, the direction rows run in, the text blocks and the locale's own formats (drivers/web_layout.py)."""
+        return {}
+
     async def focus_walk(self, stops: int = 20) -> list[dict[str, Any]]:
         """The keyboard focus moved stop by stop: [{where, name, visible}], visible when the focused control looks different."""
         return []
