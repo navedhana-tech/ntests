@@ -201,8 +201,8 @@ def versions() -> Line:
                                 ('backend', 'backend/ntests/__init__.py', r"__version__ = '([^']+)'")):
         match = re.search(pattern, (REPO / path).read_text(encoding='utf-8'), re.M)
         found[name] = match.group(1) if match else '?'
-    one = len(set(found.values())) == 1 and '?' not in found.values()
-    version = next(iter(found.values()))
+    one = len({re.sub(r'[-.]?rc\.?', 'rc', v) for v in found.values()}) == 1 and '?' not in found.values()  # 1.0.0rc1 (Python) is 1.0.0-rc.1 (npm)
+    version = found['app']  # the tag carries the npm form, v1.0.0-rc.1
     tagged = subprocess.run(['git', 'tag', '--list', f'v{version}'], cwd=REPO, capture_output=True, text=True).stdout.strip()
     shown = ', '.join(f'{k} {v}' for k, v in found.items())
     return 'One version, tagged', one and bool(tagged), f"{shown}; tag v{version} {'exists' if tagged else 'missing'}"

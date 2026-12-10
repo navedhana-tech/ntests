@@ -20,6 +20,19 @@ Start the app with `backend\ntests-desktop.cmd`. The first screen checks each pa
 browser, the model) and says how to fix what is missing; **Check again** re-reads them and **Start the model**
 starts the local model, which takes up to 3 minutes. Runs start the model themselves when it is down.
 
+## The screens
+
+| Screen | What it is for |
+|---|---|
+| **Floor** | The office at a glance: who is working on what right now, their live screens, and what needs you |
+| **Inbox** | Questions the staff are waiting on you to answer, like a risky step or a login they need |
+| **Clients** | Your clients (the sites under test) and how each one is doing |
+| **Bug board** | Every bug ticket across your clients, by what you decided on it |
+| **Team** | Your staff: turn each on or off, and add your own |
+| **Lines** | Staff working one after another, on a schedule or by hand, and each build's verdict |
+| **Work orders** | Every run, live or finished, and its page |
+| **Settings** | Readiness, the model, your data, and About |
+
 ## 2. Take on a client
 
 **Take on your first client** asks for the site's address and its environment: local, staging or production. On a
@@ -98,6 +111,21 @@ matrix, open tickets and the gate's latest verdict, ready to send.
 Everything is in your user data folder `ntests` (Settings shows where): the app's records, what each client's staff
 learned, run logs and screenshots. **Export** saves your clients for a teammate, without logins. Old run logs can be
 cleaned under Settings; the runs stay in the history.
+
+## Known limits
+
+- **No CAPTCHA solving.** A page guarded by a CAPTCHA is reported as a coverage gap; ask the site's team for a test key or
+  a switch that turns it off in the test environment.
+- **Forms are off by default on sites you don't own.** On a production site, or someone else's, the staff send no forms,
+  make no accounts and type no logins unless you allow it for that client. Fewer functional cases run there.
+- **Load and active security tests run only on a test environment you own**, and only when you allow them. Everywhere
+  else the performance and security checks are passive.
+- **Bot protection can turn the staff away.** A site behind a bot wall (such as Cloudflare's challenge) may refuse the
+  agents; such cases show as blocked with the reason, not as bugs. Allow the test machine's address to test past it.
+- **Results depend on the local model.** A small model on a slow computer learns a site more slowly and may miss a
+  journey on a first visit; later visits catch up. Every bug is confirmed by running it again before it is reported.
+- **Websites only, for now.** Android, desktop and iOS apps are planned; the agents already work through a driver
+  contract (docs/DRIVERS.md) so those drivers can be added without changing the testers.
 
 ## When something goes wrong
 
