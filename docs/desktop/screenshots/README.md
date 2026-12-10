@@ -85,3 +85,5 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 78-vscode-run.jpg | A test run in the VS Code look (demo data) |
 | 79-vscode-home-light.jpg | Home in Light Modern (demo data) |
 | 80-vscode-bugs-light.jpg | The Bugs board in Light Modern (demo data) |
+| 81-titlebar-inbox.jpg | One VS Code-style title bar in place of the Windows bar and the app header: role menu, centred search, window buttons (demo data) |
+| 82-titlebar-home-light.jpg | The same title bar in Light Modern (demo data) |

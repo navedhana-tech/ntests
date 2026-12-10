@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { Bell, Monitor, Moon, Sun } from "../icons";
-import { desktop } from "../api/client";
+import { bridge, desktop, inDesktop } from "../api/client";
 import type { ProjectSummary } from "../api/types";
 import { Button, Modal } from "./ui";
 import { SHORTCUTS } from "./Palette";
@@ -127,4 +127,62 @@ export function CloseGuard() {
       <p>Quitting stops the team mid-job. What they learned so far is kept. Or let them carry on: the ntests icon in the tray brings this window back, and you'll get a notification when they finish.</p>
     </Modal>
   );
+}
+
+/** The window has no Windows title bar (backend/ntests/desktop.py), so the screens draw its buttons and resize edges. */
+export const windowBar = {
+  toggleMaximize: () => bridge()?.toggle_maximize(),
+};
+
+const EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
+
+/** Minimise, maximise and close like VS Code's, plus thin edges to resize the window by; nothing in a browser. */
+export function WindowButtons() {
+  const [maximized, setMaximized] = useState(false);
+  if (!inDesktop) return null;
+  const toggle = async () => setMaximized(Boolean(await windowBar.toggleMaximize()));
+  const line = { fill: "none", stroke: "currentColor", strokeWidth: 1 } as const;
+  return (
+    <>
+      <div className="window-buttons">
+        <button onClick={() => bridge()?.minimize()} aria-label="Minimise" title="Minimise">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5.5h10" {...line} /></svg>
+        </button>
+        <button onClick={toggle} aria-label={maximized ? "Restore" : "Maximise"} title={maximized ? "Restore" : "Maximise"}>
+          {maximized
+            ? <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" {...line} /></svg>
+            : <svg width="10" height="10" viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z" {...line} /></svg>}
+        </button>
+        <button className="close" onClick={() => bridge()?.close()} aria-label="Close" title="Close">
+          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" {...line} /></svg>
+        </button>
+      </div>
+      {!maximized && EDGES.map((edge) => <div key={edge} className={`resize-edge edge-${edge}`} onPointerDown={(e) => resize(e, edge)} />)}
+    </>
+  );
+}
+
+/** Drags an edge: the window follows the pointer, one move per frame. */
+async function resize(e: React.PointerEvent, edge: string) {
+  const window_ = bridge();
+  if (!window_) return;
+  e.preventDefault();
+  const start = await window_.bounds();
+  const from = { x: e.screenX, y: e.screenY };
+  let frame = 0;
+  const move = (ev: PointerEvent) => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      const dx = ev.screenX - from.x, dy = ev.screenY - from.y;
+      let { x, y, width, height } = start;
+      if (edge.includes("e")) width += dx;
+      if (edge.includes("s")) height += dy;
+      if (edge.includes("w")) { width = Math.max(1100, width - dx); x = start.x + start.width - width; }
+      if (edge.includes("n")) { height = Math.max(680, height - dy); y = start.y + start.height - height; }
+      void window_.set_bounds(x, y, width, height);
+    });
+  };
+  const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", stop);
 }

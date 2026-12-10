@@ -12,6 +12,11 @@ interface Bridge {
   open_json(): Promise<string | null>;
   open_folder(path: string): Promise<void>;
   open_url(url: string): Promise<void>;
+  minimize(): Promise<void>;
+  toggle_maximize(): Promise<boolean>;
+  close(): Promise<void>;
+  bounds(): Promise<{ x: number; y: number; width: number; height: number; maximized: boolean }>;
+  set_bounds(x: number, y: number, width: number, height: number): Promise<void>;
 }
 
 /** Whether these screens are in the desktop window, which says so in the link it opens them with. */

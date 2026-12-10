@@ -99,7 +99,7 @@ class App:
                                extra={'show_window': lambda _: self.show()})
         self.backend.listeners.append(self._ended)
         self.page = VITE if dev else self.backend.url
-        self.hidden = self.minimized = self.quitting = False
+        self.hidden = self.minimized = self.maximized = self.quitting = False
         self.place = dict(WINDOW, **self._saved_place())
         self.window: webview.Window | None = None
         self.tray = None
@@ -121,8 +121,10 @@ class App:
 
     def open(self) -> None:
         link = f'{self.page}/?ntests_token={self.backend.token}&ntests_url={self.backend.url}&ntests_desktop=1'
-        self.window = webview.create_window('ntests', link, js_api=Bridge(self), min_size=(1100, 680), background_color='#0B0D0C',
-                                            text_select=True, **self.place)
+        # No Windows title bar: the screens draw one bar with the search and their own minimise, maximise and close
+        webview.settings['DRAG_REGION_DIRECT_TARGET_ONLY'] = True  # only the bar's empty parts drag, never its buttons
+        self.window = webview.create_window('ntests', link, js_api=Bridge(self), min_size=(1100, 680), background_color='#1F1F1F',
+                                            text_select=True, frameless=True, easy_drag=False, **self.place)
         events = self.window.events
         events.closing += self._closing
         events.minimized += lambda: setattr(self, 'minimized', True)
@@ -229,6 +231,7 @@ class Bridge:
 
     def __init__(self, app: App):
         self._app = app
+        self._restore_to: tuple[int, int, int, int] | None = None
 
     def quit(self, stop_runs: bool) -> None:
         self._app.quit(bool(stop_runs))
@@ -236,6 +239,62 @@ class Bridge:
     def hide_to_tray(self) -> None:
         """Keeps the app and its runs going with the window hidden; the tray icon brings it back."""
         self._app.hide()
+
+    # --- the window's own bar: it has no Windows title bar -------------------------------------------------------
+
+    def minimize(self) -> None:
+        self._app.window.minimize()
+
+    def toggle_maximize(self) -> bool:
+        """Fills the screen it is on, above the taskbar, or goes back to where it was; True when it ends up filling it. Done
+        here as a window with no frame maximised by Windows would cover the taskbar."""
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        hwnd = self._app.window.native.Handle.ToInt32()
+        if self._app.maximized and self._restore_to:
+            user32.SetWindowPos(hwnd, None, *self._restore_to, 0x0004)
+            self._app.maximized = False
+            return False
+        rect = wintypes.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        self._restore_to = (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+
+        class MonitorInfo(ctypes.Structure):
+            _fields_ = [('cbSize', wintypes.DWORD), ('rcMonitor', wintypes.RECT), ('rcWork', wintypes.RECT), ('dwFlags', wintypes.DWORD)]
+
+        user32.MonitorFromWindow.restype = wintypes.HMONITOR  # a handle: 64 bits, not the default int
+        user32.GetMonitorInfoW.argtypes = (wintypes.HMONITOR, ctypes.POINTER(MonitorInfo))
+        info = MonitorInfo(cbSize=ctypes.sizeof(MonitorInfo))
+        user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))  # MONITOR_DEFAULTTONEAREST
+        work = info.rcWork
+        user32.SetWindowPos(hwnd, None, work.left, work.top, work.right - work.left, work.bottom - work.top, 0x0004)
+        self._app.maximized = True
+        return True
+
+    def close(self) -> None:
+        """The close button: the same as Windows' own, which asks first while runs go on."""
+        self._app._closing()
+
+    def bounds(self) -> dict:
+        """Where the window is and its size, in the screens' pixels, for resizing it from its edges."""
+        import ctypes
+        from ctypes import wintypes
+        form = self._app.window.native
+        scale = getattr(form, '_scale', 1) or 1
+        rect = wintypes.RECT()
+        ctypes.windll.user32.GetWindowRect(form.Handle.ToInt32(), ctypes.byref(rect))
+        return {'x': rect.left / scale, 'y': rect.top / scale, 'width': (rect.right - rect.left) / scale,
+                'height': (rect.bottom - rect.top) / scale, 'maximized': self._app.maximized}
+
+    def set_bounds(self, x: float, y: float, width: float, height: float) -> None:
+        """Moves and sizes the window in one step, never below its smallest size."""
+        import ctypes
+        form = self._app.window.native
+        scale = getattr(form, '_scale', 1) or 1
+        width, height = max(float(width), 1100), max(float(height), 680)
+        ctypes.windll.user32.SetWindowPos(form.Handle.ToInt32(), None, int(float(x) * scale), int(float(y) * scale),
+                                          int(width * scale), int(height * scale), 0x0004 | 0x0010)  # no z-order change, no activate
 
     def save_text(self, name: str, text: str) -> str | None:
         """Saves text where the user picks; returns where, or None if cancelled."""

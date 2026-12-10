@@ -3,12 +3,12 @@ import { NavLink, Outlet, useNavigate } from "react-router";
 import { Bug, ClipboardList, Factory, Home as HomeIcon, Inbox as InboxIcon, LayoutGrid, ListOrdered, Search, Settings as SettingsIcon, Users, type LucideIcon } from "../icons";
 import { VIEWS, useViewAsState, type ViewAs } from "./viewAs";
 import { Guide } from "./Guide";
-import { HelpCircle } from "../icons";
+import { ChevronDown, HelpCircle } from "../icons";
 import { api, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { atAGlance, useLive, type Live } from "../screens/floor/live";
 import { NewProjectModal } from "../screens/NewProject";
-import { CloseGuard, NotificationBell, ShortcutsHelp, ThemeButton, useShortcuts, useTheme } from "./Desktop";
+import { CloseGuard, NotificationBell, ShortcutsHelp, ThemeButton, WindowButtons, windowBar, useShortcuts, useTheme } from "./Desktop";
 import { Palette } from "./Palette";
 
 interface Toast {
@@ -52,19 +52,16 @@ const MENU: Record<ViewAs, string[][]> = {
 };
 
 /** Who is looking: changes what the app leads with. */
+/** Who is looking, as a small menu in the title bar. */
 function ViewSwitch({ value, onChange }: { value: ViewAs; onChange: (v: ViewAs) => void }) {
   return (
-    <div className="view-switch" role="radiogroup" aria-label="View as">
-      <span className="view-switch-label">View as</span>
-      {(Object.keys(VIEWS) as ViewAs[]).map((v) => {
-        const Icon = VIEWS[v].icon;
-        return (
-          <button key={v} role="radio" aria-checked={value === v} className={value === v ? "active" : ""} onClick={() => onChange(v)} title={VIEWS[v].wants}>
-            <Icon size={14} /> {VIEWS[v].label}
-          </button>
-        );
-      })}
-    </div>
+    <label className="view-switch" title={VIEWS[value].wants}>
+      <span className="sr-only">View as</span>
+      <select value={value} onChange={(e) => onChange(e.target.value as ViewAs)}>
+        {(Object.keys(VIEWS) as ViewAs[]).map((v) => <option key={v} value={v}>{VIEWS[v].label}</option>)}
+      </select>
+      <ChevronDown size={12} />
+    </label>
   );
 }
 
@@ -143,17 +140,19 @@ export function Shell() {
   return (
     <Ctx.Provider value={value}>
       <div className="app">
-        <header className="titlebar">
-          <Logo />
-          <span className="brand">ntests</span>
-          <button className="search-trigger" onClick={() => setPaletteOpen(true)}>
-            <Search size={14} /> <span className="grow">Go to a project, screen or action</span> <kbd>Ctrl K</kbd>
-          </button>
-          <div className="titlebar-right">
+        <header className="titlebar pywebview-drag-region" onDoubleClick={(e) => e.target === e.currentTarget && windowBar.toggleMaximize()}>
+          <div className="titlebar-left pywebview-drag-region">
+            <Logo size={16} />
             <ViewSwitch value={viewAs} onChange={setViewAs} />
-            <button className="icon-btn" onClick={() => setGuideOpen(true)} title="How ntests works" aria-label="How ntests works"><HelpCircle size={17} /></button>
+          </div>
+          <button className="search-trigger" onClick={() => setPaletteOpen(true)}>
+            <Search size={13} /> <span className="grow">Search projects, screens and actions</span> <kbd>Ctrl K</kbd>
+          </button>
+          <div className="titlebar-right pywebview-drag-region">
+            <button className="icon-btn" onClick={() => setGuideOpen(true)} title="How ntests works" aria-label="How ntests works"><HelpCircle size={16} /></button>
             <NotificationBell unread={live.unread} />
             <ThemeButton choice={theme.choice} cycle={theme.cycle} />
+            <WindowButtons />
           </div>
         </header>
         <nav className="rail" aria-label="Main">
