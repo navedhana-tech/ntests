@@ -39,7 +39,7 @@ export function Composer({ runId, title, onError, onSent }: { runId: string; tit
 }
 
 /** What the staff member sees: the latest page they saved a picture of. */
-export function AgentScreen({ runId, events, running }: { runId: string; events: RunEvent[]; running: boolean }) {
+export function AgentScreen({ runId, events, running, title }: { runId: string; events: RunEvent[]; running: boolean; title?: string }) {
   const shots = events.filter((e) => e.kind === "artifact" && e.artifact === "screenshot" && e.path);
   const latest = shots[shots.length - 1];
   const [src, setSrc] = useState<string>();
@@ -56,7 +56,7 @@ export function AgentScreen({ runId, events, running }: { runId: string; events:
     <div className="card agent-screen">
       <div className="agent-screen-head">
         {running && <span className="live-dot" aria-hidden="true" />}
-        <h3><Monitor size={15} /> {running ? "On their screen" : "Last on their screen"}</h3>
+        <h3><Monitor size={15} /> {title ?? (running ? "On their screen" : "Last on their screen")}</h3>
         <span className="label faint">{running ? "Live" : "Saved"} · {shots.length} shot{shots.length === 1 ? "" : "s"}</span>
       </div>
       <div className="browser-frame">

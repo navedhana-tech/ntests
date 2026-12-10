@@ -77,3 +77,5 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 70-lab-office-list.jpg | The Live office: the staff strip with status rings (violet working, amber needs you, teal done today), then each person (demo data) |
 | 71-lab-run.jpg | A test run: the conversation, and on the right the agent's screen in a browser frame, the brief and progress (demo data) |
 | 72-lab-home-light.jpg | Home in the light theme of the same look (demo data) |
+| 73-live-office-live-view.jpg | Live office while a test run is going: a small window onto the agent's screen, with who, what they're doing and where; it opens the test run (demo data, the fake agent's screen is a plain colour) |
+| 74-live-office-nothing-live.jpg | Live office with nothing running: "No runs live right now" (demo data) |

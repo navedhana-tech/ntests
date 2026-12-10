@@ -8,6 +8,7 @@ import { Button, duration, timeAgo } from "../../components/ui";
 import { roleOf, STAFF_STATES } from "../../words";
 import { SetupCard } from "../Home";
 import { nowDoing } from "../workorder/say";
+import { AgentScreen } from "../workorder/Talk";
 import { atAGlance, nextStart, staffNow, STUCK_SECONDS, type Live, type Watched } from "./live";
 import { NeedsList } from "./Needs";
 import { Office } from "./Office";
@@ -92,6 +93,28 @@ function ComingUp({ plans, runs }: { plans: Plan[]; runs: Run[] }) {
   );
 }
 
+/** A small window onto whoever is working now; it opens their test run. */
+function LiveNow({ live }: { live: Live }) {
+  const { projects } = useApp();
+  const navigate = useNavigate();
+  const going = Object.values(live.watched).filter((w) => w.detail.run.status === "running");
+  const w = going.find((x) => x.events.some((e) => e.kind === "artifact" && e.artifact === "screenshot")) ?? going[0];
+  if (!w) return <div className="card live-now-empty"><span className="label faint">Live</span><span className="muted">No runs live right now.</span></div>;
+  const { run } = w.detail;
+  const who = roleOf(run.agentId).title;
+  const where = projects.find((p) => p.project.id === run.projectId)?.project.name ?? "a project";
+  const last = [...w.events].reverse().find((e) => !QUIET.includes(e.kind));
+  const hasShot = w.events.some((e) => e.kind === "artifact" && e.artifact === "screenshot");
+  return (
+    <button className="live-now" onClick={() => navigate(`/runs/${run.id}`)} aria-label={`Open the test run: ${who} on ${where}`}>
+      <span className="live-now-head"><span className="row"><span className="live-dot" aria-hidden="true" /><strong>{who}</strong></span><span className="muted truncate">{nowDoing(last)}</span>
+        <span className="label faint live-now-where">Live · {where}{going.length > 1 ? ` · ${going.length} runs` : ""}</span>
+        <span className="live-now-open">Open the test run →</span></span>
+      {hasShot ? <AgentScreen runId={run.id} events={w.events} running title="On their screen" /> : <span className="muted small">Their screen shows here once they save a picture of a page.</span>}
+    </button>
+  );
+}
+
 /** Everyone on duty as one row of chips; the ring says what they're doing: violet working, amber needs you, teal done today. */
 function StaffStrip({ agents, live, now }: { agents: Agent[]; live: Live; now: number }) {
   const navigate = useNavigate();
@@ -144,6 +167,7 @@ export function Floor() {
         actions={projects.length === 0 ? <Button kind="primary" onClick={openNewProject}><Plus size={15} /> Add a project</Button> : undefined} />
       <SetupCard />
       {live.agents && <StaffStrip agents={staff} live={live} now={now} />}
+      <LiveNow live={live} />
       <section aria-labelledby="needs-you">
         <h2 className="section-title" id="needs-you">Needs you{needs.length > 0 && <span className="count-pill">{needs.length}</span>}</h2>
         <NeedsList needs={needs} empty="Nothing needs you right now." />

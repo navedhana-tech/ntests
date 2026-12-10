@@ -822,3 +822,15 @@ kbd { font: 11px var(--mono); background: var(--raised); border: 1px solid var(-
 @media (prefers-reduced-motion: reduce) { .staff-chip-live .staff-chip-avatar { animation: none; } }
 .staff-chip-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
 .staff-chip-state { font-size: 11px; color: var(--muted); }
+
+/* Live office: a small window onto whoever is working now */
+.live-now { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 20px; align-items: start; width: 100%; padding: 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color 0.15s; }
+.live-now:hover { border-color: var(--accent); }
+.live-now-head { order: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; padding-top: 4px; }
+.live-now-head strong { font-size: 16px; }
+.live-now-open { margin-top: 8px; color: var(--accent-text); font-size: 12.5px; font-weight: 500; }
+.live-now-where { order: -1; }
+.live-now .agent-screen { padding: 0; border: 0; background: none; }
+.live-now .agent-screen-head { display: none; }
+.live-now .browser-frame img { aspect-ratio: 16 / 9; object-fit: cover; object-position: top; }
+.live-now-empty { flex-direction: row; align-items: center; gap: 12px; padding: 14px 16px; border-style: dashed; }
