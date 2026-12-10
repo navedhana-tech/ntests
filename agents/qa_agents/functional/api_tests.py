@@ -219,7 +219,7 @@ def draft(endpoints: list[dict[str, Any]], operations: list[dict[str, Any]] | No
         seen = sorted(s for s in (e.get('statuses') or {}) if s.startswith('2'))
         takes_password = route in password_routes
         # contract (and, for a write, its read-back): a write that needs a password the agent can't make up only has to stay up
-        spec = {**base, 'technique': 'contract', 'expect': 'seen' if method == 'GET' else 'taken', 'statuses': seen, 'paths': paths}
+        spec = {**base, 'technique': 'contract', 'expect': 'seen' if method in ('GET', 'QUERY') else 'taken', 'statuses': seen, 'paths': paths}
         if method in WRITES and resource in reads and not takes_password:
             spec['read_back'] = f"GET {reads[resource]['route']}"
         if takes_password:
