@@ -53,3 +53,8 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 46-office-job-board.jpg | The job board on the wall (phase 9): two jobs' requirements in To do, Passed and Not passed (² tried twice), and the Contractors room folding two open roles into "2 more" (fake agent) |
 | 47-office-laptop.jpg | The Office at 1024 px: the rooms on two rows and the job board on its own line, drawn at full size |
 | 48-office-stuck-off-cant-work.jpg | The Office's other states: the Site analyst stuck (quiet over a minute, red "!"), the Automation engineer off duty, a contractor that can't work ("Fix me") (fake agent) |
+| 49-clients-release-and-coverage.jpg | Clients after phases 4 and 5: the coverage strip adds Quality and Everywhere, and each card shows its latest build's verdict (demo data) |
+| 50-release-no-go.jpg | A client's Release tab: build 42 is No-go, why it stops, the risks, what nobody checked, each requirement on the build, and the builds beside it (demo data) |
+| 51-coverage-specialists.jpg | Coverage by question: does it work, is it good to use (accessibility, speed, visual, security), does it work everywhere (browsers, phones, languages), with each specialist's last work order and open tickets (demo data) |
+| 52-release-go-with-risks.jpg | An earlier build picked in the Release tab: Go with risks (demo data) |
+| 53-new-client-platforms.jpg | New client: Web, with Android, iOS and Desktop app shown as coming later |

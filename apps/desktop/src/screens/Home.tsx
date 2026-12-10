@@ -4,6 +4,7 @@ import { PageHeader, useApp } from "../components/Shell";
 import { Badge, Button, RunStatusBadge, timeAgo } from "../components/ui";
 import type { ProjectSummary } from "../api/types";
 import { CoverageStrip } from "./clients/Coverage";
+import { LatestRelease } from "./clients/Release";
 
 export function SetupCard() {
   const { health } = useApp();
@@ -82,6 +83,7 @@ function ProjectCard({ summary }: { summary: ProjectSummary }) {
       <div className="card-foot">
         {running ? <RunStatusBadge status="running" /> : lastRun ? <><RunStatusBadge status={lastRun.status} /><span className="muted small">{timeAgo(lastRun.endedAt ?? lastRun.startedAt)}</span></> : <span className="muted small">No work orders yet</span>}
         <span className="grow" />
+        <LatestRelease projectId={project.id} />
         <ArrowRight size={15} className="muted" />
       </div>
     </button>

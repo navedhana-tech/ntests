@@ -86,6 +86,16 @@ Status: **Built** works end to end now. **Next** is planned for the following it
 - Built: export a Markdown report of a project: understanding, findings, history.
 - Later: judged findings from a bug-finding agent, screenshots per step.
 
+### Release gate and the specialists (phases 4 and 5)
+- Built: a client's Release tab: each build the gate judged (`ntests gate`), Go, Go with risks or No-go, why it stops,
+  the risks it would ship with, what nobody checked, every requirement and ticket on the build. Each client card shows
+  its latest build's verdict.
+- Built: Coverage by question: does it work (discovery, functional, API, automation), is it good to use (accessibility,
+  speed, visual, security), does it work everywhere (browsers, phones and tablets, languages), each with its
+  specialist's last work order, open tickets and a button that opens the work order dialog with them picked.
+- Built: New client asks what to test: Web today; Android, iOS and Desktop app shown as coming later.
+- Next: ask the gate for a verdict from the app (needs a `judge_release` command in the backend).
+
 ### CLI (same core)
 - Built: `ntests doctor`, `ntests project list|add|remove`, `ntests run <project>` (streams the same events),
   `ntests findings <project>`, `ntests report <project> [-o file]`.

@@ -87,7 +87,7 @@ export interface Hired {
 export function roleOf(agent: string | Hired): Role {
   const a = typeof agent === "string" ? { id: agent } : agent;
   if (ROLES[a.id]) return ROLES[a.id];
-  const title = a.role?.trim() || a.name || a.id;
+  const title = a.role?.trim() || SPECIALIST_IDS[a.id] || a.name || a.id;
   const open = openRoleFor(title);
   return { title, desk: a.desk?.trim() || open?.desk || "Contractor", icon: open?.icon ?? HardHat, does: a.description || open?.would || "" };
 }
@@ -150,6 +150,23 @@ export const OPEN_ROLES: OpenRole[] = [
     icon: Languages,
     would: "Read every page in each language it offers: missed translations, cut-off text, right to left, local dates and numbers.",
   },
+];
+
+/** The built-in specialists' agent ids and their titles (backend agents.py SPECIALISTS), for when only the id is known. */
+export const SPECIALIST_IDS: Record<string, string> = {
+  accessibility: "Accessibility auditor", speed: "Performance analyst", visual: "Visual reviewer", security: "Security reviewer",
+  compatibility: "Compatibility tester", mobile: "Mobile web tester", localization: "Localization tester",
+};
+
+/**
+ * What a client can be tested on. Only the web works today; the rest are shown as coming so the shape of the app
+ * doesn't change when they arrive.
+ */
+export const PLATFORMS: { id: string; label: string; ready: boolean; hint: string }[] = [
+  { id: "web", label: "Web", ready: true, hint: "A website or web app, in Chrome, Edge, Firefox and Safari, on desktop and phone sizes" },
+  { id: "android", label: "Android", ready: false, hint: "An Android app on an emulator or a phone" },
+  { id: "ios", label: "iOS", ready: false, hint: "An iPhone or iPad app on a simulator or a device" },
+  { id: "desktop", label: "Desktop app", ready: false, hint: "A Windows or macOS app" },
 ];
 
 /** A person's word for each kind of status a staff member can be in. */

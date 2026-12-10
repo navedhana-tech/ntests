@@ -441,3 +441,38 @@ export interface DiskUse {
   runLogs: number;
   sites: [string, number][];
 }
+
+/** The release gate's decision on one build (backend gate.py Verdict), newest first from release_gates */
+export type ReleaseCall = "go" | "go_with_risks" | "no_go";
+export interface GateItem {
+  id: string;
+  title: string;
+  status: "passed" | "failed" | "blocked" | "flaky" | "not_covered" | "inconclusive";
+  priority: string;
+  kind: string;
+  detail: string;
+  source: string;
+}
+export interface GateTicket {
+  id: string;
+  title: string;
+  severity: "critical" | "high" | "medium" | "low";
+  status: string;
+  kind: string;
+  detail: string;
+  priority: string;
+}
+export interface ReleaseVerdict {
+  projectId: string;
+  build: string;
+  verdict: ReleaseCall;
+  reasons: string[];
+  risks: string[];
+  notCovered: string[];
+  items: GateItem[];
+  tickets: GateTicket[];
+  flakyRate: number;
+  comparedWith: string;
+  sources: string[];
+  at: string;
+}

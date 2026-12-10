@@ -2,7 +2,7 @@
 // screens and the commands from one address and opens its window with a link carrying the token; `ntests serve` does the
 // same for the screens in a browser (pnpm dev). Desktop-only actions go through the window's bridge (`desktop` below).
 
-import type { About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate, Settings, TriageStatus, Understanding, TestPlan, TestData } from "./types";
+import type { About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate, Settings, TriageStatus, Understanding, TestPlan, TestData, ReleaseVerdict } from "./types";
 
 /** What the desktop window offers the screens (backend/ntests/desktop.py), as pywebview gives it. */
 interface Bridge {
@@ -121,6 +121,8 @@ export const api = {
     call<void>("triage_finding", { projectId, findingId, status, note }),
   answerApproval: (projectId: string, id: string, allowed: boolean) => call<void>("answer_approval", { projectId, id, allowed }),
   agentReport: (projectId: string) => call<string | null>("agent_report", { projectId }),
+  /** The release gate's verdicts on a client's builds, newest first (made by `ntests gate`) */
+  releaseGates: (projectId: string) => call<ReleaseVerdict[]>("release_gates", { projectId }),
   reportMarkdown: (projectId: string) => call<string>("report_markdown", { projectId }),
   exportReport: (projectId: string) => call<string>("export_report", { projectId }),
   dataFolder: () => call<string>("data_folder"),

@@ -68,7 +68,7 @@ export function StepFields({ agent, step, onChange, project }: { agent?: Agent; 
   );
 }
 
-export function RunModal({ project, onClose }: { project: Project; onClose: () => void }) {
+export function RunModal({ project, onClose, agent }: { project: Project; onClose: () => void; /** Who to pick first, else the Site analyst */ agent?: string }) {
   const { health, reloadProjects, toast } = useApp();
   const navigate = useNavigate();
   const [options, setOptions] = useState<RunOptions>({ visits: 2, actions: 40, headless: false, allowForms: project.allowForms, vision: false });
@@ -85,7 +85,7 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
       setBusyAgents(running);
       setAgents(usable);
       setValues(Object.fromEntries(usable.map((a) => [a.id, Object.fromEntries(a.options.map((o) => [o.name, o.default]))])));
-      setChosen(usable.some((a) => a.id === LEARNER && !running.includes(LEARNER)) ? [LEARNER] : usable.filter((a) => a.ready && !running.includes(a.id)).slice(0, 1).map((a) => a.id));
+      setChosen(agent && usable.some((a) => a.id === agent && !running.includes(agent)) ? [agent] : usable.some((a) => a.id === LEARNER && !running.includes(LEARNER)) ? [LEARNER] : usable.filter((a) => a.ready && !running.includes(a.id)).slice(0, 1).map((a) => a.id));
     }).catch(() => {});
   }, []);
   const [busy, setBusy] = useState(false);

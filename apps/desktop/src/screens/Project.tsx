@@ -13,6 +13,7 @@ import { FindingsTab } from "./Findings";
 import { ProjectSettings } from "./ProjectSettings";
 import { Requirements } from "./clients/Requirements";
 import { Coverage } from "./clients/Coverage";
+import { Release } from "./clients/Release";
 import { openExternal } from "./util";
 
 function Overview({ u, onTab }: { u: Understanding; onTab: (t: string) => void }) {
@@ -126,14 +127,14 @@ function RunsTab({ project }: { project: ProjectT }) {
   );
 }
 
-type Tab = "brief" | "requirements" | "coverage" | "tickets" | "sitemap" | "history" | "lines" | "report";
+type Tab = "brief" | "requirements" | "coverage" | "release" | "tickets" | "sitemap" | "history" | "lines" | "report";
 type SiteView = "flows" | "pages" | "journeys" | "learned";
 /** Tabs before the client page was regrouped, so old links (notifications, bookmarks) still land well */
 const OLD: Record<string, [Tab, SiteView?]> = {
   overview: ["brief"], settings: ["brief"], findings: ["tickets"], runs: ["history"], plans: ["lines"],
   flows: ["sitemap", "flows"], pages: ["sitemap", "pages"], journeys: ["sitemap", "journeys"], learned: ["sitemap", "learned"],
 };
-const TABS: Tab[] = ["brief", "requirements", "coverage", "tickets", "sitemap", "history", "lines", "report"];
+const TABS: Tab[] = ["brief", "requirements", "coverage", "release", "tickets", "sitemap", "history", "lines", "report"];
 
 /** How the site's results changed between visits: what broke and what was fixed, newest visit first. */
 function Changes({ u }: { u: Understanding }) {
@@ -195,7 +196,7 @@ export function Project() {
   const project = useLoad(() => api.getProject(projectId), [projectId]);
   const understanding = useLoad(() => api.understanding(projectId), [projectId]);
   const tickets = useLoad(() => api.listFindings(projectId), [projectId, summary?.openFindings]);
-  const [runOpen, setRunOpen] = useState(false);
+  const [runOpen, setRunOpen] = useState<false | { agent?: string }>(false);
   const [testsBusy, setTestsBusy] = useState<"" | "export" | "repair">("");
 
   // What a run learns shows here as soon as it ends
@@ -228,6 +229,7 @@ export function Project() {
     { id: "brief", label: "Brief" },
     { id: "requirements", label: "Requirements" },
     { id: "coverage", label: "Coverage" },
+    { id: "release", label: "Release" },
     { id: "tickets", label: "Bug tickets", count: summary?.openFindings },
     { id: "sitemap", label: "Site map", count: u?.pages.length },
     { id: "history", label: "History" },
@@ -235,7 +237,7 @@ export function Project() {
     { id: "report", label: "Report" },
   ];
   const nothingYet = (
-    <Empty icon={<FileText size={28} />} title="Nothing learned yet" action={!running && <Button kind="primary" onClick={() => setRunOpen(true)}><Play size={15} /> Give the first work order</Button>}>
+    <Empty icon={<FileText size={28} />} title="Nothing learned yet" action={!running && <Button kind="primary" onClick={() => setRunOpen({})}><Play size={15} /> Give the first work order</Button>}>
       Nobody on the team has visited {p.url} yet. A first work order for the Site analyst reads the site, tries what each page offers, and writes down what they understood.
     </Empty>
   );
@@ -245,15 +247,15 @@ export function Project() {
   return (
     <div className={`page${tab === "tickets" ? " page-wide" : ""}`}>
       <PageHeader
-        title={<>{p.name} <Badge tone={p.environment === "production" ? "warn" : "muted"}>{p.environment}</Badge></>}
+        title={<>{p.name} <Badge tone="info">Web</Badge> <Badge tone={p.environment === "production" ? "warn" : "muted"}>{p.environment}</Badge></>}
         subtitle={<button className="link mono" onClick={() => openExternal(p.url)}>{p.url} <ExternalLink size={12} /></button>}
         actions={running ? (
           <>
             {/* Another staff member can start beside the one working */}
-            <Button onClick={() => setRunOpen(true)}><Play size={15} /> New work order</Button>
+            <Button onClick={() => setRunOpen({})}><Play size={15} /> New work order</Button>
             <Button kind="primary" onClick={() => navigate(`/runs/${running.id}`)}><Radio size={15} className="pulse" /> Watch the work</Button>
           </>
-        ) : <Button kind="primary" onClick={() => setRunOpen(true)}><Play size={15} /> New work order</Button>}
+        ) : <Button kind="primary" onClick={() => setRunOpen({})}><Play size={15} /> New work order</Button>}
       >
         <Tabs tabs={tabs} value={tab} onChange={(t) => setTab(t)} />
       </PageHeader>
@@ -270,8 +272,9 @@ export function Project() {
         </div>
       ) : tab === "requirements" ? <Requirements project={p} /> : tab === "coverage" ? (
         <Coverage u={u} runs={(live.runs ?? []).filter((r) => r.projectId === p.id)} tickets={tickets.data ?? []}
-          onStart={() => setRunOpen(true)} onTests={playwright} testsBusy={testsBusy} />
-      ) : tab === "tickets" ? <FindingsTab project={p} /> :
+          onStart={(agent) => setRunOpen({ agent })} onTests={playwright} testsBusy={testsBusy} />
+      ) : tab === "release" ? <Release project={p} /> :
+        tab === "tickets" ? <FindingsTab project={p} /> :
         tab === "lines" ? <PlansTab project={p} /> :
         tab === "report" ? <Report project={p} /> :
         tab === "history" ? (
@@ -290,7 +293,7 @@ export function Project() {
             {view === "pages" ? <PagesTab u={u} /> : view === "journeys" ? <JourneysTab u={u} /> : view === "learned" ? <LearnedTab project={p} u={u} /> : <FlowsTab u={u} />}
           </div>
         ))}
-      {runOpen && <RunModal project={p} onClose={() => setRunOpen(false)} />}
+      {runOpen && <RunModal project={p} agent={runOpen.agent} onClose={() => setRunOpen(false)} />}
     </div>
   );
 }
