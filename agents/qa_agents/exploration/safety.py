@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 from uuid import uuid4
@@ -32,7 +33,7 @@ class SafetyDecision(BaseModel):
     rule_name: str = 'default'
     candidate_id: str | None = None
     run_id: str | None = None
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -115,10 +116,8 @@ def normalize_hostname(hostname: str | None) -> str | None:
     h = hostname.strip().lower().rstrip('.')
     if not h:
         return None
-    try:
+    with contextlib.suppress(Exception):
         h = h.encode('idna').decode('ascii')
-    except Exception:
-        pass
     return h
 
 
@@ -182,9 +181,6 @@ class ExplorationSafetyGate:
         self.policy = policy or DomainPolicyConfig()
         self._audit_log: list[SafetyDecision] = []
 
-    def set_authorized_hostnames(self, hostnames: list[str]) -> None:
-        """Updates the authorized hostnames for the active session."""
-        self.policy.authorized_hostnames = list(hostnames)
 
     def get_audit_log(self) -> list[SafetyDecision]:
         """Returns the in-memory audit log of safety decisions."""
@@ -339,7 +335,7 @@ class ExplorationSafetyGate:
             reason_code='UNAUTHORIZED_HOSTNAME',
             rationale=(
                 f"Destination hostname '{norm_host}' is not in authorized hostnames "
-                f"(authorized: {sorted(list(norm_auth_hosts))})"
+                f"(authorized: {sorted(h for h in norm_auth_hosts if h)})"
             ),
             rule_name='domain_allowlist',
             candidate_id=candidate_id,
@@ -510,7 +506,7 @@ class ExplorationSafetyGate:
         if norm_action in ('click', 'click_element', 'click_element_by_index'):
             label = str(meta.get('label') or meta.get('text') or meta.get('text_content') or meta.get('ax_name') or '').strip()
             role = str(meta.get('role') or '').strip().lower()
-            tag = str(meta.get('tag_name') or '').strip().lower()
+            str(meta.get('tag_name') or '').strip().lower()
             attrs = meta.get('attributes') or {}
             href = attrs.get('href') or meta.get('href')
 
@@ -637,7 +633,7 @@ class ExplorationSafetyGate:
         # -------------------------------------------------------------
         if norm_action in ('input', 'type', 'type_text', 'input_text'):
             input_val = str(params.get('text') or params.get('value') or '')
-            tag = str(meta.get('tag_name') or '').strip().lower()
+            str(meta.get('tag_name') or '').strip().lower()
             role = str(meta.get('role') or '').strip().lower()
             attrs = meta.get('attributes') or {}
             input_type = str(attrs.get('type') or '').lower()
@@ -706,23 +702,4 @@ class ExplorationSafetyGate:
         self.log_decision(decision)
         return decision
 
-    def evaluate_candidate(
-        self,
-        candidate: Any,
-        current_url: str | None = None,
-        run_id: str | None = None,
-    ) -> SafetyDecision:
-        """Helper to evaluate a CandidateAction model directly."""
-        action_type = getattr(candidate, 'action_type', 'unknown')
-        action_params = getattr(candidate, 'action_params', {}) or {}
-        target_metadata = getattr(candidate, 'target_metadata', {}) or {}
-        candidate_id = getattr(candidate, 'candidate_id', None)
-        return self.evaluate_action(
-            action_type=action_type,
-            action_params=action_params,
-            target_metadata=target_metadata,
-            current_url=current_url,
-            candidate_id=candidate_id,
-            run_id=run_id,
-        )
 

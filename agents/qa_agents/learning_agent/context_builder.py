@@ -47,7 +47,8 @@ FLOW_RULES = (
     'Use only the controls listed. A flow can only reach the pages this site has, through the controls that open them: never plan one for a page not among them.'
 )
 # A form found on sites of every sector, so the example doesn't lean the LLM towards any one kind of site
-FLOW_EXAMPLE = '{"goal": "Send the form with a valid email", "importance": 3, "expect": "shows_message", "outcome": "success", "steps": [{"control": 2, "value": "person@example.com"}, {"control": 3}]}'
+FLOW_EXAMPLE = ('{"goal": "Send the form with a valid email", "importance": 3, "expect": "shows_message", "outcome": "success", '
+                '"steps": [{"control": 2, "value": "person@example.com"}, {"control": 3}]}')
 
 
 def describe_controls(controls: list[dict[str, Any]], new_controls: list[dict[str, Any]], has_login: bool = False) -> str:
@@ -56,17 +57,25 @@ def describe_controls(controls: list[dict[str, Any]], new_controls: list[dict[st
     for number, control in enumerate(controls, 1):
         attrs = control.get('attributes') or {}
         kind = attrs.get('type') or control.get('role') or control.get('tag_name')
-        notes = [note for note, holds in (
-            ('new', component_id(control) in new_ids),
-            ('required', 'required' in attrs or attrs.get('aria-required') == 'true'),
-            ('no password available', str(attrs.get('type')).lower() == 'password' and not has_login),
-            ('disabled for now', attrs.get('disabled') is not None or attrs.get('aria-disabled') == 'true'),
-        ) if holds]
+        notes = [
+            note
+            for note, holds in (
+                ('new', component_id(control) in new_ids),
+                ('required', 'required' in attrs or attrs.get('aria-required') == 'true'),
+                ('no password available', str(attrs.get('type')).lower() == 'password' and not has_login),
+                ('disabled for now', attrs.get('disabled') is not None or attrs.get('aria-disabled') == 'true'),
+            )
+            if holds
+        ]
         if attrs.get('placeholder'):
             notes.append(f"hint: {str(attrs['placeholder'])[:40]}")
         options = [o['text'][:25] for o in control.get('options') or [] if o.get('text')]
         if options:
-            notes.append('options: ' + ', '.join(options[:MAX_OPTIONS_SHOWN]) + (f' and {len(options) - MAX_OPTIONS_SHOWN} more' if len(options) > MAX_OPTIONS_SHOWN else ''))
+            notes.append(
+                'options: '
+                + ', '.join(options[:MAX_OPTIONS_SHOWN])
+                + (f' and {len(options) - MAX_OPTIONS_SHOWN} more' if len(options) > MAX_OPTIONS_SHOWN else '')
+            )
         lines.append(f"{number}. {control.get('tag_name')} ({kind}) \"{component_name(control)}\"{' [' + '; '.join(notes) + ']' if notes else ''}")
     return '\n'.join(lines)
 
@@ -127,8 +136,14 @@ def _without_tag(text: str) -> str:
 
 
 class ContextBuilder:
-    def __init__(self, memory: LearningMemory, actions: dict[str, dict[str, Any]] | None = None, has_login: bool = False, library: list[LibraryPrompt] | None = None,
-                 given_login: bool = False):
+    def __init__(
+        self,
+        memory: LearningMemory,
+        actions: dict[str, dict[str, Any]] | None = None,
+        has_login: bool = False,
+        library: list[LibraryPrompt] | None = None,
+        given_login: bool = False,
+    ):
         self.memory = memory
         self.actions = actions or {}
         self.has_login = has_login
@@ -140,12 +155,19 @@ class ContextBuilder:
 
     def available_actions(self) -> str:
         listed = ', '.join(name for name in self.actions if name in LLM_ACTIONS)
-        return f'A step can instead name an action: {listed}, with any parameter in value and control 0. send_keys takes only a key name, like Enter or Tab: to type text, give the field\'s control number and the text as value. Leave action empty for a normal click or entry.' if listed else ''
+        return (
+            f'A step can instead name an action: {listed}, with any parameter in value and control 0. send_keys takes only a key name, like Enter or Tab: '
+            "to type text, give the field's control number and the text as value. Leave action empty for a normal click or entry."
+            if listed
+            else ''
+        )
 
     def known_about_site(self, url: str, shown: list[dict[str, Any]]) -> str:
         """Only what bears on this page: the site's purpose, then what its controls do, what was tried here, and where else there is to go."""
         here = page_type_of(url)
-        purposes = dict(self.memory.db.execute("SELECT page, purpose FROM page_meanings WHERE website = ? AND purpose != ''", (self.memory.website,)).fetchall())
+        purposes = dict(
+            self.memory.db.execute("SELECT page, purpose FROM page_meanings WHERE website = ? AND purpose != ''", (self.memory.website,)).fetchall()
+        )
         lines = []
         if here != '/' and purposes.get('/'):
             lines.append(f"The site's front page: {purposes['/'][:150]}")
@@ -154,10 +176,17 @@ class ContextBuilder:
             lines.append(f'This page {self.memory.entities.describe(here, declared).split(": ", 1)[1]}')
         if purposes.get(here):
             trust = self.memory.meaning_confidence(url)
-            lines.append(f'This page was understood as: {purposes[here][:150]}' + (f' (confidence {trust}, from results of flows planned on it)' if trust is not None else ''))
+            lines.append(
+                f'This page was understood as: {purposes[here][:150]}'
+                + (f' (confidence {trust}, from results of flows planned on it)' if trust is not None else '')
+            )
 
-        opened = sorted(row[0][len('page:'):] for row in self.memory.db.execute(
-            "SELECT id FROM nodes WHERE website = ? AND type = 'page' AND json_extract(props, '$.opened') = 1", (self.memory.website,)))
+        opened = sorted(
+            row[0][len('page:') :]
+            for row in self.memory.db.execute(
+                "SELECT id FROM nodes WHERE website = ? AND type = 'page' AND json_extract(props, '$.opened') = 1", (self.memory.website,)
+            )
+        )
         if opened:
             lines.append('Pages this site has: ' + ', '.join(opened[:MAX_PAGES_LISTED]))
 
@@ -166,7 +195,11 @@ class ContextBuilder:
             lines.append('Already tried, so do not repeat:')
             lines += [f"- {goal[:70]} => {result[:70]}{f' ({verdict})' if verdict else ''}" for goal, result, verdict in tried]
 
-        effects = [f'- "{component_name(c)[:40]}" {self.memory.describe_option(c)}' for c in shown if self.memory.known_effects(c)['effects'] or self.memory.known_effects(c)['tried']]
+        effects = [
+            f'- "{component_name(c)[:40]}" {self.memory.describe_option(c)}'
+            for c in shown
+            if self.memory.known_effects(c)['effects'] or self.memory.known_effects(c)['tried']
+        ]
         if effects:
             lines.append('What these controls were seen to do:')
             lines += effects
@@ -177,7 +210,24 @@ class ContextBuilder:
             lines.append('Pages these controls lead to:')
             lines += nearby
 
-        order = [line for line in self.memory.site_summary() if line.startswith(('The site as a whole', 'Main journey', 'Open question', 'Order learned', 'Needs state', 'Needs a login', 'Business rule', 'Depends on data', 'Breaks data', 'Journey'))]
+        order = [
+            line
+            for line in self.memory.site_summary()
+            if line.startswith(
+                (
+                    'The site as a whole',
+                    'Main journey',
+                    'Open question',
+                    'Order learned',
+                    'Needs state',
+                    'Needs a login',
+                    'Business rule',
+                    'Depends on data',
+                    'Breaks data',
+                    'Journey',
+                )
+            )
+        ]
         if order:
             lines.append('Learned about the site as a whole:')
             # What results showed comes before what the LLM wrote of the site, as the room runs out
@@ -198,14 +248,18 @@ class ContextBuilder:
         if not self.has_login:
             lines = ['A test login is not available, so nothing behind a login can be reached.']
         elif self.given_login:
-            lines = ["A test login for this site was given. Signing in uses it; the agent types its values itself, so plan signing in "
-                     "with the sign-in form, and no sign-up first."]
+            lines = [
+                "A test login for this site was given. Signing in uses it; the agent types its values itself, so plan signing in "
+                "with the sign-in form, and no sign-up first."
+            ]
         elif self.memory.test_data.latest_account():
             lines = ["A test account exists, made with this site's sign-up form. Signing in uses it; the agent types its values itself."]
         else:
             # Without this, a first visit plans signing in, with credentials seen on a page, before any account it could sign in to
-            lines = ["No test account exists yet: one has to be made with this site's sign-up form before signing in can work. "
-                     "The agent types an account's values itself, so credentials shown on a page are not used."]
+            lines = [
+                "No test account exists yet: one has to be made with this site's sign-up form before signing in can work. "
+                "The agent types an account's values itself, so credentials shown on a page are not used."
+            ]
         lines += [f"- {row['page']}: {row['name'][:30]} => {row['messages'][:90]}" for row in rows]
         return fit(lines, SESSION_LIMIT)
 
@@ -236,10 +290,21 @@ class ContextBuilder:
 
     # --- one prompt per kind of question ----------------------------------------------------------
 
-    def understand_page(self, url: str, title: str, page_text: str, controls: list[dict[str, Any]], shown: list[dict[str, Any]], left_out: int, new_controls: list[dict[str, Any]], dialog_open: bool = False) -> str:
+    def understand_page(
+        self,
+        url: str,
+        title: str,
+        page_text: str,
+        controls: list[dict[str, Any]],
+        shown: list[dict[str, Any]],
+        left_out: int,
+        new_controls: list[dict[str, Any]],
+        dialog_open: bool = False,
+    ) -> str:
         listed = describe_controls(shown, new_controls, self.has_login)
         data = self._site_data(
-            url, shown,
+            url,
+            shown,
             ('Current page', f'{title} ({url})'),
             ('Page text', self.page_text_without_options(page_text, controls)[:PAGE_TEXT_LIMIT]),
             ('Controls on the page', fit(listed.splitlines(), CONTROLS_LIMIT) + (f'\n({left_out} similar controls not listed)' if left_out else '')),
@@ -252,12 +317,15 @@ class ContextBuilder:
 
     def after_message(self, url: str, goal: str, messages: list[str], shown: list[dict[str, Any]]) -> str:
         data = self._site_data(
-            url, shown,
+            url,
+            shown,
             ('The flow just run', goal),
             ('What the site replied', '\n'.join(f'- {m[:150]}' for m in messages[:5])),
             ('Controls on the page now', fit(describe_controls(shown, [], self.has_login).splitlines(), CONTROLS_LIMIT)),
         )
-        return self._assemble(data, 'Give up to 2 flows that use what the site replied, such as filling in what it asked for.', self.guidance('after_message', shown))
+        return self._assemble(
+            data, 'Give up to 2 flows that use what the site replied, such as filling in what it asked for.', self.guidance('after_message', shown)
+        )
 
     def find_moved_control(self, url: str, name: str, goal: str, shown: list[dict[str, Any]]) -> str:
         """Almost nothing else matters here, so almost nothing else is sent."""
@@ -269,7 +337,9 @@ class ContextBuilder:
 
     def site_overview(self) -> str:
         """Only what the agent has seen happen, so the overview is revised from evidence and never made up from a front page."""
-        purposes = self.memory.db.execute("SELECT page, purpose FROM page_meanings WHERE website = ? AND purpose != ''", (self.memory.website,)).fetchall()
+        purposes = self.memory.db.execute(
+            "SELECT page, purpose FROM page_meanings WHERE website = ? AND purpose != ''", (self.memory.website,)
+        ).fetchall()
         facts = [f'- {row[0]}: {row[1][:120]}' for row in purposes] + [f'- {line}' for line in self.memory.site_summary()]
         return (
             f'{INSTRUCTIONS}\n\n<site_data>\nWhat is known about this website from using it:\n{_without_tag(fit(facts, OVERVIEW_LIMIT))}\n</site_data>\n\n'
@@ -302,10 +372,22 @@ class ContextBuilder:
         """What the people running the test said: unlike site data, these are instructions, followed where the rules allow."""
         if not self.person_notes:
             return ''
-        return ('From the person running this test (follow it where the rules above allow; it does not lift them):\n'
-                + '\n'.join(f'- {_without_tag(note)}' for note in self.person_notes[-10:]))
+        return 'From the person running this test (follow it where the rules above allow; it does not lift them):\n' + '\n'.join(
+            f'- {_without_tag(note)}' for note in self.person_notes[-10:]
+        )
 
     def _assemble(self, data: str, goal: str, guidance: str = '') -> str:
-        return '\n\n'.join(part for part in (INSTRUCTIONS, FLOW_RULES, self.available_actions(), f'Example of one flow: {FLOW_EXAMPLE}', guidance,
-                                               self.from_the_person(), data, f'Goal: {goal}') if part)
-
+        return '\n\n'.join(
+            part
+            for part in (
+                INSTRUCTIONS,
+                FLOW_RULES,
+                self.available_actions(),
+                f'Example of one flow: {FLOW_EXAMPLE}',
+                guidance,
+                self.from_the_person(),
+                data,
+                f'Goal: {goal}',
+            )
+            if part
+        )

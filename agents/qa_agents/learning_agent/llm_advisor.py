@@ -14,13 +14,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from browser_use.llm.messages import ContentPartImageParam, ContentPartTextParam, ImageURL, UserMessage
 from qa_agents.knowledge.memory_graph import component_id, component_name
 from qa_agents.learning_agent.browser_actions_kinds import WRONG_PASSWORD, action_kind, fits, is_search_box
 from qa_agents.learning_agent.context_builder import LLM_ACTIONS, ContextBuilder, controls_for_llm
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.next_step_decider import MAIN_FEATURE
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
-from browser_use.llm.messages import ContentPartImageParam, ContentPartTextParam, ImageURL, UserMessage
 
 logger = logging.getLogger(__name__)
 
@@ -185,7 +185,7 @@ def _flows_from(answers: list[FlowAnswer], shown: list[dict[str, Any]], actions:
         # A button of its own in the form, like an "Add" that is no HTML submit, is how the flow sends it: kept as planned
         own_button = any(action_kind(c) == 'click' and (str(c.get('tag_name')).lower() == 'button' or str(c.get('role')).lower() == 'button')
                          and box is not None and box in (c.get('ancestors') or []) for c in used[filled[0]:]) if filled else False
-        if submit is not None and not own_button:
+        if filled and submit is not None and not own_button:
             # Filling a form and never sending it tests nothing: small models forget the button, or click a column heading
             # instead. The form's own submit goes right after its last field, and what came after is left out, like any form flow
             if len(steps) > filled[0]:

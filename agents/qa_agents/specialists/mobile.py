@@ -67,7 +67,7 @@ def by_page(faults: list[Fault]) -> list[Fault]:
             first.title = f'{first.title} and a {device}'
             first.evidence = f'{first.evidence}; on a {device}: {f.evidence}'[:300]
         else:
-            merged[f.key] = Fault(**{**f.__dict__})
+            merged[f.key] = Fault(**f.__dict__)
     return list(merged.values())
 
 

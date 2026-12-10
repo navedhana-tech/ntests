@@ -5,6 +5,20 @@ on:
   pull_request:
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install ruff==0.15.5 pyright==1.1.408
+      - name: Lint (ruff.toml at the root)
+        run: ruff check .
+      - name: Type-check (basic)
+        run: pyright -p pyrightconfig.json
+
   agents:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -22,6 +36,8 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Checks without a browser
         run: python benches/run_release_checks.py --quick
+      - name: A quick bench (the specialists' judges on planted pages, no model)
+        run: python -m pytest -q qa_agents/tests/test_specialists.py qa_agents/tests/test_reach.py -k "not playwright_driver"
 
   backend:
     runs-on: ubuntu-latest

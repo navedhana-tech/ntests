@@ -17,9 +17,9 @@ import mimetypes
 import queue
 import secrets as random
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from ntests import Error, api, paths, plans
@@ -83,7 +83,7 @@ class Backend:
         self.httpd.shutdown()
 
     def carries_token(self, header: str | None, query: str) -> bool:
-        given = [header or ''] + parse_qs(query).get('token', [])
+        given = [header or '', *parse_qs(query).get('token', [])]
         return any(hmac.compare_digest(t.encode(), self.token.encode()) for t in given if t)
 
 
@@ -165,7 +165,7 @@ def _handler(backend: Backend):
                 status, out = 200, {'ok': value}
             except Error as e:
                 status, out = (404 if e.code == 'not_found' else 400), {'error': e.wire()}
-            except Exception as e:  # noqa: BLE001  an answer, not a dropped connection
+            except Exception as e:
                 status, out = 500, {'error': {'code': 'internal', 'message': str(e)}}
             self._send(status, json.dumps(out, ensure_ascii=False).encode('utf-8'), headers=cors)
 

@@ -13,7 +13,7 @@ import asyncio
 import json
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -117,7 +117,7 @@ async def main() -> int:
     out = DATA_HOME / 'specialist_bench_results.jsonl'
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open('a', encoding='utf-8') as f:
-        f.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'scores': scores, 'rows': rows}) + '\n')
+        f.write(json.dumps({'at': datetime.now(UTC).isoformat(), 'label': args.label, 'scores': scores, 'rows': rows}) + '\n')
     print(f'Saved to {out}')
     return 0
 

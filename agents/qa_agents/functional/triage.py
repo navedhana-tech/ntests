@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field
 
-from qa_agents.functional.bugs import BugFinding
+from qa_agents.functional.bugs import BugFinding, Severity
 from qa_agents.functional.cases import ACCESS, BEHAVIOUR, COMPONENT, TestCase
 from qa_agents.knowledge.memory_graph import page_type_of
 
@@ -29,10 +29,10 @@ class Bug(BugFinding):
     shortest: str = ''  # the case that shows it in the fewest steps, re-run to confirm it
 
 
-def _error_cause(error: str) -> tuple[str, str, str]:
+def _error_cause(error: str) -> tuple[str, str, Severity]:
     """(key, title, severity) of one site error, with what varies between runs taken out: the port, ids in the route."""
     if error.startswith('HTTP '):
-        _, code, target = (error.split(' ', 2) + [''])[:3]
+        _, code, target = ([*error.split(' ', 2), ''])[:3]
         route = page_type_of(urlsplit(target).path or '/')
         if code.startswith('5'):
             return f'HTTP {code} {route}', f'Server error {code} from {route}', 'critical'
@@ -44,7 +44,7 @@ def _error_cause(error: str) -> tuple[str, str, str]:
     return f'js {message}', f'JavaScript error: {message}', 'critical' if error.startswith('Page crashed') else 'high'
 
 
-def _check_severity(case: TestCase) -> str:
+def _check_severity(case: TestCase) -> Severity:
     if case.kind == ACCESS:
         return 'critical'
     return 'medium' if case.kind in (COMPONENT, BEHAVIOUR) else 'high'
@@ -78,7 +78,7 @@ def triage(results: list[Any], cases: list[TestCase]) -> list[Bug]:
     by_id = {c.id: c for c in cases}
     bugs: dict[str, Bug] = {}
 
-    def add(key: str, title: str, severity: str, kind: str, result: Any, case: TestCase, expected: str, actual: str) -> None:
+    def add(key: str, title: str, severity: Severity, kind: str, result: Any, case: TestCase, expected: str, actual: str) -> None:
         bug = bugs.get(key)
         if bug is None:
             bug = bugs[key] = Bug(kind=kind, severity=severity, title=title, occurrences=0, status=FOUND, expected=expected, actual=actual, key=key)

@@ -69,7 +69,10 @@ def test_every_kind_of_knowledge_gives_its_cases(tmp_path):
                                                               'Refuses: Leave Email empty and use Create account'}, 'an accepted check is run again to confirm it'
     api = next(c for c in cases if c.kind == API)
     assert api.oracle == {'endpoint': 'POST /api/login', 'statuses': ['200'], 'keys': ['message', 'user', 'user.id']}
-    assert sorted(c.title for c in cases if c.kind == COMPONENT) == ['Changes the list: Go to page 2 of the list', 'Changes the list: See what 1 does'],         'which page is shown is checked when the case runs'
+    assert sorted(c.title for c in cases if c.kind == COMPONENT) == [
+        'Changes the list: Go to page 2 of the list',
+        'Changes the list: See what 1 does',
+    ], 'which page is shown is checked when the case runs'
     paging = next(c for c in cases if c.kind == COMPONENT)
     assert paging.oracle == {'list_changes': True} and paging.weight == CONFIRMABLE, 'holds on any site, so it can confirm a bug'
     twice = by_title['Twice in a row: Book a seat']
@@ -89,13 +92,22 @@ def test_a_feature_gets_only_its_cases_with_their_setup(tmp_path):
 def test_the_cases_are_drafted_as_a_specification_and_results_fill_it_in(tmp_path):
     from qa_agents.functional.report import write_report
     from qa_agents.functional.runner import CaseResult
-    package, goals = _site(tmp_path)
+
+    package, _goals = _site(tmp_path)
     cases = build_cases(package)
     draft = write_report(cases, package, tmp_path / 'test_cases.html', 'http://x/').read_text(encoding='utf-8')
     assert 'Test case specification' in draft and draft.count('class="case"') == len(cases) and 'not run yet' in draft
     book = next(c for c in cases if c.title == 'Works: Book a seat')
     assert 'Done first: Create an account' in draft and 'Click &#34;Book seat&#34;' in draft, 'preconditions and steps a person can follow'
-    failed = CaseResult(case_id=book.id, title=book.title, kind=book.kind, weight=book.weight, status='failed', expected=book.expected,
-                        actual='the site broke: HTTP 500 http://x/api/bookings', steps=['Book a seat (typed Note = Hello)'])
+    failed = CaseResult(
+        case_id=book.id,
+        title=book.title,
+        kind=book.kind,
+        weight=book.weight,
+        status='failed',
+        expected=book.expected,
+        actual='the site broke: HTTP 500 http://x/api/bookings',
+        steps=['Book a seat (typed Note = Hello)'],
+    )
     report = write_report(cases, package, tmp_path / 'report.html', 'http://x/', [failed]).read_text(encoding='utf-8')
     assert 'Test report' in report and 'Severity: <b>Critical</b>' in report and 'HTTP 500 http://x/api/bookings' in report

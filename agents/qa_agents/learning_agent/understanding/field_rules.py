@@ -37,9 +37,9 @@ def satisfies(value: str, rules: list[tuple[str, str]]) -> bool:
     for rule, arg in rules:
         if rule == 'numeric' and not value.isdigit():
             return False
-        if rule == 'min_length' and _number(arg) is not None and len(value) < _number(arg):
+        if rule == 'min_length' and (n := _number(arg)) is not None and len(value) < n:
             return False
-        if rule == 'max_length' and _number(arg) is not None and len(value) > _number(arg):
+        if rule == 'max_length' and (n := _number(arg)) is not None and len(value) > n:
             return False
         if rule == 'format' and arg and not re.fullmatch(_format_pattern(arg), value):
             return False
@@ -57,7 +57,7 @@ def build_value(base: str, rules: list[tuple[str, str]], fresh: str = '') -> str
     """Bends a value to the rules: a date in the asked format, digits only, long enough, short enough, and unique when asked."""
     rule = dict(rules)
     value = base
-    if 'format' in rule and rule['format']:
+    if rule.get('format'):
         value = re.sub('|'.join(sorted(SAMPLE_DATE, key=len, reverse=True)), lambda m: SAMPLE_DATE[m.group()], rule['format'])
     if 'numeric' in rule:
         value = re.sub(r'\D', '', value) or '5550100'

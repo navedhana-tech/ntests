@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import http.cookiejar
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -128,8 +129,10 @@ class ApiDriver(Driver):
         try:
             response = await asyncio.to_thread(opener.open, request, timeout=self.timeout)
             status, raw, kind, location = response.status, response.read(), response.headers.get('Content-Type', ''), response.headers.get('Location', '')
+            answered_by = response.headers
         except urllib.error.HTTPError as e:
             status, raw, kind, location = e.code, e.read(), e.headers.get('Content-Type', ''), e.headers.get('Location', '')
+            answered_by = e.headers
         except Exception as e:  # no answer: the environment, not a verdict
             return None, f'{type(e).__name__}: {str(e)[:150]}'
         seconds = time.perf_counter() - began
@@ -141,13 +144,31 @@ class ApiDriver(Driver):
             data = None
         self.where = url
         self.last = {'method': method, 'path': urlsplit(url).path, 'url': url, 'status': status, 'answer': answer[:ANSWER_KEPT], 'json': data,
-                     'type': kind, 'location': location, 'seconds': round(seconds, 3), 'body': body, 'sent_as': sent_as, 'signed_out': signed_out}
+                     'type': kind, 'location': location, 'seconds': round(seconds, 3), 'body': body, 'sent_as': sent_as, 'signed_out': signed_out,
+                     'walled': walled(status, dict(answered_by.items()), answer)}
         self.calls = [*self.calls[-199:], self.last]
         if not signed_out and isinstance(data, dict):
             token = next((data[k] for k in ('access_token', 'token', 'jwt') if isinstance(data.get(k), str)), None)
             if token and method in WRITES:  # a sign-in that answers with a token: sent from now on, as the app's own script would
                 self.headers['Authorization'] = f'Bearer {token}'
         return status, answer[:300]
+
+
+# What a bot-protection service in front of a site answers in its place, so the site itself never saw the request
+WALL_HEADERS = ('cf-mitigated', 'x-datadome', 'x-sucuri-block', 'x-px-block')
+WALL_WORDS = re.compile(r'cloudflare|attention required|just a moment|verify you are human|captcha|access denied.{0,40}(akamai|incapsula|imperva)|ddos-guard', re.I)
+
+
+def walled(status: int | None, headers: dict[str, str], answer: str) -> str:
+    """Why an answer came from a bot wall rather than the site, or ''. A refusal (403, 429, 503) that names one in its headers
+    or its page is the wall's: the test was turned away before it reached the site, which is a gap, not the site's fault."""
+    if status not in (403, 429, 503):
+        return ''
+    named = {k.lower(): str(v) for k, v in headers.items()}
+    if any(h in named for h in WALL_HEADERS) or 'cloudflare' in named.get('server', '').lower():
+        return f"a bot-protection service ({named.get('server') or next(h for h in WALL_HEADERS if h in named)}) refused it"
+    found = WALL_WORDS.search(answer[:5000])
+    return f'a bot-protection page ({found.group(0)[:30]}) answered instead of the site' if found else ''
 
 
 def _form(body: dict[str, Any]) -> str:

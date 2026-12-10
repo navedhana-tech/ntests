@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from ntests import Error, api, paths
+from ntests import Error, __version__, api, paths
 from ntests.models import Run
 from ntests.runner import Ended
 from ntests.server import Backend, new_token
@@ -34,7 +34,7 @@ def test_commands_answer_json_and_refuse_what_is_wrong(home):
     settings = api.dispatch('get_settings', {})
     settings['defaultVisits'] = 4
     assert api.dispatch('save_settings', {'settings': settings})['defaultVisits'] == 4
-    assert api.dispatch('about', {})['version'] == '0.1.0'
+    assert api.dispatch('about', {})['version'] == __version__
     assert [a['id'] for a in api.dispatch('list_agents', {'quick': True})][:4] == ['learning', 'functional', 'api', 'playwright']
     assert 'learning' in api.dispatch('set_agent_enabled', {'id': 'learning', 'enabled': False})[0]['id']
     assert api.dispatch('get_settings', {})['disabledAgents'] == ['learning']
@@ -147,7 +147,7 @@ def test_the_server_answers_only_with_its_token_from_an_allowed_origin_and_serve
         token = {'X-Ntests': backend.token}
         assert _ask(backend, 'POST', '/api/about', {})[0] == 401
         status, _, body = _ask(backend, 'POST', '/api/about', {}, token)
-        assert status == 200 and json.loads(body)['ok']['version'] == '0.1.0'
+        assert status == 200 and json.loads(body)['ok']['version'] == __version__
         status, _, body = _ask(backend, 'POST', '/api/get_project', {'id': 'nope'}, token)
         assert status == 404 and json.loads(body)['error']['code'] == 'not_found'
         assert _ask(backend, 'POST', '/api/about', {}, {**token, 'Origin': 'https://evil.test'})[0] == 403
@@ -158,7 +158,7 @@ def test_the_server_answers_only_with_its_token_from_an_allowed_origin_and_serve
         status, headers, body = _ask(backend, 'GET', '/assets/app.js')
         assert status == 200 and headers['Content-Type'] == 'text/javascript' and body == b'console.log(1)'
         assert b'<title>ntests</title>' in _ask(backend, 'GET', '/projects/p1')[2], "the app's own routes get its page"
-        assert b'no' != _ask(backend, 'GET', '/../secret.txt')[2] and b'<title>' in _ask(backend, 'GET', '/%2e%2e/secret.txt')[2]
+        assert _ask(backend, 'GET', '/../secret.txt')[2] != b'no' and b'<title>' in _ask(backend, 'GET', '/%2e%2e/secret.txt')[2]
 
         # Run updates reach a page listening on the event stream
         connection = http.client.HTTPConnection('127.0.0.1', backend.port, timeout=10)

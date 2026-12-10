@@ -60,7 +60,7 @@ def matrix(data: dict | None) -> str:
     flows = sorted({flow for results in runs.values() for flow in results})
     if not browsers or not flows:
         return ''
-    out = ['### Browsers\n\n| Flow | ' + ' | '.join(BROWSERS.get(b, b) for b in browsers) + ' |\n| :--- |' + ' :---: |' * len(browsers) + '\n']
+    out = ['### Browsers\n\n| Flow | ' + ' | '.join(BROWSERS.get(b) or b for b in browsers) + ' |\n| :--- |' + ' :---: |' * len(browsers) + '\n']
     for flow in flows:
         cells = [{True: 'works', False: '**broken**'}.get(runs[b].get(flow), 'not run') for b in browsers]
         out.append(f'| {cell(flow)} | ' + ' | '.join(cells) + ' |\n')

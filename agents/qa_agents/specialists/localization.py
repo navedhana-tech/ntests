@@ -102,7 +102,7 @@ def _wrong_dates(text: str, parts: list[list[str]]) -> list[str]:
 
 
 def _could_be(values: list[str], order: list[str]) -> bool:
-    return all(not (t == 'month' and int(v) > 12) and not (t == 'day' and int(v) > 31) for v, t in zip(values, order))
+    return all(not (t == 'month' and int(v) > 12) and not (t == 'day' and int(v) > 31) for v, t in zip(values, order, strict=False))
 
 
 def _wrong_numbers(text: str, group: str, decimal: str) -> list[str]:

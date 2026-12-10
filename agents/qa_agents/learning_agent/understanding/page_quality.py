@@ -96,7 +96,7 @@ def picture_difference(before_png: bytes, after_png: bytes) -> float:
         small.append(image.resize((PICTURE_WIDTH, max(1, round(image.height * PICTURE_WIDTH / image.width)))))
     height = min(small[0].height, small[1].height)
     a, b = (s.crop((0, 0, PICTURE_WIDTH, height)) for s in small)
-    changed = ImageChops.difference(a, b).point(lambda value: 255 if value > 40 else 0).histogram()[255]
+    changed = ImageChops.difference(a, b).point(lambda value: 255 if value > 40 else 0).histogram()[255]  # pyright: ignore[reportOperatorIssue]
     return round(changed / (PICTURE_WIDTH * height), 3)
 
 
@@ -160,8 +160,17 @@ class PageQuality:
             'SELECT page, run, issues, speed, looks_changed FROM page_quality q WHERE website = ? AND run = (SELECT MAX(run) FROM page_quality WHERE website = q.website AND page = q.page) ORDER BY page',
             (self.memory.website,),
         ).fetchall()
-        return [{'page': r['page'], 'run': r['run'], 'issues': self._with_found_by_use(r['page'], json.loads(r['issues'])), 'speed': json.loads(r['speed']),
-                 'slow': slow_parts(json.loads(r['speed'])), 'looks_changed': r['looks_changed']} for r in rows]
+        return [
+            {
+                'page': r['page'],
+                'run': r['run'],
+                'issues': self._with_found_by_use(r['page'], json.loads(r['issues'])),
+                'speed': json.loads(r['speed']),
+                'slow': slow_parts(json.loads(r['speed'])),
+                'looks_changed': r['looks_changed'],
+            }
+            for r in rows
+        ]
 
     def _with_found_by_use(self, page: str, issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """What using the page found, like a control the keyboard can't reach, stands until the page is used that way again: a

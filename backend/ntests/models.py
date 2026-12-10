@@ -37,7 +37,7 @@ def wire(value: Any) -> Any:
 
 def from_wire(cls: type[T], data: dict[str, Any]) -> T:
     """A dataclass from camelCase JSON: missing fields keep their defaults, unknown ones are ignored."""
-    names = {f.name for f in dataclasses.fields(cls) if f.init}
+    names = {f.name for f in dataclasses.fields(cls) if f.init}  # pyright: ignore[reportArgumentType]
     return cls(**{_snake(k): v for k, v in data.items() if _snake(k) in names})
 
 
@@ -118,6 +118,7 @@ class Run:
     pid: int | None = None
     summary: str = ''  # why it ended, in a sentence
     build: str = ''  # the build it tested, for the release gate (gate.py)
+    options: dict[str, Any] = field(default_factory=dict)  # the RunOptions it started with, so it can be resumed
 
 
 @dataclass
@@ -129,6 +130,7 @@ class Plan:
     id: str = ''
     schedule: str = ''  # empty, "hourly", "daily HH:MM" or "weekdays HH:MM", in local time
     stop_on_failure: bool = True
+    gate: bool = False  # when it ends, the release gate judges its runs, as the build its steps name or a dated one
     last_started_at: str | None = None
     created_at: str = ''
     running: bool = False  # running in this process now; filled in when listed

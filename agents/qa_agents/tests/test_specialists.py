@@ -210,3 +210,77 @@ def test_probes_find_an_idor_and_reflected_input_only_where_planted_and_only_on_
     assert security.with_param('http://x/s?a=1', 'q', '<i>') == 'http://x/s?a=1&q=%3Ci%3E'
     _faults, gaps = asyncio.run(security.probe('http://127.0.0.1:9/', [], ['/api/staff/{id}'], accounts[:1]))
     assert gaps and 'two test accounts' in gaps[0]
+
+
+def test_axe_is_joined_by_the_stricter_label_reading_on_what_it_did_not_report():
+    from qa_agents.drivers.web_audit import with_stricter
+    axe = [{'id': 'label', 'nodes': [{'target': ['#name']}]}, {'id': 'color-contrast', 'nodes': [{'target': ['p']}]}]
+    own = [{'id': 'label', 'nodes': [{'target': ['#name']}, {'target': ['#email']}]}, {'id': 'color-contrast', 'nodes': [{'target': ['h1']}]}]
+    joined = with_stricter(axe, own)
+    assert joined[:2] == axe and joined[2] == {'id': 'label', 'nodes': [{'target': ['#email']}]}, 'only labels, only what axe missed'
+    assert with_stricter(axe, []) == axe
+
+
+def test_a_focus_ring_that_fades_in_is_seen():
+    """Bootstrap-like fields fade their focus ring in and out: read mid-fade, focused and plain looked alike."""
+    import asyncio
+    import json
+
+    from playwright.async_api import async_playwright
+
+    from qa_agents.drivers.web_audit import FOCUS_LOOK_JS, UNFOCUSED_LOOK_JS
+
+    page_html = ('<style>input{transition:box-shadow .5s,border-color .5s;border:1px solid #ccc}'
+                 'input:focus{box-shadow:0 0 0 4px #88f;border-color:#00f;outline:none}.on{background:#ffd}</style><input id="a"><iframe id="f"></iframe>'
+                 '<input id="b" onfocus="setTimeout(()=>this.classList.add(\'on\'))" onblur="setTimeout(()=>this.classList.remove(\'on\'))" style="outline:none">')
+
+    async def look():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.set_content(page_html)
+            await page.keyboard.press('Tab')
+            focused = json.loads(await page.evaluate(FOCUS_LOOK_JS))
+            plain = await page.evaluate(UNFOCUSED_LOOK_JS)
+            await page.focus('#f')
+            framed = json.loads(await page.evaluate(FOCUS_LOOK_JS))
+            await page.focus('#b')
+            await page.wait_for_timeout(100)
+            scripted = (json.loads(await page.evaluate(FOCUS_LOOK_JS))['look'], await page.evaluate(UNFOCUSED_LOOK_JS))
+            await browser.close()
+            return focused, plain, framed, scripted
+
+    focused, plain, framed, scripted = asyncio.run(look())
+    assert scripted[0] != scripted[1], 'a focus class a script removes a moment after blur'
+    assert focused['look'] != plain, 'the ring is read where the fade ends'
+    assert framed['inside'] and not focused['inside']
+
+
+def test_only_a_page_for_a_person_is_audited():
+    import asyncio
+
+    from playwright.async_api import async_playwright
+
+    from qa_agents.drivers.web_audit import SHOWN_PAGE_JS
+
+    async def shown(html):
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.set_content(html)
+            answer = await page.evaluate(SHOWN_PAGE_JS)
+            await browser.close()
+            return answer
+
+    assert asyncio.run(shown('<h1>Hi</h1><p>Text</p>'))
+    assert asyncio.run(shown('<custom-card>x</custom-card>')), 'a custom element is a page'
+    assert not asyncio.run(shown('')), 'nothing shown'
+    assert not asyncio.run(shown('<wsdl:definitions><wsdl:types>t</wsdl:types></wsdl:definitions>')), 'XML read as HTML'
+    assert not asyncio.run(shown('<application><resources><resource path="/x"/></resources></application>'))
+
+
+def test_every_page_script_is_one_the_main_web_driver_takes():
+    """browser-use's evaluate refuses anything but a plain arrow, so an async one made the focus walk find nothing, silently."""
+    from qa_agents.drivers import web_audit
+    scripts = {k: v for k, v in vars(web_audit).items() if k.endswith('_JS') and isinstance(v, str)}
+    assert scripts and all(v.startswith('(') and '=>' in v for v in scripts.values()), [k for k, v in scripts.items() if not v.startswith('(')]

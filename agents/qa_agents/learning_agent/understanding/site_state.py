@@ -43,7 +43,7 @@ def facts_from_storage(state: dict[str, Any]) -> set[str]:
 WRITE_METHODS = ('POST', 'PUT', 'PATCH', 'DELETE')  # HTTP's unsafe methods. GET, HEAD, OPTIONS and QUERY only read
 
 
-def accepted_write_facts(calls: list[dict[str, Any]], background: set[str] = frozenset()) -> set[str]:
+def accepted_write_facts(calls: list[dict[str, Any]], background: set[str] | frozenset[str] = frozenset()) -> set[str]:
     """A write the server accepted leaves something on the server, like a new account: one fact per kind of request. Writes the
     site makes by itself, like an analytics beacon on every page, are background and say nothing about what was done."""
     facts = {f"accepted:{c.get('method')} {page_type_of(urlsplit(str(c.get('url'))).path)}" for c in calls
@@ -91,12 +91,16 @@ class SiteState:
         )
         self.db.commit()
 
-    def learn(self, flow_id: str, verdict: str, before: set[str], after: set[str], refused_unauthorised: bool = False) -> None:
-        """What one run of a flow says about the state it needs and leaves behind."""
+    def learn(self, flow_id: str, verdict: str, before: set[str], after: set[str], refused_unauthorised: bool = False, refused_input: bool = False) -> None:
+        """What one run of a flow says about the state it needs and leaves behind. A failure where the site refused what was sent,
+        like a file of the wrong type, says nothing about state: it is neither a need learned when it later works, nor against one."""
         state = self.of(flow_id)
         gained = after - before
         if gained:
             state.produces = sorted(set(state.produces) | gained)
+        if verdict == 'did_not_work' and refused_input and not refused_unauthorised:
+            self._save(flow_id, state)
+            return
         if verdict == 'did_not_work':
             if refused_unauthorised and SIGNED_IN not in before:
                 # 401 or 403 means the server wants to know who is asking, whatever language the page is in

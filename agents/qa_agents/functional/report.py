@@ -17,9 +17,8 @@ from typing import Any
 
 from jinja2 import Environment
 
+from qa_agents.functional.cases import ACCESS, API, BEHAVIOUR, COMPONENT, CONFIRMABLE, DATA, FEATURE, PAGE, VALIDATION, WORKFLOW, TestCase
 from qa_agents.functional.triage import triage
-from qa_agents.functional.cases import (ACCESS, API, BEHAVIOUR, COMPONENT, CONFIRMABLE, DATA, FEATURE, PAGE, VALIDATION, WORKFLOW,
-                                                 TestCase)
 
 TYPES = {PAGE: 'Smoke', WORKFLOW: 'End-to-end', FEATURE: 'Functional', VALIDATION: 'Negative', ACCESS: 'Access control', DATA: 'Data integrity',
          API: 'API contract', COMPONENT: 'UI component', BEHAVIOUR: 'Behaviour'}
@@ -171,8 +170,9 @@ img.shot { max-width: 100%; border: 1px solid var(--line); margin: 6px 0; }
 ORDER = ['passed', 'failed', 'blocked', 'not run', 'inconclusive', NOT_RUN_YET]
 
 
-def write_report(cases: list[TestCase], package: Any, path: Path, url: str, results: list[Any] | None = None, feature: str = '',
-                 bugs: list[Any] | None = None) -> Path:
+def write_report(
+    cases: list[TestCase], package: Any, path: Path, url: str, results: list[Any] | None = None, feature: str = '', bugs: list[Any] | None = None
+) -> Path:
     """Writes the specification, with results where cases have run, to path. Screenshots are linked relative to it."""
     flows = {f['id']: f for f in package.read('behaviour/flows.json')}
     by_id = {r.case_id: r for r in results or []}
@@ -180,8 +180,17 @@ def write_report(cases: list[TestCase], package: Any, path: Path, url: str, resu
     for number, case in enumerate(cases, 1):
         result = by_id.get(case.id)
         shot = os.path.relpath(result.screenshot, path.parent).replace(os.sep, '/') if result and result.screenshot else ''
-        rows.append({'number': f'{number:03d}', 'case': case, 'spec': draft(case, flows), 'result': result, 'status': result.status if result else NOT_RUN_YET,
-                     'severity': severity(result), 'shot': shot})
+        rows.append(
+            {
+                'number': f'{number:03d}',
+                'case': case,
+                'spec': draft(case, flows),
+                'result': result,
+                'status': result.status if result else NOT_RUN_YET,
+                'severity': severity(result),
+                'shot': shot,
+            }
+        )
     counts = [(s, sum(r['status'] == s for r in rows)) for s in ORDER if any(r['status'] == s for r in rows)]
     by_type: dict[str, dict[str, int]] = {}
     for r in rows:
@@ -197,11 +206,27 @@ def write_report(cases: list[TestCase], package: Any, path: Path, url: str, resu
         r['bugs'] = bugs_of.get(r['case'].id, [])
     shots = {b.id: os.path.relpath(b.screenshot, path.parent).replace(os.sep, '/') if b.screenshot else '' for b in bugs}
     judged = [r for r in rows if r['status'] in ('passed', 'failed')]
-    html = Environment(autoescape=True).from_string(TEMPLATE).render(
-        site=package.manifest['website'], url=url, knowledge_version=package.manifest['knowledge_version'], generated=datetime.now().strftime('%d %b %Y %H:%M'),
-        feature=feature, executed=bool(results), rows=rows, counts=counts, by_type=sorted(by_type.items()), confirmable=CONFIRMABLE,
-        bugs=bugs, shots=shots, number_of={r['case'].id: f"TC-{r['number']}" for r in rows}, failed_cases=sum(r['status'] == 'failed' for r in rows),
-        pass_rate=f"{round(100 * sum(r['status'] == 'passed' for r in judged) / len(judged))}%" if judged else 'n/a')
+    html = (
+        Environment(autoescape=True)
+        .from_string(TEMPLATE)
+        .render(
+            site=package.manifest['website'],
+            url=url,
+            knowledge_version=package.manifest['knowledge_version'],
+            generated=datetime.now().strftime('%d %b %Y %H:%M'),
+            feature=feature,
+            executed=bool(results),
+            rows=rows,
+            counts=counts,
+            by_type=sorted(by_type.items()),
+            confirmable=CONFIRMABLE,
+            bugs=bugs,
+            shots=shots,
+            number_of={r['case'].id: f"TC-{r['number']}" for r in rows},
+            failed_cases=sum(r['status'] == 'failed' for r in rows),
+            pass_rate=f"{round(100 * sum(r['status'] == 'passed' for r in judged) / len(judged))}%" if judged else 'n/a',
+        )
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(html, encoding='utf-8')
     return path

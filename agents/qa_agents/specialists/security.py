@@ -48,7 +48,6 @@ SESSION_NAME = re.compile(r'sess|sid\b|^sid|token|auth|jwt|login|remember', re.I
 SITE_WIDE = ('header/', 'cookie/', 'secret-in-page')
 CHECKED = [*(r for r, _s, _w in HEADERS.values()), 'header/frame-protection', 'header/strict-transport-security', 'cookie/httponly', 'cookie/secure',
            'cookie/samesite', 'mixed-content', 'secret-in-page', 'verbose-error', 'directory-listing']
-PROBES = ['idor', 'reflected-input', 'sql-error']
 MARKER = 'ntq7x'  # sent as <i>ntq7x</i>: harmless markup that only comes back unescaped where input is echoed as markup
 
 
@@ -135,7 +134,7 @@ def own_ids(answer: Any) -> set[str]:
     """The ids an account's sign-in answer names as its own: fields called id or ending in _id, at the top level."""
     if not isinstance(answer, dict):
         return set()
-    return {str(v) for k, v in answer.items() if (k == 'id' or k.endswith('_id') or k.endswith('Id')) and isinstance(v, (int, str)) and str(v).strip()}
+    return {str(v) for k, v in answer.items() if (k == 'id' or k.endswith(('_id', 'Id'))) and isinstance(v, (int, str)) and str(v).strip()}
 
 
 async def probe(base: str, query_fields: list[tuple[str, str]], records: list[str], accounts: list[dict[str, Any]]) -> tuple[list[Fault], list[str]]:
@@ -171,7 +170,7 @@ async def probe(base: str, query_fields: list[tuple[str, str]], records: list[st
                 gaps.append('IDOR: needs two test accounts that can sign in (security_accounts)')
             else:
                 try:
-                    faults += await _idor(client, base, records, sessions)
+                    faults += await _idor(client, base, records, [s for s in sessions if s])
                 except httpx.HTTPError as e:
                     gaps.append(f'IDOR: the site stopped answering ({e.__class__.__name__})')
     return faults, gaps

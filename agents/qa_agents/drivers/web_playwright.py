@@ -17,14 +17,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-from qa_agents.drivers.base import (CONTROL_COVERED, CONTROL_NOT_READY, GATE_NAMES, VALUE_DID_NOT_LAND, Action, ActionResult, Capabilities,
-                                    Control, Driver, Screen, landed)
+from qa_agents.drivers.base import CONTROL_COVERED, CONTROL_NOT_READY, VALUE_DID_NOT_LAND, Action, ActionResult, Capabilities, Control, Driver, Screen, landed
 from qa_agents.drivers.cursor import CURSOR_JS, Cursor
 from qa_agents.exploration.safety import SafetyDecisionStatus
 
@@ -114,7 +115,9 @@ class PlaywrightWebDriver(Driver):
         self.document_headers: dict[str, str] = {}
         self.document_status: int | None = None
         self._responses: dict[int, Any] = {}
-        self._playwright = self._browser = None
+        self._pending: set[Any] = set()
+        self._playwright: Any = None
+        self._browser: Any = None
         self._watch(page)
 
     # ------------------------------------------------------------------------------------------------ what the page reports
@@ -151,7 +154,9 @@ class PlaywrightWebDriver(Driver):
 
     def _on_dialog(self, dialog: Any) -> None:
         accept = self.answer_dialog(dialog.type, dialog.message)
-        asyncio.ensure_future(dialog.accept() if accept else dialog.dismiss())
+        task = asyncio.ensure_future(dialog.accept() if accept else dialog.dismiss())
+        self._pending.add(task)  # held until done: the loop only keeps a weak reference
+        task.add_done_callback(self._pending.discard)
 
     async def guard_page_loads(self) -> None:
         """Every page load is judged as a link before it happens, whatever started it: a click, a script, a redirect, a new tab."""
@@ -205,7 +210,7 @@ class PlaywrightWebDriver(Driver):
             await asyncio.sleep(0.5)  # the page was between documents
             read = json.loads(await self.page.evaluate(CONTROLS_JS))
         controls = [Control.from_dict(record) for record in read['controls']]
-        for control, record in zip(controls, read['controls']):
+        for control, record in zip(controls, read['controls'], strict=False):
             control.bounds = tuple(record['bounds'])
         since = self._load_started()
         details = {'texts': read['texts'], 'dialog_open': read['dialog'], 'errors': list(self.errors_seen), 'downloads': list(self.downloads),
@@ -312,7 +317,7 @@ class PlaywrightWebDriver(Driver):
         if where is None:
             return ActionResult(False, error=CONTROL_NOT_READY)
         await self._move(where['x'] + where['w'] / 2, where['y'] + where['h'] / 2)
-        handle = await self.page.evaluate_handle('(i) => window.__ntqControls[i]', int(control['index']))
+        handle = await self.page.evaluate_handle('(i) => window.__ntqControls[i]', int((control or {})['index']))
         element = handle.as_element()
         try:
             await element.select_option(label=value)
@@ -346,10 +351,8 @@ class PlaywrightWebDriver(Driver):
 
     async def sign_out(self) -> None:
         await self.context.clear_cookies()
-        try:
+        with contextlib.suppress(Exception):
             await self.page.evaluate('() => { localStorage.clear(); sessionStorage.clear(); }')
-        except Exception:
-            pass
 
     async def storage_state(self) -> dict[str, Any] | None:
         try:
@@ -367,10 +370,8 @@ class PlaywrightWebDriver(Driver):
     async def close(self) -> None:
         for closing in (self.context.close, getattr(self._browser, 'close', None), getattr(self._playwright, 'stop', None)):
             if closing is not None:
-                try:
+                with contextlib.suppress(Exception):
                     await closing()
-                except Exception:
-                    pass
 
     # ------------------------------------------------------------------------------------------------ what the agents call
 
@@ -420,13 +421,15 @@ class PlaywrightWebDriver(Driver):
     # ------------------------------------------------------------------------------------------------ what the specialists read
 
     async def accessibility_violations(self) -> tuple[str, list[dict[str, Any]]]:
-        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, axe_source
+        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, SHOWN_PAGE_JS, axe_source, with_stricter
 
+        if not await self.page.evaluate(SHOWN_PAGE_JS):
+            return 'none', []  # an XML or JSON answer, or an empty one, shown by the browser: no page for a person to use
         if source := axe_source():
             try:
                 if await self.page.evaluate('() => typeof window.axe') != 'object':
                     await self.page.add_script_tag(content=source)
-                return 'axe-core', json.loads(await self.page.evaluate(AXE_RUN_JS))
+                return 'axe-core', with_stricter(json.loads(await self.page.evaluate(AXE_RUN_JS)), json.loads(await self.page.evaluate(OWN_RULES_JS)))
             except Exception as e:
                 self.gaps_seen.append((self.page.url, f'axe-core did not run, so the own checks were used: {e}'[:200]))
         return 'own checks', json.loads(await self.page.evaluate(OWN_RULES_JS))
@@ -514,6 +517,22 @@ def _field_names(body: str | None) -> list[str]:
         return sorted({k for k, _v in parse_qsl(body, keep_blank_values=True)})
 
 
+def playwright_storage(storage_state: Any) -> dict[str, Any]:
+    """A session saved by the other web driver, as Playwright reads it. Chrome writes a partitioned cookie's partitionKey as
+    an object ({topLevelSite, hasCrossSiteAncestor}); Playwright wants the site as a string, and refuses the whole session
+    otherwise."""
+    state = storage_state if isinstance(storage_state, dict) else json.loads(Path(storage_state).read_text(encoding='utf-8'))
+    cookies = []
+    for cookie in state.get('cookies') or []:
+        key = cookie.get('partitionKey')
+        if isinstance(key, dict):
+            cookie = {**cookie, 'partitionKey': key.get('topLevelSite')} if key.get('topLevelSite') else {k: v for k, v in cookie.items() if k != 'partitionKey'}
+        cookies.append(cookie)
+    # An origin saved with no localStorage list, as the other driver may write it, is refused by Playwright the same way
+    origins = [{**o, 'localStorage': o.get('localStorage') or []} for o in state.get('origins') or [] if o.get('origin')]
+    return {**state, 'cookies': cookies, 'origins': origins}
+
+
 async def start_playwright_driver(url: str, gate: Any, *, browser: str = 'firefox', headless: bool = True, device: dict[str, Any] | None = None,
                                   locale: str | None = None, timezone: str | None = None, storage_state: Any = None, allow_forms: bool = False,
                                   upload_files: list[str] | None = None, downloads_path: Any = None, pace: str | None = None) -> PlaywrightWebDriver:
@@ -540,7 +559,7 @@ async def start_playwright_driver(url: str, gate: Any, *, browser: str = 'firefo
         if timezone:
             options['timezone_id'] = timezone
         if storage_state:
-            options['storage_state'] = str(storage_state) if not isinstance(storage_state, dict) else storage_state
+            options['storage_state'] = playwright_storage(storage_state)
         context = await launched.new_context(**options)
         page = await context.new_page()
         driver = PlaywrightWebDriver(browser, context, page, gate, allow_forms=allow_forms, upload_files=upload_files,

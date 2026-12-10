@@ -3,15 +3,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import platform
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import fields
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from ntests import Error, agents, findings, health, housekeeping, manager, paths, plans, report, runner, secrets
+from ntests import Error, agents, findings, gate, health, housekeeping, manager, paths, plans, report, runner, secrets
 from ntests.events import parse_all
 from ntests.knowledge import Site
 from ntests.models import Plan, ProjectInput, RunOptions, Settings, TestData, TestPlan, from_wire, wire
@@ -145,6 +147,11 @@ def start_run(options: RunOptions, project_id='', listener: Listener = lambda u:
         return runner.start(store, paths.app_db(), store.project(project_id), options, listener)
 
 
+def resume_run(run_id='', listener: Listener = lambda u: None, **_):
+    with _Open() as store:
+        return runner.resume(store, paths.app_db(), run_id, listener)
+
+
 def stop_run(run_id='', **_):
     with _Open() as store:
         return runner.stop(store, run_id)
@@ -177,6 +184,8 @@ def get_test_plan(project_id='', **_):
 
 
 def update_test_plan(test_plan=None, **_):
+    if test_plan is None:
+        raise Error('invalid', 'A test plan to save is needed')
     with _Open() as store:
         return manager.update(store, test_plan)
 
@@ -241,10 +250,8 @@ def pending_approvals(project_id='', **_):
     folder = _approvals(project_id)
     pending = []
     for path in sorted(folder.glob('*.json')) if folder.is_dir() else []:
-        try:
+        with contextlib.suppress(OSError, ValueError):
             pending.append(json.loads(path.read_text(encoding='utf-8')))
-        except (OSError, ValueError):
-            pass
     return pending
 
 
@@ -272,6 +279,17 @@ def release_gates(project_id='', **_):
     """The release gate's verdicts on a client's builds, newest first."""
     with _Open() as store:
         return store.gates(project_id)
+
+
+def quarantine(project_id='', **_):
+    """A client's flaky cases, by gate item id, with the owner's decision on each."""
+    with _Open() as store:
+        return store.quarantine(project_id)
+
+
+def decide_quarantine(project_id='', item_id='', decision='', note='', **_):
+    with _Open() as store:
+        return gate.decide_quarantine(store, project_id, item_id, decision, note)
 
 
 def report_markdown(project_id='', **_):
@@ -391,9 +409,11 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     'list_projects': list_projects, 'get_project': get_project, 'create_project': create_project, 'update_project': update_project,
     'delete_project': delete_project, 'save_login': save_login, 'remove_login': remove_login, 'start_run': start_run,
     'plan_tests': plan_tests, 'get_test_plan': get_test_plan, 'update_test_plan': update_test_plan, 'sign_off': sign_off,
-    'stop_run': stop_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
+    'stop_run': stop_run,
+    'resume_run': resume_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
     'list_findings': list_findings, 'triage_finding': triage_finding, 'pending_approvals': pending_approvals,
-    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'test_data': test_data, 'save_test_data': save_test_data,
+    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'quarantine': quarantine,
+    'decide_quarantine': decide_quarantine, 'test_data': test_data, 'save_test_data': save_test_data,
     'export_report': export_report, 'data_folder': data_folder, 'notifications': notifications,
     'mark_notifications_read': mark_notifications_read, 'clear_notifications': clear_notifications, 'about': about,
     'disk_use': disk_use, 'delete_old_logs': delete_old_logs, 'diagnostics': diagnostics, 'export_projects': export_projects,

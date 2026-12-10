@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -130,7 +130,7 @@ def claims(memory: Any) -> list[dict[str, Any]]:
     for row in _rows(memory, "SELECT * FROM data_checks WHERE website = ? AND kind = 'reload'"):
         found.append(_claim(memory, 'behaviour', f"flow:{row['flow']}", f"After {goal(row['flow'])}: {row['detail']}", OBSERVED, [f"flow:{row['flow']}"], row['run'], row['run']))
     for row in _rows(memory, "SELECT flow, run FROM experiments WHERE website = ? AND kind = 'repeat'"):
-        replies = [o for o in memory.observations._rows('AND flow = ? AND run = ?', (row['flow'], row['run']))][-2:]
+        replies = list(memory.observations._rows('AND flow = ? AND run = ?', (row['flow'], row['run'])))[-2:]
         said = lambda o: (o['reply'][0] if o['reply'] else o['verdict'] or 'nothing')[:80]
         if len(replies) == 2:
             found.append(_claim(memory, 'behaviour', f"flow:{row['flow']}", f'Doing {goal(row["flow"])} twice in a row: first "{said(replies[0])}", then "{said(replies[1])}"',
@@ -222,7 +222,7 @@ def export(memory: Any, out: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=1, default=str), encoding='utf-8')
     manifest = {'schema_version': SCHEMA_VERSION, 'website': memory.website, 'knowledge_version': memory.run,
-                'exported_at': datetime.now(timezone.utc).isoformat(), 'files': sorted(files),
+                'exported_at': datetime.now(UTC).isoformat(), 'files': sorted(files),
                 'counts': {name: len(data) for name, data in files.items() if isinstance(data, list)}}
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=1), encoding='utf-8')
     return out

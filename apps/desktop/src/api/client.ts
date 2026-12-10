@@ -2,7 +2,7 @@
 // screens and the commands from one address and opens its window with a link carrying the token; `ntests serve` does the
 // same for the screens in a browser (pnpm dev). Desktop-only actions go through the window's bridge (`desktop` below).
 
-import type { About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate, Settings, TriageStatus, Understanding, TestPlan, TestData, ReleaseVerdict } from "./types";
+import type { About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate, Settings, TriageStatus, Understanding, TestPlan, TestData, ReleaseVerdict, FlakyCase } from "./types";
 
 /** What the desktop window offers the screens (backend/ntests/desktop.py), as pywebview gives it. */
 interface Bridge {
@@ -107,6 +107,12 @@ export const api = {
     call<TestData>("save_test_data", { projectId, ...data }),
   startRun: (projectId: string, options: RunOptions) => call<Run>("start_run", { projectId, options }),
   stopRun: (runId: string) => call<Run>("stop_run", { runId }),
+  /** Carries on a run that ended early, as a new run in its group */
+  resumeRun: (runId: string) => call<Run>("resume_run", { runId }),
+  /** Flaky cases the gate found, by item id, with the owner's decision on each */
+  quarantine: (projectId: string) => call<Record<string, FlakyCase>>("quarantine", { projectId }),
+  decideQuarantine: (projectId: string, itemId: string, decision: FlakyCase["decision"]) =>
+    call<Record<string, FlakyCase>>("decide_quarantine", { projectId, itemId, decision }),
   /** The Project manager's draft test plan from a client's requirements; asks the model, so it can take a minute */
   planTests: (projectId: string, text: string) => call<TestPlan>("plan_tests", { projectId, text }),
   getTestPlan: (projectId: string) => call<TestPlan | null>("get_test_plan", { projectId }),

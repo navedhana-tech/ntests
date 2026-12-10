@@ -1,6 +1,7 @@
 """
 Journeys: chains of flows across pages that reach a goal, like register, then sign in, then see orders. Built from evidence by
-working back from a goal flow: what it needs (site_state) and the flows whose data it used (dependencies), like an account. One journey runs end to end per visit, the least recently run first, and works only if every step works.
+working back from a goal flow: what it needs (site_state) and the flows whose data it used (dependencies), like an account. One journey
+runs end to end per visit, the least recently run first, and works only if every step works.
 """
 
 from __future__ import annotations
@@ -19,7 +20,6 @@ CREATE TABLE IF NOT EXISTS journeys (
     PRIMARY KEY (website, id)
 );
 """
-
 
 
 @dataclass
@@ -69,19 +69,24 @@ class Journeys:
                 chain = [f.id for f in self._chain(goal, flows, {goal.id})]
                 if len(chain) >= 2:
                     chains.append((goal, chain))
-        kept = [(g, c) for g, c in chains if not any(other != c and other[:len(c)] == c for _, other in chains)]
+        kept = [(g, c) for g, c in chains if not any(other != c and other[: len(c)] == c for _, other in chains)]
         ids = []
         for goal, chain in kept:
             ids.append(hashlib.sha256(json.dumps(chain).encode()).hexdigest()[:16])
-            self.db.execute('INSERT OR IGNORE INTO journeys (website, id, goal, steps) VALUES (?, ?, ?, ?)', (self.website, ids[-1], goal.goal[:200], json.dumps(chain)))
+            self.db.execute(
+                'INSERT OR IGNORE INTO journeys (website, id, goal, steps) VALUES (?, ?, ?, ?)',
+                (self.website, ids[-1], goal.goal[:200], json.dumps(chain)),
+            )
         # A journey the evidence no longer gives, like one built from a guess since dropped, goes
         self.db.execute(f"DELETE FROM journeys WHERE website = ? AND id NOT IN ({','.join('?' * len(ids))})", (self.website, *ids))
         self.db.commit()
         return self.all()
 
     def all(self) -> list[Journey]:
-        return [Journey(r['id'], r['goal'], json.loads(r['steps']), r['verdict'], r['failed_at'], r['last_run'], r['times_run'])
-                for r in self.db.execute('SELECT * FROM journeys WHERE website = ?', (self.website,))]
+        return [
+            Journey(r['id'], r['goal'], json.loads(r['steps']), r['verdict'], r['failed_at'], r['last_run'], r['times_run'])
+            for r in self.db.execute('SELECT * FROM journeys WHERE website = ?', (self.website,))
+        ]
 
     def next_to_run(self) -> Journey | None:
         """The journey run least recently, so each gets its turn across visits."""

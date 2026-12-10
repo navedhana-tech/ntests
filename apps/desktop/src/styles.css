@@ -853,3 +853,4 @@ kbd { font: 11px var(--mono); background: var(--raised); border: 1px solid var(-
 .live-now .agent-screen-head { display: none; }
 .live-now .browser-frame img { aspect-ratio: 16 / 9; object-fit: cover; object-position: top; }
 .live-now-empty { flex-direction: row; align-items: center; gap: 12px; padding: 14px 16px; border-style: dashed; }
+.row-actions { display: flex; gap: 6px; justify-content: flex-end; }

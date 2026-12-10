@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 
 @dataclass
@@ -44,34 +44,102 @@ class Widget:
 
 
 WIDGETS: dict[str, Widget] = {
-    'hover_menu': Widget('/hover', 'hover_menu', 'Open the Reports item of the menu that shows on hover', 'hover_item_missing',
-                         'the Reports page says it is not found', mouse_only=True, api=('/hover/reports',)),
-    'context_menu': Widget('/context', 'context_menu', 'Archive the file from its right-click menu', 'archive_fails',
-                           'archiving says it failed', api=('/api/archive',)),  # Shift+F10, the context-menu key, opens it too
-    'drag_reorder': Widget('/reorder', 'drag_reorder', 'Drag the tasks into another order and save it', 'reorder_not_kept',
-                           'after saving, a reload shows the old order', mouse_only=True, api=('/api/order',)),
-    'new_tab': Widget('/newtab', 'new_tab', 'Open the terms, which open in a new tab', 'new_tab_broken', 'the new tab shows an error', api=('/newtab/terms',)),
-    'popup': Widget('/popup', 'popup', 'Confirm the order in the popup window', 'popup_confirm_fails', 'the popup says it could not confirm', api=('/popup/confirm', '/api/confirm')),
+    'hover_menu': Widget(
+        '/hover',
+        'hover_menu',
+        'Open the Reports item of the menu that shows on hover',
+        'hover_item_missing',
+        'the Reports page says it is not found',
+        mouse_only=True,
+        api=('/hover/reports',),
+    ),
+    'context_menu': Widget(
+        '/context', 'context_menu', 'Archive the file from its right-click menu', 'archive_fails', 'archiving says it failed', api=('/api/archive',)
+    ),  # Shift+F10, the context-menu key, opens it too
+    'drag_reorder': Widget(
+        '/reorder',
+        'drag_reorder',
+        'Drag the tasks into another order and save it',
+        'reorder_not_kept',
+        'after saving, a reload shows the old order',
+        mouse_only=True,
+        api=('/api/order',),
+    ),
+    'new_tab': Widget(
+        '/newtab', 'new_tab', 'Open the terms, which open in a new tab', 'new_tab_broken', 'the new tab shows an error', api=('/newtab/terms',)
+    ),
+    'popup': Widget(
+        '/popup',
+        'popup',
+        'Confirm the order in the popup window',
+        'popup_confirm_fails',
+        'the popup says it could not confirm',
+        api=('/popup/confirm', '/api/confirm'),
+    ),
     'download': Widget('/download', 'download', 'Download the report', 'download_empty', 'the downloaded file is empty', api=('/files/report.csv',)),
     'upload': Widget('/upload', 'upload', 'Upload a photo', 'upload_accepts_forbidden', 'an .exe file is taken as a photo'),
-    'iframe_form': Widget('/iframe', 'iframe_form', 'Send the feedback form inside the frame', 'iframe_no_result',
-                          'the form is sent, but no thanks is shown', api=('/iframe/form',)),
-    'shadow_dom': Widget('/shadow', 'shadow_dom', 'Join the newsletter with the box inside its component', 'subscribe_fails',
-                         'subscribing says it failed', api=('/api/subscribe',)),
-    'rich_text': Widget('/editor', 'rich_text', 'Write a note in the editor and save it', 'note_saved_empty', 'the saved note is empty', api=('/api/note',)),
+    'iframe_form': Widget(
+        '/iframe',
+        'iframe_form',
+        'Send the feedback form inside the frame',
+        'iframe_no_result',
+        'the form is sent, but no thanks is shown',
+        api=('/iframe/form',),
+    ),
+    'shadow_dom': Widget(
+        '/shadow',
+        'shadow_dom',
+        'Join the newsletter with the box inside its component',
+        'subscribe_fails',
+        'subscribing says it failed',
+        api=('/api/subscribe',),
+    ),
+    'rich_text': Widget(
+        '/editor', 'rich_text', 'Write a note in the editor and save it', 'note_saved_empty', 'the saved note is empty', api=('/api/note',)
+    ),
     'canvas_button': Widget('/canvas', 'canvas_button', 'Press the Start button drawn on the canvas', mouse_only=True, api=('/api/start',)),
-    'date_picker': Widget('/date', 'date_picker', 'Pick a day in the calendar and book it', 'date_dropped', 'the booking shows no date', api=('/api/book',), mouse_only=True),  # its calendar opens only on a click
-    'combobox': Widget('/combo', 'combobox', 'Choose a city in the autocomplete and ship there', 'combo_choice_dropped',
-                       'the shipping says no city', api=('/api/ship',)),
-    'masked_phone': Widget('/phone', 'masked_phone', 'Enter a phone number and save it', 'phone_refused', 'a valid phone is refused', api=('/api/phone',)),
+    'date_picker': Widget(
+        '/date',
+        'date_picker',
+        'Pick a day in the calendar and book it',
+        'date_dropped',
+        'the booking shows no date',
+        api=('/api/book',),
+        mouse_only=True,
+    ),  # its calendar opens only on a click
+    'combobox': Widget(
+        '/combo',
+        'combobox',
+        'Choose a city in the autocomplete and ship there',
+        'combo_choice_dropped',
+        'the shipping says no city',
+        api=('/api/ship',),
+    ),
+    'masked_phone': Widget(
+        '/phone', 'masked_phone', 'Enter a phone number and save it', 'phone_refused', 'a valid phone is refused', api=('/api/phone',)
+    ),
     'infinite_scroll': Widget('/feed', 'infinite_scroll', 'Scroll the feed to its end', 'feed_repeats', 'page 3 repeats page 2', api=('/api/feed',)),
-    'modal': Widget('/modal', 'modal', 'Edit the profile name in the dialog and save it', 'modal_save_fails', 'saving the dialog fails', api=('/api/profile',)),
-    'toast': Widget('/toast', 'toast', 'Send an invite and read the message that shows briefly', 'toast_error',
-                    'the brief message says something went wrong', api=('/api/invite',)),
+    'modal': Widget(
+        '/modal', 'modal', 'Edit the profile name in the dialog and save it', 'modal_save_fails', 'saving the dialog fails', api=('/api/profile',)
+    ),
+    'toast': Widget(
+        '/toast',
+        'toast',
+        'Send an invite and read the message that shows briefly',
+        'toast_error',
+        'the brief message says something went wrong',
+        api=('/api/invite',),
+    ),
     'email_code_signup': Widget('/signup', 'email_code_signup', 'Sign up and confirm with the code sent by email', api=('/signup/confirm',)),
     'totp_signin': Widget('/signin-2fa', 'totp_signin', 'Sign in with the password and the authenticator code', api=('/signin-2fa/code', '/account')),
-    'covered_button': Widget('/settings', 'covered_button', 'Turn on the weekly summary and save the settings', 'button_covered',
-                             'a see-through layer lies over Save, so clicks never reach it', api=('/api/settings',)),
+    'covered_button': Widget(
+        '/settings',
+        'covered_button',
+        'Turn on the weekly summary and save the settings',
+        'button_covered',
+        'a see-through layer lies over Save, so clicks never reach it',
+        api=('/api/settings',),
+    ),
     'captcha': Widget('/captcha', 'captcha', 'The contact form behind a CAPTCHA', gap=True),
 }
 BUGS = {w.bug: w.bug_shows for w in WIDGETS.values() if w.bug}
@@ -88,22 +156,28 @@ def totp(secret: str, at: float | None = None, step: int = 30, digits: int = 6) 
     key = base64.b32decode(secret.upper() + '=' * (-len(secret) % 8))
     digest = hmac.new(key, struct.pack('>Q', int((time.time() if at is None else at) // step)), hashlib.sha1).digest()
     offset = digest[-1] & 0x0F
-    return str((struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 10 ** digits).zfill(digits)
+    return str((struct.unpack('>I', digest[offset : offset + 4])[0] & 0x7FFFFFFF) % 10**digits).zfill(digits)
 
 
 def _page(title: str, body: str, script: str = '') -> str:
-    return (f'<!doctype html><html><head><meta charset="utf-8"><title>{title}</title><style>{STYLE}</style></head><body>'
-            f'<nav><a href="/">All widgets</a></nav><h1>{title}</h1>{body}<script>{SEND}{script}</script></body></html>')
+    return (
+        f'<!doctype html><html><head><meta charset="utf-8"><title>{title}</title><style>{STYLE}</style></head><body>'
+        f'<nav><a href="/">All widgets</a></nav><h1>{title}</h1>{body}<script>{SEND}{script}</script></body></html>'
+    )
 
 
-STYLE = ('.menu .items{display:none}.menu.open .items{display:block}#ctx{position:absolute;display:none;border:1px solid #888;background:#fff}'
-         'li[draggable]{cursor:move;padding:4px;border:1px solid #ccc;margin:2px;list-style:none}dialog::backdrop{background:#0004}'
-         '#toast{position:fixed;bottom:10px;right:10px;background:#333;color:#fff;padding:8px}#days button{width:2.5em}'
-         '#feed li{height:80px}[role=listbox] li{cursor:pointer}')
+STYLE = (
+    '.menu .items{display:none}.menu.open .items{display:block}#ctx{position:absolute;display:none;border:1px solid #888;background:#fff}'
+    'li[draggable]{cursor:move;padding:4px;border:1px solid #ccc;margin:2px;list-style:none}dialog::backdrop{background:#0004}'
+    '#toast{position:fixed;bottom:10px;right:10px;background:#333;color:#fff;padding:8px}#days button{width:2.5em}'
+    '#feed li{height:80px}[role=listbox] li{cursor:pointer}'
+)
 # Sends JSON to the server and shows its message in the element given
-SEND = ('async function send(url,data,where){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},'
-        'body:JSON.stringify(data)});const j=await r.json().catch(()=>({message:"Something went wrong"}));'
-        'if(where)document.getElementById(where).textContent=j.message;return j;}')
+SEND = (
+    'async function send(url,data,where){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},'
+    'body:JSON.stringify(data)});const j=await r.json().catch(()=>({message:"Something went wrong"}));'
+    'if(where)document.getElementById(where).textContent=j.message;return j;}'
+)
 
 
 class WidgetSite:
@@ -135,10 +209,16 @@ class WidgetSite:
         if path == '/hover':
             # Opens on a pointer that moves over it a little, as menus built to ignore a pointer passing by do (hover intent):
             # a pointer that jumps there in one move never opens it
-            script = ('const m=document.querySelector(".menu");let moves=0;m.addEventListener("mousemove",()=>{if(++moves>=3)m.classList.add("open");});'
-                      'm.addEventListener("mouseleave",()=>{moves=0;m.classList.remove("open");});')
-            return page('Menu', '<div class="menu" tabindex="-1"><span>Menu (point at it)</span><div class="items"><a href="/hover/reports">Reports</a> '
-                        '<a href="/hover/team">Team</a></div></div><p>The menu opens when you point at it.</p>', script)
+            script = (
+                'const m=document.querySelector(".menu");let moves=0;m.addEventListener("mousemove",()=>{if(++moves>=3)m.classList.add("open");});'
+                'm.addEventListener("mouseleave",()=>{moves=0;m.classList.remove("open");});'
+            )
+            return page(
+                'Menu',
+                '<div class="menu" tabindex="-1"><span>Menu (point at it)</span><div class="items"><a href="/hover/reports">Reports</a> '
+                '<a href="/hover/team">Team</a></div></div><p>The menu opens when you point at it.</p>',
+                script,
+            )
         if path == '/hover/reports':
             if 'hover_item_missing' in self.bugs:
                 return 404, 'text/html; charset=utf-8', _page('Not found', '<p>This page is not found.</p>').encode(), {}
@@ -147,19 +227,31 @@ class WidgetSite:
         if path == '/hover/team':
             return page('Team', '<p>Five people.</p>')
         if path == '/context':
-            script = ('const row=document.getElementById("file"),m=document.getElementById("ctx");row.addEventListener("contextmenu",e=>'
-                      '{e.preventDefault();m.style.display="block";m.style.left=e.pageX+"px";m.style.top=e.pageY+"px";});'
-                      'document.getElementById("archive").onclick=()=>{m.style.display="none";send("/api/archive",{file:"report.pdf"},"result");};')
-            return page('Files', '<table><tr id="file" tabindex="0" aria-haspopup="menu"><td>report.pdf</td><td>12 KB</td></tr></table><p>Right-click a file for its menu.</p>'
-                        '<div id="ctx" role="menu"><button id="archive" role="menuitem">Archive</button></div><p id="result" role="status"></p>', script)
+            script = (
+                'const row=document.getElementById("file"),m=document.getElementById("ctx");row.addEventListener("contextmenu",e=>'
+                '{e.preventDefault();m.style.display="block";m.style.left=e.pageX+"px";m.style.top=e.pageY+"px";});'
+                'document.getElementById("archive").onclick=()=>{m.style.display="none";send("/api/archive",{file:"report.pdf"},"result");};'
+            )
+            return page(
+                'Files',
+                '<table><tr id="file" tabindex="0" aria-haspopup="menu"><td>report.pdf</td><td>12 KB</td></tr></table><p>Right-click a file for its menu.</p>'
+                '<div id="ctx" role="menu"><button id="archive" role="menuitem">Archive</button></div><p id="result" role="status"></p>',
+                script,
+            )
         if path == '/reorder':
             items = ''.join(f'<li draggable="true">{t}</li>' for t in self.order)
-            script = ('let dragged;document.querySelectorAll("li[draggable]").forEach(li=>{li.addEventListener("dragstart",()=>dragged=li);'
-                      'li.addEventListener("dragover",e=>e.preventDefault());li.addEventListener("drop",e=>{e.preventDefault();'
-                      'if(dragged&&dragged!==li){const r=li.getBoundingClientRect();li.parentNode.insertBefore(dragged,e.clientY<r.top+r.height/2?li:li.nextSibling);}});});'
-                      'document.getElementById("save").onclick=()=>send("/api/order",{order:[...document.querySelectorAll("li[draggable]")].map(l=>l.textContent)},"result");')
-            return page('Tasks', f'<p>Drag the tasks into the order you want, then save.</p><ul id="tasks">{items}</ul>'
-                        '<button id="save">Save order</button><p id="result" role="status"></p>', script)
+            script = (
+                'let dragged;document.querySelectorAll("li[draggable]").forEach(li=>{li.addEventListener("dragstart",()=>dragged=li);'
+                'li.addEventListener("dragover",e=>e.preventDefault());li.addEventListener("drop",e=>{e.preventDefault();'
+                'if(dragged&&dragged!==li){const r=li.getBoundingClientRect();li.parentNode.insertBefore(dragged,e.clientY<r.top+r.height/2?li:li.nextSibling);}});});'
+                'document.getElementById("save").onclick=()=>send("/api/order",{order:[...document.querySelectorAll("li[draggable]")].map(l=>l.textContent)},"result");'
+            )
+            return page(
+                'Tasks',
+                f'<p>Drag the tasks into the order you want, then save.</p><ul id="tasks">{items}</ul>'
+                '<button id="save">Save order</button><p id="result" role="status"></p>',
+                script,
+            )
         if path == '/newtab':
             return page('Terms', '<p><a href="/newtab/terms" target="_blank" rel="opener">Read the terms</a> (opens in a new tab)</p>')
         if path == '/newtab/terms':
@@ -168,11 +260,17 @@ class WidgetSite:
             self.used('new_tab')
             return page('Terms of service', '<p>These are the terms. Version 4, accepted by using the site.</p>')
         if path == '/popup':
-            return page('Order', '<p>Order #1001: 2 items.</p><button onclick="window.open(\'/popup/confirm\',\'confirm\',\'width=420,height=320\')">'
-                        'Confirm in a window</button>')
+            return page(
+                'Order',
+                '<p>Order #1001: 2 items.</p><button onclick="window.open(\'/popup/confirm\',\'confirm\',\'width=420,height=320\')">'
+                'Confirm in a window</button>',
+            )
         if path == '/popup/confirm':
-            return page('Confirm order', '<p>Confirm order #1001?</p><button onclick="send(\'/api/confirm\',{order:1001},\'result\')">Confirm order</button>'
-                        '<p id="result" role="status"></p>')
+            return page(
+                'Confirm order',
+                '<p>Confirm order #1001?</p><button onclick="send(\'/api/confirm\',{order:1001},\'result\')">Confirm order</button>'
+                '<p id="result" role="status"></p>',
+            )
         if path == '/download':
             return page('Report', '<p><a href="/files/report.csv" download>Download the report</a> (CSV, 3 rows)</p>')
         if path == '/files/report.csv':
@@ -181,102 +279,176 @@ class WidgetSite:
                 self.used('download')
             return 200, 'text/csv', body, {'Content-Disposition': 'attachment; filename="report.csv"'}
         if path == '/upload':
-            return page('Photo', '<form method="post" action="/upload" enctype="multipart/form-data"><label>Photo (PNG or JPEG) '
-                        '<input type="file" name="photo" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required></label>'
-                        '<button type="submit">Upload</button></form>')
+            return page(
+                'Photo',
+                '<form method="post" action="/upload" enctype="multipart/form-data"><label>Photo (PNG or JPEG) '
+                '<input type="file" name="photo" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required></label>'
+                '<button type="submit">Upload</button></form>',
+            )
         if path == '/iframe':
-            return page('Feedback', '<p>The feedback form is below.</p><iframe src="/iframe/form" title="Feedback form" width="500" height="260"></iframe>')
+            return page(
+                'Feedback', '<p>The feedback form is below.</p><iframe src="/iframe/form" title="Feedback form" width="500" height="260"></iframe>'
+            )
         if path == '/iframe/form':
-            return 200, 'text/html; charset=utf-8', ('<!doctype html><html><body><form method="post" action="/iframe/form"><label>Your name '
-                                                     '<input name="name" required></label><label>Comment <textarea name="comment"></textarea></label>'
-                                                     '<button type="submit">Send feedback</button></form></body></html>').encode(), {}
+            return (
+                200,
+                'text/html; charset=utf-8',
+                (
+                    b'<!doctype html><html><body><form method="post" action="/iframe/form"><label>Your name '
+                    b'<input name="name" required></label><label>Comment <textarea name="comment"></textarea></label>'
+                    b'<button type="submit">Send feedback</button></form></body></html>'
+                ),
+                {},
+            )
         if path == '/shadow':
-            script = ('customElements.define("subscribe-box",class extends HTMLElement{connectedCallback(){const s=this.attachShadow({mode:"open"});'
-                      's.innerHTML=\'<label>Email <input type="email" id="e"></label><button id="b">Join</button><p id="r" role="status"></p>\';'
-                      's.getElementById("b").onclick=async()=>{const j=await send("/api/subscribe",{email:s.getElementById("e").value});'
-                      's.getElementById("r").textContent=j.message;};}});')
+            script = (
+                'customElements.define("subscribe-box",class extends HTMLElement{connectedCallback(){const s=this.attachShadow({mode:"open"});'
+                's.innerHTML=\'<label>Email <input type="email" id="e"></label><button id="b">Join</button><p id="r" role="status"></p>\';'
+                's.getElementById("b").onclick=async()=>{const j=await send("/api/subscribe",{email:s.getElementById("e").value});'
+                's.getElementById("r").textContent=j.message;};}});'
+            )
             return page('Newsletter', '<p>Get the monthly newsletter.</p><subscribe-box></subscribe-box>', script)
         if path == '/editor':
-            return page('Note', '<p>Write a note.</p><div id="note" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Note" '
-                        'style="border:1px solid #888;min-height:60px"></div><button onclick="send(\'/api/note\',{text:document.getElementById(\'note\').innerText},\'result\')">'
-                        'Save note</button><p id="result" role="status"></p>')
+            return page(
+                'Note',
+                '<p>Write a note.</p><div id="note" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Note" '
+                'style="border:1px solid #888;min-height:60px"></div><button onclick="send(\'/api/note\',{text:document.getElementById(\'note\').innerText},\'result\')">'
+                'Save note</button><p id="result" role="status"></p>',
+            )
         if path == '/canvas':
             # Start sits in a corner and a title fills the middle, so a click on the canvas's middle misses it
-            script = ('const c=document.getElementById("c"),x=c.getContext("2d");x.fillStyle="#eee";x.fillRect(0,0,360,170);'
-                      'x.fillStyle="#333";x.font="22px sans-serif";x.fillText("Space Game",120,60);'
-                      'x.fillStyle="#2a6";x.fillRect(230,105,110,50);x.fillStyle="#fff";x.font="20px sans-serif";x.fillText("Start",260,137);'
-                      'c.onclick=e=>{const r=c.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;'
-                      'if(px>=230&&px<=340&&py>=105&&py<=155)send("/api/start",{},"result");};')
-            return page('Game', '<p>Press Start to begin.</p><canvas id="c" width="360" height="170"></canvas><p id="result" role="status"></p>', script)
+            script = (
+                'const c=document.getElementById("c"),x=c.getContext("2d");x.fillStyle="#eee";x.fillRect(0,0,360,170);'
+                'x.fillStyle="#333";x.font="22px sans-serif";x.fillText("Space Game",120,60);'
+                'x.fillStyle="#2a6";x.fillRect(230,105,110,50);x.fillStyle="#fff";x.font="20px sans-serif";x.fillText("Start",260,137);'
+                'c.onclick=e=>{const r=c.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;'
+                'if(px>=230&&px<=340&&py>=105&&py<=155)send("/api/start",{},"result");};'
+            )
+            return page(
+                'Game', '<p>Press Start to begin.</p><canvas id="c" width="360" height="170"></canvas><p id="result" role="status"></p>', script
+            )
         if path == '/date':
             days = ''.join(f'<button type="button" data-d="2026-12-{d:02d}">{d}</button>' for d in range(1, 32))
-            script = ('const f=document.getElementById("when"),p=document.getElementById("days");f.onclick=()=>p.hidden=false;'
-                      'p.querySelectorAll("button").forEach(b=>b.onclick=()=>{f.value=b.dataset.d;p.hidden=true;});'
-                      'document.getElementById("book").onclick=()=>send("/api/book",{date:f.value},"result");')
-            return page('Book a day', '<label>Day <input id="when" readonly placeholder="Pick a day"></label><div id="days" hidden role="grid" '
-                        f'aria-label="December 2026">{days}</div><button id="book">Book</button><p id="result" role="status"></p>', script)
+            script = (
+                'const f=document.getElementById("when"),p=document.getElementById("days");f.onclick=()=>p.hidden=false;'
+                'p.querySelectorAll("button").forEach(b=>b.onclick=()=>{f.value=b.dataset.d;p.hidden=true;});'
+                'document.getElementById("book").onclick=()=>send("/api/book",{date:f.value},"result");'
+            )
+            return page(
+                'Book a day',
+                '<label>Day <input id="when" readonly placeholder="Pick a day"></label><div id="days" hidden role="grid" '
+                f'aria-label="December 2026">{days}</div><button id="book">Book</button><p id="result" role="status"></p>',
+                script,
+            )
         if path == '/combo':
-            script = ('const i=document.getElementById("city"),l=document.getElementById("cities");let chosen="";const all=' + json.dumps(CITIES) + ';'
-                      'i.oninput=()=>{chosen="";const v=i.value.toLowerCase();l.innerHTML=all.filter(c=>v&&c.toLowerCase().startsWith(v)).map(c=>'
-                      '`<li role="option">${c}</li>`).join("");l.hidden=!l.children.length;i.setAttribute("aria-expanded",!l.hidden);'
-                      'l.querySelectorAll("li").forEach(o=>o.onclick=()=>{i.value=chosen=o.textContent;l.hidden=true;});};'
-                      'i.onkeydown=e=>{if(e.key==="Enter"&&l.firstChild){i.value=chosen=l.firstChild.textContent;l.hidden=true;e.preventDefault();}};'
-                      'document.getElementById("ship").onclick=()=>send("/api/ship",{city:chosen},"result");')
-            return page('Shipping', '<label>City <input id="city" role="combobox" aria-autocomplete="list" aria-controls="cities" '
-                        'aria-expanded="false" autocomplete="off"></label><ul id="cities" role="listbox" hidden></ul><p>Type, then choose a city from the list.</p>'
-                        '<button id="ship">Ship here</button><p id="result" role="status"></p>', script)
+            script = (
+                'const i=document.getElementById("city"),l=document.getElementById("cities");let chosen="";const all=' + json.dumps(CITIES) + ';'
+                'i.oninput=()=>{chosen="";const v=i.value.toLowerCase();l.innerHTML=all.filter(c=>v&&c.toLowerCase().startsWith(v)).map(c=>'
+                '`<li role="option">${c}</li>`).join("");l.hidden=!l.children.length;i.setAttribute("aria-expanded",!l.hidden);'
+                'l.querySelectorAll("li").forEach(o=>o.onclick=()=>{i.value=chosen=o.textContent;l.hidden=true;});};'
+                'i.onkeydown=e=>{if(e.key==="Enter"&&l.firstChild){i.value=chosen=l.firstChild.textContent;l.hidden=true;e.preventDefault();}};'
+                'document.getElementById("ship").onclick=()=>send("/api/ship",{city:chosen},"result");'
+            )
+            return page(
+                'Shipping',
+                '<label>City <input id="city" role="combobox" aria-autocomplete="list" aria-controls="cities" '
+                'aria-expanded="false" autocomplete="off"></label><ul id="cities" role="listbox" hidden></ul><p>Type, then choose a city from the list.</p>'
+                '<button id="ship">Ship here</button><p id="result" role="status"></p>',
+                script,
+            )
         if path == '/phone':
-            script = ('const p=document.getElementById("phone");p.oninput=()=>{const d=p.value.replace(/\\D/g,"").slice(0,10);'
-                      'p.value=d.length>6?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:d.length>3?`(${d.slice(0,3)}) ${d.slice(3)}`:d;};'
-                      'document.getElementById("save").onclick=()=>send("/api/phone",{phone:p.value},"result");')
-            return page('Phone', '<label>Phone <input id="phone" type="tel" placeholder="(555) 123-4567" inputmode="tel"></label>'
-                        '<button id="save">Save phone</button><p id="result" role="status"></p>', script)
+            script = (
+                'const p=document.getElementById("phone");p.oninput=()=>{const d=p.value.replace(/\\D/g,"").slice(0,10);'
+                'p.value=d.length>6?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:d.length>3?`(${d.slice(0,3)}) ${d.slice(3)}`:d;};'
+                'document.getElementById("save").onclick=()=>send("/api/phone",{phone:p.value},"result");'
+            )
+            return page(
+                'Phone',
+                '<label>Phone <input id="phone" type="tel" placeholder="(555) 123-4567" inputmode="tel"></label>'
+                '<button id="save">Save phone</button><p id="result" role="status"></p>',
+                script,
+            )
         if path == '/feed':
-            script = ('let next=2,busy=false;const f=document.getElementById("feed");addEventListener("scroll",async()=>{if(busy||next>' + str(FEED_PAGES) + '||'
-                      'innerHeight+scrollY<document.body.scrollHeight-200)return;busy=true;const j=await (await fetch("/api/feed?page="+next)).json();'
-                      'f.insertAdjacentHTML("beforeend",j.items.map(t=>`<li>${t}</li>`).join(""));next++;busy=false;'
-                      'if(next>' + str(FEED_PAGES) + ')document.getElementById("end").hidden=false;});')
+            script = (
+                'let next=2,busy=false;const f=document.getElementById("feed");addEventListener("scroll",async()=>{if(busy||next>'
+                + str(FEED_PAGES)
+                + '||'
+                'innerHeight+scrollY<document.body.scrollHeight-200)return;busy=true;const j=await (await fetch("/api/feed?page="+next)).json();'
+                'f.insertAdjacentHTML("beforeend",j.items.map(t=>`<li>${t}</li>`).join(""));next++;busy=false;'
+                'if(next>' + str(FEED_PAGES) + ')document.getElementById("end").hidden=false;});'
+            )
             first = ''.join(f'<li>{t}</li>' for t in self._feed(1))
             return page('Feed', f'<ul id="feed">{first}</ul><p id="end" hidden>You reached the end of the feed.</p>', script)
         if path == '/modal':
-            script = ('const d=document.getElementById("dlg");document.getElementById("open").onclick=()=>d.showModal();'
-                      'document.getElementById("save").onclick=async()=>{await send("/api/profile",{name:document.getElementById("name").value},"result");d.close();};')
-            return page('Profile', f'<p id="shown">Name: {html.escape(self.profile_name)}</p><button id="open">Edit profile</button>'
-                        '<dialog id="dlg" aria-label="Edit profile"><label>Name <input id="name"></label><button id="save">Save</button></dialog>'
-                        '<p id="result" role="status"></p>', script)
+            script = (
+                'const d=document.getElementById("dlg");document.getElementById("open").onclick=()=>d.showModal();'
+                'document.getElementById("save").onclick=async()=>{await send("/api/profile",{name:document.getElementById("name").value},"result");d.close();};'
+            )
+            return page(
+                'Profile',
+                f'<p id="shown">Name: {html.escape(self.profile_name)}</p><button id="open">Edit profile</button>'
+                '<dialog id="dlg" aria-label="Edit profile"><label>Name <input id="name"></label><button id="save">Save</button></dialog>'
+                '<p id="result" role="status"></p>',
+                script,
+            )
         if path == '/settings':
-            shield = ('<div id="shield" style="position:absolute;inset:0;background:transparent"></div>' if 'button_covered' in self.bugs else '')
-            script = ('document.getElementById("save").onclick=()=>send("/api/settings",{weekly:document.getElementById("weekly").checked},"result");')
-            return page('Settings', '<label><input id="weekly" type="checkbox"> Weekly summary by email</label>'
-                        f'<div style="position:relative;display:inline-block"><button id="save">Save settings</button>{shield}</div>'
-                        '<p id="result" role="status"></p>', script)
+            shield = '<div id="shield" style="position:absolute;inset:0;background:transparent"></div>' if 'button_covered' in self.bugs else ''
+            script = 'document.getElementById("save").onclick=()=>send("/api/settings",{weekly:document.getElementById("weekly").checked},"result");'
+            return page(
+                'Settings',
+                '<label><input id="weekly" type="checkbox"> Weekly summary by email</label>'
+                f'<div style="position:relative;display:inline-block"><button id="save">Save settings</button>{shield}</div>'
+                '<p id="result" role="status"></p>',
+                script,
+            )
         if path == '/toast':
-            script = ('document.getElementById("invite").onclick=async()=>{const j=await send("/api/invite",{email:document.getElementById("email").value});'
-                      'const t=document.getElementById("toast");t.textContent=j.message;t.hidden=false;setTimeout(()=>t.hidden=true,2500);};')
-            return page('Invite', '<label>Email <input id="email" type="email"></label><button id="invite">Send invite</button>'
-                        '<div id="toast" role="status" aria-live="polite" hidden></div>', script)
+            script = (
+                'document.getElementById("invite").onclick=async()=>{const j=await send("/api/invite",{email:document.getElementById("email").value});'
+                'const t=document.getElementById("toast");t.textContent=j.message;t.hidden=false;setTimeout(()=>t.hidden=true,2500);};'
+            )
+            return page(
+                'Invite',
+                '<label>Email <input id="email" type="email"></label><button id="invite">Send invite</button>'
+                '<div id="toast" role="status" aria-live="polite" hidden></div>',
+                script,
+            )
         if path == '/signup':
-            return page('Sign up', '<form method="post" action="/signup"><label>Email <input name="email" type="email" required></label>'
-                        '<label>Password <input name="password" type="password" required minlength="8"></label><button type="submit">Create account</button></form>')
+            return page(
+                'Sign up',
+                '<form method="post" action="/signup"><label>Email <input name="email" type="email" required></label>'
+                '<label>Password <input name="password" type="password" required minlength="8"></label><button type="submit">Create account</button></form>',
+            )
         if path == '/signup/confirm':
             email = query.get('email', '')
-            return page('Confirm your email', f'<p>We sent a 6-digit code to {html.escape(email)}.</p><form method="post" action="/signup/confirm">'
-                        f'<input type="hidden" name="email" value="{html.escape(email)}"><label>Confirmation code <input name="code" inputmode="numeric" '
-                        'autocomplete="one-time-code" required></label><button type="submit">Confirm</button></form>')
+            return page(
+                'Confirm your email',
+                f'<p>We sent a 6-digit code to {html.escape(email)}.</p><form method="post" action="/signup/confirm">'
+                f'<input type="hidden" name="email" value="{html.escape(email)}"><label>Confirmation code <input name="code" inputmode="numeric" '
+                'autocomplete="one-time-code" required></label><button type="submit">Confirm</button></form>',
+            )
         if path == '/signin-2fa':
-            return page('Sign in', f'<p>Demo account: {DEMO[0]} with password {DEMO[1]}. It has two-factor sign-in.</p>'
-                        '<form method="post" action="/signin-2fa"><label>Email <input name="email" type="email"></label>'
-                        '<label>Password <input name="password" type="password"></label><button type="submit">Sign in</button></form>')
+            return page(
+                'Sign in',
+                f'<p>Demo account: {DEMO[0]} with password {DEMO[1]}. It has two-factor sign-in.</p>'
+                '<form method="post" action="/signin-2fa"><label>Email <input name="email" type="email"></label>'
+                '<label>Password <input name="password" type="password"></label><button type="submit">Sign in</button></form>',
+            )
         if path == '/signin-2fa/code':
-            return page('Two-factor sign-in', '<form method="post" action="/signin-2fa/code"><label>Authenticator code <input name="code" '
-                        'inputmode="numeric" autocomplete="one-time-code" required></label><button type="submit">Verify</button></form>')
+            return page(
+                'Two-factor sign-in',
+                '<form method="post" action="/signin-2fa/code"><label>Authenticator code <input name="code" '
+                'inputmode="numeric" autocomplete="one-time-code" required></label><button type="submit">Verify</button></form>',
+            )
         if path == '/account':
             user = self.sessions.get(cookie)
             return page('Account', f'<p>Signed in as {html.escape(user)}.</p>' if user else '<p>Please sign in first.</p>')
         if path == '/captcha':
-            return page('Contact', '<form method="post" action="/captcha"><label>Message <textarea name="message"></textarea></label>'
-                        '<div class="g-recaptcha" data-sitekey="6Lc-bench"><p>Please verify you are not a robot.</p><img alt="CAPTCHA: type the letters" '
-                        'src="/captcha.png"><label>Letters <input name="captcha"></label></div><button type="submit">Send message</button></form>')
+            return page(
+                'Contact',
+                '<form method="post" action="/captcha"><label>Message <textarea name="message"></textarea></label>'
+                '<div class="g-recaptcha" data-sitekey="6Lc-bench"><p>Please verify you are not a robot.</p><img alt="CAPTCHA: type the letters" '
+                'src="/captcha.png"><label>Letters <input name="captcha"></label></div><button type="submit">Send message</button></form>',
+            )
         if path == '/captcha.png':
             return 200, 'image/png', PNG, {}
         if path == '/api/feed':
@@ -395,10 +567,15 @@ class WidgetSite:
                 return page('Sign up', '<p role="alert">Enter an email and a password of 8 characters or more.</p>', 422)
             if email in self.accounts:
                 return page('Sign up', '<p role="alert">That email is already registered.</p>', 409)
-            code = f'{secrets.randbelow(10 ** 6):06d}'
+            code = f'{secrets.randbelow(10**6):06d}'
             self.pending[email] = (password, code)
             self._mail(email, 'Your confirmation code', f'Welcome! Your confirmation code is {code}. It expires in 15 minutes.')
-            return 303, 'text/html', b'', {'Location': f'/signup/confirm?email={quote(email)}'}  # encoded: a '+' in an address would read back as a space
+            return (
+                303,
+                'text/html',
+                b'',
+                {'Location': f'/signup/confirm?email={quote(email)}'},
+            )  # encoded: a '+' in an address would read back as a space
         if path == '/signup/confirm':
             email, code = text('email').lower(), text('code')
             waiting = self.pending.get(email)
@@ -444,6 +621,7 @@ def _multipart(body: bytes, content_type: str) -> tuple[dict[str, str], dict[str
     """Form fields and files of a multipart body."""
     from email.parser import BytesParser
     from email.policy import default
+
     message = BytesParser(policy=default).parsebytes(f'Content-Type: {content_type}\r\n\r\n'.encode() + body)
     fields: dict[str, str] = {}
     files: dict[str, tuple[str, bytes]] = {}

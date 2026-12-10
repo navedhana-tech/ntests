@@ -20,8 +20,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from qa_agents.functional import playwright_export
 from qa_agents.functional.playwright_export import FLOW_TAG

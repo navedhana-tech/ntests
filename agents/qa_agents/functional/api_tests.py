@@ -20,11 +20,12 @@ import json
 import re
 import secrets
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 from urllib.parse import urlsplit
 
-from qa_agents.functional.cases import ACCESS, REVIEW, CONFIRMABLE, VALIDATION, TestCase, key_paths, missing_paths
+from qa_agents.functional.cases import ACCESS, CONFIRMABLE, REVIEW, VALIDATION, TestCase, Weight, key_paths, missing_paths
 from qa_agents.functional.runner import BLOCKED, FAILED, INCONCLUSIVE, PASSED, CaseResult
 from qa_agents.knowledge.memory_graph import page_type_of
 from qa_agents.learning_agent.understanding.api_catalog import resource_of
@@ -169,7 +170,8 @@ def _fill(value: Any, unique: str) -> Any:
 
 def _fields_of(endpoint: dict[str, Any], operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The fields the form sending this request declares, matched to the request's field names: required, limits."""
-    request = endpoint.get('request') if isinstance(endpoint.get('request'), dict) else {}
+    request = endpoint.get('request')
+    request = request if isinstance(request, dict) else {}
     found = []
     for op in operations:
         if op.get('submit', {}).get('request') != f"{endpoint['method']} {endpoint['route']}":
@@ -193,12 +195,12 @@ def draft(endpoints: list[dict[str, Any]], operations: list[dict[str, Any]] | No
     make = lambda create: {'method': 'POST', 'route': create['route'], 'sent_as': create.get('sent_as') or 'application/json',
                            'body': {k: value_for(k, v) for k, v in (create.get('request') or {}).items()}}
 
-    def add(kind: str, title: str, spec: dict[str, Any], expected: str, endpoint: dict[str, Any], weight: str = CONFIRMABLE) -> None:
+    def add(kind: str, title: str, spec: dict[str, Any], expected: str, endpoint: dict[str, Any], weight: Weight = CONFIRMABLE) -> None:
         cases.append(TestCase(kind=kind, title=title, flows=[], oracle={API: spec}, expected=expected, evidence=[f"api:{endpoint['method']} {endpoint['route']}"],
                               weight=weight, pages=[endpoint['route']], technique=spec['technique']))
 
     for e in endpoints:
-        method, route, request = e['method'], e['route'], e.get('request') if isinstance(e.get('request'), dict) else {}
+        method, route, request = e['method'], e['route'], e.get('request') or {}
         name = f'{method} {route}'
         if method == 'DELETE' or (method in WRITES and not allow_writes):
             continue
@@ -280,9 +282,13 @@ async def run_api_case(case: TestCase, session: Session, attempt: int = 1, numbe
     steps: list[str] = []
     network: list[str] = []
     errors: list[str] = []
+    walls: list[str] = []
 
     def result(status: str, actual: str, check: str = '') -> CaseResult:
         broke = list(errors)
+        if walls and status in (FAILED, INCONCLUSIVE):
+            # Turned away before the site saw it: a gap to close with the client (allow the test's address), not a verdict
+            actual, status = f'not tested: {walls[0]}; the site needs to let the tests through (an allowed address or a test key) | {actual}', BLOCKED
         if broke and status in (PASSED, FAILED):
             actual, status = f"the site broke: {'; '.join(broke)} | {actual}", FAILED
         return CaseResult(case_id=case.id, title=case.title, kind=case.kind, weight=case.weight, status=status, expected=case.expected,
@@ -299,9 +305,11 @@ async def run_api_case(case: TestCase, session: Session, attempt: int = 1, numbe
         status = call.get('status')
         steps.append(f"{method} {path}{' with no session' if signed_out else ''}" + (f' sending {json.dumps(body)[:200]}' if body else '')
                      + f' -> {status if status is not None else call.get("refused") or "no answer"}')
+        if call.get('walled'):
+            walls.append(call['walled'])
         if status is not None:
             network.append(f"{method} {urlsplit(call['url']).path} {status}")
-            if status >= 500:
+            if status >= 500 and not call.get('walled'):
                 errors.append(f"HTTP {status} {call['url']}")
             for what in leaks(call.get('answer', '')):
                 errors.append(f"Leak: {what} in the answer to {method} {page_type_of(urlsplit(call['url']).path)}")
@@ -430,7 +438,7 @@ class Sessions:
         driver.load_state(self.state)
         return driver
 
-    def fresh(self) -> 'Sessions':
+    def fresh(self) -> Sessions:
         return Sessions(self.url, self.endpoints, self.gate, self.sign_in, self.allow_writes, self.allow_delete, self.headers)
 
 

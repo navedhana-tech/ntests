@@ -120,6 +120,13 @@ The compatibility, mobile web and localization testers (`specialists/reach.py`) 
 - **The session** comes from a browser that ran the learned sign-in (`load_state` takes its cookies), or from the
   headers given with `--header`.
 
+## Readiness per platform
+
+What a platform needs on the machine is checked before any run, in `backend/ntests/health.py`: for the web, a Chrome,
+Edge or Chromium (`find_browser`, the places browser-use looks). It is shown, not required, as runs of agents that
+need no browser still work. A new platform adds its own check there (an Android SDK and a device, say) and to
+`setup.ps1`, never inside an agent.
+
 ## Limits for now
 
 - **Knowledge stays web-shaped:** the knowledge layer still keys a control by its tag and attributes. A control from

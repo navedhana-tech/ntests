@@ -234,7 +234,7 @@ def write(package: KnowledgePackage, base_url: str, out: Path) -> dict[str, Any]
         setup.write_text('\n'.join([
             "import { test as setup, expect } from '@playwright/test';", '', HELPERS,
             f"setup({_js('sign in: ' + flow['goal'])}, {{ tag: {_js(FLOW_TAG + flow['id'])} }}, async ({{ page }}) => {{",
-            _indent(exporter.body(flow, observation, sign_in=True) + [f"await page.context().storageState({{ path: {_js(STATE_FILE)} }})"]),
+            _indent([*exporter.body(flow, observation, sign_in=True), f"await page.context().storageState({{ path: {_js(STATE_FILE)} }})"]),
             '});', '']), encoding='utf-8')
     elif setup.exists():
         setup.unlink()

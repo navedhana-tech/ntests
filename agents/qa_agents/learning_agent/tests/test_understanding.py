@@ -70,6 +70,22 @@ def test_a_flow_needing_a_missing_state_gets_its_producer_run_first(tmp_path):
     memory.close()
 
 
+def test_a_refused_input_is_not_a_missing_state(tmp_path):
+    """Upload refused a file of the wrong type, then took a good one after a sign-in: the sign-in is not what it needed."""
+    memory = LearningMemory(tmp_path, 'site')
+    upload = button('Upload', 'upload')
+    memory.remember_controls_understood([upload])
+    memory.add_flow('http://x/upload', 'Upload a photo', 3, [{'component': component_id(upload), 'name': 'Upload', 'value': ''}], 'llm')
+    flow = memory.flows()[0]
+    memory.state.learn(flow.id, 'did_not_work', set(), set(), refused_input=True)
+    memory.state.learn(flow.id, 'worked', {'signed_in', 'cookie:session'}, {'signed_in', 'cookie:session'})
+    assert memory.state.of(flow.id).requires == []
+    # Refused for want of a session (401 or 403) still is one
+    memory.state.learn(flow.id, 'did_not_work', set(), set(), refused_unauthorised=True, refused_input=True)
+    assert memory.state.of(flow.id).requires == ['signed_in']
+    memory.close()
+
+
 class StoringBasketBrowser(FakeBrowser):
     """The basket lives in the browser's storage, as on many sites: Review says empty until Add has stored something."""
 
@@ -178,7 +194,7 @@ def test_each_cold_experiment_runs_once_and_only_a_few_per_visit(tmp_path):
 
 def test_cold_experiments_prefer_flows_the_site_answered_in_place(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
-    for n, result in enumerate(['goes to /product/{id}', 'goes to /deals', 'nothing visible: Orders loaded']):
+    for n, _result in enumerate(['goes to /product/{id}', 'goes to /deals', 'nothing visible: Orders loaded']):
         memory.add_flow('http://x/', f'Flow {n}', 5 - n, [{'component': f'component:button:f{n}', 'name': f'F{n}', 'value': ''}], 'llm')
     for flow in memory.flows():
         result = {'Flow 0': 'goes to /product/{id}', 'Flow 1': 'goes to /deals', 'Flow 2': 'nothing visible: Orders loaded'}[flow.goal]
@@ -227,13 +243,15 @@ def test_an_account_making_form_gets_a_fresh_email_and_signing_in_uses_the_accou
     assert agent._value_for({'name': 'Email', 'value': 'user@example.com'}, login_email) == 'learning.agent+r1n0c1@example.com'
     reset_email = placed(field('Email', 'email', index=7), 3)
     agent.driver.controls.append(reset_email)
-    assert agent._account_email('test@example.com', {'type': 'email'}, [], 'component:button:reset', False) == 'learning.agent+r1n0c1@example.com',         'a form about an account, like forgot password, uses the account made'
+    assert agent._account_email('test@example.com', {'type': 'email'}, [], 'component:button:reset', False) == 'learning.agent+r1n0c1@example.com', \
+        'a form about an account, like forgot password, uses the account made'
     memory.close()
 
 
 def test_a_refusal_becomes_a_rule_and_the_next_value_keeps_it(tmp_path, monkeypatch):
     from qa_agents.learning_agent.llm_advisor import FieldRulesAnswer
     from qa_agents.learning_agent.tests.test_learning_agent import RegisterBrowser, StubbornLlm, field, placed
+
     monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
 
     class RuleLlm(StubbornLlm):
@@ -277,7 +295,6 @@ def test_results_should_mention_the_word_typed():
 
 
 def test_an_unclear_sort_is_judged_by_the_order_of_the_list(tmp_path, monkeypatch):
-    from qa_agents.learning_agent.tests.test_learning_agent import ActionResult
     monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
 
     class SortBrowser(FakeBrowser):
@@ -299,6 +316,7 @@ def test_an_unclear_sort_is_judged_by_the_order_of_the_list(tmp_path, monkeypatc
 
 async def _used(browser, control):
     from qa_agents.learning_agent.tests.test_learning_agent import ActionResult
+
     browser.used.append(control['ax_name'])
     return ActionResult(True)
 
@@ -312,7 +330,7 @@ FORM = ['body>main', 'body>main>form', 'body>main>form>label', 'body>main>form>i
 
 
 def test_copies_of_a_template_match_and_other_templates_do_not():
-    assert same_template(fingerprint(PRODUCT), fingerprint(PRODUCT + ['body>main>div>span']))
+    assert same_template(fingerprint(PRODUCT), fingerprint([*PRODUCT, 'body>main>div>span']))
     assert not same_template(fingerprint(PRODUCT), fingerprint(FORM))
 
 
@@ -323,7 +341,14 @@ def test_once_two_copies_are_known_the_rest_under_that_path_are_opened_last(tmp_
     memory.templates.see('http://x/category/garden', PRODUCT)
     assert memory.templates.likely_known('http://x/category/paint')
     assert not memory.templates.likely_known('http://x/account/orders')
-    memory.see_page('http://x/', 'Home', [{'tag_name': 'a', 'ax_name': name, 'attributes': {'href': f'/{path}'}} for name, path in (('Paint', 'category/paint'), ('Orders', 'account/orders'))])
+    memory.see_page(
+        'http://x/',
+        'Home',
+        [
+            {'tag_name': 'a', 'ax_name': name, 'attributes': {'href': f'/{path}'}}
+            for name, path in (('Paint', 'category/paint'), ('Orders', 'account/orders'))
+        ],
+    )
     memory.remember_page_meaning('http://x/', 'Shop')
     memory.remember_page_meaning('http://x/category/tools', 'Tools')
     memory.remember_page_meaning('http://x/category/garden', 'Garden')
@@ -337,6 +362,7 @@ def test_once_two_copies_are_known_the_rest_under_that_path_are_opened_last(tmp_
 
 def test_what_a_page_declares_reaches_the_summary_and_the_prompt(tmp_path):
     from qa_agents.learning_agent.context_builder import ContextBuilder
+
     memory = LearningMemory(tmp_path, 'site')
     memory.entities.see('http://x/product/12', {'types': ['Product', 'Offer'], 'tables': []}, 0)
     memory.entities.see('http://x/accounts', {'types': [], 'tables': [['Account', 'Balance', 'Available']]}, 0)
@@ -373,7 +399,9 @@ def test_a_journey_links_signing_in_to_the_account_registering_made(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
     _ran(memory, register, {'email': 'me+r1n0c1t5@example.com', 'name': 'John'}, ['POST /users/register 201'])
-    assert _ran(memory, sign_in, {'email': 'me+r1n0c1t5@example.com'}, ['POST /users/login 200']) == [register.id], 'it typed the account register made'
+    assert _ran(memory, sign_in, {'email': 'me+r1n0c1t5@example.com'}, ['POST /users/login 200']) == [register.id], (
+        'it typed the account register made'
+    )
     journeys = memory.journeys.build()
     assert [j.steps for j in journeys] == [[register.id, sign_in.id]]
     memory.close()
@@ -386,7 +414,13 @@ def test_a_shared_value_links_flows_only_when_it_picks_out_one_thing(tmp_path):
     _ran(memory, register, {'email': 'me@example.com', 'name': 'John'}, ['POST /users/register 201'])
     assert _ran(memory, contact, {'name': 'John'}, ['POST /contact 200']) == [], 'a name typed in two forms says nothing'
     assert _ran(memory, contact, {'email': 'x@example.com'}, ['POST /contact 200']) == [], 'the site refused it, so nothing was made'
-    memory.add_flow('http://x/', 'Sign up once more', 4, [{'component': 'email', 'name': 'Email', 'value': ''}, {'component': 'component:button:Register', 'name': 'Register', 'value': ''}], 'llm')
+    memory.add_flow(
+        'http://x/',
+        'Sign up once more',
+        4,
+        [{'component': 'email', 'name': 'Email', 'value': ''}, {'component': 'component:button:Register', 'name': 'Register', 'value': ''}],
+        'llm',
+    )
     same_form = next(f for f in memory.flows() if f.goal == 'Sign up once more')
     assert _ran(memory, same_form, {'email': 'me@example.com'}, ['POST /users/register 201']) == [], 'the same form sent again'
     memory.close()
@@ -414,7 +448,9 @@ def test_a_page_showing_what_another_flow_sent_reads_its_data(tmp_path):
     assert memory.dependencies.learn_shown(observation, 'Welcome me@example.com', 'Welcome me@example.com. Name: Annabel') == [register.id]
     assert memory.dependencies.uses_data_from(profile.id) == [register.id]
     observation = memory.observations.get(memory.observations.record(contact, {'name': 'Annabel'}, set(), set(), '/', [], '', [], 'worked', None))
-    assert memory.dependencies.learn_shown(observation, 'Welcome me@example.com', 'Welcome me@example.com. Thanks Annabel') == [], 'it typed that itself'
+    assert memory.dependencies.learn_shown(observation, 'Welcome me@example.com', 'Welcome me@example.com. Thanks Annabel') == [], (
+        'it typed that itself'
+    )
     other_sign_in = _worked(memory, 'Sign in with the demo account')
     _ran(memory, other_sign_in, {'email': 'demo@example.com'}, ['POST /login 200'])
     same_form = memory.observations.get(memory.observations.record(other_sign_in, {}, set(), set(), '/', [], '', [], 'worked', None))
@@ -442,12 +478,16 @@ def test_a_flow_that_breaks_anothers_data_is_learned_and_then_applied_before_any
     memory.test_data.made(register.id, 'form', {'reg_email': 'me@example.com'})
     _ran(memory, sign_in, {'login_email': 'me@example.com'}, ['POST /users/login 200'])
     _ran(memory, reset, {'reset_email': 'me@example.com'}, ['POST /users/forgot-password 200'])
-    observation_id = memory.observations.record(sign_in, {'login_email': 'me@example.com'}, set(), set(), '/', [], '', ['POST /users/login 401'], 'did_not_work', None)
+    observation_id = memory.observations.record(
+        sign_in, {'login_email': 'me@example.com'}, set(), set(), '/', [], '', ['POST /users/login 401'], 'did_not_work', None
+    )
     assert memory.dependencies.learn_breaks(memory.observations.get(observation_id)) == [(reset.id, register.id)]
     assert memory.test_data.latest_of(register.id) is None, 'its record went stale'
     assert any(line.startswith('Breaks data: Reset password makes what Register made unusable') for line in memory.site_summary())
     memory.test_data.made(register.id, 'form', {'reg_email': 'me+2@example.com'})
-    observation_id = memory.observations.record(reset, {'reset_email': 'me+2@example.com'}, set(), set(), '/', [], '', ['POST /users/forgot-password 200'], 'worked', None)
+    observation_id = memory.observations.record(
+        reset, {'reset_email': 'me+2@example.com'}, set(), set(), '/', [], '', ['POST /users/forgot-password 200'], 'worked', None
+    )
     assert memory.dependencies.apply_breaks(memory.observations.get(observation_id)) == [register.id]
     assert memory.test_data.latest_account() is None, 'stale at once, before signing in fails on it'
     memory.close()
@@ -455,6 +495,7 @@ def test_a_flow_that_breaks_anothers_data_is_learned_and_then_applied_before_any
 
 def test_dependencies_reach_the_page_prompt_before_what_the_llm_wrote(tmp_path):
     from qa_agents.learning_agent.context_builder import ContextBuilder
+
     memory = LearningMemory(tmp_path, 'site')
     register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
     _ran(memory, register, {'email': 'me@example.com'}, ['POST /users/register 201'])
@@ -467,6 +508,7 @@ def test_dependencies_reach_the_page_prompt_before_what_the_llm_wrote(tmp_path):
 
 def test_accounts_kept_before_records_become_records(tmp_path):
     import sqlite3
+
     db = sqlite3.connect(tmp_path / 'site_memory.db')
     db.execute('CREATE TABLE test_identities (website TEXT, email TEXT, form TEXT, created_run INTEGER, password TEXT)')
     db.execute("INSERT INTO test_identities VALUES ('site', 'old@example.com', 'component:button:register', 1, 'pw')")
@@ -486,7 +528,9 @@ def test_two_flows_on_one_api_path_make_no_journey_without_shared_data(tmp_path)
     _ran(memory, register, {'email': 'me+r1n0c1t5@example.com'}, ['POST /users/register 201'])
     memory.state.note_touched(sign_in.id, {'/users/login'})
     memory.state.note_touched(register.id, {'/users/register'})
-    memory.db.execute("INSERT INTO journeys (website, id, goal, steps) VALUES ('site', 'old', 'Register', ?)", (json.dumps([sign_in.id, register.id]),))
+    memory.db.execute(
+        "INSERT INTO journeys (website, id, goal, steps) VALUES ('site', 'old', 'Register', ?)", (json.dumps([sign_in.id, register.id]),)
+    )
     assert memory.journeys.build() == [], 'both write to /users, but neither used what the other made, so no loop, and an old guessed one goes'
     memory.close()
 
@@ -530,6 +574,7 @@ def test_a_journey_runs_end_to_end_on_the_next_visit_and_is_reported(tmp_path, m
 
 def test_a_confirm_run_that_is_the_journey_runs_once_and_counts_for_both(tmp_path, monkeypatch):
     from qa_agents.learning_agent.understanding.experiments import CONFIRM, Experiments
+
     monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
     browser = StoringBasketBrowser([button('Review', 'review'), button('Add', 'add', index=2)])
     run(tmp_path, browser, BasketLlm(), actions=8)
@@ -565,16 +610,19 @@ def test_a_journey_stops_at_the_first_step_that_fails(tmp_path):
 
 def test_every_hand_checked_key_loads_and_names_an_approved_site():
     import run_site_bench
+
     for path in run_site_bench.KEYS.glob('*.json'):
         url, key = run_site_bench.load_key(path)
         assert key.pages and key.outcomes, path.name
         from urllib.parse import urlsplit
+
         assert urlsplit(url).hostname in run_site_bench.APPROVED_FOR_FORMS
 
 
 def test_a_journey_in_the_key_is_found_in_the_order_given(tmp_path):
     from qa_agents.learning_agent.accuracy_score import score_learning
     from qa_agents.learning_agent.tests.sector_sites import AnswerKey
+
     memory = LearningMemory(tmp_path, 'site')
     register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Login', 5)
     _ran(memory, register, {'email': 'me@example.com'}, ['POST /users/register 201'])
@@ -587,6 +635,7 @@ def test_a_journey_in_the_key_is_found_in_the_order_given(tmp_path):
 
 def test_writes_the_site_makes_by_itself_are_background_not_state(tmp_path):
     from qa_agents.learning_agent.understanding.site_state import accepted_write_facts
+
     memory = LearningMemory(tmp_path, 'site')
     beacon = [{'method': 'POST', 'url': 'http://x/cdn-cgi/rum', 'status': 204}, {'method': 'QUERY', 'url': 'http://x/products', 'status': 200}]
     assert accepted_write_facts(beacon) == {'accepted:POST /cdn-cgi/rum'}, 'QUERY only reads'
@@ -614,9 +663,14 @@ def test_a_click_that_sends_nothing_teaches_which_writes_are_background(tmp_path
 
 
 def test_a_409_makes_the_form_a_creating_one_and_it_is_retried_with_a_fresh_email(tmp_path, monkeypatch):
-    from qa_agents.learning_agent.tests.test_learning_agent import ActionResult, field, placed
+    from qa_agents.learning_agent.tests.test_learning_agent import field, placed
+
     monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
-    email, secret, register = placed(field('Email', 'email'), 1), placed(field('Password', 'password', index=2), 1), placed(button('Register', 'register', index=3), 1)
+    email, secret, register = (
+        placed(field('Email', 'email'), 1),
+        placed(field('Password', 'password', index=2), 1),
+        placed(button('Register', 'register', index=3), 1),
+    )
 
     class TakenEmailBrowser(FakeBrowser):
         """The server refuses an email it has seen with 409, like a site remembering accounts from earlier runs."""
@@ -638,7 +692,13 @@ def test_a_409_makes_the_form_a_creating_one_and_it_is_retried_with_a_fresh_emai
             self.calls.append(output_format.__name__)
             if output_format is PageAnswer:
                 steps = [{'control': 1, 'value': 'user@example.com'}, {'control': 3}]
-                return SimpleNamespace(completion=PageAnswer(purpose='Sign up', flows=[{'goal': 'Register', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': steps}], harmful_controls=[]))
+                return SimpleNamespace(
+                    completion=PageAnswer(
+                        purpose='Sign up',
+                        flows=[{'goal': 'Register', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': steps}],
+                        harmful_controls=[],
+                    )
+                )
             return await super().ainvoke(messages, output_format)
 
     earlier = LearningMemory(tmp_path, 'site')
@@ -656,6 +716,7 @@ def test_a_409_makes_the_form_a_creating_one_and_it_is_retried_with_a_fresh_emai
 
 def test_201_created_is_success_without_asking_anyone(tmp_path, monkeypatch):
     from qa_agents.learning_agent.tests.test_learning_agent import SubmittingLlm
+
     monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
 
     class CreatingBrowser(FakeBrowser):
@@ -693,12 +754,26 @@ def test_a_flow_merely_visited_after_a_server_write_is_not_linked_to_it(tmp_path
 def test_a_normal_flow_expecting_an_error_is_a_negative_one():
     from qa_agents.learning_agent.llm_advisor import FlowAnswer, _flows_from
     from qa_agents.learning_agent.tests.test_learning_agent import field
-    flows = _flows_from([FlowAnswer(goal='Fix the login', importance=3, outcome='error', steps=[{'control': 1, 'value': 'x@example.com'}])], [field('Email', 'email')], {})
+
+    flows = _flows_from(
+        [FlowAnswer(goal='Fix the login', importance=3, outcome='error', steps=[{'control': 1, 'value': 'x@example.com'}])],
+        [field('Email', 'email')],
+        {},
+    )
     assert flows[0].intent == 'negative'
 
 
 def test_the_agents_own_record_of_calls_is_never_site_state():
-    state = {'cookies': [], 'origins': [{'origin': 'http://x', 'localStorage': [], 'sessionStorage': [{'name': '__explorationCalls', 'value': '[{}]'}, {'name': 'cart', 'value': '1'}]}]}
+    state = {
+        'cookies': [],
+        'origins': [
+            {
+                'origin': 'http://x',
+                'localStorage': [],
+                'sessionStorage': [{'name': '__explorationCalls', 'value': '[{}]'}, {'name': 'cart', 'value': '1'}],
+            }
+        ],
+    }
     assert facts_from_storage(state) == {'session:cart'}
 
 
@@ -708,8 +783,16 @@ def test_a_check_repeated_with_other_values_counts_as_the_same_loop(tmp_path):
 
     memory = LearningMemory(tmp_path, 'site')
     for n, value in enumerate(['Ann', 'Bob']):
-        memory.add_flow('http://x/', f'Register {n}', 5, [{'component': 'component:input:name', 'name': 'Name', 'value': value},
-                                                          {'component': 'component:button:join', 'name': 'Join', 'value': ''}], 'llm')
+        memory.add_flow(
+            'http://x/',
+            f'Register {n}',
+            5,
+            [
+                {'component': 'component:input:name', 'name': 'Name', 'value': value},
+                {'component': 'component:button:join', 'name': 'Join', 'value': ''},
+            ],
+            'llm',
+        )
     first, second = memory.flows()
     loops = ActionLoopDetector()
     loops.record_action(*flow_action(first))
@@ -730,13 +813,25 @@ def test_a_field_named_in_words_gets_a_sample_of_its_kind():
 
 # --- observation log ---------------------------------------------------------------------------------
 
+
 def test_an_answer_split_by_a_fact_teaches_that_the_fuller_answer_needs_it(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     memory.add_flow('http://x/basket', 'Review the basket', 5, [{'component': 'component:button:review', 'name': 'Review', 'value': ''}], 'llm')
     review = memory.flows()[0]
     log = memory.observations
     log.record(review, {}, {'cookie:sid'}, {'cookie:sid'}, '/basket', ['Your basket is empty'], 'neutral', [], 'worked', None)
-    log.record(review, {}, {'cookie:sid', 'local:basket'}, {'cookie:sid', 'local:basket'}, '/basket', ['Basket ready with 1 items'], 'success', [], 'worked', 1)
+    log.record(
+        review,
+        {},
+        {'cookie:sid', 'local:basket'},
+        {'cookie:sid', 'local:basket'},
+        '/basket',
+        ['Basket ready with 1 items'],
+        'success',
+        [],
+        'worked',
+        1,
+    )
     log.record(review, {}, {'local:basket'}, {'local:basket'}, '/basket', ['Basket ready with 3 items'], 'success', [], 'worked', 2)
     assert log.state_dependent() == [(review.id, 'local:basket', 'basket ready with # items', 'your basket is empty', 1)]
     memory.state.need_from_answers(review.id, 'local:basket', 1)
@@ -749,8 +844,12 @@ def test_a_value_typed_on_one_page_and_shown_on_another_is_data_flow(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     memory.add_flow('http://x/signup', 'Sign up', 5, [{'component': 'component:input:name', 'name': 'Name', 'value': ''}], 'llm')
     signup = memory.flows()[0]
-    memory.observations.record(signup, {'component:input:name': 'Alex Tester', 'component:input:code': 'Test'}, set(), set(), '/welcome', [], '', [], 'worked', None)
-    assert memory.observations.follow_values('/account', 'Hello ALEX TESTER, your Test page') == [('component:input:name', '/signup')], 'short values are chance'
+    memory.observations.record(
+        signup, {'component:input:name': 'Alex Tester', 'component:input:code': 'Test'}, set(), set(), '/welcome', [], '', [], 'worked', None
+    )
+    assert memory.observations.follow_values('/account', 'Hello ALEX TESTER, your Test page') == [('component:input:name', '/signup')], (
+        'short values are chance'
+    )
     assert memory.observations.follow_values('/signup', 'Alex Tester') == [], 'the page it was typed on shows nothing new'
     assert memory.observations.data_flow()[0]['to_page'] == '/account'
     memory.close()
@@ -770,6 +869,7 @@ def test_the_trail_and_site_model_come_from_the_log(tmp_path):
 
 # --- form checks and coverage --------------------------------------------------------------------------
 
+
 def test_every_form_gets_the_standard_checks_from_its_html_alone():
     from qa_agents.learning_agent.form_checks import WRONG_PASSWORD, form_checks
 
@@ -778,8 +878,12 @@ def test_every_form_gets_the_standard_checks_from_its_html_alone():
     button = {'tag_name': 'button', 'ax_name': 'Enter', 'attributes': {'id': 'enter', 'type': 'submit'}}
     checks = form_checks(button, [email, password, nickname], lambda f: [], can_sign_in=True)
     goals = [c.goal for c in checks]
-    assert goals == ['Leave Email empty and use Enter', 'Leave Password empty and use Enter',
-                     "Enter 'not-an-email' in Email and use Enter", 'Use Enter with a wrong password']
+    assert goals == [
+        'Leave Email empty and use Enter',
+        'Leave Password empty and use Enter',
+        "Enter 'not-an-email' in Email and use Enter",
+        'Use Enter with a wrong password',
+    ]
     assert all(c.intent == 'negative' and c.outcome == 'error' for c in checks)
     assert [s['name'] for s in checks[0].steps] == ['Password', 'Nickname', 'Enter'], 'only the field under test is left out'
     assert checks[2].steps[0]['value'] == 'not-an-email' and checks[3].steps[1]['value'] == WRONG_PASSWORD
@@ -833,6 +937,7 @@ def test_a_form_used_once_is_broken_next_and_the_same_check_on_another_page_runs
 
 def test_a_memory_started_again_makes_an_email_the_site_has_not_seen(tmp_path, monkeypatch):
     import time
+
     first = LearningMemory(tmp_path / 'a', 'site').test_data.fresh_suffix()
     monkeypatch.setattr(time, 'time', lambda: 2_000_000_000)
     again = LearningMemory(tmp_path / 'b', 'site').test_data.fresh_suffix()
@@ -842,10 +947,13 @@ def test_a_memory_started_again_makes_an_email_the_site_has_not_seen(tmp_path, m
 def test_signing_in_uses_the_password_the_account_was_made_with(tmp_path):
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
     from qa_agents.learning_agent.tests.test_learning_agent import field, placed
+
     memory = LearningMemory(tmp_path, 'site')
     secret, register = placed(field('Password', 'password', index=2), 1), placed(button('Register', 'register', index=3), 1)
     login_secret, sign_in = placed(field('Password', 'password', index=5), 2), placed(button('Sign in', 'signin', index=6), 2)
-    agent = LearningAgent(FakeBrowser([secret, register, login_secret, sign_in]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='new-made-up')
+    agent = LearningAgent(
+        FakeBrowser([secret, register, login_secret, sign_in]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='new-made-up'
+    )
     memory.test_data.created('learning.agent+r1@example.com', component_id(register), 'old-made-up')
     assert memory.test_data.latest_account() == ('learning.agent+r1@example.com', 'old-made-up'), 'the account is kept with its password'
     assert agent._value_for({'name': 'Password', 'value': ''}, login_secret) == 'old-made-up', 'signing in uses the account it was made with'
@@ -856,9 +964,19 @@ def test_signing_in_uses_the_password_the_account_was_made_with(tmp_path):
 
 def test_a_form_taking_only_the_accounts_email_retires_the_account(tmp_path):
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
+
     memory = LearningMemory(tmp_path, 'site')
     memory.test_data.created('me+r1@example.com', 'component:button:register', 'pw')
-    memory.add_flow('http://x/', 'Reset the password', 3, [{'component': 'component:button:reset', 'name': 'Reset', 'value': ''}], 'structure', 'shows_message', 'normal', 'success')
+    memory.add_flow(
+        'http://x/',
+        'Reset the password',
+        3,
+        [{'component': 'component:button:reset', 'name': 'Reset', 'value': ''}],
+        'structure',
+        'shows_message',
+        'normal',
+        'success',
+    )
     flow = memory.flows()[0]
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
     agent.typed_this_flow = {'component:input:email': 'me+r1@example.com', 'component:input:name': 'Ann'}
@@ -879,6 +997,7 @@ def test_a_form_taking_only_the_accounts_email_retires_the_account(tmp_path):
 def test_a_proposed_value_never_replaces_one_the_site_accepted(tmp_path):
     from qa_agents.learning_agent.learning_agent import FIELD_VALUE
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
+
     memory = LearningMemory(tmp_path, 'site')
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
     memory.remember_answer(FIELD_VALUE + 'phone', '5550100')
@@ -893,26 +1012,53 @@ def test_a_proposed_value_never_replaces_one_the_site_accepted(tmp_path):
 
 def test_a_check_meant_to_be_refused_that_the_site_accepts_is_a_likely_bug(tmp_path):
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
+
     memory = LearningMemory(tmp_path, 'site')
-    memory.add_flow('http://x/', 'Leave Last name empty and use Register', 3, [{'component': 'component:button:register', 'name': 'Register', 'value': ''}], 'structure', 'shows_message', 'negative', 'error')
+    memory.add_flow(
+        'http://x/',
+        'Leave Last name empty and use Register',
+        3,
+        [{'component': 'component:button:register', 'name': 'Register', 'value': ''}],
+        'structure',
+        'shows_message',
+        'negative',
+        'error',
+    )
     flow = memory.flows()[0]
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
     start = SimpleNamespace(api_calls=[])
     end = SimpleNamespace(api_calls=[{'method': 'POST', 'url': 'http://x/api/users', 'status': 201}])
-    assert agent._check_refused(flow, start, end, ['goes_to_page'], '', 'worked', 'x') == ('worked', 'x'), 'it sent no form, like one ending on a link'
+    assert agent._check_refused(flow, start, end, ['goes_to_page'], '', 'worked', 'x') == ('worked', 'x'), (
+        'it sent no form, like one ending on a link'
+    )
     agent.submitted = ('component:button:register', True)
     agent.typed_this_flow = {'pw': 'Wrong-Password-1'}
     memory.test_data.mark_creating('component:button:register')
-    assert agent._check_refused(flow, start, end, ['goes_to_page'], '', 'worked', 'x')[0] == 'unclear', 'a wrong password means nothing where accounts are made'
+    assert agent._check_refused(flow, start, end, ['goes_to_page'], '', 'worked', 'x')[0] == 'unclear', (
+        'a wrong password means nothing where accounts are made'
+    )
     agent.typed_this_flow = {}
     verdict, text = agent._check_refused(flow, start, end, ['goes_to_page', 'changes_content'], '', 'worked', 'goes to /')
     assert verdict == 'did_not_work' and 'likely bug' in text, 'moving on with the write taken is the site accepting it'
     assert memory.data_checks.findings()[0]['kind'] == 'refuses'
-    assert agent._check_refused(flow, start, SimpleNamespace(api_calls=[]), ['shows_message'], 'error', 'worked', 'x')[0] == 'worked', 'refused, as it should'
+    assert agent._check_refused(flow, start, SimpleNamespace(api_calls=[]), ['shows_message'], 'error', 'worked', 'x')[0] == 'worked', (
+        'refused, as it should'
+    )
     assert memory.data_checks.findings() == [], 'a later refusal replaces the finding'
-    memory.add_flow('http://x/', 'Book with an empty note', 3, [{'component': 'component:button:book', 'name': 'Book', 'value': ''}], 'llm', 'shows_message', 'negative', 'error')
+    memory.add_flow(
+        'http://x/',
+        'Book with an empty note',
+        3,
+        [{'component': 'component:button:book', 'name': 'Book', 'value': ''}],
+        'llm',
+        'shows_message',
+        'negative',
+        'error',
+    )
     guessed = next(f for f in memory.flows() if f.goal == 'Book with an empty note')
-    assert agent._check_refused(guessed, start, end, ['shows_message'], 'success', 'did_not_work', 'x')[0] == 'unclear', 'the LLM only guessed it would be refused'
+    assert agent._check_refused(guessed, start, end, ['shows_message'], 'success', 'did_not_work', 'x')[0] == 'unclear', (
+        'the LLM only guessed it would be refused'
+    )
     assert memory.data_checks.findings() == []
     memory.close()
 
@@ -932,7 +1078,9 @@ def test_the_chain_site_links_its_flows_only_by_data():
     import urllib.error
     import urllib.parse
     import urllib.request
+
     from qa_agents.learning_agent.tests.sector_sites import ChainSite, RunningSite
+
     site = RunningSite(ChainSite())
     url = site.start().rstrip('/')
 
@@ -967,10 +1115,15 @@ def test_the_chain_site_links_its_flows_only_by_data():
 
 def test_two_forms_with_the_same_field_id_have_two_components():
     from qa_agents.learning_agent.task_groups import scope_fields
-    sign_up = [{'tag_name': 'input', 'ax_name': 'Email', 'attributes': {'id': 'email', 'type': 'email'}, 'form_id': 1},
-               {'tag_name': 'button', 'ax_name': 'Create account', 'attributes': {'type': 'submit'}, 'form_id': 1}]
-    sign_in = [{'tag_name': 'input', 'ax_name': 'Email', 'attributes': {'id': 'email', 'type': 'email'}, 'form_id': 2},
-               {'tag_name': 'button', 'ax_name': 'Sign in', 'attributes': {'type': 'submit'}, 'form_id': 2}]
+
+    sign_up = [
+        {'tag_name': 'input', 'ax_name': 'Email', 'attributes': {'id': 'email', 'type': 'email'}, 'form_id': 1},
+        {'tag_name': 'button', 'ax_name': 'Create account', 'attributes': {'type': 'submit'}, 'form_id': 1},
+    ]
+    sign_in = [
+        {'tag_name': 'input', 'ax_name': 'Email', 'attributes': {'id': 'email', 'type': 'email'}, 'form_id': 2},
+        {'tag_name': 'button', 'ax_name': 'Sign in', 'attributes': {'type': 'submit'}, 'form_id': 2},
+    ]
     menu = {'tag_name': 'a', 'ax_name': 'Home', 'attributes': {'href': '/'}}
     scope_fields([*sign_up, menu])
     scope_fields([*sign_in, dict(menu)])
@@ -982,6 +1135,7 @@ def test_two_forms_with_the_same_field_id_have_two_components():
 
 def test_the_knowledge_package_answers_without_the_browser_or_the_database(tmp_path):
     from qa_agents.learning_agent.knowledge import KnowledgePackage, export
+
     memory = LearningMemory(tmp_path, 'site')
     register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5)
     memory.see_page('http://x/signin', 'Sign in', [{'tag_name': 'input', 'ax_name': 'Password', 'attributes': {'id': 'pw', 'type': 'password'}}])
@@ -1019,7 +1173,10 @@ def test_a_second_flow_on_the_same_form_neither_forgets_fields_nor_breaks_the_da
     memory = LearningMemory(tmp_path, 'site')
     register, sign_in, again = _worked(memory, 'Register'), _worked(memory, 'Sign in', 5), _worked(memory, 'Sign in again')
     for flow in (sign_in, again):  # both send the sign-in form
-        memory.db.execute("UPDATE learned_flows SET steps = ? WHERE id = ?", (json.dumps([{'component': 'email', 'name': 'Email'}, {'component': 'component:button:Sign in', 'name': 'Sign in'}]), flow.id))
+        memory.db.execute(
+            "UPDATE learned_flows SET steps = ? WHERE id = ?",
+            (json.dumps([{'component': 'email', 'name': 'Email'}, {'component': 'component:button:Sign in', 'name': 'Sign in'}]), flow.id),
+        )
     memory.db.commit()
     register, sign_in, again = (next(f for f in memory.flows() if f.id == x.id) for x in (register, sign_in, again))
     _ran(memory, register, {'reg_email': 'me@example.com', 'reg_pw': 'Secret-1'}, ['POST /users/register 201'])
@@ -1028,21 +1185,41 @@ def test_a_second_flow_on_the_same_form_neither_forgets_fields_nor_breaks_the_da
     _ran(memory, sign_in, {'pw': 'Secret-1'}, ['POST /users/login 200'])  # the email box was already filled
     assert memory.dependencies.value_for(sign_in.id, 'email') == 'me@example.com', 'the email mapping is kept'
     _ran(memory, again, {'email': 'me@example.com', 'pw': 'Secret-1'}, ['POST /users/login 200'])
-    observation_id = memory.observations.record(sign_in, {'email': 'me@example.com', 'pw': 'Secret-1'}, set(), set(), '/', [], '', ['POST /users/login 401'], 'did_not_work', None)
+    observation_id = memory.observations.record(
+        sign_in, {'email': 'me@example.com', 'pw': 'Secret-1'}, set(), set(), '/', [], '', ['POST /users/login 401'], 'did_not_work', None
+    )
     assert memory.dependencies.learn_breaks(memory.observations.get(observation_id)) == [], 'another sign-in flow broke nothing'
     memory.close()
 
 
 def test_the_api_catalog_keeps_shapes_not_values_and_finds_entities(tmp_path):
     from qa_agents.learning_agent.understanding.api_catalog import body_of, resource_of
+
     memory = LearningMemory(tmp_path, 'site')
     products = {'data': [{'id': 1, 'name': 'Hammer', 'price': 12.5, 'category_id': 3, 'category': {'id': 3, 'name': 'Tools'}}]}
     assert memory.api.record('GET', '/api/products', None, products, 200, 'page load: /') == ['category', 'product']
     memory.api.record('GET', '/api/products', None, {'data': [{'id': 2, 'name': 'Saw', 'price': None, 'in_stock': True}]}, 200, 'page load: /')
-    memory.api.record('POST', '/api/login', body_of('email=me%40example.com&password=Secret-1'), {'message': 'Wrong email or password'}, 401, 'component:button:sign in')
+    memory.api.record(
+        'POST',
+        '/api/login',
+        body_of('email=me%40example.com&password=Secret-1'),
+        {'message': 'Wrong email or password'},
+        401,
+        'component:button:sign in',
+    )
     endpoint = next(e for e in memory.api.endpoints() if e['route'] == '/api/products')
-    assert endpoint['response'] == {'data': [{'id': 'number', 'name': 'string', 'price': 'null|number', 'category_id': 'number',
-                                              'category': {'id': 'number', 'name': 'string'}, 'in_stock': 'boolean'}]}
+    assert endpoint['response'] == {
+        'data': [
+            {
+                'id': 'number',
+                'name': 'string',
+                'price': 'null|number',
+                'category_id': 'number',
+                'category': {'id': 'number', 'name': 'string'},
+                'in_stock': 'boolean',
+            }
+        ]
+    }
     login = next(e for e in memory.api.endpoints() if e['route'] == '/api/login')
     assert login['request'] == {'email': 'string', 'password': 'string'} and login['response'] is None, 'an error answer is about the error'
     assert login['statuses'] == {'401': 1} and login['called_by'] == ['component:button:sign in']
@@ -1050,24 +1227,32 @@ def test_the_api_catalog_keeps_shapes_not_values_and_finds_entities(tmp_path):
     assert product['refs'] == {'category_id': 'category'} and 'in_stock' in product['fields']
     assert 'Secret-1' not in json.dumps([memory.api.endpoints(), memory.api.entities()]), 'shapes, never values'
     assert resource_of('/api/categories/{id}') == 'category'
-    assert [resource_of(r) for r in ('/categories/tree', '/users/me', '/products/{id}/related', '/api/register')] == ['category', 'user', 'product', 'register']
+    assert [resource_of(r) for r in ('/categories/tree', '/users/me', '/products/{id}/related', '/api/register')] == [
+        'category',
+        'user',
+        'product',
+        'register',
+    ]
     memory.close()
 
 
 def test_a_flow_the_site_accepted_is_repeated_once_and_what_the_second_run_said_is_kept(tmp_path):
     from qa_agents.learning_agent.knowledge import claims
     from qa_agents.learning_agent.understanding.experiments import REPEAT
+
     memory = LearningMemory(tmp_path, 'site')
     book, register = _worked(memory, 'Book seat'), _worked(memory, 'Register')
     memory.test_data.mark_creating('component:button:Register')
     _ran(memory, register, {'email': 'me@example.com'}, ['POST /api/register 201'])
     _ran(memory, book, {'note': 'Hello'}, ['POST /api/bookings 201'])
     plan = memory.experiments.plan(set())
-    assert [(kind, flow.goal) for kind, flow in plan] == [(REPEAT, 'Book seat'), (REPEAT, 'Book seat')], 'a sign-up gets new values, so it is no repeat'
+    assert [(kind, flow.goal) for kind, flow in plan] == [(REPEAT, 'Book seat'), (REPEAT, 'Book seat')], (
+        'a sign-up gets new values, so it is no repeat'
+    )
     for reply in ('Seat booked', 'You already have that seat'):
         memory.observations.record(book, {'note': 'Hello'}, set(), set(), '/', [reply], '', ['POST /api/bookings 201'], 'worked', None)
     memory.experiments.record(REPEAT, book, 'worked')
-    assert [] == [kind for kind, _ in memory.experiments.plan(set()) if kind == REPEAT], 'once per flow'
+    assert [kind for kind, _ in memory.experiments.plan(set()) if kind == REPEAT] == [], 'once per flow'
     said = [c['claim'] for c in claims(memory) if c['type'] == 'behaviour']
     assert said == ['Doing Book seat twice in a row: first "Seat booked", then "You already have that seat"']
     assert 'Experiment: Book seat, run twice in a row: worked' in memory.site_summary()
@@ -1076,17 +1261,27 @@ def test_a_flow_the_site_accepted_is_repeated_once_and_what_the_second_run_said_
 
 def test_the_first_flow_on_a_new_kind_of_component_comes_before_a_more_important_ordinary_one(tmp_path):
     from qa_agents.learning_agent.next_step_decider import RUN_FLOW, decide_next_step
+
     memory = LearningMemory(tmp_path, 'site')
     memory.remember_page_meaning('http://x/', 'Workshops')
-    memory.see_page('http://x/', 'Workshops', [{'tag_name': 'button', 'ax_name': 'Pottery', 'role': 'tab'}, {'tag_name': 'button', 'ax_name': 'Notes'},
-                                               {'tag_name': 'button', 'ax_name': 'Done'},
-                                               {'tag_name': 'a', 'ax_name': 'Sign in', 'attributes': {'href': '/signin'}}])
+    memory.see_page(
+        'http://x/',
+        'Workshops',
+        [
+            {'tag_name': 'button', 'ax_name': 'Pottery', 'role': 'tab'},
+            {'tag_name': 'button', 'ax_name': 'Notes'},
+            {'tag_name': 'button', 'ax_name': 'Done'},
+            {'tag_name': 'a', 'ax_name': 'Sign in', 'attributes': {'href': '/signin'}},
+        ],
+    )
     memory.widgets.see('http://x/', [{'kind': 'tabs', 'name': 'Crafts', 'members': ['Woodworking', 'Pottery']}], [])
     memory.see_page('http://x/signin', 'Sign in', [])
     step = lambda name, tag='button': {'component': f'component:{tag}:{name.lower()}:', 'name': name, 'value': ''}
     memory.add_flow('http://x/', 'Open the Pottery tab of Crafts', 3, [step('Pottery')], 'structure', 'changes_content')
     memory.add_flow('http://x/', 'Read the notes', 4, [step('Notes')], 'llm')
-    memory.add_flow('http://x/', 'Navigate to the sign-in page', 5, [{'component': 'component:a:sign in:/signin', 'name': 'Sign in', 'value': ''}], 'llm')
+    memory.add_flow(
+        'http://x/', 'Navigate to the sign-in page', 5, [{'component': 'component:a:sign in:/signin', 'name': 'Sign in', 'value': ''}], 'llm'
+    )
     memory.add_flow('http://x/', 'Something done before', 2, [step('Done')], 'llm')
     memory.finish_flow(next(f for f in memory.flows() if f.goal == 'Something done before'), 'done', 'ok', verdict='worked')
     memory.finish_run()
@@ -1103,6 +1298,7 @@ def test_the_first_flow_on_a_new_kind_of_component_comes_before_a_more_important
 
 def test_a_table_cell_is_not_a_control_to_try():
     from qa_agents.learning_agent.browser_actions_kinds import is_plain_text
+
     assert is_plain_text({'tag_name': 'td', 'role': 'cell', 'ax_name': 'Mon 18:00', 'attributes': {}})
     assert not is_plain_text({'tag_name': 'td', 'role': 'cell', 'attributes': {'onclick': 'open()'}}), 'a handler says it acts'
     assert not is_plain_text({'tag_name': 'button', 'ax_name': 'Book'})
@@ -1112,8 +1308,11 @@ def test_a_table_cell_is_not_a_control_to_try():
 def test_discovery_interaction_and_confidence_are_measured_apart(tmp_path):
     from qa_agents.learning_agent.accuracy_score import score_learning
     from qa_agents.learning_agent.tests.sector_sites import AnswerKey
+
     memory = LearningMemory(tmp_path, 'site')
-    memory.see_page('http://x/', 'Home', [{'tag_name': 'a', 'ax_name': 'Help', 'attributes': {'href': '/help'}}, {'tag_name': 'button', 'ax_name': 'Add'}])
+    memory.see_page(
+        'http://x/', 'Home', [{'tag_name': 'a', 'ax_name': 'Help', 'attributes': {'href': '/help'}}, {'tag_name': 'button', 'ax_name': 'Add'}]
+    )
     register, sign_in = _worked(memory, 'Register'), _worked(memory, 'Sign in')
     _ran(memory, register, {'email': 'me@example.com'}, ['POST /register 201'])
     _ran(memory, sign_in, {'email': 'me@example.com'}, ['POST /login 200'])
@@ -1129,6 +1328,7 @@ def test_experiments_over_their_share_of_a_visit_wait_but_a_started_journey_or_r
     from qa_agents.learning_agent.learning_agent import JOURNEY
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
     from qa_agents.learning_agent.understanding.experiments import COLD, REPEAT
+
     memory = LearningMemory(tmp_path, 'site')
     book, sign_in, cart = _worked(memory, 'Book'), _worked(memory, 'Sign in'), _worked(memory, 'Cart')
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
@@ -1144,10 +1344,14 @@ def test_experiments_over_their_share_of_a_visit_wait_but_a_started_journey_or_r
 
 def test_two_ways_the_llm_words_one_sign_in_are_one_check(tmp_path):
     from qa_agents.learning_agent.next_step_decider import RUN_FLOW, decide_next_step
+
     memory = LearningMemory(tmp_path, 'site')
     memory.remember_page_meaning('http://x/signin', 'Sign in')
-    form = lambda email: [{'component': 'email', 'name': 'Email', 'value': email}, {'component': 'pw', 'name': 'Password', 'value': ''},
-                          {'component': 'component:button:sign in', 'name': 'Sign in', 'value': ''}]
+    form = lambda email: [
+        {'component': 'email', 'name': 'Email', 'value': email},
+        {'component': 'pw', 'name': 'Password', 'value': ''},
+        {'component': 'component:button:sign in', 'name': 'Sign in', 'value': ''},
+    ]
     memory.add_flow('http://x/signin', 'Log in with the demo account', 5, form('demo@x.test'), 'llm')
     memory.add_flow('http://x/signin', 'Sign in with the new account', 5, form('me@x.test'), 'llm')
     memory.add_flow('http://x/signin', 'Leave Email empty and use Sign in', 3, form(''), 'structure', 'shows_message', 'negative', 'error')
@@ -1160,6 +1364,7 @@ def test_two_ways_the_llm_words_one_sign_in_are_one_check(tmp_path):
 
 def test_the_page_prompt_names_the_sites_pages_and_whether_an_account_exists(tmp_path):
     from qa_agents.learning_agent.context_builder import ContextBuilder
+
     memory = LearningMemory(tmp_path, 'site')
     for url in ('http://x/', 'http://x/signin', 'http://x/workshops'):
         memory.see_page(url, 'Page', [])
@@ -1174,6 +1379,7 @@ def test_the_page_prompt_names_the_sites_pages_and_whether_an_account_exists(tmp
 
 def test_a_given_login_is_told_to_the_llm_instead_of_asking_for_a_sign_up_first(tmp_path):
     from qa_agents.learning_agent.context_builder import ContextBuilder
+
     memory = LearningMemory(tmp_path, 'site')
     told = ContextBuilder(memory, has_login=True, given_login=True).session_so_far()
     assert 'A test login for this site was given' in told and 'No test account exists yet' not in told

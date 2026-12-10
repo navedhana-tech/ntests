@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { ArrowDown, ArrowUp, ListOrdered, Plus, X } from "../icons";
 import { api } from "../api/client";
-import type { Agent, Plan, Project, RunOptions } from "../api/types";
+import type { Agent, FlakyCase, Plan, Project, RunOptions } from "../api/types";
 import { useApp } from "../components/Shell";
-import { Button, Empty, ErrorBox, Field, Loading, Modal, Toggle, useLoad } from "../components/ui";
+import { Badge, Button, Empty, ErrorBox, Field, Loading, Modal, Toggle, useLoad } from "../components/ui";
 import { StepFields } from "./RunModal";
 import { roleOf } from "../words";
 import { LineCard } from "./lines/LineCard";
@@ -29,6 +29,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
   const [kind, setKind] = useState(plan?.schedule.split(" ")[0] ?? "");
   const [time, setTime] = useState(plan?.schedule.split(" ")[1] ?? "02:00");
   const [stopOnFailure, setStopOnFailure] = useState(plan?.stopOnFailure ?? true);
+  const [gate, setGate] = useState(plan?.gate ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -53,7 +54,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
     setError("");
     try {
       const schedule = kind === "" ? "" : kind === "hourly" ? "hourly" : `${kind} ${time}`;
-      await api.savePlan({ id: plan?.id ?? "", projectId: project.id, name, steps, schedule, stopOnFailure, lastStartedAt: null, createdAt: "" });
+      await api.savePlan({ id: plan?.id ?? "", projectId: project.id, name, steps, schedule, stopOnFailure, gate, lastStartedAt: null, createdAt: "" });
       toast(`Saved pipeline ${name}`, "pass");
       onSaved();
       onClose();
@@ -120,6 +121,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
           )}
         </div>
         <Toggle checked={stopOnFailure} onChange={setStopOnFailure} label="Stop the pipeline when a step fails" hint="Turned off, the next stations work anyway." />
+        <Toggle checked={gate} onChange={setGate} label="Judge the build when the pipeline ends" hint="The release gate's Go, Go with risks or No-go on what the pipeline ran, kept in the build history." />
       </div>
     </Modal>
   );
@@ -169,6 +171,67 @@ export function PlansTab({ project }: { project: Project }) {
           onRun={() => run(plan)} onEdit={() => setEditing(plan)} onDelete={() => remove(plan)} />
       ))}
       {editing && <PlanEditor project={project} plan={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSaved={reload} />}
+      <Builds project={project} />
     </div>
+  );
+}
+
+const SAID: Record<string, [string, string]> = { go: ["Go", "pass"], go_with_risks: ["Go with risks", "warn"], no_go: ["No-go", "fail"] };
+
+/** The build history the gate keeps, and the flaky cases waiting for the owner's decision */
+function Builds({ project }: { project: Project }) {
+  const { toast } = useApp();
+  const builds = useLoad(() => api.releaseGates(project.id), [project.id]);
+  const flaky = useLoad(() => api.quarantine(project.id), [project.id]);
+  const decide = async (id: string, decision: FlakyCase["decision"]) => {
+    try {
+      await api.decideQuarantine(project.id, id, decision);
+      flaky.reload();
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    }
+  };
+  const cases = Object.entries(flaky.data ?? {});
+  return (
+    <>
+      <h3 className="form-section">Builds</h3>
+      {!builds.data?.length ? <p className="muted">No build judged yet. Turn on "Judge the build when the line ends", or run <code>ntests gate</code>.</p> : (
+        <table className="table">
+          <thead><tr><th>Build</th><th>Verdict</th><th>Why</th><th>When</th></tr></thead>
+          <tbody>
+            {builds.data.slice(0, 20).map((v, n) => {
+              const [label, tone] = SAID[v.verdict] ?? [v.verdict, "muted"];
+              return (
+                <tr key={n}>
+                  <td className="selectable">{v.build}</td>
+                  <td><Badge tone={tone}>{label}</Badge></td>
+                  <td className="muted small">{[...v.reasons, ...v.risks].slice(0, 2).join("; ") || "Everything passed"}</td>
+                  <td className="muted small">{new Date(v.at).toLocaleString()}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <h3 className="form-section">Flaky cases</h3>
+      {!cases.length ? <p className="muted">None: a case that fails, then passes on its clean re-run, is listed here for you to decide on.</p> : (
+        <table className="table">
+          <thead><tr><th>Case</th><th>Your decision</th><th /></tr></thead>
+          <tbody>
+            {cases.map(([id, c]) => (
+              <tr key={id}>
+                <td className="selectable">{c.title}</td>
+                <td><Badge tone={c.decision === "quarantined" ? "warn" : c.decision === "kept" ? "pass" : "muted"}>
+                  {c.decision === "quarantined" ? "Quarantined: a risk only" : c.decision === "kept" ? "Kept: counts" : "Waiting for you"}</Badge></td>
+                <td className="row-actions">
+                  {c.decision !== "quarantined" && <Button small onClick={() => decide(id, "quarantined")}>Quarantine</Button>}
+                  {c.decision !== "kept" && <Button small onClick={() => decide(id, "kept")}>Keep counting it</Button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
   );
 }

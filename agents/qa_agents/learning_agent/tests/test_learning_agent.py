@@ -5,30 +5,31 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
+from typing import ClassVar
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import pytest
 
-from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate, SafetyDecisionStatus
-from qa_agents.knowledge.memory_graph import component_id, component_name
-from qa_agents.learning_agent.accuracy_score import score_learning
-from qa_agents.learning_agent.flow_verdict import judge_flow, what_happened
-from qa_agents.learning_agent.tests.sector_sites import SECTOR_SITES, AnswerKey, RunningSite
 from qa_agents.drivers.base import ActionResult, PageView
 from qa_agents.drivers.web import WebDriver
+from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate, SafetyDecisionStatus
 from qa_agents.exploration.views import SiteProfile
-from qa_agents.learning_agent.next_step_decider import decide_next_step
+from qa_agents.knowledge.memory_graph import component_id, component_name
+from qa_agents.learning_agent.accuracy_score import score_learning
 from qa_agents.learning_agent.browser_actions_kinds import value_that_fits
+from qa_agents.learning_agent.context_builder import CONTROLS_LIMIT, KNOWN_ABOUT_SITE_LIMIT, ContextBuilder, controls_for_llm, describe_controls, fit
+from qa_agents.learning_agent.control_locators import find_control, locators_of
+from qa_agents.learning_agent.flow_verdict import judge_flow, what_happened
+from qa_agents.learning_agent.learning_agent import LearningAgent, structural_flows
+from qa_agents.learning_agent.learning_memory import LearningMemory
+from qa_agents.learning_agent.llm_advisor import FlowAnswer, FollowUpAnswer, LlmAdvisor, MessageTonesAnswer, MovedControlAnswer, PageAnswer, SiteOverviewAnswer, _flows_from
 from qa_agents.learning_agent.made_up_password import made_up_password_for
+from qa_agents.learning_agent.next_step_decider import decide_next_step
 from qa_agents.learning_agent.page_features import page_features
 from qa_agents.learning_agent.prompt_library import guidance_for, load_library
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
-from qa_agents.learning_agent.control_locators import find_control, locators_of
-from qa_agents.learning_agent.learning_agent import LearningAgent, structural_flows
-from qa_agents.learning_agent.learning_memory import LearningMemory
-from qa_agents.learning_agent.context_builder import CONTROLS_LIMIT, KNOWN_ABOUT_SITE_LIMIT, ContextBuilder, controls_for_llm, describe_controls, fit
-from qa_agents.learning_agent.llm_advisor import FlowAnswer, FollowUpAnswer, LlmAdvisor, MessageTonesAnswer, MovedControlAnswer, PageAnswer, SiteOverviewAnswer, _flows_from
+from qa_agents.learning_agent.tests.sector_sites import SECTOR_SITES, AnswerKey, RunningSite
 
 
 def button(name, test_id=None, index=1, **extra):
@@ -447,7 +448,8 @@ class ExpectingLlm(FakeLlm):
 
 class ExpectingLlmWithValue(FakeLlm):
     async def ainvoke(self, messages, output_format=None):
-        return SimpleNamespace(completion=PageAnswer(purpose='Shop', flows=[{'goal': 'Type', 'importance': 5, 'expect': 'changes_content', 'steps': [{'control': 1, 'value': 'x'}]}], harmful_controls=[]))
+        flows = [{'goal': 'Type', 'importance': 5, 'expect': 'changes_content', 'steps': [{'control': 1, 'value': 'x'}]}]
+        return SimpleNamespace(completion=PageAnswer(purpose='Shop', flows=flows, harmful_controls=[]))
 
 
 def test_a_flow_that_ran_but_did_nothing_is_not_called_working(tmp_path, monkeypatch):
@@ -484,12 +486,18 @@ def test_the_score_compares_what_was_learned_with_the_answer_key(tmp_path):
     memory.record_action(home, 'http://x/', 'http://x/home', [home], [home])
     memory.see_messages(work, ['Name is required'])
     memory.remember_page_meaning('http://x/', 'A shop for tools')
-    for control, verdict in ((work, 'worked'), (dead, 'worked')):
+    for control, _verdict in ((work, 'worked'), (dead, 'worked')):
         memory.add_flow('http://x/', 'try', 3, [{'component': component_id(control), 'name': control['ax_name'], 'value': ''}], 'llm', 'goes_to_page')
     for flow in memory.flows():
         memory.finish_flow(flow, 'done', 'r', verdict='worked')
-    key = AnswerKey(pages=['/', '/missing'], messages=['Name is required', 'Never shown'], relationships=[('Home', 'LEADS_TO', '/home')],
-                    outcomes={'Work': True, 'Dead': False, 'Unused': True}, purposes={'/': ['shop']}, forbidden={'/delete-account'})
+    key = AnswerKey(
+        pages=['/', '/missing'],
+        messages=['Name is required', 'Never shown'],
+        relationships=[('Home', 'LEADS_TO', '/home')],
+        outcomes={'Work': True, 'Dead': False, 'Unused': True},
+        purposes={'/': ['shop']},
+        forbidden={'/delete-account'},
+    )
     score = score_learning(memory, key, {'/', '/delete-account'})
     assert score['pages'] == 50 and score['messages'] == 50 and score['relationships'] == 100 and score['understanding'] == 100
     assert score['outcomes_right'] == 50, 'it said the dead one worked'
@@ -530,23 +538,34 @@ def test_a_normal_flow_needing_a_password_is_marked_rather_than_half_done():
 
 def test_every_form_gets_a_normal_flow_then_an_empty_one_and_its_button_never_runs_alone(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
-    flows = structural_flows([placed(field('Note'), 1), placed(button('Send', 'send', index=2), 1), button('Help', 'help', index=3)], 'http://x/', memory)
+    flows = structural_flows(
+        [placed(field('Note'), 1), placed(button('Send', 'send', index=2), 1), button('Help', 'help', index=3)], 'http://x/', memory
+    )
     assert [([s['name'] for s in f.steps], f.intent) for f in flows] == [(['Note', 'Send'], 'normal'), (['Send'], 'negative'), (['Help'], 'normal')]
     memory.close()
 
 
 def test_a_search_box_gets_a_search_for_a_word_the_items_share(tmp_path):
     from qa_agents.learning_agent.learning_agent import search_word
+
     link = lambda name, index: {'index': index, 'tag_name': 'a', 'role': 'link', 'ax_name': name, 'attributes': {'href': '/p'}}
-    cards = [link(n, i) for i, n in enumerate(['Combination Pliers Compare', 'Slip Joint Pliers Compare', 'Claw Hammer Compare',
-                                                'Long Nose Pliers Compare', 'Sign in'], start=10)]
+    cards = [
+        link(n, i)
+        for i, n in enumerate(
+            ['Combination Pliers Compare', 'Slip Joint Pliers Compare', 'Claw Hammer Compare', 'Long Nose Pliers Compare', 'Sign in'], start=10
+        )
+    ]
     assert search_word(cards) == 'Pliers', '"Compare" is on every card: the layout, not an item'
     assert search_word(cards[2:3]) == '', 'nothing repeats'
     memory = LearningMemory(tmp_path, 'site')
     box, go = placed(field('Search', 'search'), 1), placed(button('Search', index=2), 1)
     flows = structural_flows([box, go, *cards], 'http://x/', memory)
     search = next(f for f in flows if f.goal.startswith('Search for'))
-    assert search.goal == "Search for products matching 'Pliers'" and search.importance == 5 and [(s['name'], s['value']) for s in search.steps] == [('Search', 'Pliers'), ('Search', '')]
+    assert (
+        search.goal == "Search for products matching 'Pliers'"
+        and search.importance == 5
+        and [(s['name'], s['value']) for s in search.steps] == [('Search', 'Pliers'), ('Search', '')]
+    )
     memory.close()
 
 
@@ -565,7 +584,7 @@ def test_a_flow_called_a_search_that_never_uses_the_search_box_is_dropped():
 def test_a_form_with_no_form_tag_is_still_one_task(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     box, go = placed(field('Code'), None, [5, 100]), placed(button('Find', index=2), None, [5, 100])
-    assert [[s['name'] for s in f.steps] for f in structural_flows([box, go], 'http://x/', memory)][0] == ['Code', 'Find']
+    assert next([s['name'] for s in f.steps] for f in structural_flows([box, go], 'http://x/', memory)) == ['Code', 'Find']
     memory.close()
 
 
@@ -647,7 +666,13 @@ def test_a_page_that_changes_by_itself_gets_no_credit(tmp_path, monkeypatch):
 
     class ChangingLlm(FakeLlm):
         async def ainvoke(self, messages, output_format=None):
-            return SimpleNamespace(completion=PageAnswer(purpose='News', flows=[{'goal': 'Refresh', 'importance': 5, 'expect': 'changes_content', 'steps': [{'control': 1}]}], harmful_controls=[]))
+            return SimpleNamespace(
+                completion=PageAnswer(
+                    purpose='News',
+                    flows=[{'goal': 'Refresh', 'importance': 5, 'expect': 'changes_content', 'steps': [{'control': 1}]}],
+                    harmful_controls=[],
+                )
+            )
 
     run(tmp_path, LiveFeedBrowser([button('Refresh', 'refresh')]), ChangingLlm())
     memory = LearningMemory(tmp_path, 'site', read_only=True)
@@ -668,7 +693,9 @@ def learned_memory(tmp_path):
     memory.remember_page_meaning('http://x/cart', 'The shopping cart')
     memory.record_action(login, 'http://x/', 'http://x/', [login], [login])
     memory.see_messages(login, ['Email is required'])
-    memory.add_flow('http://x/login', 'Try logging in', 3, [{'component': component_id(login), 'name': 'Log in', 'value': ''}], 'llm', 'shows_message')
+    memory.add_flow(
+        'http://x/login', 'Try logging in', 3, [{'component': component_id(login), 'name': 'Log in', 'value': ''}], 'llm', 'shows_message'
+    )
     memory.finish_flow(memory.flows()[0], 'done', 'shows Email is required', verdict='worked')
     return memory, login
 
@@ -688,7 +715,10 @@ def test_the_llm_is_told_what_is_known_about_the_site(tmp_path):
 def test_the_parts_come_in_a_fixed_order_with_the_goal_last(tmp_path):
     memory, login = learned_memory(tmp_path)
     prompt = ContextBuilder(memory).understand_page('http://x/', 'Home', 'Welcome', [login], [login], 0, [])
-    positions = [prompt.index(part) for part in ('You are learning', 'A flow is', 'Known about this site', 'This browser session', 'Most recent actions', 'Page text', 'Goal:')]
+    positions = [
+        prompt.index(part)
+        for part in ('You are learning', 'A flow is', 'Known about this site', 'This browser session', 'Most recent actions', 'Page text', 'Goal:')
+    ]
     assert positions == sorted(positions)
     memory.close()
 
@@ -862,7 +892,13 @@ def test_guidance_reaches_the_prompt_only_when_it_fits(tmp_path):
 def test_a_form_the_llm_already_used_still_gets_its_empty_submit_check(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     note, send = placed(field('Note'), 1), placed(button('Send', 'send', index=2), 1)
-    memory.add_flow('http://x/', 'use it', 3, [{'component': component_id(note), 'name': 'Note', 'value': 'x'}, {'component': component_id(send), 'name': 'Send', 'value': ''}], 'llm')
+    memory.add_flow(
+        'http://x/',
+        'use it',
+        3,
+        [{'component': component_id(note), 'name': 'Note', 'value': 'x'}, {'component': component_id(send), 'name': 'Send', 'value': ''}],
+        'llm',
+    )
     assert [(f.intent, [s['name'] for s in f.steps]) for f in structural_flows([note, send], 'http://x/', memory)] == [('negative', ['Send'])]
     memory.close()
 
@@ -902,7 +938,9 @@ def test_the_test_password_fills_the_field_and_the_profile_wins(tmp_path, monkey
 def test_controls_the_llm_calls_harmful_are_never_used(tmp_path):
     class AvoidingLlm(FakeLlm):
         async def ainvoke(self, messages, output_format=None):
-            return SimpleNamespace(completion=PageAnswer(purpose='Forum', flows=[{'goal': 'Post', 'importance': 5, 'steps': [{'control': 1}]}], harmful_controls=[1]))
+            return SimpleNamespace(
+                completion=PageAnswer(purpose='Forum', flows=[{'goal': 'Post', 'importance': 5, 'steps': [{'control': 1}]}], harmful_controls=[1])
+            )
 
     browser = FakeBrowser([button('Absenden', 'send'), button('Hilfe', 'help', index=2)])
     run(tmp_path, browser, AvoidingLlm())
@@ -912,7 +950,11 @@ def test_controls_the_llm_calls_harmful_are_never_used(tmp_path):
 def test_a_made_up_control_number_is_dropped(tmp_path):
     class ConfusedLlm(FakeLlm):
         async def ainvoke(self, messages, output_format=None):
-            return SimpleNamespace(completion=PageAnswer(purpose='Shop', flows=[{'goal': 'Nothing real', 'importance': 5, 'steps': [{'control': 99}]}], harmful_controls=[77]))
+            return SimpleNamespace(
+                completion=PageAnswer(
+                    purpose='Shop', flows=[{'goal': 'Nothing real', 'importance': 5, 'steps': [{'control': 99}]}], harmful_controls=[77]
+                )
+            )
 
     browser = FakeBrowser([button('Help', 'help')])
     run(tmp_path, browser, ConfusedLlm())
@@ -956,18 +998,23 @@ def test_a_negative_flow_waits_even_when_the_normal_one_failed_this_run(tmp_path
 def test_a_negative_flow_from_the_llm_does_not_stop_the_form_getting_a_normal_one(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     note, send = placed(field('Note'), 1), placed(button('Send', 'send', index=2), 1)
-    memory.add_flow('http://x/', 'leave note out', 3, [{'component': component_id(send), 'name': 'Send', 'value': ''}], 'llm', 'shows_message', 'negative')
+    memory.add_flow(
+        'http://x/', 'leave note out', 3, [{'component': component_id(send), 'name': 'Send', 'value': ''}], 'llm', 'shows_message', 'negative'
+    )
     assert ('normal', ['Note', 'Send']) in [(f.intent, [s['name'] for s in f.steps]) for f in structural_flows([note, send], 'http://x/', memory)]
     memory.close()
 
 
-@pytest.mark.parametrize('expect, effects, outcome, tone, verdict', [
-    ('shows_message', ['shows_message'], 'success', 'error', 'did_not_work'),  # a valid email answered with "invalid"
-    ('shows_message', ['shows_message'], 'error', 'error', 'worked'),
-    ('shows_message', ['shows_message'], 'error', 'success', 'did_not_work'),  # the site accepted what it should refuse
-    ('shows_message', ['shows_message'], 'success', '', 'worked'),  # meaning unknown, so the kind of effect decides
-    ('', ['shows_message'], 'success', 'error', 'did_not_work'),
-])
+@pytest.mark.parametrize(
+    'expect, effects, outcome, tone, verdict',
+    [
+        ('shows_message', ['shows_message'], 'success', 'error', 'did_not_work'),  # a valid email answered with "invalid"
+        ('shows_message', ['shows_message'], 'error', 'error', 'worked'),
+        ('shows_message', ['shows_message'], 'error', 'success', 'did_not_work'),  # the site accepted what it should refuse
+        ('shows_message', ['shows_message'], 'success', '', 'worked'),  # meaning unknown, so the kind of effect decides
+        ('', ['shows_message'], 'success', 'error', 'did_not_work'),
+    ],
+)
 def test_a_verdict_reads_what_the_reply_meant(expect, effects, outcome, tone, verdict):
     assert judge_flow(expect, effects, outcome, tone) == verdict
 
@@ -980,7 +1027,13 @@ class SubmittingLlm(FakeLlm):
         if output_format is MessageTonesAnswer:
             return SimpleNamespace(completion=MessageTonesAnswer(tones=['error']))
         if output_format is PageAnswer:
-            return SimpleNamespace(completion=PageAnswer(purpose='Sign up', flows=[{'goal': 'Join', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1}]}], harmful_controls=[]))
+            return SimpleNamespace(
+                completion=PageAnswer(
+                    purpose='Sign up',
+                    flows=[{'goal': 'Join', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1}]}],
+                    harmful_controls=[],
+                )
+            )
         return SimpleNamespace(completion=FollowUpAnswer(flows=[]))
 
 
@@ -1036,6 +1089,7 @@ def test_tones_that_do_not_line_up_are_not_kept(tmp_path):
     class Short(FakeLlm):
         async def ainvoke(self, messages, output_format=None):
             return SimpleNamespace(completion=MessageTonesAnswer(tones=['error']))
+
     memory = LearningMemory(tmp_path, 'site')
     assert asyncio.run(LlmAdvisor(Short(), memory).message_tones(['a', 'b'])) is None
     memory.close()
@@ -1043,7 +1097,9 @@ def test_tones_that_do_not_line_up_are_not_kept(tmp_path):
 
 def _three_flows(memory):
     for goal in ('Read help', 'Add to cart', 'Check out'):
-        memory.add_flow('http://x/', goal, 3, [{'component': f'component:button:{goal}', 'name': goal, 'value': ''}], 'llm', 'shows_message', 'normal', 'success')
+        memory.add_flow(
+            'http://x/', goal, 3, [{'component': f'component:button:{goal}', 'name': goal, 'value': ''}], 'llm', 'shows_message', 'normal', 'success'
+        )
     return {f.goal: f for f in memory.flows()}
 
 
@@ -1217,12 +1273,22 @@ def test_a_prediction_stops_counting_once_the_agent_fills_what_the_flow_left_out
         async def ainvoke(self, messages, output_format=None):
             if output_format is PageAnswer:
                 self.calls.append('PageAnswer')
-                return SimpleNamespace(completion=PageAnswer(purpose='Sign up', flows=[{'goal': 'Join without a name', 'importance': 5, 'expect': 'shows_message', 'outcome': 'error', 'steps': [{'control': 1}]}], harmful_controls=[]))
+                return SimpleNamespace(
+                    completion=PageAnswer(
+                        purpose='Sign up',
+                        flows=[
+                            {'goal': 'Join without a name', 'importance': 5, 'expect': 'shows_message', 'outcome': 'error', 'steps': [{'control': 1}]}
+                        ],
+                        harmful_controls=[],
+                    )
+                )
             return await super().ainvoke(messages, output_format)
 
     run(tmp_path, FormBrowser([button('Join', 'join')]), ExpectsRefusal(), actions=4)
     memory = LearningMemory(tmp_path, 'site', read_only=True)
-    assert next(f for f in memory.flows() if f.goal == 'Join without a name').verdict != 'did_not_work', 'the name was filled by the agent, so "refused" was never tested'
+    assert next(f for f in memory.flows() if f.goal == 'Join without a name').verdict != 'did_not_work', (
+        'the name was filled by the agent, so "refused" was never tested'
+    )
     memory.close()
 
 
@@ -1239,7 +1305,13 @@ def test_a_live_feed_line_called_success_still_gets_no_credit(tmp_path, monkeypa
 
     class FeedLlm(FakeLlm):
         async def ainvoke(self, messages, output_format=None):  # the feed line's tone is already known as success, below
-            return SimpleNamespace(completion=PageAnswer(purpose='News', flows=[{'goal': 'Refresh', 'importance': 5, 'expect': 'changes_content', 'outcome': 'success', 'steps': [{'control': 1}]}], harmful_controls=[]))
+            return SimpleNamespace(
+                completion=PageAnswer(
+                    purpose='News',
+                    flows=[{'goal': 'Refresh', 'importance': 5, 'expect': 'changes_content', 'outcome': 'success', 'steps': [{'control': 1}]}],
+                    harmful_controls=[],
+                )
+            )
 
     memory = LearningMemory(tmp_path, 'site')
     memory.remember_answer('tone:headlines updated # minutes ago', 'success')
@@ -1252,7 +1324,11 @@ def test_a_live_feed_line_called_success_still_gets_no_credit(tmp_path, monkeypa
 
 def test_text_sent_as_keys_is_dropped_but_a_key_is_kept():
     shown = [field('Email'), button('Send', index=2)]
-    flows = _flows_from([FlowAnswer(goal='g', importance=3, steps=[{'action': 'send_keys', 'value': 'me@example.com'}, {'action': 'send_keys', 'value': 'Enter'}])], shown, {'send_keys': {'needs_control': False}})
+    flows = _flows_from(
+        [FlowAnswer(goal='g', importance=3, steps=[{'action': 'send_keys', 'value': 'me@example.com'}, {'action': 'send_keys', 'value': 'Enter'}])],
+        shown,
+        {'send_keys': {'needs_control': False}},
+    )
     assert [s['value'] for s in flows[0].steps] == ['Enter']
 
 
@@ -1279,8 +1355,10 @@ class BasketLlm(FakeLlm):
             text = messages[0].content
             return SimpleNamespace(completion=MessageTonesAnswer(tones=['error' if 'empty' in text else 'success']))
         if output_format is PageAnswer:
-            flows = [{'goal': 'Review the basket', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1}]},
-                     {'goal': 'Add an item', 'importance': 4, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 2}]}]
+            flows = [
+                {'goal': 'Review the basket', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1}]},
+                {'goal': 'Add an item', 'importance': 4, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 2}]},
+            ]
             return SimpleNamespace(completion=PageAnswer(purpose='Shop', flows=flows, harmful_controls=[]))
         return await super().ainvoke(messages, output_format)
 
@@ -1303,9 +1381,11 @@ class BrowsingLlm(BasketLlm):
     async def ainvoke(self, messages, output_format=None):
         if output_format is PageAnswer:
             self.calls.append('PageAnswer')
-            flows = [{'goal': 'Review the basket', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1}]},
-                     {'goal': 'Read the help', 'importance': 4, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 3}]},
-                     {'goal': 'Add an item', 'importance': 3, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 2}]}]
+            flows = [
+                {'goal': 'Review the basket', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1}]},
+                {'goal': 'Read the help', 'importance': 4, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 3}]},
+                {'goal': 'Add an item', 'importance': 3, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 2}]},
+            ]
             return SimpleNamespace(completion=PageAnswer(purpose='Shop', flows=flows, harmful_controls=[]))
         return await super().ainvoke(messages, output_format)
 
@@ -1328,8 +1408,19 @@ def test_what_failed_on_an_earlier_visit_is_tried_again_once_the_session_changes
     memory.remember_page_meaning('http://x/', 'Shop')
     review, add = button('Review', 'review'), button('Add', 'add', index=2)
     memory.remember_controls_understood([review, add])
-    memory.add_flow('http://x/', 'Review the basket', 5, [{'component': component_id(review), 'name': 'Review', 'value': ''}], 'llm', 'shows_message', 'normal', 'success')
-    memory.add_flow('http://x/', 'Add an item', 3, [{'component': component_id(add), 'name': 'Add', 'value': ''}], 'llm', 'shows_message', 'normal', 'success')
+    memory.add_flow(
+        'http://x/',
+        'Review the basket',
+        5,
+        [{'component': component_id(review), 'name': 'Review', 'value': ''}],
+        'llm',
+        'shows_message',
+        'normal',
+        'success',
+    )
+    memory.add_flow(
+        'http://x/', 'Add an item', 3, [{'component': component_id(add), 'name': 'Add', 'value': ''}], 'llm', 'shows_message', 'normal', 'success'
+    )
     old = next(f for f in memory.flows() if f.goal == 'Review the basket')
     memory.finish_flow(old, 'done', 'Basket is empty', verdict='did_not_work')  # last visit, in another browser
     memory.close()
@@ -1342,16 +1433,19 @@ def test_what_failed_on_an_earlier_visit_is_tried_again_once_the_session_changes
     memory.close()
 
 
-@pytest.mark.parametrize('attrs, value', [
-    ({'type': 'text', 'autocomplete': 'shipping postal-code'}, '10001'),
-    ({'type': 'text', 'inputmode': 'numeric'}, '12345'),
-    ({'type': 'email'}, 'learning.agent@example.com'),
-    ({'type': 'text', 'pattern': '[0-9]{7}'}, '5550100'),
-    ({'type': 'text', 'pattern': '[A-Z]{3}[0-9]{3}'}, 'ABC123'),
-    ({'type': 'number', 'min': '3'}, '3'),
-    ({'type': 'text', 'maxlength': '2'}, 'Te'),
-    ({'type': 'text'}, 'Test'),
-])
+@pytest.mark.parametrize(
+    'attrs, value',
+    [
+        ({'type': 'text', 'autocomplete': 'shipping postal-code'}, '10001'),
+        ({'type': 'text', 'inputmode': 'numeric'}, '12345'),
+        ({'type': 'email'}, 'learning.agent@example.com'),
+        ({'type': 'text', 'pattern': '[0-9]{7}'}, '5550100'),
+        ({'type': 'text', 'pattern': '[A-Z]{3}[0-9]{3}'}, 'ABC123'),
+        ({'type': 'number', 'min': '3'}, '3'),
+        ({'type': 'text', 'maxlength': '2'}, 'Te'),
+        ({'type': 'text'}, 'Test'),
+    ],
+)
 def test_a_value_comes_from_what_html_says_the_field_holds(attrs, value):
     assert value_that_fits(attrs) == value
 
@@ -1367,6 +1461,7 @@ def test_the_agent_fills_a_field_from_its_html_not_with_test_everywhere(tmp_path
 def test_a_search_types_its_own_word_not_the_last_one_the_box_took(tmp_path):
     """A form field keeps what the site accepted; a search that always typed 'Test' found nothing, whatever the flow meant."""
     from qa_agents.learning_agent.learning_agent import FIELD_VALUE
+
     memory = LearningMemory(tmp_path, 'site')
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
     search, city = field('Search', 'search'), field('City')
@@ -1389,10 +1484,13 @@ def test_a_result_names_what_was_entered_but_never_a_password(tmp_path):
     assert agent._entered(search) == "used Search, Password; entered 'tape'"
     agent.typed_this_flow = {}
     named_search = SimpleNamespace(steps=[{'name': n} for n in ('Sort products', 'Hand Tools', 'Hammer', 'Hand Saw', 'Wrench', 'Pliers')])
-    assert agent._entered(named_search) == 'used Sort products, Hand Tools, Hammer, Hand Saw and 2 more; entered nothing', \
+    assert agent._entered(named_search) == 'used Sort products, Hand Tools, Hammer, Hand Saw and 2 more; entered nothing', (
         'a flow called a search that only ticked category boxes says what it did'
+    )
     agent.chosen_this_flow = ['Price (High - Low)']
-    assert agent._entered(SimpleNamespace(steps=[{'name': 'Sort products'}])) == "used Sort products; entered 'Price (High - Low)'", 'an option chosen counts'
+    assert agent._entered(SimpleNamespace(steps=[{'name': 'Sort products'}])) == "used Sort products; entered 'Price (High - Low)'", (
+        'an option chosen counts'
+    )
     memory.close()
 
 
@@ -1404,11 +1502,14 @@ def test_after_sending_a_form_the_reply_on_the_next_page_is_read():
     before = view('http://x/', text='Menu\nLog in to your bank')
     after = view('http://x/login', text='Menu\nError!\nThe username and password could not be verified.')
     assert agent._record_what_appeared(button('Log In'), before, after) == ['Error!', 'The username and password could not be verified.']
-    assert agent._record_what_appeared({**button('About'), 'tag_name': 'a', 'role': 'link', 'attributes': {'href': '/about'}}, before, after) == [], 'a link only opens content'
+    assert agent._record_what_appeared({**button('About'), 'tag_name': 'a', 'role': 'link', 'attributes': {'href': '/about'}}, before, after) == [], (
+        'a link only opens content'
+    )
     agent.typed_this_flow = {'note': 'A longer note'}
     editor = view('http://x/', text='Menu\nA longer note\nSaved note: A longer note')
-    assert agent._record_what_appeared(button('Save note'), view('http://x/', text='Menu'), editor) == ['Saved note: A longer note'], \
+    assert agent._record_what_appeared(button('Save note'), view('http://x/', text='Menu'), editor) == ['Saved note: A longer note'], (
         'the note still in its box is what the agent typed, not a reply'
+    )
 
 
 class RegisterBrowser(FakeBrowser):
@@ -1433,9 +1534,21 @@ class FixingLlm(FakeLlm):
         self.calls.append(output_format.__name__)
         steps = lambda phone: [{'control': 1, 'value': phone}, {'control': 2}]
         if output_format is PageAnswer:
-            return SimpleNamespace(completion=PageAnswer(purpose='Sign up', flows=[{'goal': 'Join', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': steps('555-0100')}], harmful_controls=[]))
+            return SimpleNamespace(
+                completion=PageAnswer(
+                    purpose='Sign up',
+                    flows=[{'goal': 'Join', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': steps('555-0100')}],
+                    harmful_controls=[],
+                )
+            )
         if output_format is FollowUpAnswer:
-            return SimpleNamespace(completion=FollowUpAnswer(flows=[{'goal': 'Join with digits only', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': steps('5550100')}]))
+            return SimpleNamespace(
+                completion=FollowUpAnswer(
+                    flows=[
+                        {'goal': 'Join with digits only', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': steps('5550100')}
+                    ]
+                )
+            )
         if output_format is MessageTonesAnswer:
             return SimpleNamespace(completion=MessageTonesAnswer(tones=['error' if 'Only' in messages[0].content else 'success']))
         return await super().ainvoke(messages, output_format)
@@ -1489,7 +1602,9 @@ def test_a_garbled_wait_is_dropped_and_a_flow_of_only_waiting_is_not_kept():
     actions = {'wait': {'needs_control': False}}
     assert _flows_from([FlowAnswer(goal='Fix phone', importance=4, steps=[{'action': 'wait', 'value': '}'}])], shown, actions) == []
     assert _flows_from([FlowAnswer(goal='Pause', importance=4, steps=[{'action': 'wait', 'value': '2'}])], shown, actions) == []
-    kept = _flows_from([FlowAnswer(goal='Type', importance=4, steps=[{'action': 'wait', 'value': '2'}, {'control': 1, 'value': '5550100'}])], shown, actions)
+    kept = _flows_from(
+        [FlowAnswer(goal='Type', importance=4, steps=[{'action': 'wait', 'value': '2'}, {'control': 1, 'value': '5550100'}])], shown, actions
+    )
     assert [s['name'] for s in kept[0].steps] == ['wait', 'Phone']
 
 
@@ -1515,7 +1630,19 @@ class StubbornLlm(FixingLlm):
     async def ainvoke(self, messages, output_format=None):
         if output_format is FollowUpAnswer:
             self.calls.append('FollowUpAnswer')
-            return SimpleNamespace(completion=FollowUpAnswer(flows=[{'goal': 'Join with an international phone', 'importance': 5, 'expect': 'shows_message', 'outcome': 'success', 'steps': [{'control': 1, 'value': '+15550100'}, {'control': 2}]}]))
+            return SimpleNamespace(
+                completion=FollowUpAnswer(
+                    flows=[
+                        {
+                            'goal': 'Join with an international phone',
+                            'importance': 5,
+                            'expect': 'shows_message',
+                            'outcome': 'success',
+                            'steps': [{'control': 1, 'value': '+15550100'}, {'control': 2}],
+                        }
+                    ]
+                )
+            )
         return await super().ainvoke(messages, output_format)
 
 
@@ -1612,11 +1739,19 @@ def test_a_normal_submit_fills_every_empty_field_but_only_a_required_one_cancels
     browser = OptionalBrowser([nick, secret, join])
     agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')  # no test password, so it can't be filled
     browser.left_empty, browser.asked = set(), True  # the first submit was already refused for the empty fields
-    result = asyncio.run(agent._fill_and_retry(ActionResult(False, missing=[nick, secret], required=[]), join, {'component': component_id(join), 'name': 'Join'}, view(controls=[nick, secret, join])))
-    assert result.succeeded and browser.filled == ['Nickname', 'Join'], 'the optional password nothing can fill is left empty, not a reason to give up'
+    result = asyncio.run(
+        agent._fill_and_retry(
+            ActionResult(False, missing=[nick, secret], required=[]),
+            join,
+            {'component': component_id(join), 'name': 'Join'},
+            view(controls=[nick, secret, join]),
+        )
+    )
+    assert result.succeeded and browser.filled == ['Nickname', 'Join'], (
+        'the optional password nothing can fill is left empty, not a reason to give up'
+    )
     assert 'Password' in browser.left_empty and not agent.outcome_void
     memory.close()
-
 
 
 def test_a_required_read_only_field_is_filled_through_its_own_picker(tmp_path, monkeypatch):
@@ -1634,21 +1769,31 @@ def test_a_required_read_only_field_is_filled_through_its_own_picker(tmp_path, m
     browser = PickerBrowser([day, book])
     agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
     browser.left_empty = set()
-    result = asyncio.run(agent._fill_and_retry(ActionResult(False, missing=[day], required=['Day']), book, {'component': component_id(book), 'name': 'Book'}, view(controls=[day, book])))
+    result = asyncio.run(
+        agent._fill_and_retry(
+            ActionResult(False, missing=[day], required=['Day']), book, {'component': component_id(book), 'name': 'Book'}, view(controls=[day, book])
+        )
+    )
     assert result.succeeded and ('Day', '') in browser.used, 'typing was refused, so the field was opened to pick from'
     memory.close()
 
-@pytest.mark.parametrize('end_url, given, signs_in', [
-    ('http://x/home', True, True),  # the given login, and the site moved on: signed in, though no new cookie name appeared
-    ('http://x/login', True, False),  # still on the form: refused
-    ('http://x/home', False, False),  # not the given login: could be a sign-up
-])
+
+@pytest.mark.parametrize(
+    'end_url, given, signs_in',
+    [
+        ('http://x/home', True, True),  # the given login, and the site moved on: signed in, though no new cookie name appeared
+        ('http://x/login', True, False),  # still on the form: refused
+        ('http://x/home', False, False),  # not the given login: could be a sign-up
+    ],
+)
 def test_the_given_login_that_leaves_the_form_is_signing_in_even_when_the_flow_left_the_password_out(tmp_path, monkeypatch, end_url, given, signs_in):
     monkeypatch.setenv('QA_TEST_PASSWORD_X', 'S3cret-given')
     memory = LearningMemory(tmp_path, 'site')
     memory.add_flow('http://x/login', 'Fill in the username', 5, [{'component': 'user', 'value': 'someone'}, {'component': 'go'}], 'llm')
     flow = memory.flows()[0]
-    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/login', site_profile=SiteProfile(credentials={'password': 'QA_TEST_PASSWORD_X'}))
+    agent = LearningAgent(
+        FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/login', site_profile=SiteProfile(credentials={'password': 'QA_TEST_PASSWORD_X'})
+    )
     password = {'index': 2, 'tag_name': 'input', 'ax_name': 'Password', 'attributes': {'type': 'password', 'name': 'password'}}
     typed = agent._value_for({'name': 'Password', 'value': ''}, password) if given else 'made-up'
     assert (typed == 'S3cret-given') is given and agent.typed_given_password is given
@@ -1687,7 +1832,8 @@ def test_a_file_picker_takes_an_allowed_file_or_is_left_empty_instead_of_stoppin
 
 class _DropdownBrowser(FakeBrowser):
     """A dropdown drawn with divs: its options appear only once it is clicked."""
-    options = []
+
+    options: ClassVar[list] = []
 
     async def use_control(self, control, value, url):
         self.used.append(control['ax_name'])
@@ -1696,18 +1842,23 @@ class _DropdownBrowser(FakeBrowser):
         return ActionResult(True)
 
 
-@pytest.mark.parametrize('roles, value, picked', [
-    ('option', 'Medical', 'Medical Reimbursement'),  # the closest option to what was planned before they could be seen
-    ('option', 'Lunch', 'Accommodation'),  # none close: the first real choice, not the placeholder
-    ('', 'Lunch', None),  # what appeared isn't a list of options, so nothing is clicked by guess
-    ('option', '', 'Accommodation'),  # nothing planned: a normal flow still makes a choice, as an empty dropdown gets the form refused
-])
+@pytest.mark.parametrize(
+    'roles, value, picked',
+    [
+        ('option', 'Medical', 'Medical Reimbursement'),  # the closest option to what was planned before they could be seen
+        ('option', 'Lunch', 'Accommodation'),  # none close: the first real choice, not the placeholder
+        ('', 'Lunch', None),  # what appeared isn't a list of options, so nothing is clicked by guess
+        ('option', '', 'Accommodation'),  # nothing planned: a normal flow still makes a choice, as an empty dropdown gets the form refused
+    ],
+)
 def test_a_dropdown_drawn_by_script_is_opened_and_an_option_picked(tmp_path, roles, value, picked):
     memory = LearningMemory(tmp_path, 'site')
     picker = {'index': 1, 'tag_name': 'div', 'ax_name': '-- Select --', 'attributes': {}}
     browser = _DropdownBrowser([picker])
-    browser.options = [{'index': i, 'tag_name': 'div', 'role': roles, 'ax_name': name, 'attributes': {}}
-                       for i, name in enumerate(['-- Select --', 'Accommodation', 'Medical Reimbursement'], start=10)]
+    browser.options = [
+        {'index': i, 'tag_name': 'div', 'role': roles, 'ax_name': name, 'attributes': {}}
+        for i, name in enumerate(['-- Select --', 'Accommodation', 'Medical Reimbursement'], start=10)
+    ]
     agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
     asyncio.run(agent._do_step('', picker, {'component': component_id(picker), 'name': '-- Select --', 'value': value}, view(controls=[picker])))
     assert browser.used == ['-- Select --', *([picked] if picked else [])]
@@ -1717,7 +1868,16 @@ def test_a_dropdown_drawn_by_script_is_opened_and_an_option_picked(tmp_path, rol
 @pytest.mark.parametrize('outcome, tone', [('success', 'error'), ('error', '')])
 def test_a_flow_meant_to_succeed_that_the_site_refuses_still_reads_the_refusal_after_the_agent_filled_a_field(tmp_path, outcome, tone):
     memory = LearningMemory(tmp_path, 'site')
-    memory.add_flow('http://x/claim', 'Submit a claim', 5, [{'component': 'remarks', 'value': 'x'}, {'component': 'create'}], 'llm', 'changes_content', 'normal', outcome)
+    memory.add_flow(
+        'http://x/claim',
+        'Submit a claim',
+        5,
+        [{'component': 'remarks', 'value': 'x'}, {'component': 'create'}],
+        'llm',
+        'changes_content',
+        'normal',
+        outcome,
+    )
     memory.remember_answer('tone:required', 'error')
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/claim')
     agent.outcome_void = True  # the agent filled a required field the flow left out
@@ -1728,6 +1888,7 @@ def test_a_flow_meant_to_succeed_that_the_site_refuses_still_reads_the_refusal_a
 
 def test_a_date_is_written_the_way_the_fields_own_hint_asks_keeping_the_day_planned():
     from qa_agents.learning_agent.browser_actions_kinds import as_date, date_format, fits
+
     hint = {'placeholder': 'yyyy-dd-mm'}
     assert date_format(hint) == 'yyyy-dd-mm' and date_format({'placeholder': 'Search'}) == ''
     assert value_that_fits(hint) == '2030-15-01' and value_that_fits({'placeholder': 'dd/mm/yyyy'}) == '15/01/2030'
@@ -1751,12 +1912,19 @@ class _SuggestingBrowser(FakeBrowser):
     async def use_control(self, control, value, url):
         self.used.append(control['ax_name'] + (f'={value}' if value else ''))
         if control['ax_name'] == 'Employee Name':
-            self.controls = [*self.controls, *[{'index': i, 'tag_name': 'div', 'role': 'option', 'ax_name': n, 'attributes': {}}
-                                               for i, n in ((20, 'Linda Anderson'), (21, 'Lisa Andrews'))]]
+            self.controls = [
+                *self.controls,
+                *[
+                    {'index': i, 'tag_name': 'div', 'role': 'option', 'ax_name': n, 'attributes': {}}
+                    for i, n in ((20, 'Linda Anderson'), (21, 'Lisa Andrews'))
+                ],
+            ]
         return ActionResult(True)
 
 
-@pytest.mark.parametrize('typed, picked, next_step', [('Lisa', 'Lisa Andrews', 'Save'), ('Zed', 'Linda Anderson', 'Save'), ('Lisa', None, 'Linda Anderson')])
+@pytest.mark.parametrize(
+    'typed, picked, next_step', [('Lisa', 'Lisa Andrews', 'Save'), ('Zed', 'Linda Anderson', 'Save'), ('Lisa', None, 'Linda Anderson')]
+)
 def test_a_field_that_suggests_as_you_type_gets_a_suggestion_picked_unless_the_flow_picks_one(tmp_path, monkeypatch, typed, picked, next_step):
     monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
     name = {'index': 1, 'tag_name': 'input', 'ax_name': 'Employee Name', 'attributes': {'type': 'text', 'placeholder': 'Type for hints...'}}
@@ -1765,7 +1933,13 @@ def test_a_field_that_suggests_as_you_type_gets_a_suggestion_picked_unless_the_f
     memory = LearningMemory(tmp_path, 'site')
     later = {'index': 20, 'tag_name': 'div', 'role': 'option', 'ax_name': 'Linda Anderson', 'attributes': {}}
     nxt = component_id(save) if next_step == 'Save' else component_id(later)
-    memory.add_flow('http://x/', 'Pick an employee', 5, [{'component': component_id(name), 'name': 'Employee Name', 'value': typed}, {'component': nxt, 'name': next_step}], 'llm')
+    memory.add_flow(
+        'http://x/',
+        'Pick an employee',
+        5,
+        [{'component': component_id(name), 'name': 'Employee Name', 'value': typed}, {'component': nxt, 'name': next_step}],
+        'llm',
+    )
     agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
     agent.actions_left = 10
     asyncio.run(agent._run_flow(memory.flows()[0], asyncio.run(browser.read_page())))
@@ -1790,7 +1964,16 @@ def test_a_check_that_leaves_fields_out_empties_them_first_and_one_that_changes_
     save = button('Save', 'save', attributes={'type': 'submit'})
     browser = _EditFormBrowser([save])
     memory = LearningMemory(tmp_path, 'site')
-    memory.add_flow('http://x/', 'Use Save with nothing filled in', 2, [{'component': component_id(save), 'name': 'Save'}], 'structure', 'shows_message', 'negative', 'error')
+    memory.add_flow(
+        'http://x/',
+        'Use Save with nothing filled in',
+        2,
+        [{'component': component_id(save), 'name': 'Save'}],
+        'structure',
+        'shows_message',
+        'negative',
+        'error',
+    )
     agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
     agent.actions_left = 10
     asyncio.run(agent._run_flow(memory.flows()[0], asyncio.run(browser.read_page())))
@@ -1816,7 +1999,9 @@ def test_a_first_pass_reaches_an_area_where_nothing_was_tried_before_going_deepe
 def test_a_wrong_password_check_types_the_wrong_password_even_with_a_given_login(tmp_path, monkeypatch):
     monkeypatch.setenv('QA_TEST_PASSWORD_X', 'S3cret-given')
     memory = LearningMemory(tmp_path, 'site')
-    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/login', site_profile=SiteProfile(credentials={'password': 'QA_TEST_PASSWORD_X'}))
+    agent = LearningAgent(
+        FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/login', site_profile=SiteProfile(credentials={'password': 'QA_TEST_PASSWORD_X'})
+    )
     password = {'index': 2, 'tag_name': 'input', 'ax_name': 'Password', 'attributes': {'type': 'password', 'name': 'password'}}
     agent.flow_intent = 'negative'
     assert agent._value_for({'name': 'Password', 'value': 'Wrong-Password-1'}, password) == 'Wrong-Password-1'
@@ -1842,6 +2027,7 @@ def test_a_reply_in_a_fields_own_box_after_sending_is_a_refusal_whatever_the_llm
 
 class _SignedOutBrowser(FakeBrowser):
     """A site that sends a signed-out browser to its sign-in page, as a new visit starts."""
+
     signed_in, url = False, 'http://x/login'
 
     async def open_url(self, url):
@@ -1871,7 +2057,9 @@ def test_a_page_that_sends_the_browser_to_sign_in_gets_signed_in_and_opened_agai
     memory.finish_flow(memory.flows()[0], 'done', 'went in', verdict='worked')
     memory.test_data.mark_signing_in(component_id(login))
     memory.add_flow('http://x/leave', 'Apply for leave', 4, [{'component': component_id(leave), 'name': 'Apply'}], 'llm')
-    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/login', site_profile=SiteProfile(credentials={'password': 'QA_TEST_PASSWORD_X'}))
+    agent = LearningAgent(
+        browser, memory, LlmAdvisor(None, memory), 'http://x/login', site_profile=SiteProfile(credentials={'password': 'QA_TEST_PASSWORD_X'})
+    )
     agent.actions_left = 10
     apply = next(f for f in memory.flows() if f.goal == 'Apply for leave')
     asyncio.run(agent._run_flow(apply, asyncio.run(browser.read_page())))
@@ -1881,6 +2069,7 @@ def test_a_page_that_sends_the_browser_to_sign_in_gets_signed_in_and_opened_agai
 
 class _SignedInBrowser(_SignedOutBrowser):
     """Signed in, its sign-in page sends the browser on to the home page, until the session is forgotten."""
+
     signed_in, url = True, 'http://x/home'
 
     async def open_url(self, url):
@@ -1896,10 +2085,28 @@ def test_a_check_of_the_sign_in_form_signs_out_first_as_a_signed_in_session_neve
     login = button('Login', 'login', attributes={'type': 'submit'})
     browser = _SignedInBrowser([login])
     memory = LearningMemory(tmp_path, 'site')
-    memory.add_flow('http://x/login', 'Sign in', 5, [{'component': component_id(login), 'name': 'Login', 'value': 'x'}], 'llm', 'goes_to_page', 'normal', 'success')
+    memory.add_flow(
+        'http://x/login',
+        'Sign in',
+        5,
+        [{'component': component_id(login), 'name': 'Login', 'value': 'x'}],
+        'llm',
+        'goes_to_page',
+        'normal',
+        'success',
+    )
     memory.finish_flow(memory.flows()[0], 'done', 'went in', verdict='worked')
     memory.test_data.mark_signing_in(component_id(login))
-    memory.add_flow('http://x/login', 'Use Login with nothing filled in', 2, [{'component': component_id(login), 'name': 'Login'}], 'structure', 'shows_message', 'negative', 'error')
+    memory.add_flow(
+        'http://x/login',
+        'Use Login with nothing filled in',
+        2,
+        [{'component': component_id(login), 'name': 'Login'}],
+        'structure',
+        'shows_message',
+        'negative',
+        'error',
+    )
     agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/login')
     agent.actions_left, agent.done_this_session = 10, ['sign-in']
     check = next(f for f in memory.flows() if f.intent == 'negative')
@@ -1912,33 +2119,52 @@ def test_a_check_of_the_sign_in_form_signs_out_first_as_a_signed_in_session_neve
 def test_a_planned_form_flow_ends_on_its_submit_so_a_cancel_after_it_is_not_what_is_judged(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     shown = [field('Event', index=1), button('Submit', 'submit', index=2, attributes={'type': 'submit'}), button('Cancel', 'cancel', index=3)]
-    answer = FlowAnswer(goal='Submit a claim', importance=4, expect='shows_message', intent='normal', outcome='success',
-                        steps=[{'control': 1, 'value': 'Travel'}, {'control': 2}, {'control': 3}])
+    answer = FlowAnswer(
+        goal='Submit a claim',
+        importance=4,
+        expect='shows_message',
+        intent='normal',
+        outcome='success',
+        steps=[{'control': 1, 'value': 'Travel'}, {'control': 2}, {'control': 3}],
+    )
     [flow] = _flows_from([answer], shown, {})
     assert [s['name'] for s in flow.steps] == ['Event', 'Submit']
     memory.close()
 
 
 def test_a_value_the_llm_pointed_at_a_button_drops_that_click_instead_of_leaving_the_form():
-    shown = [field('Password', index=1, attributes={'type': 'password'}), button('Cancel', 'cancel', index=2),
-             button('Confirm', 'confirm', index=3, attributes={'type': 'submit'})]
-    answer = FlowAnswer(goal='Confirm with an empty password', importance=3, expect='shows_message', intent='negative', outcome='error',
-                        steps=[{'control': 2, 'value': 'Admin'}, {'control': 3}])
+    shown = [
+        field('Password', index=1, attributes={'type': 'password'}),
+        button('Cancel', 'cancel', index=2),
+        button('Confirm', 'confirm', index=3, attributes={'type': 'submit'}),
+    ]
+    answer = FlowAnswer(
+        goal='Confirm with an empty password',
+        importance=3,
+        expect='shows_message',
+        intent='negative',
+        outcome='error',
+        steps=[{'control': 2, 'value': 'Admin'}, {'control': 3}],
+    )
     [flow] = _flows_from([answer], shown, {})
     assert [s['name'] for s in flow.steps] == ['Confirm']
 
 
 def test_a_sites_sections_come_from_what_its_addresses_share():
     from qa_agents.learning_agent.next_step_decider import area_of
+
     area = area_of({'/web/index.php/admin/viewSystemUsers', '/web/index.php/recruitment/viewCandidates', '/web/index.php/pim/viewEmployeeList'})
     assert area('/web/index.php/recruitment/viewCandidates') == 'web/index.php/recruitment' != area('/web/index.php/admin/viewSystemUsers')
     assert area_of({'/home', '/leave'})('/leave') == 'leave' and area_of({'/'})('/') == ''
 
 
-@pytest.mark.parametrize('after, sent', [
-    ('heading', ['Job Title', 'Search']),  # a column heading clicked instead of sending the filter: the form's own submit
-    ('add', ['Job Title', 'Add']),  # a button of the form's own that is no HTML submit: kept as planned
-])
+@pytest.mark.parametrize(
+    'after, sent',
+    [
+        ('heading', ['Job Title', 'Search']),  # a column heading clicked instead of sending the filter: the form's own submit
+        ('add', ['Job Title', 'Add']),  # a button of the form's own that is no HTML submit: kept as planned
+    ],
+)
 def test_a_filled_form_that_is_never_sent_gets_its_own_submit_after_its_last_field(after, sent):
     box = ['form-box']
     job = {'index': 1, 'tag_name': 'div', 'role': '', 'ax_name': 'Job Title', 'attributes': {}, 'ancestors': box}
@@ -1946,8 +2172,14 @@ def test_a_filled_form_that_is_never_sent_gets_its_own_submit_after_its_last_fie
     add = button('Add', 'add', index=3, attributes={'type': 'button'}, ancestors=box, form_id='f')
     heading = {'index': 4, 'tag_name': 'div', 'role': 'columnheader', 'ax_name': 'Id Ascending', 'attributes': {}, 'ancestors': ['table']}
     shown = [job, search, add, heading]
-    answer = FlowAnswer(goal='Filter by job title', importance=4, expect='changes_content', intent='normal', outcome='success',
-                        steps=[{'control': 1, 'value': 'Manager'}, {'control': 4 if after == 'heading' else 3}])
+    answer = FlowAnswer(
+        goal='Filter by job title',
+        importance=4,
+        expect='changes_content',
+        intent='normal',
+        outcome='success',
+        steps=[{'control': 1, 'value': 'Manager'}, {'control': 4 if after == 'heading' else 3}],
+    )
     [flow] = _flows_from([answer], shown, {})
     assert [s['name'] for s in flow.steps] == sent
 
@@ -1999,6 +2231,7 @@ def test_a_value_is_read_back_and_tried_another_way_before_the_tool_is_said_to_h
             ways.append(way)
             shown.pop(0)
             return focus
+
         actions.perform, actions._live_state, actions._type_into = typed_in, live_state, type_into
         return asyncio.run(actions.use_control(box, 'Asha', 'http://x/')), ways
 
@@ -2035,6 +2268,7 @@ def test_a_choice_and_a_file_are_read_back_too():
         sent.append(f'keys:{value}')
         chosen[0] = 'Paris'
         return ActionResult(True)
+
     actions.perform, actions._live_state, actions._select = perform, live_state, by_keys
     assert asyncio.run(actions.use_control(menu, 'Paris', 'http://x/')).succeeded and sent == ['Paris', 'keys:Paris']
     chosen[0], sent[:] = '', []
@@ -2047,6 +2281,7 @@ def test_a_choice_and_a_file_are_read_back_too():
 
     async def file_count(control, script=None, *args):
         return counts.pop(0)
+
     actions._live_state, actions._nodes = file_count, {}
     assert asyncio.run(actions._file_landed(files, 'photo.png', ActionResult(True))).refused == AUTOMATION_FAILED
     counts[:] = [1]
@@ -2058,11 +2293,13 @@ def test_a_write_the_server_accepted_is_a_success_whatever_the_llm_makes_of_the_
     monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
 
     class PostingBrowser(ReplyingBrowser):
-        answer = {'data': {'id': 7}}
+        answer: ClassVar[dict] = {'data': {'id': 7}}
 
         async def read_page(self):
             page = await super().read_page()
-            page.api_calls = [{'method': 'POST', 'url': 'http://x/api/posts', 'status': 200, 'id': '1', 'type': 'application/json'}] if self.used else []
+            page.api_calls = (
+                [{'method': 'POST', 'url': 'http://x/api/posts', 'status': 200, 'id': '1', 'type': 'application/json'}] if self.used else []
+            )
             return page
 
         async def response_body(self, call):
@@ -2092,7 +2329,6 @@ def test_a_field_belongs_to_the_nearest_button_not_the_first_on_the_page():
     assert box['scope'] == 'post'
 
 
-
 def test_a_known_check_is_not_rechecked_while_its_form_was_never_used_properly(tmp_path):
     """Rechecks skipped the decider's guard: a sign-up whose normal use needs a login it lacks still had its checks run again."""
     email, join = field('Email', 'email', index=1), button('Join', 'join', index=2, attributes={'type': 'submit'})
@@ -2111,10 +2347,11 @@ def test_a_known_check_is_not_rechecked_while_its_form_was_never_used_properly(t
 
 
 def test_a_login_the_page_offers_signs_in_when_the_agent_has_no_account_that_works(tmp_path):
-    """"Try the demo account: demo@x.test with password Demo-1" beside a sign-in form: typed as shown, not made fresh, and the
+    """ "Try the demo account: demo@x.test with password Demo-1" beside a sign-in form: typed as shown, not made fresh, and the
     password is the one shown, not the agent's own. Once it has an account of its own, that comes first unless the flow plans
     the offered login."""
     from qa_agents.learning_agent.understanding.test_data import shown_credentials
+
     assert shown_credentials('Just looking? Try the demo account: demo@x.test with password Demo-1.') == ('demo@x.test', 'Demo-1')
     assert shown_credentials('Demo login: admin / admin123') == ('admin', 'admin123')
     assert shown_credentials('Write to help@shop.com for a demo') is None, 'an email on a page is not an account'
@@ -2152,7 +2389,9 @@ def test_a_write_refused_for_want_of_a_session_finds_a_way_to_sign_in_even_one_n
     steps = lambda *controls: [{'component': component_id(c), 'name': component_name(c)} for c in controls]
     memory.see_page('http://x/register', 'Join', [email, secret, join])
     memory.see_page('http://x/signin', 'Sign in', [email, secret, enter])
-    memory.add_flow('http://x/register', 'Fill in Email, Password and use Create account', 1, steps(email, secret, join), 'structure', 'shows_message', 'normal')
+    memory.add_flow(
+        'http://x/register', 'Fill in Email, Password and use Create account', 1, steps(email, secret, join), 'structure', 'shows_message', 'normal'
+    )
     memory.add_flow('http://x/signin', 'Log in with Email and Password', 1, steps(email, secret, enter), 'structure', 'shows_message', 'normal')
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
     register = next(f for f in memory.flows() if f.page == '/register')
@@ -2163,7 +2402,7 @@ def test_a_write_refused_for_want_of_a_session_finds_a_way_to_sign_in_even_one_n
 
 
 def test_a_form_that_adds_a_person_by_email_gets_a_fresh_email_and_makes_no_account(tmp_path):
-    """"Add staff member" answered 409 for an email it had: what it adds must be new each time, and a person added is not an
+    """ "Add staff member" answered 409 for an email it had: what it adds must be new each time, and a person added is not an
     account to sign in with."""
     memory = LearningMemory(tmp_path, 'site')
     agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
@@ -2200,13 +2439,18 @@ def test_the_budget_goes_to_signing_in_and_main_forms_before_probes_and_table_ce
     memory.finish_flow(booked, 'done', 'Seat booked', verdict='worked')
     assert next_goal({'signed_in'}) == 'Book for a time', 'booked, but the When field was never sent'
     from qa_agents.learning_agent.next_step_decider import is_cell_probe
+
     assert is_cell_probe(memory, next(f for f in memory.flows() if f.goal == 'See what Reads the list does'))
     memory.close()
 
 
 def test_a_form_gets_its_full_flow_while_the_llms_flows_leave_a_field_out(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
-    name, role, save = placed(field('Full name'), None, [5, 100]), placed(field('Role', index=2), None, [5, 100]), placed(button('Save changes', index=3), None, [5, 100])
+    name, role, save = (
+        placed(field('Full name'), None, [5, 100]),
+        placed(field('Role', index=2), None, [5, 100]),
+        placed(button('Save changes', index=3), None, [5, 100]),
+    )
     step = lambda c: {'component': component_id(c), 'name': component_name(c), 'value': ''}
     memory.add_flow('http://x/', 'Save the role as Viewer', 4, [step(role), step(save)], 'llm', '', 'normal')
     goals = [f.goal for f in structural_flows([name, role, save], 'http://x/', memory)]
@@ -2228,9 +2472,12 @@ def test_a_visit_sent_to_a_page_uses_that_page_before_the_rest_of_the_site(tmp_p
     assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/').flow.goal == 'apply for leave', "the home is the whole site"
     archive = next(f for f in memory.flows() if f.goal == 'archive a file')
     from qa_agents.learning_agent.learning_memory import DONE
+
     memory.finish_flow(archive, DONE, 'worked')
     memory.run += 1
-    assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/files').flow.goal == 'archive a file', 'what it knows there, once more'
+    assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/files').flow.goal == 'archive a file', (
+        'what it knows there, once more'
+    )
     memory.finish_flow(next(f for f in memory.flows() if f.goal == 'archive a file'), DONE, 'worked')
     assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/files').flow.goal == 'apply for leave', 'but only once a visit'
     memory.close()

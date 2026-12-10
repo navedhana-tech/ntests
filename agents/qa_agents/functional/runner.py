@@ -20,9 +20,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from pydantic import BaseModel, Field
 
-from qa_agents.functional.bugs import _classify_browser_error
-from qa_agents.functional.cases import ECHO_LENGTH, echoed, REVIEW, TYPED, TestCase, key_paths, missing_paths
 from qa_agents.drivers.base import CONTROL_COVERED
+from qa_agents.functional.bugs import _classify_browser_error
+from qa_agents.functional.cases import ECHO_LENGTH, REVIEW, TYPED, TestCase, echoed, key_paths, missing_paths
 from qa_agents.knowledge.memory_graph import component_id, page_type_of
 from qa_agents.learning_agent.learning_memory import flow_id_of, sign_in_flow
 from qa_agents.learning_agent.understanding.data_checks import in_order
@@ -334,7 +334,7 @@ async def _run_case_once(case: TestCase, memory: Any, url: str, browser_factory:
         if not case.flows:
             return await asyncio.wait_for(_check_page(case, agent, browser, close, memory, site, out_dir, result), timeout=seconds)
         return await asyncio.wait_for(_run(case, memory, agent, browser, close, out_dir, result, site), timeout=seconds)
-    except asyncio.TimeoutError:  # the case's own finally has closed its browser
+    except TimeoutError:  # the case's own finally has closed its browser
         return result(NOT_RUN, f'stopped after {int(seconds)} seconds')
     except Exception as e:  # the tool broke, not the site: this case is not run, and the others still are
         return result(NOT_RUN, f'the test tool failed: {type(e).__name__}: {str(e)[:150]}')
@@ -465,14 +465,15 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         await browser.settle()  # a page that fills its list after loading would otherwise be read empty
         before = await browser.read_page()
         # Clicking the tab already open or the page already shown rightly changes nothing: which one it is is seen now, not learned
-        clicked = str(last.steps[0].get('name') or '').strip().lower() if last is not None and len(last.steps) == 1 else ''
+        only = last.steps[0] if last is not None and len(last.steps) == 1 else {}
+        clicked = str(only.get('name') or '').strip().lower()
         if clicked and any(str(w.get('current') or '').strip().lower() == clicked for w in before.widgets if w.get('kind') in ('tabs', 'pagination')):
-            extra['already_shown'] = last.steps[0].get('name')
+            extra['already_shown'] = only.get('name')
         # A control switched off now, like "Previous" on the first page, rightly changes nothing
-        target = next((c for c in before.controls if clicked and component_id(c) == last.steps[0].get('component')), None)
+        target = next((c for c in before.controls if clicked and component_id(c) == only.get('component')), None)
         state = await browser.control_state(target) if target is not None else None
         if state and not state['enabled']:
-            extra['switched_off'] = last.steps[0].get('name')
+            extra['switched_off'] = only.get('name')
         if 'counts' in case.oracle:
             extra['count_before'] = count_of(await browser.read_json(case.oracle['counts']['endpoint'].split(' ', 1)[1]), case.oracle['counts'])
         seen_calls = {c.get('id') for c in browser.signals()['network']}  # by id: the browser keeps only its last 100 calls, so positions shift
@@ -592,28 +593,29 @@ def copy_memory(site_dir: Path, run_dir: Path) -> Path:
 
 
 def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headless: bool = False, allow_forms: bool = True, profile: Any = None,
-                    keep_session: bool = False, ask_before_risky: int = 0) -> Any:
+                    keep_session: bool = False, ask_before_risky: int = 0, keyboard_only: bool = False) -> Any:
     """What run_case() calls for each case: a browser of its own, with the learning agent's safety gate and runner on the test
     run's memory. Forms only where the caller allows them, as for the learning agent."""
-    from qa_agents.llm.inference import local_llm
-    from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
     from qa_agents.drivers.web import start_web_driver
-    from qa_agents.llm.vision import vision_from_env
+    from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
     from qa_agents.learning_agent.approvals import Approvals
     from qa_agents.learning_agent.learning_agent import LearningAgent
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
     from qa_agents.learning_agent.made_up_password import made_up_password_for
     from qa_agents.learning_agent.run import session_file
+    from qa_agents.llm.inference import local_llm
+    from qa_agents.llm.vision import vision_from_env
 
     parts = urlsplit(url)
     llm = local_llm(max_tokens=2048)
 
     async def start() -> tuple[Any, Any, Any]:
-        gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None,
+        gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname or ''], allow_custom_ports=parts.port is not None,
                                                         defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
         browser = await start_web_driver(url, gate, headless=headless, files_dir=run_dir / 'agent_files', downloads_path=run_dir / 'agent_files' / 'downloads',
                                          storage_state=session_file(site_dir) if keep_session else None, allow_forms=allow_forms,
-                                         approvals=Approvals(site_dir, wait_seconds=ask_before_risky) if ask_before_risky else None, vision=vision_from_env())
+                                         approvals=Approvals(site_dir, wait_seconds=ask_before_risky) if ask_before_risky else None, vision=vision_from_env(),
+                                         keyboard_only=keyboard_only)
         agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities().actions, has_login=True), url, profile,
                               test_password=made_up_password_for(site_dir))
         return agent, browser, browser.close

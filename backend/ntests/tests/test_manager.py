@@ -13,7 +13,7 @@ import pytest
 
 from ntests import manager, paths
 from ntests.models import ProjectInput
-from ntests.runner import Ended, PlanEnded
+from ntests.runner import PlanEnded
 from ntests.store import Store
 
 DEV = Path(__file__).resolve().parents[2] / 'dev'
@@ -102,6 +102,7 @@ def test_the_models_reading_is_checked_before_it_is_used(model):
 
 def test_the_model_reads_a_word_match_against_passes_when_before_it_passes(model, monkeypatch):
     from types import SimpleNamespace
+
     from ntests.events import Event
     from ntests.models import Requirement
     r = Requirement('R1', 'Searching for a product shows matching results', 'functional', 'functional', passing='The results match the words searched')
@@ -144,6 +145,7 @@ def test_the_model_reads_a_word_match_against_passes_when_before_it_passes(model
 
 def test_the_model_reads_every_matching_flow_closest_first(monkeypatch):
     from types import SimpleNamespace
+
     from ntests.events import Event
     from ntests.models import Requirement
     r = Requirement('R1', 'Products can be sorted by price from high to low', 'functional', 'functional', passing='Most expensive first')
@@ -160,6 +162,7 @@ def test_the_model_reads_every_matching_flow_closest_first(monkeypatch):
 
 def test_a_pass_stands_when_a_later_work_order_only_could_not_show_it(monkeypatch):
     from types import SimpleNamespace
+
     from ntests.models import Evidence, Requirement
     r = Requirement('R1', 'Products can be sorted by price', 'functional', 'functional')
     runs = [SimpleNamespace(id=i, agent_id='functional', status='completed', summary='') for i in ('first', 'retest-for-R2')]
@@ -184,6 +187,7 @@ def test_the_flows_are_read_one_at_a_time_and_one_that_shows_it_is_enough(monkey
 
 def test_the_model_takes_a_second_look_at_what_worked_but_shares_one_word(monkeypatch):
     from types import SimpleNamespace
+
     from ntests.events import Event
     from ntests.models import Requirement
     r = Requirement('R2', 'When a user enters a search term, the system displays only the products that match it', 'functional', 'functional',
@@ -314,7 +318,7 @@ def test_a_job_that_ended_while_the_app_was_closed_is_judged_when_looked_at(home
 
 
 def test_steps_start_when_the_steps_they_wait_for_end(home):
-    store, project = home
+    _store, project = home
     from ntests import plans
     from ntests.models import Plan, RunOptions
     with pytest.raises(Exception, match='only wait for steps before it'):

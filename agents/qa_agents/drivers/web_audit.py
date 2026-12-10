@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 AXE_FILE = Path(__file__).resolve().parents[2] / 'vendor' / 'axe' / 'axe.min.js'
 
@@ -22,9 +23,51 @@ def axe_source() -> str | None:
         return None
 
 
+# WCAG 2.5.8 exempts a target whose size the browser sets and the author never changed, which axe still reports: such a
+# control is measured beside a bare one of its kind, in a shadow root the page's styles can't reach, and dropped if alike
 AXE_RUN_JS = """() => axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']}, resultTypes: ['violations']})
-    .then(r => JSON.stringify(r.violations.map(v => ({id: v.id, impact: v.impact, tags: v.tags, help: v.help,
-        nodes: v.nodes.slice(0, 5).map(n => ({target: n.target.map(String), summary: (n.failureSummary || '').slice(0, 200)}))}))))"""
+    .then(r => {
+        const browserSized = target => {
+            try {
+                const e = typeof target === 'string' && document.querySelector(target);
+                if (!e) return false;
+                const host = document.createElement('div');
+                host.style.cssText = 'position:absolute;left:-9999px;top:0';
+                document.body.appendChild(host);
+                const bare = document.createElement(e.tagName);
+                if (e.hasAttribute('type')) bare.setAttribute('type', e.getAttribute('type'));
+                host.attachShadow({mode: 'open'}).appendChild(bare);
+                const a = e.getBoundingClientRect(), b = bare.getBoundingClientRect();
+                host.remove();
+                return Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
+            } catch (err) { return false; }
+        };
+        const found = r.violations.map(v => v.id !== 'target-size' ? v : {...v, nodes: v.nodes.filter(n => !(n.target.length === 1 && browserSized(n.target[0])))});
+        return JSON.stringify(found.filter(v => v.nodes.length).map(v => ({id: v.id, impact: v.impact, tags: v.tags, help: v.help,
+            nodes: v.nodes.slice(0, 5).map(n => ({target: n.target.map(String), summary: (n.failureSummary || '').slice(0, 200)}))})));
+    })"""
+
+# A page for a person: HTML with something in it. XML a server sent with no type is read by the browser as HTML made only of
+# elements HTML doesn't know (wsdl:definitions, a WADL's resources), so that is no page either
+SHOWN_PAGE_JS = """() => { if (!/html/i.test(document.contentType) || !document.body) return false;
+    const all = [...document.body.querySelectorAll('*')];
+    if (!all.length) return document.body.innerText.trim() !== '';
+    return !all.every(e => e instanceof HTMLUnknownElement); }"""
+
+STRICTER = ('label',)  # axe takes a placeholder for a field's label; one that vanishes on typing is no label (WCAG 3.3.2)
+
+
+def with_stricter(axe: list[dict[str, Any]], own: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """axe's violations, and the own checks' for the rules read more strictly, on elements axe did not already report."""
+    seen = {(v['id'], t) for v in axe for n in v.get('nodes', []) for t in n.get('target', [])}
+    extra = []
+    for v in own:
+        if v.get('id') in STRICTER:
+            nodes = [n for n in v.get('nodes', []) if not any((v['id'], t) in seen for t in n.get('target', []))]
+            if nodes:
+                extra.append({**v, 'nodes': nodes})
+    return [*axe, *extra]
+
 
 # The rules axe would check, by axe's ids, for when there is no axe: what code can decide from the page
 OWN_RULES_JS = r"""() => {
@@ -62,13 +105,22 @@ OWN_RULES_JS = r"""() => {
 }"""
 
 # The focused element's look, to compare with how it looks without the focus
-FOCUS_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === document.body) return null; const s = getComputedStyle(e);
+# How the focused control looks, then the same control without focus. Transitions are cut for each reading, so the style
+# read is where the change ends, not a frame of a fade (a focus ring that fades in or out was once read as no ring at all).
+# Focus that went into a frame or a component's own shadow tree is drawn in there, so the host is not judged ('inside')
+_LOOK = """const look = e => { const was = e.style.transition; e.style.transition = 'none'; const s = getComputedStyle(e);
+        const out = [s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? s.outlineStyle + s.outlineWidth + s.outlineColor : '', s.boxShadow, s.borderColor, s.backgroundColor, s.color, s.textDecorationLine].join('|');
+        e.style.transition = was; return out; };"""
+FOCUS_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === document.body) return null; """ + _LOOK + """
     const box = e.getBoundingClientRect();  // where it is tells two links of the same tag apart
+    const inside = /^(IFRAME|FRAME|OBJECT|EMBED)$/.test(e.tagName) || !!e.shadowRoot || e.tagName.includes('-');
     return JSON.stringify({where: (e.id ? '#' + e.id : e.tagName.toLowerCase() + (e.name ? `[name=${e.name}]` : '')) + `@${Math.round(box.left + scrollX)},${Math.round(box.top + scrollY)}`, name: (e.innerText || e.getAttribute('aria-label') || e.name || '').trim().slice(0, 60),
-        look: [s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? s.outlineStyle + s.outlineWidth + s.outlineColor : '', s.boxShadow, s.borderColor, s.backgroundColor, s.color, s.textDecorationLine].join('|')}); }"""
-UNFOCUSED_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === document.body) return null; e.blur(); const s = getComputedStyle(e);
-    const look = [s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? s.outlineStyle + s.outlineWidth + s.outlineColor : '', s.boxShadow, s.borderColor, s.backgroundColor, s.color, s.textDecorationLine].join('|');
-    return look; }"""  # Chrome's next Tab starts from the blurred element, so the walk goes on
+        inside, look: look(e)}); }"""
+# A script may restyle on blur a moment later (Vue and React set a focus class on their next tick), so the plain look waits for it
+# Written as () => a promise: the main web driver takes only a plain arrow, and awaits what it returns
+UNFOCUSED_LOOK_JS = """() => new Promise(done => { const e = document.activeElement; if (!e || e === document.body) return done(null); """ + _LOOK + """
+    const was = e.style.transition; e.style.transition = 'none'; e.blur();
+    setTimeout(() => { const plain = look(e); e.style.transition = was; done(plain); }, 80); })"""  # Chrome's next Tab starts from the blurred element, so the walk goes on
 
 # Core Web Vitals and weight of the open page, read once it has loaded: largest paint, layout shift, the slowest interaction
 # (one key press the driver made, as INP needs an interaction), first byte, and what was transferred

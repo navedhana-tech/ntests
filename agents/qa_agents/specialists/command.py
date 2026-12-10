@@ -120,15 +120,15 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
             try:
                 if kind == 'accessibility':
                     keyboard = keyboard_findings(memory_db, project.host)
-                    faults, gaps = await audit(driver, screens, lambda d, s: accessibility.look(d, s.page, keyboard.get(s.page)), accessibility.CHECKED, say)
+                    faults, gaps = await audit(driver, screens, lambda d, s: accessibility.look(d, s.page, keyboard.get(s.page)), accessibility.CHECKED, say)  # noqa: B023 - called within this iteration
                 elif kind == 'speed':
                     lines = performance.budgets(config.get('budgets'))
-                    faults, gaps = await audit(driver, screens, lambda d, s: performance.look(d, s.page, lines), performance.CHECKED, say)
+                    faults, gaps = await audit(driver, screens, lambda d, s: performance.look(d, s.page, lines), performance.CHECKED, say)  # noqa: B023 - called within this iteration
                 elif kind == 'visual':
                     faults, gaps = await audit(driver, screens, visual_look(baselines_of(project), getattr(args, 'build', '') or ''), visual.CHECKED, say)
                 else:
                     fields: set[tuple[str, str]] = set()
-                    faults, gaps = await audit(driver, screens, lambda d, s: security.look(d, s.page, fields), security.CHECKED, say)
+                    faults, gaps = await audit(driver, screens, lambda d, s: security.look(d, s.page, fields), security.CHECKED, say)  # noqa: B023 - called within this iteration
                     faults = security.site_wide(faults)
             finally:
                 await driver.close()
@@ -138,7 +138,7 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
                 elif not getattr(args, 'test_environment', False):
                     gaps.append('active probes: not run, as only a test environment the client owns may be probed (--test-environment)')
                 else:
-                    records = sorted({*record_addresses(memory_db, project.host), *(config.get('record_addresses') or [])})
+                    records = sorted({*record_addresses(memory_db, project.host), *(str(a) for a in config.get('record_addresses') or [])})
                     say(f'  Probes: {len(fields)} address fields, {len(records)} record addresses, on {parts.hostname} only')
                     probed, more = await security.probe(url, sorted(fields), records, config.get('security_accounts') or [])
                     faults, gaps = faults + probed, gaps + more

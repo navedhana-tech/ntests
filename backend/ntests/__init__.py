@@ -3,7 +3,7 @@
 It drives the Python agents through their command line and reads what they store. It never changes the agents' memory.
 """
 
-__version__ = '0.1.0'
+__version__ = '1.0.0-rc.1'
 
 
 class Error(Exception):

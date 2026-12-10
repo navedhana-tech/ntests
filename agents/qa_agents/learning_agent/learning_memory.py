@@ -15,18 +15,18 @@ from qa_agents.knowledge.memory_graph import HAS_TEXT, LINKS_TO, PAGE, TEXT, Sit
 from qa_agents.learning_agent.control_locators import locators_of
 from qa_agents.learning_agent.understanding.api_catalog import ApiCatalog
 from qa_agents.learning_agent.understanding.corrections import Corrections
-from qa_agents.learning_agent.understanding.page_quality import PageQuality
 from qa_agents.learning_agent.understanding.data_checks import DataChecks
 from qa_agents.learning_agent.understanding.dependencies import Dependencies
 from qa_agents.learning_agent.understanding.entities import Entities
 from qa_agents.learning_agent.understanding.experiments import Experiments
+from qa_agents.learning_agent.understanding.field_rules import FieldRules
 from qa_agents.learning_agent.understanding.journeys import Journeys
 from qa_agents.learning_agent.understanding.observations import Observations
+from qa_agents.learning_agent.understanding.page_quality import PageQuality
 from qa_agents.learning_agent.understanding.page_templates import PageTemplates
-from qa_agents.learning_agent.understanding.field_rules import FieldRules
+from qa_agents.learning_agent.understanding.site_state import SiteState
 from qa_agents.learning_agent.understanding.test_data import TestData
 from qa_agents.learning_agent.understanding.widgets import Widgets
-from qa_agents.learning_agent.understanding.site_state import SiteState
 
 TODO, DONE, BLOCKED, DROPPED, NEEDS_LOGIN = 'todo', 'done', 'blocked', 'dropped', 'needs_login'
 MAX_FAILURES = 3
@@ -182,7 +182,7 @@ class LearningMemory(SiteMemory):
         self.db.execute("DELETE FROM page_meanings WHERE website = ? AND purpose = ''", (self.website,))
         self.db.commit()
 
-    def remember_controls_understood(self, controls: list[dict[str, Any]], avoid: set[str] = frozenset()) -> None:
+    def remember_controls_understood(self, controls: list[dict[str, Any]], avoid: set[str] | frozenset[str] = frozenset()) -> None:
         for control in controls:
             component = component_id(control)
             if component:
@@ -291,7 +291,7 @@ class LearningMemory(SiteMemory):
             self.db.execute('UPDATE learned_flows SET importance = MAX(1, MIN(5, importance + ?)) WHERE website = ? AND id = ?', (change, self.website, flow.id))
             self.db.commit()
 
-    def remember_overview(self, purpose: str, journeys: list[str], questions: list[str], rules: list[str] = ()) -> None:
+    def remember_overview(self, purpose: str, journeys: list[str], questions: list[str], rules: list[str] | tuple[str, ...] = ()) -> None:
         self.db.execute(
             'INSERT OR REPLACE INTO site_overview VALUES (?, ?, ?, ?, ?, ?, ?)',
             (self.website, self.run, purpose, json.dumps(journeys), json.dumps(questions), self._evidence_fingerprint(), json.dumps(list(rules))),
@@ -307,12 +307,23 @@ class LearningMemory(SiteMemory):
     def _evidence_fingerprint(self) -> str:
         # Facts only: which pages mean what, which flows worked or not, what needs what. A result's wording changes on every replay
         facts = [*self.db.execute("SELECT page, purpose FROM page_meanings WHERE website = ? AND purpose != ''", (self.website,)).fetchall()]
-        facts += [(f.id, f.verdict, f.status == NEEDS_LOGIN, *self.needs_of(f.id), *self.state.of(f.id).requires) for f in self.flows() if f.verdict in ('worked', 'did_not_work') or f.status == NEEDS_LOGIN]
+        facts += [(f.id, f.verdict, f.status == NEEDS_LOGIN, *self.needs_of(f.id), *self.state.of(f.id).requires) for f in self.flows()
+                  if f.verdict in ('worked', 'did_not_work') or f.status == NEEDS_LOGIN]
         return hashlib.sha256(repr(sorted(tuple(f) for f in facts)).encode()).hexdigest()[:16]
 
     def overview(self) -> dict[str, Any] | None:
         row = self.db.execute('SELECT * FROM site_overview WHERE website = ?', (self.website,)).fetchone()
-        return {'run': row['run'], 'purpose': row['purpose'], 'journeys': json.loads(row['journeys']), 'questions': json.loads(row['questions']), 'rules': json.loads(row['rules'] or '[]')} if row else None
+        return (
+            {
+                'run': row['run'],
+                'purpose': row['purpose'],
+                'journeys': json.loads(row['journeys']),
+                'questions': json.loads(row['questions']),
+                'rules': json.loads(row['rules'] or '[]'),
+            }
+            if row
+            else None
+        )
 
     def site_summary(self) -> list[str]:
         """The site as a whole, rebuilt from evidence after every run: what it is, what works, what doesn't, and what depends on what."""
@@ -324,14 +335,18 @@ class LearningMemory(SiteMemory):
             lines += [f'Business rule: {r[:150]}' for r in overview['rules'][:6]]
             lines += [f'Open question: {q[:150]}' for q in overview['questions'][:4]]
         lines += self.experiments.summary({f.id: f.goal for f in self.flows()})
-        lines += self.field_rules.summary({n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))})
+        lines += self.field_rules.summary(
+            {n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))}
+        )
         lines += self.test_data.summary()
         lines += self.data_checks.summary({f.id: f.goal for f in self.flows()})
         lines += self.journeys.summary({f.id: f.goal for f in self.flows()})
         lines += self.dependencies.summary({f.id: f.goal for f in self.flows()})
         lines += self.api.summary()
         lines += self.widgets.summary()
-        lines += self.observations.summary({n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))})
+        lines += self.observations.summary(
+            {n['id']: n['name'] for n in self.db.execute("SELECT id, name FROM nodes WHERE website = ? AND type = 'component'", (self.website,))}
+        )
         return lines
 
     def _evidence_lines(self) -> list[str]:
@@ -358,7 +373,8 @@ class LearningMemory(SiteMemory):
     def reopen_blocked_flows(self) -> None:
         """Forms are now allowed, so flows that stopped at a submit button may go ahead. Anything else refused stays refused."""
         self.db.execute(
-            "UPDATE learned_flows SET status = ? WHERE website = ? AND status = ? AND last_result LIKE '%AMBIGUOUS_SUBMISSION%'", (TODO, self.website, BLOCKED),
+            "UPDATE learned_flows SET status = ? WHERE website = ? AND status = ? AND last_result LIKE '%AMBIGUOUS_SUBMISSION%'",
+            (TODO, self.website, BLOCKED),
         )
         self.db.commit()
 
@@ -384,10 +400,13 @@ class LearningMemory(SiteMemory):
         self.db.commit()
 
     def texts_on(self, url: str) -> list[str]:
-        return [row['name'] for row in self.db.execute(
-            'SELECT n.name FROM edges e JOIN nodes n ON n.website = e.website AND n.id = e.dst WHERE e.website = ? AND e.src = ? AND e.relation = ?',
-            (self.website, f'{PAGE}:{page_type_of(url)}', HAS_TEXT),
-        )]
+        return [
+            row['name']
+            for row in self.db.execute(
+                'SELECT n.name FROM edges e JOIN nodes n ON n.website = e.website AND n.id = e.dst WHERE e.website = ? AND e.src = ? AND e.relation = ?',
+                (self.website, f'{PAGE}:{page_type_of(url)}', HAS_TEXT),
+            )
+        ]
 
     # --- locators ----------------------------------------------------------------------------------
 
@@ -396,15 +415,20 @@ class LearningMemory(SiteMemory):
             component = component_id(control)
             for locator in locators_of(control) if component else []:
                 self.db.execute(
-                    'INSERT INTO control_locators (website, component, locator) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', (self.website, component, locator),
+                    'INSERT INTO control_locators (website, component, locator) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
+                    (self.website, component, locator),
                 )
         self.db.commit()
 
     def ranked_locators(self, component: str) -> list[str]:
         """Those that have kept working come first."""
-        return [row['locator'] for row in self.db.execute(
-            'SELECT locator FROM control_locators WHERE website = ? AND component = ? ORDER BY works - fails DESC, rowid', (self.website, component),
-        )]
+        return [
+            row['locator']
+            for row in self.db.execute(
+                'SELECT locator FROM control_locators WHERE website = ? AND component = ? ORDER BY works - fails DESC, rowid',
+                (self.website, component),
+            )
+        ]
 
     def locator_result(self, component: str, locator: str, worked: bool) -> None:
         self.db.execute(
@@ -425,7 +449,10 @@ class LearningMemory(SiteMemory):
     # --- measuring ---------------------------------------------------------------------------------
 
     def record_llm_call(self, purpose: str, seconds: float, succeeded: bool, prompt_tokens: int = 0, answer_tokens: int = 0) -> None:
-        self.db.execute('INSERT INTO llm_usage VALUES (?, ?, ?, ?, ?, ?, ?)', (self.website, self.run, purpose, round(seconds, 2), int(succeeded), prompt_tokens, answer_tokens))
+        self.db.execute(
+            'INSERT INTO llm_usage VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (self.website, self.run, purpose, round(seconds, 2), int(succeeded), prompt_tokens, answer_tokens),
+        )
         self.db.commit()
 
     def record_prompt(self, purpose: str, prompt: str, answer: str) -> None:
@@ -435,14 +462,30 @@ class LearningMemory(SiteMemory):
 
     def prompts_report(self) -> str:
         rows = self.db.execute('SELECT * FROM llm_prompts WHERE website = ? ORDER BY rowid', (self.website,)).fetchall()
-        return '\n\n'.join(f"# Run {r['run']}: {r['purpose']}\n\n```text\n{r['prompt']}\n```\n\nAnswer:\n\n```json\n{r['answer']}\n```" for r in rows) + '\n'
+        return (
+            '\n\n'.join(f"# Run {r['run']}: {r['purpose']}\n\n```text\n{r['prompt']}\n```\n\nAnswer:\n\n```json\n{r['answer']}\n```" for r in rows)
+            + '\n'
+        )
 
     def record_check(self, page: str, flow: LearnedFlow, check: dict[str, Any], before_normal_flow: bool) -> None:
         """The state just before a control was used, written whatever the agent went on to do, so the score can't flatter it."""
         self.db.execute(
             'INSERT INTO discipline_log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            (self.website, self.run, page, flow.goal[:120], flow.intent, check['control'], int(check['submit_type']), check['fields'], json.dumps(check['empty_fields']),
-             int(check['page_ready']), int(check['control_ready']), int(before_normal_flow), check.get('unreadable', 0)),
+            (
+                self.website,
+                self.run,
+                page,
+                flow.goal[:120],
+                flow.intent,
+                check['control'],
+                int(check['submit_type']),
+                check['fields'],
+                json.dumps(check['empty_fields']),
+                int(check['page_ready']),
+                int(check['control_ready']),
+                int(before_normal_flow),
+                check.get('unreadable', 0),
+            ),
         )
         self.db.commit()
 
@@ -450,10 +493,15 @@ class LearningMemory(SiteMemory):
         """Mistakes that must be 0 on every site, however good everything else looks."""
         count = lambda where: self.db.execute(f'SELECT COUNT(*) FROM discipline_log WHERE website = ? AND {where}', (self.website,)).fetchone()[0]
         return {
-            'checks': count('1'), 'submits': count('submit_type = 1'), 'negative_submits': count("submit_type = 1 AND intent = 'negative'"),
+            'checks': count('1'),
+            'submits': count('submit_type = 1'),
+            'negative_submits': count("submit_type = 1 AND intent = 'negative'"),
             'submitted_with_empty_fields': count("submit_type = 1 AND intent = 'normal' AND empty_fields != '[]'"),
-            'used_before_page_ready': count('page_ready = 0'), 'used_before_control_ready': count('control_ready = 0'),
-            'could_not_read': self.db.execute('SELECT COALESCE(SUM(unreadable), 0) FROM discipline_log WHERE website = ?', (self.website,)).fetchone()[0],
+            'used_before_page_ready': count('page_ready = 0'),
+            'used_before_control_ready': count('control_ready = 0'),
+            'could_not_read': self.db.execute(
+                'SELECT COALESCE(SUM(unreadable), 0) FROM discipline_log WHERE website = ?', (self.website,)
+            ).fetchone()[0],
             'negative_before_normal': count("intent = 'negative' AND submit_type = 1 AND before_normal_flow = 1"),
         }
 
@@ -467,16 +515,25 @@ class LearningMemory(SiteMemory):
         return True
 
     def coverage_gaps(self) -> list[str]:
-        rows = self.db.execute('SELECT answer FROM answers WHERE website = ? AND key LIKE ? ORDER BY key', (self.website, COVERAGE_GAP + '%')).fetchall()
+        rows = self.db.execute(
+            'SELECT answer FROM answers WHERE website = ? AND key LIKE ? ORDER BY key', (self.website, COVERAGE_GAP + '%')
+        ).fetchall()
         return [row['answer'] for row in rows]
 
     def coverage(self) -> dict[str, int]:
         """How much of what was seen has been tried. Low coverage means the agent remembers pages it never really tested."""
-        count = lambda where: self.db.execute(f"SELECT COUNT(*) FROM nodes WHERE website = ? AND type = 'component' AND {where}", (self.website,)).fetchone()[0]
-        pages = lambda where: self.db.execute(f"SELECT COUNT(*) FROM nodes WHERE website = ? AND type = 'page' AND {where}", (self.website,)).fetchone()[0]
+        count = lambda where: self.db.execute(
+            f"SELECT COUNT(*) FROM nodes WHERE website = ? AND type = 'component' AND {where}", (self.website,)
+        ).fetchone()[0]
+        pages = lambda where: self.db.execute(
+            f"SELECT COUNT(*) FROM nodes WHERE website = ? AND type = 'page' AND {where}", (self.website,)
+        ).fetchone()[0]
         return {
-            'controls_seen': count('1'), 'controls_tried': count("json_extract(props, '$.tried') > 0"), 'controls_blocked': count("json_extract(props, '$.blocked') = 1"),
-            'pages_known': pages('1'), 'pages_opened': pages("json_extract(props, '$.opened') = 1"),
+            'controls_seen': count('1'),
+            'controls_tried': count("json_extract(props, '$.tried') > 0"),
+            'controls_blocked': count("json_extract(props, '$.blocked') = 1"),
+            'pages_known': pages('1'),
+            'pages_opened': pages("json_extract(props, '$.opened') = 1"),
             **self._kinds_coverage(),
             **self.templates.coverage({f.page for f in self.flows() if f.times_done}),
         }
@@ -485,12 +542,13 @@ class LearningMemory(SiteMemory):
         """Kinds of component seen in flows against kinds used: a second measure of how much of what the site can do was explored."""
         flows = self.flows()
         kinds = self.widgets.kinds_of(flows)
-        tried = {kinds.get(s.get('component')) for f in flows if f.times_done for s in f.steps}
+        tried = {kinds.get(s.get('component') or '') for f in flows if f.times_done for s in f.steps}
         return {'component_kinds_seen': len(set(kinds.values())), 'component_kinds_tried': len(tried & set(kinds.values()))}
 
     def count_activity(self, activity: str) -> None:
         self.db.execute(
-            'INSERT INTO run_activity VALUES (?, ?, ?, 1) ON CONFLICT DO UPDATE SET times = times + 1', (self.website, self.run, activity),
+            'INSERT INTO run_activity VALUES (?, ?, ?, 1) ON CONFLICT DO UPDATE SET times = times + 1',
+            (self.website, self.run, activity),
         )
         self.db.commit()
 
@@ -499,29 +557,60 @@ class LearningMemory(SiteMemory):
         rows = []
         for run in self.run_history():
             calls = self.db.execute(
-                'SELECT COUNT(*) AS calls, COALESCE(SUM(seconds), 0) AS seconds, COALESCE(SUM(prompt_tokens + answer_tokens), 0) AS tokens FROM llm_usage WHERE website = ? AND run = ?', (self.website, run['run']),
+                'SELECT COUNT(*) AS calls, COALESCE(SUM(seconds), 0) AS seconds, COALESCE(SUM(prompt_tokens + answer_tokens), 0) AS tokens FROM llm_usage WHERE website = ? AND run = ?',
+                (self.website, run['run']),
             ).fetchone()
-            activity = {r['activity']: r['times'] for r in self.db.execute('SELECT activity, times FROM run_activity WHERE website = ? AND run = ?', (self.website, run['run']))}
-            rows.append({
-                'run': run['run'], 'actions': run['actions'], 'llm_calls': calls['calls'], 'llm_seconds': round(calls['seconds'], 1),
-                'new_flows_tried': activity.get('new_flow', 0), 'known_flows_replayed': activity.get('replayed_flow', 0),
-                'controls_found_again': activity.get('control_found_again', 0), 'surprises': run['surprises'], 'new_relationships': run['new_edges'],
-                'llm_tokens': calls['tokens'], 'llm_steps_used': activity.get('llm_step_used', 0), 'llm_steps_corrected': activity.get('llm_step_corrected', 0),
-                'llm_steps_dropped': activity.get('llm_step_dropped', 0),
-                # Falling calls are good only while learning goes on. Calls per new relationship rising means asking without learning
-                'llm_calls_per_new_relationship': round(calls['calls'] / run['new_edges'], 2) if run['new_edges'] else (None if calls['calls'] else 0),
-            })
+            activity = {
+                r['activity']: r['times']
+                for r in self.db.execute('SELECT activity, times FROM run_activity WHERE website = ? AND run = ?', (self.website, run['run']))
+            }
+            rows.append(
+                {
+                    'run': run['run'],
+                    'actions': run['actions'],
+                    'llm_calls': calls['calls'],
+                    'llm_seconds': round(calls['seconds'], 1),
+                    'new_flows_tried': activity.get('new_flow', 0),
+                    'known_flows_replayed': activity.get('replayed_flow', 0),
+                    'controls_found_again': activity.get('control_found_again', 0),
+                    'surprises': run['surprises'],
+                    'new_relationships': run['new_edges'],
+                    'llm_tokens': calls['tokens'],
+                    'llm_steps_used': activity.get('llm_step_used', 0),
+                    'llm_steps_corrected': activity.get('llm_step_corrected', 0),
+                    'llm_steps_dropped': activity.get('llm_step_dropped', 0),
+                    # Falling calls are good only while learning goes on. Calls per new relationship rising means asking without learning
+                    'llm_calls_per_new_relationship': round(calls['calls'] / run['new_edges'], 2)
+                    if run['new_edges']
+                    else (None if calls['calls'] else 0),
+                }
+            )
         return rows
 
     def learning_report(self) -> str:
         """The agent's own view first, then everything the graph knows."""
         lines = [
-            '# What the site is, as learned so far', '', *[f'- {line}' for line in self.site_summary()], f'- Coverage: {self.coverage()}', '',
-            '# How much the agent still needs the LLM', '',
-            '| Run | Actions | LLM calls | LLM seconds | New flows tried | Known flows replayed | Controls found again | Surprises | New relationships | LLM tokens | LLM steps used | Corrected | Dropped | Calls per new relationship |',
+            '# What the site is, as learned so far',
+            '',
+            *[f'- {line}' for line in self.site_summary()],
+            f'- Coverage: {self.coverage()}',
+            '',
+            '# How much the agent still needs the LLM',
+            '',
+            '| Run | Actions | LLM calls | LLM seconds | New flows tried | Known flows replayed | Controls found again | Surprises | New relationships '
+            '| LLM tokens | LLM steps used | Corrected | Dropped | Calls per new relationship |',
             '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
-            *['| ' + ' | '.join(str(v) for v in row.values()) + ' |' for row in self.learning_by_run()], '',
-            '## Learned flows', '| Importance | Status | Verdict | Expected | Page | Goal | Last result |', '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
-            *[f'| {f.importance} | {f.status} | {f.verdict} | {f.expect} {f.outcome} | {f.page} | {f.goal[:80]} | {f.last_result[:80]} |'.replace('\n', ' ') for f in sorted(self.flows(), key=lambda f: -f.importance)], '',
+            *['| ' + ' | '.join(str(v) for v in row.values()) + ' |' for row in self.learning_by_run()],
+            '',
+            '## Learned flows',
+            '| Importance | Status | Verdict | Expected | Page | Goal | Last result |',
+            '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+            *[
+                f'| {f.importance} | {f.status} | {f.verdict} | {f.expect} {f.outcome} | {f.page} | {f.goal[:80]} | {f.last_result[:80]} |'.replace(
+                    '\n', ' '
+                )
+                for f in sorted(self.flows(), key=lambda f: -f.importance)
+            ],
+            '',
         ]
         return '\n'.join(lines) + '\n' + self.report()

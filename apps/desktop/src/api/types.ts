@@ -63,6 +63,8 @@ export interface Plan {
   /** "", "hourly", "daily HH:MM" or "weekdays HH:MM" */
   schedule: string;
   stopOnFailure: boolean;
+  /** When it ends, the release gate judges its runs; kept in the build history */
+  gate?: boolean;
   lastStartedAt: string | null;
   createdAt: string;
   /** Running in the app now; set only when listed */
@@ -474,5 +476,25 @@ export interface ReleaseVerdict {
   flakyRate: number;
   comparedWith: string;
   sources: string[];
+  at: string;
+}
+
+/** The release gate's word on one build (backend/ntests/gate.py) */
+export interface BuildVerdict {
+  projectId: string;
+  build: string;
+  verdict: "go" | "go_with_risks" | "no_go" | string;
+  reasons: string[];
+  risks: string[];
+  flakyRate: number;
+  comparedWith: string;
+  at: string;
+}
+
+/** A case that failed and then passed on its clean re-run, and what the owner decided: quarantined counts as a risk only */
+export interface FlakyCase {
+  title: string;
+  decision: "pending" | "quarantined" | "kept";
+  note: string;
   at: string;
 }

@@ -24,6 +24,7 @@ from qa_agents.learning_agent.understanding.site_state import SIGNED_IN
 WORKFLOW, FEATURE, VALIDATION, ACCESS, DATA, API, COMPONENT, BEHAVIOUR, PAGE = (
     'workflow', 'feature', 'validation', 'access', 'data', 'api', 'component', 'behaviour', 'page')
 CONFIRMABLE, REVIEW = 'confirmable', 'review'
+Weight = Literal['confirmable', 'review']
 MAX_CALLERS_OF_A_FEATURE = 3  # controls or page loads calling one endpoint; more is the site's background, like analytics
 
 
@@ -99,7 +100,7 @@ class _Knowledge:
         holding = sorted((j['steps'] for j in self.journeys if flow_id in j['steps']), key=len)
         return holding[0][:holding[0].index(flow_id)] if holding else []
 
-    def weight_of(self, flow_id: str) -> str:
+    def weight_of(self, flow_id: str) -> Weight:
         claim = self.outcome.get(flow_id)
         return CONFIRMABLE if claim and claim['status'] == OBSERVED else REVIEW
 
@@ -396,20 +397,20 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
         step = lambda f, value='': {'component': f['component'], 'name': f['name'], 'value': value}
 
         def plan(goal: str, steps: list[dict[str, Any]], outcome: str) -> dict[str, Any]:
-            steps = [*steps, button]
-            return {'id': flow_id_of(op['url'], steps), 'url': op['url'], 'goal': goal, 'steps': steps, 'intent': 'negative',
+            steps = [*steps, button]  # noqa: B023 - called within this iteration
+            return {'id': flow_id_of(op['url'], steps), 'url': op['url'], 'goal': goal, 'steps': steps, 'intent': 'negative',  # noqa: B023 - called within this iteration
                     'outcome': outcome, 'expect': 'shows_message'}
 
         def check(technique: str, goal: str, steps: list[dict[str, Any]], expected: str, field: dict[str, Any], refused: bool = True,
-                  weight: str = CONFIRMABLE) -> None:
+                  weight: Weight = CONFIRMABLE) -> None:
             designed = plan(goal, steps, 'error' if refused else 'success')
             if designed['id'] in covered:
                 return
-            cases.append(TestCase(kind=VALIDATION, technique=technique, title=f"{technique.title()}: {goal}", flows=[designed['id']],
+            cases.append(TestCase(kind=VALIDATION, technique=technique, title=f"{technique.title()}: {goal}", flows=[designed['id']],  # noqa: B023 - called within this iteration
                                   oracle={'refused': True} if refused else {'last_worked': True}, expected=expected,
-                                  evidence=[f"operation:{op['id']}", f"field:{field['component']}"], weight=weight, pages=[op['page']], plans=[designed]))
+                                  evidence=[f"operation:{op['id']}", f"field:{field['component']}"], weight=weight, pages=[op['page']], plans=[designed]))  # noqa: B023 - called within this iteration
 
-        others = lambda field: [step(f) for f in fields if f is not field]
+        others = lambda field: [step(f) for f in fields if f is not field]  # noqa: B023 - called within this iteration
         sent = _best_normal(k, op)
         for field in fields:
             name = field['name']
@@ -430,14 +431,14 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
                 check('format', f'Enter {wrong!r} in {name} and use {op["name"]}', [*others(field), step(field, wrong)],
                       f"Refused: {wrong!r} is not what {name} takes, by {_source(field, 'pattern' if field.get('pattern') else 'type')}", field)
             text = field['type'] in PLAIN_TEXT
-            limits = {rule: value for rule, value in field['rules']}
-            shortest = field.get('minlength') or limits.get('min_length')
-            longest = field.get('maxlength') or limits.get('max_length')
-            if text and str(shortest or '').isdigit() and int(shortest) > 1:
+            limits = dict(field['rules'])
+            shortest = str(field.get('minlength') or limits.get('min_length') or '')
+            longest = str(field.get('maxlength') or limits.get('max_length') or '')
+            if text and shortest.isdigit() and int(shortest) > 1:
                 n = int(shortest)
                 check('boundary', f'Enter {n - 1} characters in {name} (fewest {n}) and use {op["name"]}', [*others(field), step(field, 'a' * (n - 1))],
                       f'Refused: {name} takes at least {n} characters, by {_source(field, "minlength")}', field)
-            if text and str(longest or '').isdigit():
+            if text and longest.isdigit():
                 n = int(longest)
                 if field.get('maxlength') is None:  # HTML's maxlength stops typing at n, so one more is testable only where the site says it
                     check('boundary', f'Enter {n + 1} characters in {name} (most {n}) and use {op["name"]}', [*others(field), step(field, 'a' * (n + 1))],
@@ -578,7 +579,8 @@ def build_cases(package: KnowledgePackage, feature: str | None = None, requireme
     validation = _validation(k)
     covered = {c.flows[-1] for c in validation}
     access = _access(k)
-    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *access, *_signed_out(k, access), *_data(k), *_api(k, (requirements or {}).get('api')), *_components(k), *_behaviour(k), *_pages(k)]
+    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *access, *_signed_out(k, access), *_data(k),
+             *_api(k, (requirements or {}).get('api')), *_components(k), *_behaviour(k), *_pages(k)]
     words = [w for w in re.findall(r'\w+', (feature or '').lower()) if len(w) > 2]
     if words:
         cases = [c for c in cases if _mentions(c, k, words)]
@@ -592,11 +594,3 @@ def build_cases(package: KnowledgePackage, feature: str | None = None, requireme
     return sorted(unique, key=lambda c: (c.weight != CONFIRMABLE, order.index(c.kind)))
 
 
-def cases_to_markdown(cases: list[TestCase], package: KnowledgePackage) -> str:
-    goals = {f['id']: f['goal'] for f in package.read('behaviour/flows.json')}
-    lines = [f"# Test cases for {package.manifest['website']}", '', f'{len(cases)} cases from knowledge version {package.manifest["knowledge_version"]}.', '',
-             '| Case | Kind | Can confirm a bug | Steps | Expected |', '| :--- | :--- | :--- | :--- | :--- |']
-    for case in cases:
-        steps = ' → '.join(goals.get(f, f)[:40] for f in case.flows)
-        lines.append(f"| {case.title[:70]} | {case.kind} | {'yes' if case.weight == CONFIRMABLE else 'review only'} | {steps} | {case.expected[:90]} |")
-    return '\n'.join(lines) + '\n'

@@ -18,8 +18,6 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-
-
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
 from qa_agents.llm.inference import Inference, local_llm
 from qa_agents.llm.llm_readiness import ensure_llm_ready
@@ -102,7 +100,7 @@ async def evaluate(inference: Inference) -> dict[str, dict[str, float]]:
     for text, number in CHOICES:
         await run('choose action', f'{text}\nReply with the number of the best option.', Choice, lambda a, n=number: a.number == n)
     for text, limit in RULES:
-        await run('extract rule', f'Extract the rule this sentence states and its numeric limit. limit is null if it states no rule.\n{text}', Extracted, lambda a, l=limit: a.limit == l)
+        await run('extract rule', f'Extract the rule this sentence states and its numeric limit. limit is null if it states no rule.\n{text}', Extracted, lambda a, want=limit: a.limit == want)
     return {
         task: {'right': sum(marks), 'total': len(marks), 'avg_seconds': round(sum(times[task]) / len(times[task]), 2)}
         for task, marks in results.items()

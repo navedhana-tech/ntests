@@ -86,7 +86,7 @@ def knowledge_gain(memory: LearningMemory, all_flows: list[LearnedFlow]) -> Any:
     done = [f for f in all_flows if f.times_done]
     used = {step.get('component') for f in done for step in f.steps}
     kinds = memory.widgets.kinds_of(all_flows)
-    explored = {kinds.get(step.get('component')) for f in done for step in f.steps}
+    explored = {kinds.get(step.get('component') or '') for f in done for step in f.steps}
     sent = {f.steps[-1].get('component') for f in done if f.intent == 'normal' and f.steps}
     opened = {f.steps[0].get('component') for f in done if len(f.steps) == 1}
     area = area_of({f.page for f in all_flows})
@@ -99,7 +99,7 @@ def knowledge_gain(memory: LearningMemory, all_flows: list[LearnedFlow]) -> Any:
         # A refusal check is new until run, as its controls were often used by the normal flow already
         if flow.intent == 'negative' or any(step.get('component') not in used for step in flow.steps):
             points += GAIN_NEW_CONTROL
-        if any(kinds.get(step.get('component')) not in explored for step in flow.steps):
+        if any(kinds.get(step.get('component') or '') not in explored for step in flow.steps):
             points += GAIN_NEW_KIND
         # Being what the site exists for, or breaking a form already sent, adds only to a flow that teaches something new:
         # an important flow made of controls already used, like a 2nd way to open one product, still waits

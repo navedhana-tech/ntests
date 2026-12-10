@@ -10,10 +10,10 @@ import os
 import subprocess
 import sys
 import time
-
-from qa_agents.paths import AGENTS_DIR
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+from qa_agents.paths import AGENTS_DIR
 
 DEFAULT_BASE_URL = 'http://127.0.0.1:8080/v1'
 START_SCRIPT = AGENTS_DIR / 'scripts' / 'start_llm.ps1'

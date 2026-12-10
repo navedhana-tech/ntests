@@ -9,6 +9,9 @@ approvals first, with the same code for every platform, before the platform does
 
 from __future__ import annotations
 
+import asyncio
+import os
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -183,9 +186,9 @@ class Driver(ABC):
     approvals: Any = None  # set to ask a person before a risky action instead of refusing it
     allow_forms = False
     allow_scripts = False
-    upload_files: list[str] = []
+    upload_files: list[str] = []  # noqa: RUF012 - each driver sets its own; never changed in place
     flow_intent = 'normal'
-    controls: list[dict[str, Any]] = []  # the records of the screen read last, as read_page() gave them
+    controls: list[dict[str, Any]] = []  # noqa: RUF012 - replaced, never changed in place. the records of the screen read last, as read_page() gave them
 
     # The contract
     @abstractmethod
@@ -196,9 +199,24 @@ class Driver(ABC):
     async def observe(self) -> Screen: ...
 
     async def act(self, action: Action) -> ActionResult:
-        """The action, once the safety gate allows it."""
+        """The action, once the safety gate allows it, and no sooner after the last one than the pace allows."""
         refusal = await self.gate(action)
-        return refusal if refusal is not None else await self._act(action)
+        if refusal is not None:
+            return refusal
+        await self._keep_pace()
+        return await self._act(action)
+
+    async def _keep_pace(self) -> None:
+        """Waits so actions on the app are at least QA_PACE_SECONDS apart: politeness on a site somebody else runs, like a
+        public demo. 0, the default, never waits."""
+        try:
+            pace = float(os.getenv('QA_PACE_SECONDS', '0') or 0)
+        except ValueError:
+            pace = 0.0
+        last = getattr(self, '_last_action_at', None)
+        if pace > 0 and last is not None:
+            await asyncio.sleep(max(0.0, pace - (time.monotonic() - last)))
+        self._last_action_at = time.monotonic()
 
     async def _act(self, action: Action) -> ActionResult:
         raise NotImplementedError
@@ -319,19 +337,19 @@ class Driver(ABC):
 
     # What a platform may not have: these answers are right for one that doesn't
     async def show_status(self, message: str) -> None:
-        pass
+        return None
 
     async def load_whole_page(self) -> None:
-        pass
+        return None
 
     async def settle(self, longest: float = 3.0) -> None:
-        pass
+        return None
 
     async def guard_page_loads(self) -> None:
-        pass
+        return None
 
     async def capture_calls_and_errors(self) -> None:
-        pass
+        return None
 
     async def small_screenshot(self, width: int = 640) -> bytes | None:
         return None

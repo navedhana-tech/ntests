@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ValidationStatus(str, Enum):
@@ -40,26 +40,8 @@ class WebsiteIdentity(BaseModel):
     domain: str
     origin: str
     environment: str = 'production'
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class LogicalElement(BaseModel):
-    """Normalized logical UI element potentially reusable across observations."""
-    id: str = Field(default_factory=lambda: f"lelem_{uuid4()}")
-    website_id: str
-    element_key: str
-    tag_name: str
-    role: str | None = None
-    ax_name: str | None = None
-    route: str = ''
-    component_context: str | None = None
-    stable_attributes: dict[str, Any] = Field(default_factory=dict)
-    first_observed_state_id: str | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -81,59 +63,7 @@ class ElementDescriptor(BaseModel):
     logical_element_id: str | None = None
     is_visible: bool | None = None
     is_enabled: bool | None = None
-    observed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class LocatorCandidate(BaseModel):
-    """A locating strategy candidate for resolving an element in a browser."""
-    id: str = Field(default_factory=lambda: f"loc_{uuid4()}")
-    logical_element_id: str | None = None
-    observation_id: str
-    website_id: str
-    strategy: LocatorStrategy
-    value: str
-    playwright_snippet: str | None = None
-    validation_status: LocatorValidationStatus = LocatorValidationStatus.NOT_TESTED
-    confidence_score: float = 0.5
-    last_validated_at: datetime | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class LocatorValidation(BaseModel):
-    """Historical record of an explicit test/validation of a locator candidate."""
-    id: str = Field(default_factory=lambda: f"lval_{uuid4()}")
-    candidate_id: str
-    state_id: str | None = None
-    run_id: str | None = None
-    status: LocatorValidationStatus
-    matched_count: int = 0
-    resolved_element_id: str | None = None
-    execution_time_ms: float = 0.0
-    evidence: dict[str, Any] = Field(default_factory=dict)
-    failure_reason: str | None = None
-    tested_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class RuntimeValidationResult(BaseModel):
-    """Immutable, typed verdict produced exclusively by approved RuntimeLocatorValidator."""
-    candidate_id: str
-    intended_element_id: str
-    state_id: str
-    website_id: str
-    status: LocatorValidationStatus
-    matched_count: int = 0
-    resolved_element_id: str | None = None
-    execution_time_ms: float = 0.0
-    evidence: dict[str, Any] = Field(default_factory=dict)
-    failure_reason: str | None = None
-    validator_token: str = Field(default="")
-    tested_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    observed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -148,8 +78,8 @@ class PageState(BaseModel):
     structural_hash: str  # Hash of normalized DOM tree / landmark skeleton
     content_hash: str     # Hash of snapshot data
     snapshot_path: str | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    last_seen_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    last_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     visit_count: int = 1
 
     # Phase 6 Canonical Identity Fields
@@ -183,8 +113,8 @@ class ActionTransition(BaseModel):
     preconditions: dict[str, Any] | None = Field(default_factory=dict)
     precondition_status: str = 'unverified'
     expected_outcome: str | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    last_tested_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    last_tested_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @property
     def is_success(self) -> bool:
@@ -215,7 +145,7 @@ class SnapshotData(BaseModel):
     tabs: list[dict[str, Any]] = Field(default_factory=list)
     active_tab_id: str | None = None
     is_challenge_state: bool = False
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     content_hash: str = ''
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -226,7 +156,7 @@ class ExplorationRun(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     website_id: str
     task: str
-    start_time: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    start_time: datetime = Field(default_factory=lambda: datetime.now(UTC))
     end_time: datetime | None = None
     discovered_states_count: int = 0
     reused_transitions_count: int = 0
@@ -239,7 +169,7 @@ class ExplorationRun(BaseModel):
 class ObservationDataset(BaseModel):
     """Standardized, versioned observation dataset contract for downstream analysis agents."""
     schema_version: str = '2.0'
-    exported_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    exported_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     website: WebsiteIdentity
     runs: list[ExplorationRun] = Field(default_factory=list)
     page_states: list[PageState] = Field(default_factory=list)
@@ -255,7 +185,7 @@ class ObservationDataset(BaseModel):
         """Loads dataset from JSON string or file path without requiring a browser session."""
         p = Path(json_str_or_path)
         if p.exists() and p.is_file():
-            with open(p, 'r', encoding='utf-8') as f:
+            with open(p, encoding='utf-8') as f:
                 content = f.read()
         else:
             content = str(json_str_or_path)
@@ -295,136 +225,9 @@ class RankedLocatorCandidate(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
 
-class AutomationTransitionView(BaseModel):
-    """Rich, read-only representation of an observed state transition for test-development agents."""
-    transition_id: str
-    website_id: str
-    source_state_id: str
-    source_url: str
-    source_route: str
-    source_title: str = ''
-    target_state_id: str | None = None
-    target_url: str | None = None
-    target_route: str | None = None
-    action_type: str
-    action_params: dict[str, Any] = Field(default_factory=dict)
-    target_element_id: str | None = None
-    logical_element_id: str | None = None
-    target_element: ElementDescriptor | None = None
-    recommended_locator: RankedLocatorCandidate | None = None
-    all_locators: list[RankedLocatorCandidate] = Field(default_factory=list)
-    replay_preconditions: dict[str, Any] = Field(default_factory=dict)
-    precondition_status: str = 'unverified'
-    target_resolution_status: str = 'unresolved'
-    target_resolution_diagnostic: str | None = None
-    action_dispatch_status: str = 'unknown'
-    post_action_outcome: str = 'unverified'
-    is_safe_for_test_generation: bool = False
-    validation_history: list[dict[str, Any]] = Field(default_factory=list)
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class ManualLogicalElementView(BaseModel):
-    """Logical element view tailored for manual testers without direct SQL access."""
-    logical_element_id: str
-    website_id: str
-    route: str
-    tag_name: str
-    role: str | None = None
-    ax_name: str | None = None
-    component_context: str | None = None
-    stable_attributes: dict[str, Any] = Field(default_factory=dict)
-    observations_count: int = 0
-    observed_state_ids: list[str] = Field(default_factory=list)
-    observed_runs: list[str] = Field(default_factory=list)
-    ranked_locators: list[RankedLocatorCandidate] = Field(default_factory=list)
-    known_broken_locators: list[dict[str, Any]] = Field(default_factory=list)
-    interactions_summary: list[dict[str, Any]] = Field(default_factory=list)
-    uncertainty_notes: list[str] = Field(default_factory=list)
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class ManualTestingCatalogView(BaseModel):
-    """Catalog of testable logical elements across a website and route for manual testing agents."""
-    website_id: str
-    domain: str
-    route_filter: str | None = None
-    total_logical_elements: int = 0
-    elements: list[ManualLogicalElementView] = Field(default_factory=list)
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class AccessibilityIssueReport(BaseModel):
-    """Measured accessibility or naming characteristic for an element (facts only, no compliance labels)."""
-    element_id: str
-    state_id: str
-    route: str
-    tag_name: str
-    role: str | None = None
-    ax_name: str | None = None
-    issue_type: str
-    measured_fact: str
-    heuristic_suggestion: str | None = None
-    selector_hint: str | None = None
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class LocatorHealthReport(BaseModel):
-    """Aggregate health and quality metrics across locator candidates."""
-    total_candidates: int = 0
-    validated_count: int = 0
-    not_tested_count: int = 0
-    failed_count: int = 0
-    ambiguous_count: int = 0
-    stale_count: int = 0
-    failure_rate: float = 0.0
-    ambiguity_rate: float = 0.0
-    flaky_candidates: list[dict[str, Any]] = Field(default_factory=list)
-    ambiguous_candidates: list[dict[str, Any]] = Field(default_factory=list)
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class LogicalIdentityHealthReport(BaseModel):
-    """Health metrics for logical element deduplication and measurement completeness."""
-    total_observations: int = 0
-    linked_observations: int = 0
-    unlinked_observations: int = 0
-    total_logical_elements: int = 0
-    unlinked_element_ids: list[str] = Field(default_factory=list)
-    observations_missing_visibility: int = 0
-    observations_missing_enabled: int = 0
-    observations_missing_bounding_box: int = 0
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class WebsiteReliabilityReport(BaseModel):
-    """Comprehensive read-only health and reliability report for an analyzer agent."""
-    website_id: str
-    domain: str
-    generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    accessibility_gaps: list[AccessibilityIssueReport] = Field(default_factory=list)
-    locator_health: LocatorHealthReport = Field(default_factory=LocatorHealthReport)
-    identity_health: LogicalIdentityHealthReport = Field(default_factory=LogicalIdentityHealthReport)
-    measured_facts_summary: dict[str, Any] = Field(default_factory=dict)
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
 # =============================================================================
 # Stage 8B.1 — Persistence Contracts & Execution-State Models
 # =============================================================================
-
-class CompilationStatus(str, Enum):
-    """Lifecycle status of a static test compilation."""
-    COMPILED = "compiled"
-    FAILED = "failed"
-    HELD_FOR_REVIEW = "held_for_review"
 
 
 class ExecutionLifecycleStatus(str, Enum):
@@ -438,18 +241,6 @@ class ExecutionLifecycleStatus(str, Enum):
     BLOCKED = "blocked"
     CANCELLED = "cancelled"
     INTERRUPTED = "interrupted"
-
-
-class FailureClassification(str, Enum):
-    """Structured root-cause classification for an execution attempt failure."""
-    NONE = "none"
-    PRECONDITION_FAILED = "precondition_failed"
-    LOCATOR_NOT_FOUND = "locator_not_found"
-    ACTION_EXECUTION_ERROR = "action_execution_error"
-    OUTCOME_MISMATCHED = "outcome_mismatched"
-    TIMEOUT = "timeout"
-    DESTRUCTIVE_APPROVAL_REQUIRED = "destructive_approval_required"
-    SYSTEM_INTERRUPTED = "system_interrupted"
 
 
 class PreconditionEvaluationStatus(str, Enum):
@@ -508,102 +299,6 @@ VALID_EXECUTION_STATE_TRANSITIONS: dict[ExecutionLifecycleStatus, set[ExecutionL
 }
 
 
-def can_transition_execution_state(
-    current: ExecutionLifecycleStatus,
-    target: ExecutionLifecycleStatus,
-) -> bool:
-    """Verifies whether a state transition is legal according to the lifecycle model."""
-    allowed = VALID_EXECUTION_STATE_TRANSITIONS.get(current, set())
-    return target in allowed
-
-
-class TestCompilationRecord(BaseModel):
-    """
-    Persistent record representing a static Playwright TypeScript compilation artifact.
-
-    Invariants:
-    - Pure static representation: is_executable is permanently False.
-    - Approval does not grant autonomous browser execution capability.
-    - Content hash provides cryptographic reproducibility.
-    """
-    __test__ = False
-
-    compilation_id: str = Field(default_factory=lambda: str(uuid4()))
-    specification_id: str
-    website_id: str
-    workflow_run_id: str | None = None
-    compiler_version: str = "1.0.0"
-    artifact_path: str | None = None
-    content_hash: str
-    status: CompilationStatus = CompilationStatus.COMPILED
-    is_generated: bool = True
-    is_reviewed: bool = False
-    is_approved: bool = False
-    is_executable: bool = False
-    has_been_executed: bool = False
-    requires_human_approval: bool = False
-    is_archived: bool = False
-    diagnostics: list[dict[str, Any]] = Field(default_factory=list)
-    provenance: dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    reviewed_at: datetime | None = None
-    approved_at: datetime | None = None
-    archived_at: datetime | None = None
-
-    @field_validator("is_executable")
-    @classmethod
-    def enforce_non_executable(cls, v: bool) -> bool:
-        if v:
-            raise ValueError("Test compilation artifacts are declarative and permanently non-executable.")
-        return False
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
-class ExecutionAttemptRecord(BaseModel):
-    """
-    Persistent record of a single execution attempt of a compiled test specification.
-
-    Invariants:
-    - attempt_number increments per retry; previous attempts are immutable terminal history.
-    - Cannot enter IN_PROGRESS if compilation requires_human_approval and is_approved is False.
-    """
-    attempt_id: str = Field(default_factory=lambda: str(uuid4()))
-    compilation_id: str
-    specification_id: str
-    website_id: str
-    environment: str = "production"
-    attempt_number: int = 1
-    correlation_id: str = Field(default_factory=lambda: str(uuid4()))
-    lifecycle_status: ExecutionLifecycleStatus = ExecutionLifecycleStatus.PENDING
-    failure_classification: FailureClassification = FailureClassification.NONE
-    failure_details: dict[str, Any] = Field(default_factory=dict)
-    started_at: datetime | None = None
-    ended_at: datetime | None = None
-    duration_ms: float = 0.0
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
-    def can_transition_to(self, next_status: ExecutionLifecycleStatus) -> bool:
-        return can_transition_execution_state(self.lifecycle_status, next_status)
-
-    @field_validator("attempt_number")
-    @classmethod
-    def enforce_positive_attempt(cls, v: int) -> int:
-        if v < 1:
-            raise ValueError(f"Attempt number must be >= 1, got {v}")
-        return v
-
-    @field_validator("duration_ms")
-    @classmethod
-    def enforce_non_negative_duration(cls, v: float) -> float:
-        if v < 0.0:
-            raise ValueError(f"Duration cannot be negative, got {v}")
-        return v
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
-
 class ReplayPreconditionEvaluationRecord(BaseModel):
     """
     Persistent record of evaluating preconditions before executing an individual test step.
@@ -628,7 +323,7 @@ class ReplayPreconditionEvaluationRecord(BaseModel):
     failure_reason_code: str | None = None
     failure_rationale: str | None = None
     validation_provenance: dict[str, Any] = Field(default_factory=dict)
-    evaluated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    evaluated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @model_validator(mode="after")
     def validate_satisfaction_consistency(self) -> ReplayPreconditionEvaluationRecord:
@@ -665,7 +360,7 @@ class OutcomeVerificationRecord(BaseModel):
     evidence_reference: str | None = None
     evidence_payload: dict[str, Any] = Field(default_factory=dict)
     failure_reason: str | None = None
-    verified_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    verified_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @model_validator(mode="after")
     def validate_outcome_consistency(self) -> OutcomeVerificationRecord:

@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useNavigate } from "react-router";
+import { api } from "../api/client";
 import { ArrowRight, CheckCircle2, Globe, Play, Plus, Settings2, XCircle } from "../icons";
 import { PageHeader, useApp } from "../components/Shell";
 import { Badge, Button, RunStatusBadge, timeAgo } from "../components/ui";
@@ -30,27 +32,64 @@ export function SetupCard() {
   );
 }
 
+/** The first-run wizard: each thing the team needs, checked live, with what to do; then the first project */
 export function Welcome() {
-  const { openNewProject, health } = useApp();
-  const steps = [
-    { done: !!health?.ready, title: "Set up your team", text: "Point ntests at the agents folder and its Python in Settings." },
-    { done: false, title: "Add a project", text: "Give the address of a local, staging or live site you build." },
-    { done: false, title: "Send in the Site analyst", text: "They read each page, try what it offers, and judge what worked. Each visit builds on the last." },
-    { done: false, title: "Decide on their bugs", text: "Review flows that broke, decide which are real bugs, and hand over a client report." },
-  ];
+  const { openNewProject, health, reloadHealth, toast } = useApp();
+  const navigate = useNavigate();
+  const [starting, setStarting] = useState(false);
+  const checks = health?.checks ?? [];
+  const startModel = async () => {
+    setStarting(true);
+    try {
+      await api.startModel();
+      toast("Starting the model: it takes up to 3 minutes", "info");
+      setTimeout(reloadHealth, 20000);
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    } finally {
+      setStarting(false);
+    }
+  };
   return (
     <div className="welcome">
       <h2>Your own testing company, staffed by AI agents</h2>
       <p className="muted">Each site you test is a project. Your team explores it like senior QA engineers: they work out what each page is for, try its features properly and on purpose wrongly, file what breaks, and keep what they learn for next time.</p>
       <ol className="steps">
-        {steps.map((s, n) => (
-          <li key={s.title} className={s.done ? "done" : ""}>
-            <span className="step-num">{s.done ? <CheckCircle2 size={16} /> : n + 1}</span>
-            <div><strong>{s.title}</strong><p className="muted">{s.text}</p></div>
-          </li>
-        ))}
+        <li className={health?.ready ? "done" : ""}>
+          <span className="step-num">{health?.ready ? <CheckCircle2 size={16} /> : 1}</span>
+          <div className="grow">
+            <strong>Set up your team</strong>
+            <p className="muted">Run <code>setup.ps1</code> in the ntests folder once; it installs what is missing and says what is left.</p>
+            {health === null && <p className="tone-fail">The backend is not answering.</p>}
+            <ul className="check-list">
+              {checks.map((c) => (
+                <li key={c.name}>
+                  {c.ok ? <CheckCircle2 size={14} className="tone-pass" /> : <XCircle size={14} className={c.name === "Model" ? "tone-warn" : "tone-fail"} />}
+                  {" "}<strong>{c.name}:</strong> {c.detail}{!c.ok && c.fix ? <span className="muted"> {c.fix}</span> : null}
+                </li>
+              ))}
+            </ul>
+            <div className="toolbar">
+              <Button small onClick={reloadHealth}>Check again</Button>
+              {checks.some((c) => c.name === "Model" && !c.ok) && <Button small onClick={startModel} busy={starting}>Start the model</Button>}
+              {checks.some((c) => !c.ok && (c.name === "Agents" || c.name === "Python")) && <Button small onClick={() => navigate("/settings")}><Settings2 size={13} /> Settings</Button>}
+            </div>
+          </div>
+        </li>
+        <li>
+          <span className="step-num">2</span>
+          <div><strong>Add a project</strong><p className="muted">Give the address of a local, staging or live site you build.</p></div>
+        </li>
+        <li>
+          <span className="step-num">3</span>
+          <div><strong>Send in the Site analyst</strong><p className="muted">They read each page, try what it offers, and judge what worked. Each visit builds on the last.</p></div>
+        </li>
+        <li>
+          <span className="step-num">4</span>
+          <div><strong>Decide on their bugs</strong><p className="muted">Review flows that broke, decide which are real bugs, and hand over a client report.</p></div>
+        </li>
       </ol>
-      <Button kind="primary" onClick={openNewProject}><Plus size={15} /> Create your first project</Button>
+      <Button kind="primary" onClick={openNewProject} disabled={!health?.ready}><Plus size={15} /> Create your first project</Button>
     </div>
   );
 }

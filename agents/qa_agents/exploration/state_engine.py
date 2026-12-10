@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from browser_use.browser.views import BrowserStateSummary
 from qa_agents.knowledge.identity import assign_element_fingerprints, is_attribute_stable
-if TYPE_CHECKING:
-    from qa_agents.knowledge.store import WebsiteKnowledgeStore
 from qa_agents.knowledge.views import PageState, WebsiteIdentity
 
 logger = logging.getLogger(__name__)
@@ -30,7 +28,7 @@ class StateEngine:
     """
     default_environment = 'production'
 
-    def __init__(self, knowledge_store: WebsiteKnowledgeStore):
+    def __init__(self, knowledge_store: Any):
         self.knowledge_store = knowledge_store
 
     def extract_interactive_elements(self, browser_state: BrowserStateSummary | dict[str, Any]) -> list[dict[str, Any]]:
@@ -167,11 +165,11 @@ class StateEngine:
                 if role in {'navigation', 'banner', 'contentinfo', 'main', 'form', 'search', 'dialog'}:
                     landmarks.add(role)
 
-        return sorted(list(landmarks))
+        return sorted(landmarks)
 
     def observe(
         self,
-        browser_state: BrowserStateSummary | dict[str, Any],
+        browser_state: Any,
         environment: str | None = None,
         website_id: str | None = None,
     ) -> tuple[WebsiteIdentity, PageState]:
@@ -199,7 +197,7 @@ class StateEngine:
         recent_events = None
 
         if hasattr(browser_state, 'page_info') and getattr(browser_state, 'page_info', None):
-            pi = getattr(browser_state, 'page_info')
+            pi = getattr(browser_state, "page_info")  # noqa: B009 - a dict narrows it otherwise
             page_info_dict = pi.model_dump() if hasattr(pi, 'model_dump') else dict(pi) if isinstance(pi, dict) else None
         elif isinstance(browser_state, dict) and 'page_info' in browser_state:
             page_info_dict = browser_state['page_info']
@@ -228,7 +226,7 @@ class StateEngine:
         tabs_list = []
         active_tab_id = None
         if hasattr(browser_state, 'tabs') and getattr(browser_state, 'tabs', None):
-            for t in getattr(browser_state, 'tabs'):
+            for t in getattr(browser_state, "tabs"):  # noqa: B009 - a dict narrows it otherwise
                 tabs_list.append(
                     t.model_dump() if hasattr(t, 'model_dump')
                     else dict(t) if isinstance(t, dict)

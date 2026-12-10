@@ -17,22 +17,20 @@ import asyncio
 import json
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
-
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
-from qa_agents.learning_agent.run import run_once
-from qa_agents.paths import AGENTS_DIR, DATA_HOME
-
 from qa_agents.functional.cases import build_cases
 from qa_agents.functional.report import write_report
-from qa_agents.functional.triage import CONFIRMED, confirm, triage
 from qa_agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
-from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready
+from qa_agents.functional.triage import CONFIRMED, confirm, triage
 from qa_agents.learning_agent.knowledge import KnowledgePackage, export
 from qa_agents.learning_agent.learning_memory import LearningMemory
+from qa_agents.learning_agent.run import run_once
 from qa_agents.learning_agent.tests.sector_sites import AdminSite, ChainSite, RunningSite
+from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready
+from qa_agents.paths import DATA_HOME
 
 HOST = '127.0.0.1'
 # Which failed result shows each planted bug: by the kind of case and what it names, so a failure for another reason doesn't count
@@ -153,7 +151,7 @@ async def main() -> int:
         print(f'  false alarm: {alarm.title[:70]}: {alarm.actual[:90]}')
     history = DATA_HOME / 'functional_bench_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
-        output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'site': args.site, 'runs': args.runs, 'bugs': args.bugs, 'found': found,
+        output.write(json.dumps({'at': datetime.now(UTC).isoformat(), 'label': args.label, 'site': args.site, 'runs': args.runs, 'bugs': args.bugs, 'found': found,
                                  'first_visit': args.first_visit, 'requirements': bool(args.requirements),
                                  'false_alarms': len(false_alarms), 'counts': counts, 'results': [r.model_dump() for r in results]}) + '\n')
     print(f'Saved to {history}; report: {report}')

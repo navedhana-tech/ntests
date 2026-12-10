@@ -42,7 +42,8 @@ The backend runs the built-in agents through the agents' own command line, in `a
 
 ```
 python -u -m qa_agents.cli learn <project id> --url <url> --json --visits N --actions N [--watch] [--allow-forms] [--field name=value]...
-python -u -m qa_agents.cli test  <project id> --url <url> --json [--feature X] [--learn-first] [--no-confirm] [--watch] [--allow-forms]
+python -u -m qa_agents.cli test  <project id> --url <url> --json [--feature X] [--suite smoke|full] [--resume] [--learn-first] [--no-confirm] [--watch] [--allow-forms]
+python -u -m qa_agents.cli audit <project id> --url <url> --json --only <specialist> [--test-environment] [--browsers ...] [--locales ...]
 ```
 
 | Environment | Value |
@@ -96,6 +97,32 @@ writes `<data>/projects/<id>/corrections.json`, which the learner reads before e
 (`agents/qa_agents/learning_agent/understanding/corrections.py`). "Not a bug" on a failed flow makes the failure the
 agent's own; on accepted bad input it makes that input accepted on purpose; on a regression it makes the change intended.
 "Fixed" runs the flow first on the next visit, and a fix that didn't hold reopens the finding.
+
+## 4. Runs that end early
+
+Each run keeps the `RunOptions` it started with (`runs.options`). A run that ends without a `done` or `fatal` event and
+without a Python traceback, or with exit 75 (the agent stopped part way, say the model server went away), is
+**interrupted**, not failed; the app closing marks its runs interrupted too (`runner.recover`). `runner.resume`
+(`ntests resume`, `resume_run`, the work order's Resume button) starts a new run in the same group: the learner with
+the visits it had left, a tester with `--resume`. The functional tester appends each finished case to
+`test_runs/<run>/checkpoint.jsonl`; `--resume` reuses the newest run of that feature and suite that never wrote
+`results.json`, with its knowledge snapshot and memory, and runs only the cases not in the checkpoint. Each case has a
+browser of its own, started again once if it fails to start, and the model is checked before each case.
+
+## 5. Lines and the release gate
+
+A plan (a **line** in the app) runs steps in order (`plans.py`), on a schedule while the app or `ntests serve` runs.
+With `gate` set, its end runs `gate.judge` on the job's results as the build its steps name, or `<line>-<date>`; every
+verdict is kept (`gates` table) as the build history. A testers' step may run `--suite smoke`: the main journeys,
+features and access cases seen working, at most 15. A case the gate finds flaky is listed in the client's quarantine
+(`settings` key `quarantine:<project>`) for the owner: `quarantined` turns its failures into a risk, `kept` counts
+them again (`gate.hold_quarantined`).
+
+## Setup
+
+`setup.ps1` makes `.venv` at the root (which `health.python_for` and the `.cmd` launchers prefer), installs the agents
+and the backend into it, builds the screens, and checks for a browser (`health.find_browser`) and the model file.
+`-Offline` downloads nothing, for the release check from a fresh clone. The app's first screen shows the same checks.
 
 ## Where data lives
 

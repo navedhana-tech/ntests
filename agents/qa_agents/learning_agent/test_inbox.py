@@ -116,7 +116,7 @@ class ImapInbox:
             ids = (found[0] or b'').split()[-30:]
             mails = []
             for number in reversed(ids):
-                _, data = box.fetch(number, '(BODY.PEEK[])')
+                _, data = box.fetch(number.decode(), '(BODY.PEEK[])')
                 raw = next((part[1] for part in data if isinstance(part, tuple)), b'')
                 mail = _Mail(raw)
                 if mail.at >= since:
@@ -145,7 +145,7 @@ def code_in(mail: Any) -> str:
     if after := re.search(r'\b(?:code|otp|passcode|pin|token)\b[^A-Za-z0-9\n]{0,4}(?:is\b[^A-Za-z0-9\n]{0,3})?((?=[A-Z0-9]*\d)[A-Z0-9]{4,8})\b', text, re.I):
         return after.group(1)
     lines = text.splitlines()
-    for line in [l for l in lines if CODE_WORDS.search(l)] + lines:
+    for line in [t for t in lines if CODE_WORDS.search(t)] + lines:
         if found := tokens(line):
             return found[0]
     return ''

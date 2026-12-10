@@ -183,3 +183,35 @@ def test_a_flow_broken_in_a_browser_stops_only_a_p0_and_the_report_shows_the_mat
     assert any('scrolls sideways' in r for r in gate.judge(store, project, 'b8').risks), 'mobile problems are risks'
     text = report.markdown(store, project)
     assert '### Browsers' in text and '| Save details | works | **broken** |' in text and '| Compatibility tester |' in text
+
+
+def test_a_flaky_case_waits_for_the_owner_and_once_quarantined_is_a_risk_not_a_no_go(home):
+    store, project = home
+    flaky = {'id': 'BUG-001', 'title': 'Server error 500', 'severity': 'high', 'status': 'intermittent', 'cases': ['wobbly']}
+    _results(project, 'b4', [*CLEAN, _case('Required: POST /api/staff without email', 'failed', case_id='wobbly')], [flaky])
+    assert gate.judge(store, project, 'b4').verdict == gate.NO_GO
+    listed = store.quarantine(project.id)
+    (item_id, entry), = listed.items()
+    assert entry['decision'] == gate.PENDING and entry['title'] == 'Required: POST /api/staff without email', 'listed for the owner'
+
+    gate.decide_quarantine(store, project.id, item_id, gate.QUARANTINED, 'the staging mail server drops requests')
+    verdict = gate.judge(store, project, 'b4')
+    assert verdict.verdict == gate.RISKS and any(r.startswith('Quarantined as flaky') for r in verdict.risks)
+    gate.decide_quarantine(store, project.id, item_id, gate.KEPT)
+    assert gate.judge(store, project, 'b4').verdict == gate.NO_GO, 'kept, it counts again'
+    with pytest.raises(gate.Error):
+        gate.decide_quarantine(store, project.id, item_id, 'ignore')
+    assert [v.build for v in store.gates(project.id)] == ['b4'] * 3, 'every verdict is in the build history'
+
+
+def test_a_nightly_line_keeps_its_gate_and_its_testers_suite(home):
+    from ntests import health, runner
+    from ntests.models import Plan, RunOptions
+    store, project = home
+    plan = Plan(project_id=project.id, name='Nightly', steps=[RunOptions(agent='functional', values={'suite': 'smoke'})],
+                schedule='daily 02:00', gate=True, id='p1', created_at='2026-12-10T00:00:00')
+    store.save_plan(plan)
+    assert store.plan('p1').gate and store.plan('p1').steps[0].values == {'suite': 'smoke'}
+    agent = next(a for a in runner.agents.list_agents(store.settings(), False) if a.id == 'functional')
+    command, _ = runner.builtin_command(agent, store.settings(), project, store.plan('p1').steps[0], health.python_for(store.settings()))
+    assert command[command.index('--suite') + 1] == 'smoke'

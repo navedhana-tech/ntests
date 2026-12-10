@@ -337,7 +337,7 @@ class Site:
             id=number(o, 'id'), run=number(o, 'run'), goal=text(o, 'goal'), intent=text(o, 'intent'), page=text(o, 'page'),
             went_to=text(o, 'went_to'), reply=strings(o, 'reply'), tone=text(o, 'tone'), calls=strings(o, 'calls'),
             verdict=text(o, 'verdict'), explanation=text(o, 'explanation'),
-            fields=[names.get(k, k) for k in sorted(o['typed'])] if isinstance(o, dict) and isinstance(o.get('typed'), dict) else [])
+            fields=[names.get(k) or k for k in sorted(o['typed'])] if isinstance(o, dict) and isinstance(o.get('typed'), dict) else [])
             for o in newest_first]
 
     def data_flow(self) -> list[DataFlow]:

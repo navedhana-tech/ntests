@@ -17,7 +17,7 @@ from __future__ import annotations
 import io
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +50,7 @@ def difference(before: bytes, after: bytes, masks: list[list[int]]) -> tuple[flo
     if a.size != b.size:
         return 1.0, [0, 0, *b.size]
     blur = ImageFilter.GaussianBlur(1)
-    changed = ImageChops.difference(a.filter(blur), b.filter(blur)).convert('L').point(lambda v: 255 if v > 24 else 0)
+    changed = ImageChops.difference(a.filter(blur), b.filter(blur)).convert('L').point(lambda v: 255 if v > 24 else 0)  # pyright: ignore[reportOperatorIssue]
     count = changed.histogram()[255]
     if count < MIN_PIXELS:
         return 0.0, None
@@ -89,7 +89,7 @@ class Baselines:
         path.write_bytes(png)
         index = self._index()
         entry = index.setdefault(key, {})
-        entry[which] = {'at': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'build': build, 'change': change}
+        entry[which] = {'at': datetime.now(UTC).isoformat(timespec='seconds'), 'build': build, 'change': change}
         self._save(index)
 
     def decide(self, key: str, approve: bool, by: str = '') -> bool:

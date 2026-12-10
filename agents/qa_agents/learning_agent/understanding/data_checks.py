@@ -12,6 +12,7 @@ relevance or match words it doesn't show.
 
 from __future__ import annotations
 
+import itertools
 import re
 from typing import Any
 
@@ -29,7 +30,7 @@ def first_number(text: str) -> float | None:
 
 
 def in_order(values: list[Any]) -> bool:
-    pairs = list(zip(values, values[1:]))
+    pairs = list(itertools.pairwise(values))
     return all(a <= b for a, b in pairs) or all(a >= b for a, b in pairs)
 
 
@@ -77,4 +78,4 @@ class DataChecks:
 
     def summary(self, goals: dict[str, str]) -> list[str]:
         rows = self.db.execute('SELECT flow, kind, passed, detail FROM data_checks WHERE website = ? ORDER BY passed, run DESC LIMIT 10', (self.website,)).fetchall()
-        return [f"Data check ({'passed' if r['passed'] else 'FAILED'}): {goals.get(r['flow'], r['flow'])[:50]}: {r['detail'][:100]}" for r in rows]
+        return [f"Data check ({'passed' if r['passed'] else 'FAILED'}): {(goals.get(r['flow']) or r['flow'])[:50]}: {r['detail'][:100]}" for r in rows]
