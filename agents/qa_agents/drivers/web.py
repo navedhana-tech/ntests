@@ -1218,6 +1218,8 @@ class WebDriver(Driver):
         page = await self.session.get_current_page()
         if page is None:
             return 'none', []
+        if not await page.evaluate('() => /html/i.test(document.contentType)'):
+            return 'none', []  # a feed, an XML or JSON answer shown by the browser: no page for a person to use
         if source := axe_source():
             try:
                 if await page.evaluate('() => typeof window.axe') != 'object':
@@ -1247,7 +1249,7 @@ class WebDriver(Driver):
                 plain = await page.evaluate(UNFOCUSED_LOOK_JS)
             except Exception:
                 break
-            walked.append({'where': focused['where'], 'name': focused['name'], 'visible': focused['look'] != plain})
+            walked.append({'where': focused['where'], 'name': focused['name'], 'visible': focused.get('inside') or focused['look'] != plain})
         return walked
 
     async def web_vitals(self) -> dict[str, Any]:

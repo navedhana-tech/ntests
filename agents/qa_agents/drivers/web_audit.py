@@ -98,13 +98,19 @@ OWN_RULES_JS = r"""() => {
 }"""
 
 # The focused element's look, to compare with how it looks without the focus
-FOCUS_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === document.body) return null; const s = getComputedStyle(e);
+# How the focused control looks, then the same control without focus. Transitions are cut for each reading, so the style
+# read is where the change ends, not a frame of a fade (a focus ring that fades in or out was once read as no ring at all).
+# Focus that went into a frame or a component's own shadow tree is drawn in there, so the host is not judged ('inside')
+_LOOK = """const look = e => { const was = e.style.transition; e.style.transition = 'none'; const s = getComputedStyle(e);
+        const out = [s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? s.outlineStyle + s.outlineWidth + s.outlineColor : '', s.boxShadow, s.borderColor, s.backgroundColor, s.color, s.textDecorationLine].join('|');
+        e.style.transition = was; return out; };"""
+FOCUS_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === document.body) return null; """ + _LOOK + """
     const box = e.getBoundingClientRect();  // where it is tells two links of the same tag apart
+    const inside = /^(IFRAME|FRAME|OBJECT|EMBED)$/.test(e.tagName) || !!e.shadowRoot || e.tagName.includes('-');
     return JSON.stringify({where: (e.id ? '#' + e.id : e.tagName.toLowerCase() + (e.name ? `[name=${e.name}]` : '')) + `@${Math.round(box.left + scrollX)},${Math.round(box.top + scrollY)}`, name: (e.innerText || e.getAttribute('aria-label') || e.name || '').trim().slice(0, 60),
-        look: [s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? s.outlineStyle + s.outlineWidth + s.outlineColor : '', s.boxShadow, s.borderColor, s.backgroundColor, s.color, s.textDecorationLine].join('|')}); }"""
-UNFOCUSED_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === document.body) return null; e.blur(); const s = getComputedStyle(e);
-    const look = [s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? s.outlineStyle + s.outlineWidth + s.outlineColor : '', s.boxShadow, s.borderColor, s.backgroundColor, s.color, s.textDecorationLine].join('|');
-    return look; }"""  # Chrome's next Tab starts from the blurred element, so the walk goes on
+        inside, look: look(e)}); }"""
+UNFOCUSED_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === document.body) return null; """ + _LOOK + """
+    const was = e.style.transition; e.style.transition = 'none'; e.blur(); const plain = look(e); e.style.transition = was; return plain; }"""  # Chrome's next Tab starts from the blurred element, so the walk goes on
 
 # Core Web Vitals and weight of the open page, read once it has loaded: largest paint, layout shift, the slowest interaction
 # (one key press the driver made, as INP needs an interaction), first byte, and what was transferred

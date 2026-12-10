@@ -21,6 +21,7 @@ import contextlib
 import hashlib
 import json
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
@@ -422,6 +423,8 @@ class PlaywrightWebDriver(Driver):
     async def accessibility_violations(self) -> tuple[str, list[dict[str, Any]]]:
         from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, axe_source, with_stricter
 
+        if not await self.page.evaluate('() => /html/i.test(document.contentType)'):
+            return 'none', []  # a feed, an XML or JSON answer shown by the browser: no page for a person to use
         if source := axe_source():
             try:
                 if await self.page.evaluate('() => typeof window.axe') != 'object':
@@ -514,6 +517,20 @@ def _field_names(body: str | None) -> list[str]:
         return sorted({k for k, _v in parse_qsl(body, keep_blank_values=True)})
 
 
+def playwright_storage(storage_state: Any) -> dict[str, Any]:
+    """A session saved by the other web driver, as Playwright reads it. Chrome writes a partitioned cookie's partitionKey as
+    an object ({topLevelSite, hasCrossSiteAncestor}); Playwright wants the site as a string, and refuses the whole session
+    otherwise."""
+    state = storage_state if isinstance(storage_state, dict) else json.loads(Path(storage_state).read_text(encoding='utf-8'))
+    cookies = []
+    for cookie in state.get('cookies') or []:
+        key = cookie.get('partitionKey')
+        if isinstance(key, dict):
+            cookie = {**cookie, 'partitionKey': key.get('topLevelSite')} if key.get('topLevelSite') else {k: v for k, v in cookie.items() if k != 'partitionKey'}
+        cookies.append(cookie)
+    return {**state, 'cookies': cookies}
+
+
 async def start_playwright_driver(url: str, gate: Any, *, browser: str = 'firefox', headless: bool = True, device: dict[str, Any] | None = None,
                                   locale: str | None = None, timezone: str | None = None, storage_state: Any = None, allow_forms: bool = False,
                                   upload_files: list[str] | None = None, downloads_path: Any = None, pace: str | None = None) -> PlaywrightWebDriver:
@@ -540,7 +557,7 @@ async def start_playwright_driver(url: str, gate: Any, *, browser: str = 'firefo
         if timezone:
             options['timezone_id'] = timezone
         if storage_state:
-            options['storage_state'] = str(storage_state) if not isinstance(storage_state, dict) else storage_state
+            options['storage_state'] = playwright_storage(storage_state)
         context = await launched.new_context(**options)
         page = await context.new_page()
         driver = PlaywrightWebDriver(browser, context, page, gate, allow_forms=allow_forms, upload_files=upload_files,

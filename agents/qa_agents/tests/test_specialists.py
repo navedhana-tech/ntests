@@ -219,3 +219,33 @@ def test_axe_is_joined_by_the_stricter_label_reading_on_what_it_did_not_report()
     joined = with_stricter(axe, own)
     assert joined[:2] == axe and joined[2] == {'id': 'label', 'nodes': [{'target': ['#email']}]}, 'only labels, only what axe missed'
     assert with_stricter(axe, []) == axe
+
+
+def test_a_focus_ring_that_fades_in_is_seen():
+    """Bootstrap-like fields fade their focus ring in and out: read mid-fade, focused and plain looked alike."""
+    import asyncio
+    import json
+
+    from playwright.async_api import async_playwright
+
+    from qa_agents.drivers.web_audit import FOCUS_LOOK_JS, UNFOCUSED_LOOK_JS
+
+    page_html = ('<style>input{transition:box-shadow .5s,border-color .5s;border:1px solid #ccc}'
+                 'input:focus{box-shadow:0 0 0 4px #88f;border-color:#00f;outline:none}</style><input id="a"><iframe id="f"></iframe>')
+
+    async def look():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.set_content(page_html)
+            await page.keyboard.press('Tab')
+            focused = json.loads(await page.evaluate(FOCUS_LOOK_JS))
+            plain = await page.evaluate(UNFOCUSED_LOOK_JS)
+            await page.focus('#f')
+            framed = json.loads(await page.evaluate(FOCUS_LOOK_JS))
+            await browser.close()
+            return focused, plain, framed
+
+    focused, plain, framed = asyncio.run(look())
+    assert focused['look'] != plain, 'the ring is read where the fade ends'
+    assert framed['inside'] and not focused['inside']

@@ -282,9 +282,13 @@ async def run_api_case(case: TestCase, session: Session, attempt: int = 1, numbe
     steps: list[str] = []
     network: list[str] = []
     errors: list[str] = []
+    walls: list[str] = []
 
     def result(status: str, actual: str, check: str = '') -> CaseResult:
         broke = list(errors)
+        if walls and status in (FAILED, INCONCLUSIVE):
+            # Turned away before the site saw it: a gap to close with the client (allow the test's address), not a verdict
+            actual, status = f'not tested: {walls[0]}; the site needs to let the tests through (an allowed address or a test key) | {actual}', BLOCKED
         if broke and status in (PASSED, FAILED):
             actual, status = f"the site broke: {'; '.join(broke)} | {actual}", FAILED
         return CaseResult(case_id=case.id, title=case.title, kind=case.kind, weight=case.weight, status=status, expected=case.expected,
@@ -301,9 +305,11 @@ async def run_api_case(case: TestCase, session: Session, attempt: int = 1, numbe
         status = call.get('status')
         steps.append(f"{method} {path}{' with no session' if signed_out else ''}" + (f' sending {json.dumps(body)[:200]}' if body else '')
                      + f' -> {status if status is not None else call.get("refused") or "no answer"}')
+        if call.get('walled'):
+            walls.append(call['walled'])
         if status is not None:
             network.append(f"{method} {urlsplit(call['url']).path} {status}")
-            if status >= 500:
+            if status >= 500 and not call.get('walled'):
                 errors.append(f"HTTP {status} {call['url']}")
             for what in leaks(call.get('answer', '')):
                 errors.append(f"Leak: {what} in the answer to {method} {page_type_of(urlsplit(call['url']).path)}")
