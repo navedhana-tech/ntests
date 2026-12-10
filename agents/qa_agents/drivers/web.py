@@ -1218,7 +1218,7 @@ class WebDriver(Driver):
         page = await self.session.get_current_page()
         if page is None:
             return 'none', []
-        if not await page.evaluate(SHOWN_PAGE_JS):
+        if str(await page.evaluate(SHOWN_PAGE_JS)).lower() != 'true':  # this driver answers in text: 'False' is no page
             return 'none', []  # an XML or JSON answer, or an empty one, shown by the browser: no page for a person to use
         if source := axe_source():
             try:

@@ -254,3 +254,33 @@ def test_a_focus_ring_that_fades_in_is_seen():
     assert scripted[0] != scripted[1], 'a focus class a script removes a moment after blur'
     assert focused['look'] != plain, 'the ring is read where the fade ends'
     assert framed['inside'] and not focused['inside']
+
+
+def test_only_a_page_for_a_person_is_audited():
+    import asyncio
+
+    from playwright.async_api import async_playwright
+
+    from qa_agents.drivers.web_audit import SHOWN_PAGE_JS
+
+    async def shown(html):
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.set_content(html)
+            answer = await page.evaluate(SHOWN_PAGE_JS)
+            await browser.close()
+            return answer
+
+    assert asyncio.run(shown('<h1>Hi</h1><p>Text</p>'))
+    assert asyncio.run(shown('<custom-card>x</custom-card>')), 'a custom element is a page'
+    assert not asyncio.run(shown('')), 'nothing shown'
+    assert not asyncio.run(shown('<wsdl:definitions><wsdl:types>t</wsdl:types></wsdl:definitions>')), 'XML read as HTML'
+    assert not asyncio.run(shown('<application><resources><resource path="/x"/></resources></application>'))
+
+
+def test_every_page_script_is_one_the_main_web_driver_takes():
+    """browser-use's evaluate refuses anything but a plain arrow, so an async one made the focus walk find nothing, silently."""
+    from qa_agents.drivers import web_audit
+    scripts = {k: v for k, v in vars(web_audit).items() if k.endswith('_JS') and isinstance(v, str)}
+    assert scripts and all(v.startswith('(') and '=>' in v for v in scripts.values()), [k for k, v in scripts.items() if not v.startswith('(')]

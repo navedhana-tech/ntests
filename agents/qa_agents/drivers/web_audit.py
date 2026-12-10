@@ -47,7 +47,12 @@ AXE_RUN_JS = """() => axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a
             nodes: v.nodes.slice(0, 5).map(n => ({target: n.target.map(String), summary: (n.failureSummary || '').slice(0, 200)}))})));
     })"""
 
-SHOWN_PAGE_JS = "() => /html/i.test(document.contentType) && !!document.body && (document.body.innerText.trim() !== '' || document.body.children.length > 0)"
+# A page for a person: HTML with something in it. XML a server sent with no type is read by the browser as HTML made only of
+# elements HTML doesn't know (wsdl:definitions, a WADL's resources), so that is no page either
+SHOWN_PAGE_JS = """() => { if (!/html/i.test(document.contentType) || !document.body) return false;
+    const all = [...document.body.querySelectorAll('*')];
+    if (!all.length) return document.body.innerText.trim() !== '';
+    return !all.every(e => e instanceof HTMLUnknownElement); }"""
 
 STRICTER = ('label',)  # axe takes a placeholder for a field's label; one that vanishes on typing is no label (WCAG 3.3.2)
 
@@ -112,9 +117,10 @@ FOCUS_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === doc
     return JSON.stringify({where: (e.id ? '#' + e.id : e.tagName.toLowerCase() + (e.name ? `[name=${e.name}]` : '')) + `@${Math.round(box.left + scrollX)},${Math.round(box.top + scrollY)}`, name: (e.innerText || e.getAttribute('aria-label') || e.name || '').trim().slice(0, 60),
         inside, look: look(e)}); }"""
 # A script may restyle on blur a moment later (Vue and React set a focus class on their next tick), so the plain look waits for it
-UNFOCUSED_LOOK_JS = """async () => { const e = document.activeElement; if (!e || e === document.body) return null; """ + _LOOK + """
-    const was = e.style.transition; e.style.transition = 'none'; e.blur(); await new Promise(r => setTimeout(r, 80));
-    const plain = look(e); e.style.transition = was; return plain; }"""  # Chrome's next Tab starts from the blurred element, so the walk goes on
+# Written as () => a promise: the main web driver takes only a plain arrow, and awaits what it returns
+UNFOCUSED_LOOK_JS = """() => new Promise(done => { const e = document.activeElement; if (!e || e === document.body) return done(null); """ + _LOOK + """
+    const was = e.style.transition; e.style.transition = 'none'; e.blur();
+    setTimeout(() => { const plain = look(e); e.style.transition = was; done(plain); }, 80); })"""  # Chrome's next Tab starts from the blurred element, so the walk goes on
 
 # Core Web Vitals and weight of the open page, read once it has loaded: largest paint, layout shift, the slowest interaction
 # (one key press the driver made, as INP needs an interaction), first byte, and what was transferred
