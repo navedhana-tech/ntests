@@ -33,7 +33,7 @@ export function Tickets() {
   };
   return (
     <div className="page page-wide">
-      <PageHeader title="Bug board" subtitle="What the team filed, with its evidence, for you to decide. A ticket isn't a judged bug yet: a flow can fail because an agent misread the page." />
+      <PageHeader title="Bugs" subtitle="What the team filed, with its evidence, for you to decide. A ticket isn't a judged bug yet: a flow can fail because an agent misread the page." />
       {error ? <ErrorBox message={error} /> : !tickets ? <Loading /> : <Board tickets={tickets} showClient onTriage={triage} />}
     </div>
   );

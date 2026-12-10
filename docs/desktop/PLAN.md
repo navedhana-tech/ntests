@@ -96,6 +96,17 @@ Status: **Built** works end to end now. **Next** is planned for the following it
 - Built: New client asks what to test: Web today; Android, iOS and Desktop app shown as coming later.
 - Next: ask the gate for a verdict from the app (needs a `judge_release` command in the backend).
 
+### One app for three kinds of user (redesign)
+- Built: "View as" Client, Project manager or Developer in the title bar, remembered. It changes what the app leads
+  with (menu order, Home, a client's tabs), never what anyone may do: every screen stays reachable.
+- Built: Home per view. Client: each site's release status, its three areas, open bugs by severity, the report.
+  Project manager: what waits on you, each test plan's progress, release readiness, the team now, what's scheduled.
+  Developer: bugs to fix across clients, work orders, the CI commands for `ntests run` and `ntests gate`.
+- Built: a client's Overview tab: the verdict, the three areas, what waits on you here, and the five steps to a release
+  with the next one as a button. Settings moved to its own tab. Tabs ordered per view.
+- Built: plainer names: Floor is the Live office (Home took its place), Lines are Pipelines, Bug board is Bugs.
+- Built: "How ntests works": the words and where each kind of user starts, on first open and from the ? button.
+
 ### CLI (same core)
 - Built: `ntests doctor`, `ntests project list|add|remove`, `ntests run <project>` (streams the same events),
   `ntests findings <project>`, `ntests report <project> [-o file]`.

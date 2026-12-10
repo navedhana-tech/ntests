@@ -58,3 +58,9 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 51-coverage-specialists.jpg | Coverage by question: does it work, is it good to use (accessibility, speed, visual, security), does it work everywhere (browsers, phones, languages), with each specialist's last work order and open tickets (demo data) |
 | 52-release-go-with-risks.jpg | An earlier build picked in the Release tab: Go with risks (demo data) |
 | 53-new-client-platforms.jpg | New client: Web, with Android, iOS and Desktop app shown as coming later |
+| 54-home-client.jpg | Redesign, Home as a client: each site led by whether it can be released, its three areas (works, good to use, everywhere), open bugs, report (demo data) |
+| 55-home-project-manager.jpg | Home as a project manager: what waits on you, each test plan's requirements as a bar, release readiness, the team now, coming up (demo data) |
+| 56-home-developer.jpg | Home as a developer: bugs to fix across clients, most severe first, the work orders, and the CI commands (demo data) |
+| 57-client-overview-light.jpg | A client's new Overview (light): release status, the three areas, what waits on you, the five steps to a release with the next one lit, open bugs (demo data) |
+| 58-client-overview-developer.jpg | The same Overview as a developer: bugs first, tabs ordered Bugs, Work orders, Site map (demo data) |
+| 59-how-ntests-works.jpg | "How ntests works": shown on first open and from the ? button, with where each kind of user starts and the words |

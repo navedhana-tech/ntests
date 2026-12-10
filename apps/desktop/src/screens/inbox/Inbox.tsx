@@ -29,7 +29,7 @@ export function Inbox() {
           <h2 className="section-title" id="lately">Lately</h2>
           {live.notifications.length > 0 && <Button small kind="ghost" onClick={live.clearNotifications}><Trash2 size={13} /> Clear</Button>}
         </div>
-        {live.notifications.length === 0 ? <p className="muted">Nothing yet. Work orders that end, lines and regressions show here.</p> : (
+        {live.notifications.length === 0 ? <p className="muted">Nothing yet. Work orders that end, pipelines and regressions show here.</p> : (
           <ul className="bell-list inbox-list">
             {live.notifications.map((n) => (
               <li key={n.id}>

@@ -1,6 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
-import { Activity, Bug, Circle, ClipboardList, Factory, FolderPlus, Inbox as InboxIcon, LayoutGrid, ListOrdered, Search, Settings as SettingsIcon, Users } from "lucide-react";
+import { Activity, Bug, Circle, ClipboardList, Factory, FolderPlus, Home as HomeIcon, Inbox as InboxIcon, LayoutGrid, ListOrdered, Search, Settings as SettingsIcon, Users, type LucideIcon } from "lucide-react";
+import { VIEWS, useViewAsState, type ViewAs } from "./viewAs";
+import { Guide } from "./Guide";
+import { HelpCircle } from "lucide-react";
 import { api, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { atAGlance, useLive, type Live } from "../screens/floor/live";
@@ -24,6 +27,45 @@ interface AppContext {
   openNewProject: () => void;
   /** Who is working on what right now and what waits on you: the Floor, the Inbox and the counts */
   live: Live;
+  /** Who is looking, which decides what each screen leads with */
+  viewAs: ViewAs;
+  setViewAs: (v: ViewAs) => void;
+}
+
+interface NavEntry { to: string; label: string; icon: LucideIcon; end?: boolean; count?: boolean }
+const NAV: Record<string, NavEntry> = {
+  home: { to: "/", label: "Home", icon: HomeIcon, end: true },
+  inbox: { to: "/inbox", label: "Inbox", icon: InboxIcon, count: true },
+  clients: { to: "/clients", label: "Clients", icon: LayoutGrid },
+  projects: { to: "/clients", label: "Your projects", icon: LayoutGrid },
+  bugs: { to: "/tickets", label: "Bugs", icon: Bug },
+  office: { to: "/floor", label: "Live office", icon: Factory },
+  team: { to: "/team", label: "Team", icon: Users },
+  pipelines: { to: "/lines", label: "Pipelines", icon: ListOrdered },
+  runs: { to: "/runs", label: "Work orders", icon: ClipboardList },
+};
+/** Each kind of user's menu, most used first; anything left out is still a click away from the screens that link to it. */
+const MENU: Record<ViewAs, string[][]> = {
+  client: [["home", "projects", "bugs"], ["team"]],
+  manager: [["home", "inbox", "clients", "bugs"], ["office", "team", "pipelines", "runs"]],
+  developer: [["home", "inbox", "bugs", "runs"], ["clients", "pipelines", "team", "office"]],
+};
+
+/** Who is looking: changes what the app leads with. */
+function ViewSwitch({ value, onChange }: { value: ViewAs; onChange: (v: ViewAs) => void }) {
+  return (
+    <div className="view-switch" role="radiogroup" aria-label="View as">
+      <span className="view-switch-label">View as</span>
+      {(Object.keys(VIEWS) as ViewAs[]).map((v) => {
+        const Icon = VIEWS[v].icon;
+        return (
+          <button key={v} role="radio" aria-checked={value === v} className={value === v ? "active" : ""} onClick={() => onChange(v)} title={VIEWS[v].wants}>
+            <Icon size={14} /> {VIEWS[v].label}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 const Ctx = createContext<AppContext | null>(null);
@@ -56,6 +98,7 @@ export function Shell() {
   const theme = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(() => !localStorage.getItem("ntests.guideSeen"));
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [health, setHealth] = useState<Health | null>();
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -102,7 +145,9 @@ export function Shell() {
   const live = useLive(projects);
   const waiting = atAGlance(live.needs).length;
   const model = health?.checks.find((c) => c.name === "Model");
-  const value: AppContext = { projects, reloadProjects, health, reloadHealth, toast, openNewProject: () => setNewProject(true), live };
+  const [viewAs, setViewAs] = useViewAsState();
+  const value: AppContext = { projects, reloadProjects, health, reloadHealth, toast, openNewProject: () => setNewProject(true), live, viewAs, setViewAs };
+  const client = viewAs === "client";
 
   return (
     <Ctx.Provider value={value}>
@@ -114,24 +159,30 @@ export function Shell() {
             <Search size={14} /> <span className="grow">Go to a client, screen or action</span> <kbd>Ctrl K</kbd>
           </button>
           <div className="titlebar-right">
+            <ViewSwitch value={viewAs} onChange={setViewAs} />
+            <button className="icon-btn" onClick={() => setGuideOpen(true)} title="How ntests works" aria-label="How ntests works"><HelpCircle size={17} /></button>
             <NotificationBell unread={live.unread} />
             <ThemeButton choice={theme.choice} cycle={theme.cycle} />
           </div>
         </header>
         <nav className="sidebar" aria-label="Main">
-          <NavLink to="/" end className="nav-item"><Factory size={16} /> Floor</NavLink>
-          <NavLink to="/inbox" className="nav-item">
-            <InboxIcon size={16} /> <span className="grow">Inbox</span>
-            {waiting > 0 && <span className="nav-count" aria-label={`${waiting} waiting on you`}>{waiting}</span>}
-          </NavLink>
-          <NavLink to="/clients" className="nav-item"><LayoutGrid size={16} /> Clients</NavLink>
-          <NavLink to="/tickets" className="nav-item"><Bug size={16} /> Bug board</NavLink>
-          <NavLink to="/team" className="nav-item"><Users size={16} /> Team</NavLink>
-          <NavLink to="/lines" className="nav-item"><ListOrdered size={16} /> Lines</NavLink>
-          <NavLink to="/runs" className="nav-item"><ClipboardList size={16} /> Work orders</NavLink>
+          {MENU[viewAs].map((group, g) => (
+            <div key={g} className="nav-group">
+              {group.map((id) => {
+                const n = NAV[id];
+                const Icon = n.icon;
+                return (
+                  <NavLink key={id} to={n.to} end={n.end} className="nav-item">
+                    <Icon size={16} /> <span className="grow">{n.label}</span>
+                    {n.count && waiting > 0 && <span className="nav-count" aria-label={`${waiting} waiting on you`}>{waiting}</span>}
+                  </NavLink>
+                );
+              })}
+            </div>
+          ))}
           <div className="nav-section">
-            <span>Clients</span>
-            <button className="icon-btn" title="New client" aria-label="New client" onClick={() => setNewProject(true)}><FolderPlus size={15} /></button>
+            <span>{client ? "Projects" : "Clients"}</span>
+            {!client && <button className="icon-btn" title="New client" aria-label="New client" onClick={() => setNewProject(true)}><FolderPlus size={15} /></button>}
           </div>
           <div className="nav-projects">
             {projects.length === 0 && <p className="nav-empty">No clients yet.</p>}
@@ -170,6 +221,7 @@ export function Shell() {
       )}
       {paletteOpen && <Palette projects={projects} onClose={() => setPaletteOpen(false)} actions={{ newProject: () => setNewProject(true), toggleTheme: theme.cycle, shortcuts: () => setHelpOpen(true) }} />}
       {helpOpen && <ShortcutsHelp onClose={() => setHelpOpen(false)} />}
+      {guideOpen && <Guide viewAs={viewAs} onClose={() => { setGuideOpen(false); localStorage.setItem("ntests.guideSeen", "1"); }} />}
       <CloseGuard />
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className={`toast toast-${t.tone}`}>{t.text}</div>)}

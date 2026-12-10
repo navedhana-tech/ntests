@@ -147,13 +147,13 @@ export function WorkOrder() {
     <div className="page page-run">
       <PageHeader
         title={<><button className="icon-btn" onClick={() => navigate(`/p/${project.id}`)} aria-label="Back to the client"><ArrowLeft size={16} /></button> {project.name} <RunStatusBadge status={run.status} /></>}
-        subtitle={<>{plan ? `Line ${plan.name}` : job ? "Job" : "Work order"} · {me.title} · started {new Date(run.startedAt).toLocaleString()} · {duration(run.startedAt, run.endedAt)}</>}
+        subtitle={<>{plan ? `Pipeline ${plan.name}` : job ? "Job" : "Work order"} · {me.title} · started {new Date(run.startedAt).toLocaleString()} · {duration(run.startedAt, run.endedAt)}</>}
         actions={running ? <Button kind="danger" onClick={stop} busy={stopping}><Square size={13} /> Stop {me.title}</Button> :
           learner ? <Button onClick={() => navigate(`/p/${project.id}`)}>See what the analyst learned</Button> :
           <Button onClick={openTickets}>See the bug tickets</Button>}
       />
       {job && (
-        <div className="lanes" role="tablist" aria-label={plan ? "Stations of the line" : "Staff on this job"}>
+        <div className="lanes" role="tablist" aria-label={plan ? "Steps of the pipeline" : "Staff on this job"}>
           <button role="tab" aria-selected={everyone} className={`lane${everyone ? " on" : ""}`} onClick={() => { setEveryone(true); setTab("thread"); }}>
             <Users size={14} /> Everyone
           </button>
@@ -198,7 +198,7 @@ export function WorkOrder() {
               {learner && <><dt>Visits</dt><dd>{run.visits}, up to {run.actions} actions each</dd></>}
               <dt>Browser</dt><dd>{run.headless ? "Hidden" : "Visible"}</dd>
               <dt>Forms</dt><dd>{run.allowForms ? "May send, with test data" : "Fills, never sends"}</dd>
-              {plan && <><dt>Line</dt><dd>{plan.name}, station {detail.group.findIndex((r) => r.id === run.id) + 1} of {plan.steps.length}</dd></>}
+              {plan && <><dt>Pipeline</dt><dd>{plan.name}, station {detail.group.findIndex((r) => r.id === run.id) + 1} of {plan.steps.length}</dd></>}
             </dl>
           </div>
           <div className="card">

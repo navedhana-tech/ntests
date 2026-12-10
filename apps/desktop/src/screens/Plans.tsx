@@ -54,7 +54,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
     try {
       const schedule = kind === "" ? "" : kind === "hourly" ? "hourly" : `${kind} ${time}`;
       await api.savePlan({ id: plan?.id ?? "", projectId: project.id, name, steps, schedule, stopOnFailure, lastStartedAt: null, createdAt: "" });
-      toast(`Saved line ${name}`, "pass");
+      toast(`Saved pipeline ${name}`, "pass");
       onSaved();
       onClose();
     } catch (e) {
@@ -67,13 +67,13 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
   return (
     <Modal
       wide
-      title={plan ? `Edit line ${plan.name}` : "New line"}
+      title={plan ? `Edit pipeline ${plan.name}` : "New pipeline"}
       onClose={onClose}
       footer={
         <>
           {error && <span className="field-error grow selectable">{error}</span>}
           <Button kind="ghost" onClick={onClose}>Cancel</Button>
-          <Button kind="primary" onClick={save} busy={busy} disabled={!name.trim() || !steps.length}>Save line</Button>
+          <Button kind="primary" onClick={save} busy={busy} disabled={!name.trim() || !steps.length}>Save pipeline</Button>
         </>
       }
     >
@@ -105,7 +105,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
         )}
         <h3 className="form-section">When</h3>
         <div className="form-row">
-          <Field label="Schedule" hint="The line starts while ntests is open, in the tray too. For a server, call ntests plan run from cron or CI.">
+          <Field label="Schedule" hint="The pipeline starts while ntests is open, in the tray too. For a server, call ntests plan run from cron or CI.">
             <select className="input" value={kind} onChange={(e) => setKind(e.target.value)}>
               <option value="">By hand only</option>
               <option value="hourly">Every hour</option>
@@ -119,7 +119,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
             </Field>
           )}
         </div>
-        <Toggle checked={stopOnFailure} onChange={setStopOnFailure} label="Stop the line when a station fails" hint="Turned off, the next stations work anyway." />
+        <Toggle checked={stopOnFailure} onChange={setStopOnFailure} label="Stop the pipeline when a step fails" hint="Turned off, the next stations work anyway." />
       </div>
     </Modal>
   );
@@ -159,11 +159,11 @@ export function PlansTab({ project }: { project: Project }) {
   return (
     <div className="stack">
       <div className="toolbar">
-        <p className="muted grow">A line passes the job from one staff member to the next, like the Site analyst learning the site, then the Functional tester testing it. Start it by hand, on a schedule, or from CI with <code>ntests plan run</code>.</p>
-        <Button kind="primary" onClick={() => setEditing("new")}><Plus size={15} /> New line</Button>
+        <p className="muted grow">A pipeline passes the job from one staff member to the next, like the Site analyst learning the site, then the Functional tester testing it. Start it by hand, on a schedule, or from CI with <code>ntests plan run</code>.</p>
+        <Button kind="primary" onClick={() => setEditing("new")}><Plus size={15} /> New pipeline</Button>
       </div>
       {!data?.length ? (
-        <Empty icon={<ListOrdered size={28} />} title="No lines yet">Save the staff you put on a job together, in order, and start them with one click or every night.</Empty>
+        <Empty icon={<ListOrdered size={28} />} title="No pipelines yet">Save the staff you put on a job together, in order, and start them with one click or every night.</Empty>
       ) : data.map((plan) => (
         <LineCard key={plan.id} plan={plan} busy={busy === plan.id} confirmDelete={confirm === plan.id}
           onRun={() => run(plan)} onEdit={() => setEditing(plan)} onDelete={() => remove(plan)} />

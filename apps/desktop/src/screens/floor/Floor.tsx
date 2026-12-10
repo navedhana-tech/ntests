@@ -29,7 +29,7 @@ function OnJob({ w, client, asking }: { w: Watched; client: string; asking: bool
   const learner = run.agentId === "learning";
   return (
     <button className="on-job" onClick={() => navigate(`/runs/${run.id}`)}>
-      <span className="on-job-client">{client}{plan && <span className="muted small"> · line {plan.name}</span>}</span>
+      <span className="on-job-client">{client}{plan && <span className="muted small"> · pipeline {plan.name}</span>}</span>
       <span className="on-job-says selectable">"{asking ? "Waiting for your OK" : nowDoing(last)}"</span>
       <span className="muted small">
         {learner && `visit ${Math.max(visit, 1)}/${run.visits} · `}{duration(run.startedAt)}
@@ -50,7 +50,7 @@ function Staff({ agent, live, now }: { agent: Agent; live: Live; now: number }) 
   return (
     <StaffCard role={role} state={state} dim={state === "off"}>
       {jobs.map((w) => <OnJob key={w.detail.run.id} w={w} client={client(w.detail.run.projectId)} asking={askingRuns.has(w.detail.run.id)} />)}
-      {line && <p className="small">{client(line.w.detail.run.projectId)}, line {line.w.detail.plan?.name}: starts when the {roleOf(line.before).title} is done.</p>}
+      {line && <p className="small">{client(line.w.detail.run.projectId)}, pipeline {line.w.detail.plan?.name}: starts when the {roleOf(line.before).title} is done.</p>}
       {state === "cant_work" && <p className="small selectable">{broken ? "Their agent.json can't be read." : failing ? <><strong>{failing.name}</strong>: {failing.fix || failing.detail}</> : "A ready check fails."}</p>}
       {(state === "free" || state === "off") && (
         last ? (
@@ -115,7 +115,7 @@ export function Floor() {
 
   return (
     <div className="page">
-      <PageHeader title="Floor" subtitle="What your team is doing right now, and what waits on you."
+      <PageHeader title="Live office" subtitle="What your team is doing right now, and what waits on you."
         actions={projects.length === 0 ? <Button kind="primary" onClick={openNewProject}><Plus size={15} /> Take on a client</Button> : undefined} />
       <SetupCard />
       <section aria-labelledby="needs-you">

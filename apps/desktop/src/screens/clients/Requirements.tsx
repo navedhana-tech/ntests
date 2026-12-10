@@ -140,7 +140,7 @@ export function Requirements({ project }: { project: Project }) {
         <p className="selectable">{plan.said}</p>
         {plan.status === "signed_off" && !plan.endedAt && (
           <div className="banner banner-info">
-            <Radio size={15} /> The team is on it, as a line on the Lines tab. I'll mark each requirement when their work comes back. <button className="link" onClick={() => navigate(`/runs/${plan.groupId}`)}>Watch the job</button>
+            <Radio size={15} /> The team is on it, as a pipeline on the Pipelines tab. I'll mark each requirement when their work comes back. <button className="link" onClick={() => navigate(`/runs/${plan.groupId}`)}>Watch the job</button>
           </div>
         )}
         {plan.endedAt && (

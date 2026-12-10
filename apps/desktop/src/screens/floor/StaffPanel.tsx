@@ -118,7 +118,7 @@ export function StaffPanel({ role, agent, manager, staff, live, onClose }: {
         {!runId && tab !== "history" && <p className="muted small">No work orders yet. {role.does}</p>}
         {detail && tab === "now" && (
           <div className="stack">
-            <p><strong>{client(detail.run.projectId)}</strong>{detail.plan && <span className="muted small"> · line {detail.plan.name}</span>}</p>
+            <p><strong>{client(detail.run.projectId)}</strong>{detail.plan && <span className="muted small"> · pipeline {detail.plan.name}</span>}</p>
             <p className="selectable">{running ? (staff?.state === "waiting_you" ? "Waiting for your OK: see Conversation." : nowDoing(last)) : `Last work order, ${timeAgo(detail.run.endedAt ?? detail.run.startedAt)}: ${detail.run.summary || detail.run.status}`}</p>
             <p className="small muted">{running ? `Working for ${duration(detail.run.startedAt)}` : `Took ${duration(detail.run.startedAt, detail.run.endedAt)}`}</p>
             <dl className="staff-progress">

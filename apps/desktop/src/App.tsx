@@ -1,6 +1,7 @@
 import { HashRouter, Navigate, Route, Routes } from "react-router";
 import { Shell } from "./components/Shell";
 import { Floor } from "./screens/floor/Floor";
+import { Dashboard } from "./screens/home/Dashboard";
 import { Home } from "./screens/Home";
 import { Inbox } from "./screens/inbox/Inbox";
 import { Lines } from "./screens/lines/Lines";
@@ -16,7 +17,8 @@ export default function App() {
     <HashRouter>
       <Routes>
         <Route element={<Shell />}>
-          <Route index element={<Floor />} />
+          <Route index element={<Dashboard />} />
+          <Route path="floor" element={<Floor />} />
           <Route path="clients" element={<Home />} />
           <Route path="inbox" element={<Inbox />} />
           <Route path="tickets" element={<Tickets />} />

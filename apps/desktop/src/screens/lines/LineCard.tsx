@@ -94,7 +94,7 @@ export function LineCard({ plan, client, busy, confirmDelete, onRun, onEdit, onD
           );
         })}
       </ol>
-      {job.length > 0 && !going && <span className="small muted">Lights show how the line last went.</span>}
+      {job.length > 0 && !going && <span className="small muted">Lights show how the pipeline last went.</span>}
     </article>
   );
 }

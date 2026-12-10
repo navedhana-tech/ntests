@@ -30,7 +30,7 @@ export function SetupCard() {
   );
 }
 
-function Welcome() {
+export function Welcome() {
   const { openNewProject, health } = useApp();
   const steps = [
     { done: !!health?.ready, title: "Set up your team", text: "Point ntests at the agents folder and its Python in Settings." },
@@ -91,14 +91,15 @@ function ProjectCard({ summary }: { summary: ProjectSummary }) {
 }
 
 export function Home() {
-  const { projects, openNewProject } = useApp();
+  const { projects, openNewProject, viewAs } = useApp();
+  const client = viewAs === "client";
   const running = projects.filter((p) => p.running);
   return (
     <div className="page">
       <PageHeader
-        title="Clients"
-        subtitle="Each client is one website your team learns and tests."
-        actions={projects.length > 0 && <Button kind="primary" onClick={openNewProject}><Plus size={15} /> New client</Button>}
+        title={client ? "Your projects" : "Clients"}
+        subtitle={client ? "Each website the testing team works on for you." : "Each client is one website your team learns and tests."}
+        actions={projects.length > 0 && !client && <Button kind="primary" onClick={openNewProject}><Plus size={15} /> New client</Button>}
       />
       <SetupCard />
       {running.length > 0 && (
