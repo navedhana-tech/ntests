@@ -5,13 +5,12 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { ArrowRight, Bug, CalendarClock, Copy, Download, FileText, Globe, Play, Radio, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, Terminal } from "lucide-react";
+import { ArrowRight, Bug, CalendarClock, Copy, Download, FileText, Globe, Plus, Radio, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, Terminal } from "lucide-react";
 import { api } from "../../api/client";
 import type { Finding, ProjectSummary, ReleaseVerdict, TestPlan } from "../../api/types";
 import { PageHeader, useApp } from "../../components/Shell";
 import { useRole } from "../../components/staff";
 import { Badge, Button, RunStatusBadge, timeAgo } from "../../components/ui";
-import { VIEWS } from "../../components/viewAs";
 import { atAGlance, nextStart } from "../floor/live";
 import { NeedsList } from "../floor/Needs";
 import { SetupCard, Welcome } from "../Home";
@@ -332,13 +331,12 @@ export function Dashboard() {
   const notReady = projects.filter((p) => known?.[p.project.id]?.verdict?.verdict === "no_go").length;
   const bugs = projects.reduce((n, p) => n + p.openFindings, 0);
   const running = projects.filter((p) => p.running).length;
-  const Icon = VIEWS[viewAs].icon;
   return (
     <div className="page">
       <PageHeader
         title={s.title}
-        subtitle={<><Icon size={13} /> {s.subtitle}</>}
-        actions={viewAs !== "client" && projects.length > 0 && <Button kind="primary" onClick={openNewProject}><Play size={15} /> New project</Button>}
+        subtitle={s.subtitle}
+        actions={viewAs !== "client" && projects.length > 0 && <Button kind="primary" onClick={openNewProject}><Plus size={15} /> New project</Button>}
       />
       <SetupCard />
       {projects.length === 0 ? <Welcome /> : (

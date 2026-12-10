@@ -31,7 +31,7 @@ function Verdict({ v }: { v: ReleaseVerdict }) {
   return (
     <div className="stack">
       <section className={`card release-call release-${c.tone}`} aria-label={`Build ${v.build}: ${c.label}`}>
-        <Icon size={34} className={`tone-${c.tone}`} />
+        <Icon size={22} className={`tone-${c.tone}`} />
         <div className="grow">
           <div className="release-word">{c.label} <span className="muted">· build {v.build}</span></div>
           <p className="muted">{c.says}</p>

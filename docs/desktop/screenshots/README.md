@@ -67,3 +67,7 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 60-projects-new-words.jpg | Projects (was Clients): each website is a project, with its new bugs and latest release verdict (demo data) |
 | 61-test-runs.jpg | Test runs (was Work orders): every job the team took on, newest first (demo data) |
 | 62-bugs-board.jpg | A project's Bugs board (was Bug tickets): New, Not a bug, Fixed (demo data) |
+| 63-restyle-home-dark.jpg | The calmer look: neutral greys, one blue accent, primary buttons in the text colour, no coloured bars (demo data) |
+| 64-restyle-overview-dark.jpg | A project's Overview in the calmer look: status dots in place of coloured top bars (demo data) |
+| 65-restyle-home-light.jpg | Home in the light theme (demo data) |
+| 66-restyle-bugs-light.jpg | The Bugs board in the light theme: severity shows on the badge only (demo data) |

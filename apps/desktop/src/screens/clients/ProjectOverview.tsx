@@ -49,7 +49,7 @@ export function ProjectOverview({ project, summary, tickets, runs, onTab, onStar
     { done: !!summary?.overview?.visits, icon: <Compass size={16} />, title: "Map the site", text: "The Site analyst reads each page and tries what it offers.", action: "Start", go: onStart },
     { done: !!plan.data, icon: <ListChecks size={16} />, title: "Plan from requirements", text: "Paste what must work; the Project manager plans who tests what.", action: "Add requirements", go: () => onTab("requirements") },
     { done: done.size > 2, icon: <ClipboardList size={16} />, title: "Test it all", text: "Functional, quality and every-browser checks by the specialists.", action: "See coverage", go: () => onTab("coverage") },
-    { done: open.length === 0 && tickets.length > 0, icon: <Bug size={16} />, title: "Decide on the bugs", text: "Mark each ticket a bug, not a bug, or fixed.", action: "Review bugs", go: () => onTab("tickets") },
+    { done: open.length === 0 && tickets.length > 0, icon: <Bug size={16} />, title: "Decide on the bugs", text: "Mark each one New, Not a bug or Fixed.", action: "Review bugs", go: () => onTab("tickets") },
     { done: !!v, icon: <ShieldCheck size={16} />, title: "Judge the build", text: "The release gate says Go or No-go from all of it.", action: "Release", go: () => onTab("release") },
   ];
   const next = steps.find((s) => !s.done);

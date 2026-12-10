@@ -79,9 +79,9 @@ export function useApp(): AppContext {
 export function Logo({ size = 22 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="8" fill="#C8F04A" />
-      <path d="M9 23V9l7 9" fill="none" stroke="#11140A" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="m16 18 7-9v14" fill="none" stroke="#11140A" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+      <rect width="32" height="32" rx="7" style={{ fill: "var(--text)" }} />
+      <path d="M9 23V9l7 9" fill="none" style={{ stroke: "var(--bg)" }} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="m16 18 7-9v14" fill="none" style={{ stroke: "var(--bg)" }} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
