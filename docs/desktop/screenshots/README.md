@@ -79,3 +79,9 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 72-lab-home-light.jpg | Home in the light theme of the same look (demo data) |
 | 73-live-office-live-view.jpg | Live office while a test run is going: a small window onto the agent's screen, with who, what they're doing and where; it opens the test run (demo data, the fake agent's screen is a plain colour) |
 | 74-live-office-nothing-live.jpg | Live office with nothing running: "No runs live right now" (demo data) |
+| 75-vscode-home.jpg | The VS Code look the person asked for: Dark Modern greys, VS Code blue as the one accent, the activity bar with 24 px icons (demo data) |
+| 76-vscode-overview.jpg | A project's Overview in the VS Code look (demo data) |
+| 77-vscode-office-list.jpg | The Live office in the VS Code look (demo data) |
+| 78-vscode-run.jpg | A test run in the VS Code look (demo data) |
+| 79-vscode-home-light.jpg | Home in Light Modern (demo data) |
+| 80-vscode-bugs-light.jpg | The Bugs board in Light Modern (demo data) |

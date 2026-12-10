@@ -165,7 +165,7 @@ export function Shell() {
                 const count = n.count && waiting > 0 ? waiting : 0;
                 return (
                   <NavLink key={id} to={n.to} end={n.end} className="rail-item" title={n.label} aria-label={count ? `${n.label}, ${count} waiting on you` : n.label}>
-                    <Icon size={20} />
+                    <Icon size={24} />
                     {count > 0 && <span className="rail-count" aria-hidden="true">{count}</span>}
                     <span className="rail-tip" aria-hidden="true">{n.label}</span>
                   </NavLink>
@@ -174,7 +174,7 @@ export function Shell() {
             </div>
           ))}
           <div className="rail-foot">
-            <NavLink to="/settings" className="rail-item" title="Settings" aria-label="Settings"><SettingsIcon size={20} /><span className="rail-tip" aria-hidden="true">Settings</span></NavLink>
+            <NavLink to="/settings" className="rail-item" title="Settings" aria-label="Settings"><SettingsIcon size={24} /><span className="rail-tip" aria-hidden="true">Settings</span></NavLink>
             <button className="rail-health" onClick={() => navigate("/settings")} title={health === undefined ? "Checking readiness" : !health ? "Backend not answering" : !health.ready ? "The team needs setting up" : model?.ok ? "Team ready, model answering" : "Team ready, model starts with a test run"}
               aria-label="Team readiness">
               <span className={`rail-health-dot ${health === undefined ? "tone-muted" : health?.ready ? (model?.ok ? "tone-pass" : "tone-warn") : "tone-fail"}`} />
