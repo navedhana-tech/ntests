@@ -139,6 +139,9 @@ _AROUND_FIELD_JS = """function() {
 # spinner or a dialog over it takes the click instead, and browser-use reported that as a click that worked, so the agent
 # learned "does nothing" about a control it never reached. Its own label, as for a styled checkbox, or an ancestor (the point
 # fell on padding) counts as the control. Shadow roots are looked into, as elementFromPoint stops at their host
+# Items of a composite widget, moved among with the arrow keys (ARIA Authoring Practices), not with Tab
+ARROW_KEY_ROLES = ('option', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'treeitem', 'gridcell', 'tab')
+
 _HIT_TEST_JS = """function() {
     const inside = (box) => box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
     if (!inside(this.getBoundingClientRect())) this.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
@@ -775,6 +778,10 @@ class WebDriver(Driver):
         if action == 'long_press':
             return self._keyboard_finding(control, 'keyboard-long-press-only', 'needs a press and hold', url)
         if not await self._focus_by_keys(control):
+            if str(control.get('role') or (control.get('attributes') or {}).get('role') or '').lower() in ARROW_KEY_ROLES:
+                # An option of a list, an item of a menu or a tab: ARIA has the arrow keys move among these, never Tab, so missing
+                # Tab is no fault, and only a note that this way was not tried
+                return self._keyboard_finding(control, 'keyboard-arrow-item', 'is reached with the arrow keys, not Tab: not tried', url)
             return self._keyboard_finding(control, 'keyboard-unreachable', 'cannot be reached with the Tab key', url)
         if action == 'hover':
             return ActionResult(True, content='focused with the keyboard')  # what pointing reveals, focus should too
