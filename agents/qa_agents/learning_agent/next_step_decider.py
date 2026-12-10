@@ -237,6 +237,12 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     # are on before going elsewhere: opening another page costs a step
     sent_to = page_type_of(start) if urlsplit(start).path.strip('/') else None
     not_this_run.sort(key=lambda f: (f.page != sent_to, -tier(f), -gain(f), f.page != here, -f.importance, tried[template_of.get(f.page, f.page)]))
+    # With nothing new on the page it was sent to, the visit uses what is known there once before going elsewhere: what that
+    # leads to, like the code page after a sign-in reached on an earlier visit's last step, may never have been read
+    if sent_to and not (not_this_run and not_this_run[0].page == sent_to):
+        known_here = [f for f in all_flows if f.page == sent_to and f.status == DONE and f.intent == 'normal' and f.last_run < memory.run]
+        if known_here:
+            return NextStep(RUN_FLOW, flow=_needs_first(max(known_here, key=lambda f: f.importance), all_flows, memory, facts))
     if unopened and not (not_this_run and not_this_run[0].page == sent_to):
         return NextStep(OPEN_PAGE, url=unopened[0]['url'])
     if not_this_run:

@@ -2226,4 +2226,11 @@ def test_a_visit_sent_to_a_page_uses_that_page_before_the_rest_of_the_site(tmp_p
     assert decide_next_step(memory, 'http://x/home', [], set(), set()).flow.goal == 'apply for leave'
     assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/files').flow.goal == 'archive a file', 'though less important'
     assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/').flow.goal == 'apply for leave', "the home is the whole site"
+    archive = next(f for f in memory.flows() if f.goal == 'archive a file')
+    from qa_agents.learning_agent.learning_memory import DONE
+    memory.finish_flow(archive, DONE, 'worked')
+    memory.run += 1
+    assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/files').flow.goal == 'archive a file', 'what it knows there, once more'
+    memory.finish_flow(next(f for f in memory.flows() if f.goal == 'archive a file'), DONE, 'worked')
+    assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/files').flow.goal == 'apply for leave', 'but only once a visit'
     memory.close()
