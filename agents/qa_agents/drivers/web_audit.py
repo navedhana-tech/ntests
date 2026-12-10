@@ -8,6 +8,7 @@ qa_agents/specialists and holds on any platform.
 from __future__ import annotations
 
 import os
+from typing import Any
 from pathlib import Path
 
 AXE_FILE = Path(__file__).resolve().parents[2] / 'vendor' / 'axe' / 'axe.min.js'
@@ -22,9 +23,44 @@ def axe_source() -> str | None:
         return None
 
 
+# WCAG 2.5.8 exempts a target whose size the browser sets and the author never changed, which axe still reports: such a
+# control is measured beside a bare one of its kind, in a shadow root the page's styles can't reach, and dropped if alike
 AXE_RUN_JS = """() => axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']}, resultTypes: ['violations']})
-    .then(r => JSON.stringify(r.violations.map(v => ({id: v.id, impact: v.impact, tags: v.tags, help: v.help,
-        nodes: v.nodes.slice(0, 5).map(n => ({target: n.target.map(String), summary: (n.failureSummary || '').slice(0, 200)}))}))))"""
+    .then(r => {
+        const browserSized = target => {
+            try {
+                const e = typeof target === 'string' && document.querySelector(target);
+                if (!e) return false;
+                const host = document.createElement('div');
+                host.style.cssText = 'position:absolute;left:-9999px;top:0';
+                document.body.appendChild(host);
+                const bare = document.createElement(e.tagName);
+                if (e.hasAttribute('type')) bare.setAttribute('type', e.getAttribute('type'));
+                host.attachShadow({mode: 'open'}).appendChild(bare);
+                const a = e.getBoundingClientRect(), b = bare.getBoundingClientRect();
+                host.remove();
+                return Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
+            } catch (err) { return false; }
+        };
+        const found = r.violations.map(v => v.id !== 'target-size' ? v : {...v, nodes: v.nodes.filter(n => !(n.target.length === 1 && browserSized(n.target[0])))});
+        return JSON.stringify(found.filter(v => v.nodes.length).map(v => ({id: v.id, impact: v.impact, tags: v.tags, help: v.help,
+            nodes: v.nodes.slice(0, 5).map(n => ({target: n.target.map(String), summary: (n.failureSummary || '').slice(0, 200)}))})));
+    })"""
+
+STRICTER = ('label',)  # axe takes a placeholder for a field's label; one that vanishes on typing is no label (WCAG 3.3.2)
+
+
+def with_stricter(axe: list[dict[str, Any]], own: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """axe's violations, and the own checks' for the rules read more strictly, on elements axe did not already report."""
+    seen = {(v['id'], t) for v in axe for n in v.get('nodes', []) for t in n.get('target', [])}
+    extra = []
+    for v in own:
+        if v.get('id') in STRICTER:
+            nodes = [n for n in v.get('nodes', []) if not any((v['id'], t) in seen for t in n.get('target', []))]
+            if nodes:
+                extra.append({**v, 'nodes': nodes})
+    return [*axe, *extra]
+
 
 # The rules axe would check, by axe's ids, for when there is no axe: what code can decide from the page
 OWN_RULES_JS = r"""() => {

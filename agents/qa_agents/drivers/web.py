@@ -1213,7 +1213,7 @@ class WebDriver(Driver):
     async def accessibility_violations(self) -> tuple[str, list[dict[str, Any]]]:
         """axe-core's violations of WCAG A and AA on the open page, when a copy is kept locally; else the same rules checked by the
         driver. Returns which of the two read it, and the violations, axe-shaped."""
-        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, axe_source
+        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, axe_source, with_stricter
 
         page = await self.session.get_current_page()
         if page is None:
@@ -1222,7 +1222,7 @@ class WebDriver(Driver):
             try:
                 if await page.evaluate('() => typeof window.axe') != 'object':
                     await page.evaluate('() => {' + source + '\n}')
-                return 'axe-core', json.loads(await page.evaluate(AXE_RUN_JS))
+                return 'axe-core', with_stricter(json.loads(await page.evaluate(AXE_RUN_JS)), json.loads(await page.evaluate(OWN_RULES_JS)))
             except Exception as e:
                 self.gaps_seen.append((await self.current_url(), f'axe-core did not run, so the own checks were used: {e}'[:200]))
         return 'own checks', json.loads(await page.evaluate(OWN_RULES_JS))

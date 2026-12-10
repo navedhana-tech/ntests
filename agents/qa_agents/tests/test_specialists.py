@@ -210,3 +210,12 @@ def test_probes_find_an_idor_and_reflected_input_only_where_planted_and_only_on_
     assert security.with_param('http://x/s?a=1', 'q', '<i>') == 'http://x/s?a=1&q=%3Ci%3E'
     _faults, gaps = asyncio.run(security.probe('http://127.0.0.1:9/', [], ['/api/staff/{id}'], accounts[:1]))
     assert gaps and 'two test accounts' in gaps[0]
+
+
+def test_axe_is_joined_by_the_stricter_label_reading_on_what_it_did_not_report():
+    from qa_agents.drivers.web_audit import with_stricter
+    axe = [{'id': 'label', 'nodes': [{'target': ['#name']}]}, {'id': 'color-contrast', 'nodes': [{'target': ['p']}]}]
+    own = [{'id': 'label', 'nodes': [{'target': ['#name']}, {'target': ['#email']}]}, {'id': 'color-contrast', 'nodes': [{'target': ['h1']}]}]
+    joined = with_stricter(axe, own)
+    assert joined[:2] == axe and joined[2] == {'id': 'label', 'nodes': [{'target': ['#email']}]}, 'only labels, only what axe missed'
+    assert with_stricter(axe, []) == axe

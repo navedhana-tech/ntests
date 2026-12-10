@@ -419,13 +419,13 @@ class PlaywrightWebDriver(Driver):
     # ------------------------------------------------------------------------------------------------ what the specialists read
 
     async def accessibility_violations(self) -> tuple[str, list[dict[str, Any]]]:
-        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, axe_source
+        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, axe_source, with_stricter
 
         if source := axe_source():
             try:
                 if await self.page.evaluate('() => typeof window.axe') != 'object':
                     await self.page.add_script_tag(content=source)
-                return 'axe-core', json.loads(await self.page.evaluate(AXE_RUN_JS))
+                return 'axe-core', with_stricter(json.loads(await self.page.evaluate(AXE_RUN_JS)), json.loads(await self.page.evaluate(OWN_RULES_JS)))
             except Exception as e:
                 self.gaps_seen.append((self.page.url, f'axe-core did not run, so the own checks were used: {e}'[:200]))
         return 'own checks', json.loads(await self.page.evaluate(OWN_RULES_JS))
