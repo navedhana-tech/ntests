@@ -18,12 +18,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from qa_agents.paths import DATA_HOME
-from qa_agents.specialists import accessibility, performance, visual
+from qa_agents.specialists import accessibility, performance, security, visual
 from qa_agents.specialists.base import Screen
 from qa_agents.specialists.runner import audit
-from qa_agents.tests.specialist_site import FAULTS, PAGES, SpecialistSite
+from qa_agents.tests.specialist_site import FAULTS, PAGES, USERS, SpecialistSite
 
-SPECIALISTS = ('accessibility', 'speed', 'visual')
+SPECIALISTS = ('accessibility', 'speed', 'visual', 'security')
 
 
 async def driver_for(url: str, headless: bool, folder: Path):
@@ -51,6 +51,15 @@ async def one_round(kind: str, site: SpecialistSite, headless: bool, folder: Pat
                 looked.add(s.page)
                 return visual.look(d, s.page, visual.Baselines(folder / 'baselines'), keep=first)
             faults, gaps = await audit(driver, screens, look, visual.CHECKED, say=lambda t: print(t))
+        elif kind == 'security':
+            fields: set[tuple[str, str]] = set()
+            faults, gaps = await audit(driver, screens, lambda d, s: security.look(d, s.page, fields), security.CHECKED, say=lambda t: print(t))
+            faults = security.site_wide(faults)
+            # The bench site is a test environment of ours, so the probes are allowed here
+            accounts = [{'sign_in': '/api/login', 'body': {'email': email, 'password': password}} for email, (password, _id) in USERS.items()]
+            probed, probe_gaps = await security.probe(site.url, sorted(fields), ['/api/staff/{id}'], accounts)
+            print(f"  probes: {len(fields)} address fields, 1 record address: {', '.join(f'{f.page} {f.rule}' for f in probed) or 'nothing found'}")
+            faults, gaps = faults + probed, gaps + probe_gaps
     finally:
         await driver.close()
     for gap in gaps:
@@ -67,7 +76,7 @@ async def main() -> int:
     folder = Path(tempfile.mkdtemp(prefix='specialist_bench_'))
     rows, scores = [], {}
     for kind in [k for k in args.only.split(',') if k]:
-        planted = [f for f in FAULTS.values() if f.specialist == kind and not f.active]
+        planted = [f for f in FAULTS.values() if f.specialist == kind]
         if kind == 'visual':  # the pictures the clean site gives become the baselines
             print(f'\n=== {kind}: baseline round ===')
             site = SpecialistSite()

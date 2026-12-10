@@ -965,12 +965,13 @@ def parser() -> argparse.ArgumentParser:
     watch(p)
     driven(p)
 
-    p = command('audit', 'The specialists on the screens the learner knows: accessibility (WCAG 2.2 A and AA), speed (Core Web Vitals, light load) and visual (baselines)', cmd_audit)
+    p = command('audit', 'The specialists on the screens the learner knows: accessibility (WCAG 2.2 A and AA), speed (Core Web Vitals, light load), visual (baselines) and security (passive; probes opt-in)', cmd_audit)
     p.add_argument('name')
     p.add_argument('--only', help='Which specialists, comma separated; all by default')
     p.add_argument('--test-environment', action='store_true', help='The site is a test environment the client owns: only then may it be loaded or probed')
     p.add_argument('--load', type=int, default=0, metavar='USERS', help='With --test-environment: that many users at once (10 to 50), reads only')
     p.add_argument('--load-seconds', type=float, default=20, help='How long the load lasts (at most 60)')
+    p.add_argument('--allow-probes', action='store_true', help='With --test-environment: the security reviewer probes for IDOR, reflected input and SQL errors, reads only')
     p.add_argument('--build', help='The build these results are for, as the release gate reads them')
     watch(p)
 

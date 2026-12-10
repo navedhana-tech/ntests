@@ -41,7 +41,7 @@ FAULTS: dict[str, Planted] = {p.name: p for p in [
     Planted('button_recolored', 'visual', '/pricing', ('looks-changed',)),
     Planted('element_moved', 'visual', '/plans', ('looks-changed',)),
     Planted('no_csp', 'security', '/', ('header/content-security-policy',)),
-    Planted('insecure_cookie', 'security', '/', ('cookie/httponly',)),
+    Planted('insecure_cookie', 'security', '/', ('cookie/httponly', 'cookie/samesite')),  # set with neither flag
     Planted('secret_in_js', 'security', '/', ('secret-in-page',)),
     Planted('verbose_error', 'security', '/report', ('verbose-error',)),
     Planted('idor', 'security', '/api/staff/{id}', ('idor',), active=True),

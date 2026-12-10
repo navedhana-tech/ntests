@@ -101,3 +101,30 @@ MASKS_JS = r"""() => {
     }
     return JSON.stringify(out);
 }"""
+
+# The page's security surface, read without sending anything a visitor wouldn't: the headers of the page itself (fetched again,
+# the same GET), its markup, its same-site scripts, what an https page loads over http, and its same-site links with a query
+SECURITY_JS = r"""(async () => {
+    const same = u => { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } };
+    let headers = {}, status = 0;
+    try { const r = await fetch(location.href, {credentials: 'include', redirect: 'manual'}); status = r.status; r.headers.forEach((v, k) => { headers[k] = v; }); } catch (e) {}
+    const scripts = [];
+    for (const s of [...document.scripts].filter(s => s.src && same(s.src)).slice(0, 6)) {
+        try { scripts.push({url: s.src, text: (await (await fetch(s.src, {credentials: 'include'})).text()).slice(0, 400000)}); } catch (e) {}
+    }
+    const insecure = location.protocol === 'https:' ? performance.getEntriesByType('resource').map(r => r.name).filter(n => n.startsWith('http:')).slice(0, 5) : [];
+    const links = [...new Set([...document.querySelectorAll('a[href]')].map(a => a.href).filter(h => same(h) && new URL(h).search))].slice(0, 15);
+    // The fields a visitor sends in an address: those of forms sent with GET, and the query of same-site links
+    const fields = [];
+    for (const f of document.querySelectorAll('form')) {
+        if ((f.method || 'get').toLowerCase() !== 'get' || !same(f.action || location.href)) continue;
+        for (const e of f.querySelectorAll('input[name]:not([type=hidden]):not([type=submit]):not([type=checkbox]):not([type=radio]):not([type=password]),textarea[name]'))
+            fields.push([new URL(f.action || location.href, location.href).href.split('?')[0], e.name]);
+    }
+    for (const l of links) for (const k of new URL(l).searchParams.keys()) fields.push([l, k]);
+    return JSON.stringify({url: location.href, https: location.protocol === 'https:', status, headers, html: document.documentElement.outerHTML.slice(0, 400000),
+        text: document.body ? document.body.innerText.slice(0, 50000) : '', scripts, insecure, links, query_fields: fields.slice(0, 20)});
+})"""
+# A same-site link's answer, as a visitor clicking it would get it: its status and text, to look for a stack trace
+LINK_TEXT_JS = """(async url => { try { const r = await fetch(url, {credentials: 'include', redirect: 'manual'}); return JSON.stringify({url, status: r.status, text: (await r.text()).slice(0, 50000)}); }
+    catch (e) { return JSON.stringify({url, status: 0, text: ''}); } })"""

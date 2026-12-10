@@ -1154,6 +1154,37 @@ class WebDriver(Driver):
         except Exception:
             return {}
 
+    async def security_surface(self) -> dict[str, Any]:
+        """What the open page shows of its security, without sending anything a visitor wouldn't: its headers, cookies, markup and
+        text, its same-site scripts, what it loads insecurely, and the answers of its same-site links that the safety gate would
+        let a click open (a link to sign out or delete is never followed)."""
+        from qa_agents.drivers.web_audit import LINK_TEXT_JS, SECURITY_JS
+
+        page = await self.session.get_current_page()
+        if page is None:
+            return {}
+        try:
+            surface = json.loads(await page.evaluate(SECURITY_JS))
+        except Exception:
+            return {}
+        cdp = await self.session.get_or_create_cdp_session()
+        try:
+            cookies = (await cdp.cdp_client.send.Network.getCookies(params={'urls': [surface['url']]}, session_id=cdp.session_id)).get('cookies') or []
+        except Exception:
+            cookies = []
+        surface['cookies'] = [{'name': c.get('name'), 'httpOnly': bool(c.get('httpOnly')), 'secure': bool(c.get('secure')), 'sameSite': c.get('sameSite') or ''}
+                              for c in cookies]
+        answers = []
+        for link in surface.pop('links', []):
+            if self._judge_as_link(link, surface['url']).decision != SafetyDecisionStatus.ALLOWED:
+                continue
+            try:
+                answers.append(json.loads(await page.evaluate(LINK_TEXT_JS, link)))
+            except Exception:
+                continue
+        surface['link_answers'] = answers
+        return surface
+
     async def screen_picture(self, width: int, height: int) -> tuple[bytes, list[list[int]]] | None:
         """The viewport at this size as a PNG, without the agent's pointer or status line, and the boxes of what changes on its
         own (times, dates, frames, live regions): what a visual comparison masks."""

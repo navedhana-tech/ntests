@@ -9,14 +9,15 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from qa_agents import events
-from qa_agents.specialists import accessibility, performance, visual
+from qa_agents.specialists import accessibility, performance, security, visual
 from qa_agents.specialists.base import Screen, results
 from qa_agents.specialists.runner import audit, known_screens
 
-SPECIALISTS = ('accessibility', 'speed', 'visual')
+SPECIALISTS = ('accessibility', 'speed', 'visual', 'security')
 NEXT_STEP = {'accessibility': 'Check {f.standard} on {f.page} by hand, with a screen reader or the keyboard',
              'speed': 'Open {f.page} with the browser\'s performance panel and find what makes {f.rule} slow: {f.evidence}',
-             'visual': 'Compare {f.page} with its baseline. If the change is meant, approve it: qa baselines NAME --approve KEY'}
+             'visual': 'Compare {f.page} with its baseline. If the change is meant, approve it: qa baselines NAME --approve KEY',
+             'security': 'Confirm by hand on {f.page}: {f.evidence}'}
 
 
 def keyboard_findings(memory_db, website: str) -> dict[str, list[dict[str, Any]]]:
@@ -70,6 +71,19 @@ def run_baselines(project: Any, args: argparse.Namespace, say=print) -> int:
     return 0
 
 
+def record_addresses(memory_db, website: str) -> list[str]:
+    """The learned GET addresses of one record, like /api/staff/{id}: where one account might read another's."""
+    import sqlite3
+
+    db = sqlite3.connect(memory_db)
+    try:
+        return [r[0] for r in db.execute("SELECT route FROM api_endpoints WHERE website = ? AND method = 'GET' AND route LIKE '%{%'", (website,))]
+    except sqlite3.Error:
+        return []
+    finally:
+        db.close()
+
+
 async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
     from qa_agents.drivers.web import start_web_driver
     from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
@@ -106,10 +120,25 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
             elif kind == 'speed':
                 lines = performance.budgets(config.get('budgets'))
                 faults, gaps = await audit(driver, screens, lambda d, s: performance.look(d, s.page, lines), performance.CHECKED, say)
-            else:
+            elif kind == 'visual':
                 faults, gaps = await audit(driver, screens, visual_look(baselines_of(project), getattr(args, 'build', '') or ''), visual.CHECKED, say)
+            else:
+                fields: set[tuple[str, str]] = set()
+                faults, gaps = await audit(driver, screens, lambda d, s: security.look(d, s.page, fields), security.CHECKED, say)
+                faults = security.site_wide(faults)
         finally:
             await driver.close()
+        if kind == 'security':
+            if not getattr(args, 'allow_probes', False):
+                gaps.append('active probes (IDOR, reflected input, SQL errors): not run; they need --test-environment and --allow-probes')
+            elif not getattr(args, 'test_environment', False):
+                gaps.append('active probes: not run, as only a test environment the client owns may be probed (--test-environment)')
+            else:
+                records = sorted({*record_addresses(memory_db, project.host), *(config.get('record_addresses') or [])})
+                say(f'  Probes: {len(fields)} address fields, {len(records)} record addresses, on {parts.hostname} only')
+                probed, more = await security.probe(url, sorted(fields), records, config.get('security_accounts') or [])
+                faults, gaps = faults + probed, gaps + more
+                screens += [Screen(url, r, 'P1', ['idor']) for r in records] + [Screen(url, 'probes', 'P1', ['reflected-input', 'sql-error'])]
         if kind == 'speed' and getattr(args, 'load', 0):
             if not getattr(args, 'test_environment', False):
                 gaps.append('load: not run, as only a test environment the client owns may be loaded (--test-environment)')

@@ -167,3 +167,46 @@ def test_the_first_picture_is_the_baseline_and_a_changed_one_waits_for_a_persons
     driver.png = _picture(box=[100, 20, 140, 40])
     asyncio.run(visual.look(driver, '/pricing', baselines, one))
     assert baselines.decide('desktop/pricing', approve=False) and asyncio.run(visual.look(driver, '/pricing', baselines, one))[0], 'rejected: still a fault'
+
+
+def test_the_passive_security_review_reads_headers_cookies_keys_and_stack_traces():
+    from qa_agents.specialists import security
+
+    clean = {'headers': {'Content-Security-Policy': "default-src 'self'", 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+                         'X-Frame-Options': 'DENY'}, 'cookies': [{'name': 'sid', 'httpOnly': True, 'sameSite': 'Lax'}, {'name': 'theme', 'httpOnly': False}],
+             'html': '<p>order 4f9a2c</p>', 'text': 'Hello', 'scripts': [{'url': '/app.js', 'text': 'const id = "AKIA";'}],
+             'link_answers': [{'url': '/r?m=13', 'status': 400, 'text': 'No such month'}]}
+    assert security.judge('/', clean) == [], 'a theme cookie is no session, and AKIA alone is no key'
+    bad = {**clean, 'headers': {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'}, 'cookies': [{'name': 'session', 'httpOnly': False, 'sameSite': ''}],
+           'scripts': [{'url': '/app.js', 'text': "k='AKIAQ3EGZ7XKJ2LMN4PB'"}], 'link_answers': [{'url': '/r?m=13', 'status': 500, 'text': 'Traceback (most recent call last):'}]}
+    rules = {f.rule: f for f in security.judge('/', bad)}
+    assert set(rules) == {'header/content-security-policy', 'header/frame-protection', 'cookie/httponly', 'cookie/samesite', 'secret-in-page', 'verbose-error'}
+    assert rules['secret-in-page'].severity == 'high' and 'AKIAQ3EG...' in rules['secret-in-page'].evidence, 'never the whole key in a report'
+    https = security.judge('/', {**clean, 'https': True, 'cookies': [{'name': 'sid', 'httpOnly': True, 'secure': False, 'sameSite': 'Lax'}]})
+    assert {f.rule for f in https} == {'header/strict-transport-security', 'cookie/secure'}
+
+
+def test_a_header_every_page_lacks_is_one_fault_on_the_first_screen():
+    from qa_agents.specialists import security
+
+    faults = [Fault('security', 'header/content-security-policy', 'medium', p, 'No CSP') for p in ('/', '/about')] + [Fault('security', 'verbose-error', 'medium', '/r', 'trace')]
+    assert [(f.page, f.rule) for f in security.site_wide(faults)] == [('/', 'header/content-security-policy'), ('/r', 'verbose-error')]
+
+
+def test_probes_find_an_idor_and_reflected_input_only_where_planted_and_only_on_the_own_host():
+    from qa_agents.specialists import security
+    from qa_agents.tests.specialist_site import USERS, SpecialistSite
+
+    accounts = [{'sign_in': '/api/login', 'body': {'email': e, 'password': p}} for e, (p, _i) in USERS.items()]
+    for planted in (set(), {'idor', 'reflected_marker'}):
+        site = SpecialistSite(planted)
+        site.start()
+        try:
+            fields = [(site.url + 'search', 'q'), ('http://elsewhere.test/search', 'q')]
+            faults, gaps = asyncio.run(security.probe(site.url, fields, ['/api/staff/{id}'], accounts))
+        finally:
+            site.stop()
+        assert {f.rule for f in faults} == ({'idor', 'reflected-input'} if planted else set()) and not gaps
+    assert security.with_param('http://x/s?a=1', 'q', '<i>') == 'http://x/s?a=1&q=%3Ci%3E'
+    _faults, gaps = asyncio.run(security.probe('http://127.0.0.1:9/', [], ['/api/staff/{id}'], accounts[:1]))
+    assert gaps and 'two test accounts' in gaps[0]

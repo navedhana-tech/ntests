@@ -352,6 +352,11 @@ class Driver(ABC):
         names what it can measure; {} if nothing."""
         return {}
 
+    async def security_surface(self) -> dict[str, Any]:
+        """What the screen shows of its security, read passively: {https, status, headers, cookies: [{name, httpOnly, secure,
+        sameSite}], html, text, scripts: [{url, text}], insecure: [urls], link_answers: [{url, status, text}]}. {} if unread."""
+        return {}
+
     async def screen_picture(self, width: int, height: int) -> tuple[bytes, list[list[int]]] | None:
         """The screen at this size as a PNG, with the boxes [left, top, right, bottom] of what changes on its own, to mask."""
         return None
