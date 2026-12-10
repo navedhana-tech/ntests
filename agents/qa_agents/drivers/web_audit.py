@@ -141,6 +141,21 @@ VITALS_JS = r"""() => new Promise(resolve => {
 
 # What changes on its own and so is masked in a visual comparison: times and dates, frames (ads), video, live regions, and
 # anything the site marks with data-qa-mask. Boxes in screenshot pixels, of what shows in the viewport
+# Pictures the page shows that did not load: finished loading with no size. A lazy picture not yet reached is not finished, so
+# it is left alone; an SVG may have no size of its own, so it is too. Each once, by its address.
+BROKEN_IMAGES_JS = r"""() => {
+    const seen = new Set(), out = [];
+    for (const e of document.images) {
+        const src = e.currentSrc || e.getAttribute('src') || '';
+        if (!src || seen.has(src) || !e.complete || e.naturalWidth > 0 || /\.svg(\?|#|$)|^data:image\/svg/i.test(src)) continue;
+        if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') continue;  // only what a person would see
+        seen.add(src);
+        out.push({src: src.slice(0, 300), alt: (e.getAttribute('alt') || '').slice(0, 80)});
+    }
+    return JSON.stringify(out);
+}"""
+
+
 MASKS_JS = r"""() => {
     const dated = /\b\d{1,2}:\d{2}(:\d{2})?\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/;
     const out = [], ratio = devicePixelRatio || 1;
