@@ -34,6 +34,7 @@ class Rules:
     no_confirmed_high: bool = True
     no_new_regression: bool = True
     no_critical_a11y_on_p0: bool = True  # a critical accessibility fault on a P0 screen: some people can't use it at all
+    speed_breach_on_p0_stops: bool = False  # a high speed fault (past the poor line) on a P0 screen stops the release too
     flaky_rate_below: float = 0.05
 
 
@@ -155,6 +156,8 @@ def decide(project_id: str, build: str, items: list[Item], tickets: list[Ticket]
             reasons.append(f'Confirmed {t.severity} ticket {t.id}: {t.title}')
         elif t.status == 'confirmed' and t.kind == 'accessibility' and t.severity == 'critical' and t.priority == 'P0' and rules.no_critical_a11y_on_p0:
             reasons.append(f'Critical accessibility failure on a P0 screen, {t.id}: {t.title}')  # some people can't use it at all
+        elif t.status == 'confirmed' and t.kind == 'speed' and t.severity == 'high' and t.priority == 'P0' and rules.speed_breach_on_p0_stops:
+            reasons.append(f'Speed budget broken on a P0 screen, {t.id}: {t.title}')
         elif t.status == 'confirmed':
             risks.append(f'{t.severity.capitalize()} ticket {t.id}: {t.title}')
     if rules.no_new_regression and last_passing is not None:

@@ -9,11 +9,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from qa_agents import events
-from qa_agents.specialists import accessibility
-from qa_agents.specialists.base import results
+from qa_agents.specialists import accessibility, performance
+from qa_agents.specialists.base import Screen, results
 from qa_agents.specialists.runner import audit, known_screens
 
-SPECIALISTS = ('accessibility',)
+SPECIALISTS = ('accessibility', 'speed')
+NEXT_STEP = {'accessibility': 'Check {f.standard} on {f.page} by hand, with a screen reader or the keyboard',
+             'speed': 'Open {f.page} with the browser\'s performance panel and find what makes {f.rule} slow: {f.evidence}'}
 
 
 def keyboard_findings(memory_db, website: str) -> dict[str, list[dict[str, Any]]]:
@@ -63,16 +65,31 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
         driver = await start_web_driver(url, gate, headless=not getattr(args, 'watch', False), files_dir=run_dir / 'agent_files',
                                         downloads_path=run_dir / 'agent_files' / 'downloads', storage_state=session if session.exists() else None)
         say(f'\n{kind.capitalize()}: {len(screens)} screens of {project.name}')
+        extra: dict[str, Any] = {}
         try:
-            keyboard = keyboard_findings(memory_db, project.host)
-            faults, gaps = await audit(driver, screens, lambda d, s: accessibility.look(d, s.page, keyboard.get(s.page)), accessibility.CHECKED, say)
+            if kind == 'accessibility':
+                keyboard = keyboard_findings(memory_db, project.host)
+                faults, gaps = await audit(driver, screens, lambda d, s: accessibility.look(d, s.page, keyboard.get(s.page)), accessibility.CHECKED, say)
+            else:
+                lines = performance.budgets(config.get('budgets'))
+                faults, gaps = await audit(driver, screens, lambda d, s: performance.look(d, s.page, lines), performance.CHECKED, say)
         finally:
             await driver.close()
-        saved = results(kind, project.name, url, screens, faults, getattr(args, 'build', '') or '', {'gaps': gaps})
+        if kind == 'speed' and getattr(args, 'load', 0):
+            if not getattr(args, 'test_environment', False):
+                gaps.append('load: not run, as only a test environment the client owns may be loaded (--test-environment)')
+            else:
+                say(f'  Load: {args.load} users for {args.load_seconds}s on {len(screens)} pages, reads only')
+                stats = await performance.load([s.url for s in screens], args.load, args.load_seconds)
+                say(f"  Load: p50 {stats['p50_ms']:.0f} ms, p95 {stats['p95_ms']:.0f} ms, errors {stats['error_rate']:.1%} of {stats['requests']}")
+                faults += performance.judge_load(stats, config.get('load_budget'))
+                screens.append(Screen(url, 'load', 'P1', ['load-p95', 'load-errors']))
+                extra['load'] = stats
+        saved = results(kind, project.name, url, screens, faults, getattr(args, 'build', '') or '', {'gaps': gaps, **extra})
         (run_dir / 'results.json').write_text(json.dumps(saved, indent=1), encoding='utf-8')
         for f in faults:
             events.emit('finding', f'{f.title} on {f.page}', severity={'critical': 'high'}.get(f.severity, f.severity), page=f.page, evidence=f.evidence,
-                        nextStep=f'Check {f.standard} on {f.page} by hand, with a screen reader or the keyboard')
+                        nextStep=NEXT_STEP[kind].format(f=f))
             say(f'  {f.severity:8} {f.page}: {f.title} ({f.standard})')
         for gap in gaps:
             say(f'  not covered: {gap}')

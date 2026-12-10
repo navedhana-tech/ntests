@@ -69,3 +69,20 @@ FOCUS_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === doc
 UNFOCUSED_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === document.body) return null; e.blur(); const s = getComputedStyle(e);
     const look = [s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 ? s.outlineStyle + s.outlineWidth + s.outlineColor : '', s.boxShadow, s.borderColor, s.backgroundColor, s.color, s.textDecorationLine].join('|');
     return look; }"""  # Chrome's next Tab starts from the blurred element, so the walk goes on
+
+# Core Web Vitals and weight of the open page, read once it has loaded: largest paint, layout shift, the slowest interaction
+# (one key press the driver made, as INP needs an interaction), first byte, and what was transferred
+VITALS_JS = r"""() => new Promise(resolve => {
+    let lcp = 0, cls = 0, inp = 0;
+    const watch = (type, take, extra) => { try { new PerformanceObserver(l => l.getEntries().forEach(take)).observe(Object.assign({type, buffered: true}, extra || {})); } catch (e) {} };
+    watch('largest-contentful-paint', e => { lcp = Math.max(lcp, e.renderTime || e.loadTime || e.startTime); });
+    watch('layout-shift', e => { if (!e.hadRecentInput) cls += e.value; });
+    watch('event', e => { if (e.interactionId) inp = Math.max(inp, e.duration); }, {durationThreshold: 16});
+    setTimeout(() => {
+        const nav = performance.getEntriesByType('navigation')[0];
+        const bytes = [nav, ...performance.getEntriesByType('resource')].filter(Boolean).reduce((sum, r) => sum + (r.transferSize || r.encodedBodySize || 0), 0);
+        resolve(JSON.stringify({lcp: Math.round(lcp), cls: Math.round(cls * 1000) / 1000, inp: Math.round(inp),
+            ttfb: nav ? Math.round(nav.responseStart) : null, weight_kb: Math.round(bytes / 1024),
+            requests: performance.getEntriesByType('resource').length + 1}));
+    }, 400);
+})"""

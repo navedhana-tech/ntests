@@ -56,6 +56,26 @@ button{font-size:16px;padding:8px 16px;background:#0b5394;color:#fff;border:0;bo
 .card{border:1px solid #888;padding:12px;width:220px;display:inline-block;vertical-align:top;margin:8px}.clock{color:#333}"""
 
 
+_HERO: bytes = b''
+
+
+def hero_picture() -> bytes:
+    """A photo-like picture: browsers leave flat, low-detail images out of the largest paint, so a plain colour wouldn't count."""
+    global _HERO
+    if not _HERO:
+        import io
+        import random
+
+        from PIL import Image
+
+        rng = random.Random(7)
+        picture = Image.frombytes('RGB', (900, 420), bytes(rng.randrange(256) for _ in range(900 * 420 * 3)))
+        out = io.BytesIO()
+        picture.save(out, 'PNG')
+        _HERO = out.getvalue()
+    return _HERO
+
+
 class SpecialistSite:
     def __init__(self, faults: set[str] | None = None):
         self.faults = set(faults or ())
@@ -116,10 +136,10 @@ class SpecialistSite:
             return self._page('Team', f'{hide}<div class="team"><button type="button">Meet Ana</button> <button type="button">Meet Ben</button></div>')
         if path == '/products':
             delay = 4500 if 'slow_lcp' in f else 0
-            return self._page('Products', f'<img src="/hero.svg?delay={delay}" alt="A workbench with planes and chisels" width="900" height="420">'
+            return self._page('Products', f'<img src="/hero.png?delay={delay}" alt="A workbench with planes and chisels" width="900" height="420">'
                                           '<p>Planes, chisels and saws.</p>')
         if path == '/news':
-            script = ('<script>setTimeout(()=>{const b=document.createElement("div");b.style.cssText="height:220px;background:#eef";'
+            script = ('<script>setTimeout(()=>{const b=document.createElement("div");b.style.cssText="height:480px;background:#eef";'
                       'b.textContent="Winter sale";document.querySelector("main").prepend(b);},600)</script>') if 'layout_shift' in f else ''
             items = ''.join(f'<p>News item {n}: the workshop is open on Saturdays this month.</p>' for n in range(1, 9))
             return self._page('News', items, script)
@@ -155,10 +175,9 @@ class SpecialistSite:
         if path == '/app.js':
             key = "const MAPS_KEY = 'AKIA" + 'Q3EGZ7XKJ2LMN4PB' + "';\n" if 'secret_in_js' in self.faults else ''
             return self._send(h, 200, 'application/javascript', (key + 'document.documentElement.dataset.ready = "1";').encode())
-        if path == '/hero.svg':
+        if path == '/hero.png':
             time.sleep(int((query.get('delay') or ['0'])[0]) / 1000)
-            svg = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420"><rect width="900" height="420" fill="#d9c7a7"/><text x="40" y="220" font-size="48">Workbench</text></svg>'
-            return self._send(h, 200, 'image/svg+xml', svg.encode())
+            return self._send(h, 200, 'image/png', hero_picture())
         if path == '/api/login' and method == 'POST':
             body = json.loads(h.rfile.read(int(h.headers.get('Content-Length') or 0)) or b'{}')
             known = USERS.get(str(body.get('email')))

@@ -1135,6 +1135,25 @@ class WebDriver(Driver):
             walked.append({'where': focused['where'], 'name': focused['name'], 'visible': focused['look'] != plain})
         return walked
 
+    async def web_vitals(self) -> dict[str, Any]:
+        """The open page's Core Web Vitals and weight, once it has loaded (up to MAX_WAIT_SECONDS): lcp, cls, inp and ttfb in
+        ms (cls unitless), weight_kb, requests. INP needs an interaction, so one Tab is pressed first, as a keyboard user would."""
+        from qa_agents.drivers.web_audit import VITALS_JS
+
+        page = await self.session.get_current_page()
+        if page is None:
+            return {}
+        for _ in range(MAX_WAIT_SECONDS * 4):
+            if await page.evaluate('() => document.readyState') == 'complete':
+                break
+            await asyncio.sleep(0.25)
+        await asyncio.sleep(0.3)  # the largest paint comes after the load
+        await self._key('Tab')
+        try:
+            return json.loads(await page.evaluate(VITALS_JS))
+        except Exception:
+            return {}
+
     async def screenshot(self) -> str | None:
         page = await self.session.get_current_page()
         if page is None:

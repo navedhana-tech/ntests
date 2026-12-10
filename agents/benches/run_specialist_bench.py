@@ -18,12 +18,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from qa_agents.paths import DATA_HOME
-from qa_agents.specialists import accessibility
+from qa_agents.specialists import accessibility, performance
 from qa_agents.specialists.base import Screen
 from qa_agents.specialists.runner import audit
 from qa_agents.tests.specialist_site import FAULTS, PAGES, SpecialistSite
 
-SPECIALISTS = ('accessibility',)
+SPECIALISTS = ('accessibility', 'speed')
 
 
 async def driver_for(url: str, headless: bool, folder: Path):
@@ -41,6 +41,8 @@ async def one_round(kind: str, site: SpecialistSite, headless: bool, folder: Pat
     try:
         if kind == 'accessibility':
             faults, gaps = await audit(driver, screens, lambda d, s: accessibility.look(d, s.page), accessibility.CHECKED, say=lambda t: print(t))
+        elif kind == 'speed':
+            faults, gaps = await audit(driver, screens, lambda d, s: performance.look(d, s.page), performance.CHECKED, say=lambda t: print(t))
     finally:
         await driver.close()
     for gap in gaps:

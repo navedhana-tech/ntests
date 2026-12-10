@@ -124,3 +124,10 @@ def test_a_critical_accessibility_fault_stops_the_release_only_on_a_p0_screen():
     assert verdict.verdict == gate.NO_GO and any('Critical accessibility failure on a P0 screen, ACC-1' in r for r in verdict.reasons)
     assert gate.decide('p', 'b', *from_audit('P1')).verdict == gate.RISKS, 'elsewhere it is a risk'
     assert gate.decide('p', 'b', *from_audit('P0'), rules=gate.Rules(no_critical_a11y_on_p0=False)).verdict == gate.RISKS
+
+
+def test_a_speed_breach_is_a_risk_unless_the_project_stops_on_one_on_a_p0_screen():
+    data = {'results': [_case('/: Largest contentful paint over budget', 'failed', kind='speed')], 'bugs': [
+        {'id': 'SPE-1', 'title': 'Largest contentful paint over budget on /', 'severity': 'high', 'status': 'confirmed', 'kind': 'speed', 'priority': 'P0'}]}
+    assert gate.decide('p', 'b', *gate.from_results(data, 'audit')).verdict == gate.RISKS
+    assert gate.decide('p', 'b', *gate.from_results(data, 'audit'), rules=gate.Rules(speed_breach_on_p0_stops=True)).verdict == gate.NO_GO

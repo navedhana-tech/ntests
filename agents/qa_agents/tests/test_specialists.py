@@ -92,3 +92,29 @@ def test_an_audit_reports_what_both_looks_found_and_a_screen_it_cannot_read_as_a
     faults, gaps = asyncio.run(audit(driver, [Screen('http://x/', '/'), Screen('http://x/app', '/app')], look, ['label'], say=lambda _: None))
     assert [f.rule for f in faults] == ['label'], 'the contrast read mid-animation was not seen again'
     assert gaps and gaps[0].startswith('/app')
+
+
+def test_vitals_over_their_good_line_are_medium_and_past_the_poor_line_high():
+    from qa_agents.specialists import performance
+
+    faults = {f.rule: f for f in performance.judge('/p', {'lcp': 4600, 'cls': 0.15, 'inp': 120, 'ttfb': None, 'requests': 40})}
+    assert set(faults) == {'lcp', 'cls'} and faults['lcp'].severity == 'high' and faults['cls'].severity == 'medium'
+    assert '4600ms, budget 2500ms' in faults['lcp'].evidence
+    assert performance.judge('/p', {'lcp': 2000}, performance.budgets({'lcp': 1500}))[0].severity == 'medium', "the client's own budget"
+
+
+def test_a_light_load_measures_percentiles_and_errors_and_judges_them():
+    from qa_agents.specialists import performance
+    from qa_agents.tests.specialist_site import SpecialistSite
+
+    assert performance.percentile([10, 20, 30, 40, 1000], 0.95) == 1000 and performance.percentile([], 0.5) == 0
+    site = SpecialistSite()
+    site.start()
+    try:
+        stats = asyncio.run(performance.load([site.url, site.url + 'report?month=13'], users=3, seconds=1))
+    finally:
+        site.stop()
+    assert stats['users'] == 3 and stats['requests'] > 3 and stats['error_rate'] == 0, 'a 400 is an answer, not a server error'
+    assert performance.judge_load(stats) == []
+    [slow] = performance.judge_load({**stats, 'p95_ms': 2400})
+    assert slow.rule == 'load-p95' and slow.severity == 'high'

@@ -347,6 +347,11 @@ class Driver(ABC):
         axe-core or the driver's own checks, elsewhere the platform's accessibility tree. ('none', []) if it can't be read."""
         return 'none', []
 
+    async def web_vitals(self) -> dict[str, Any]:
+        """How fast the screen came up and answered: lcp, cls, inp, ttfb (ms, cls unitless), weight_kb, requests. A platform
+        names what it can measure; {} if nothing."""
+        return {}
+
     async def focus_walk(self, stops: int = 20) -> list[dict[str, Any]]:
         """The keyboard focus moved stop by stop: [{where, name, visible}], visible when the focused control looks different."""
         return []
