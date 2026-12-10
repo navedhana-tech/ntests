@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { ArrowDown, ArrowUp, ListOrdered, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ListOrdered, Plus, X } from "../icons";
 import { api } from "../api/client";
 import type { Agent, Plan, Project, RunOptions } from "../api/types";
 import { useApp } from "../components/Shell";

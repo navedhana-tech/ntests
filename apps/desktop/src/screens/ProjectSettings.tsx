@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { KeyRound, Lock, Mail, Plus, Trash2, X } from "lucide-react";
+import { KeyRound, Lock, Mail, Plus, Trash2, X } from "../icons";
 import { api } from "../api/client";
 import type { Project, ProjectInput, TestData } from "../api/types";
 import { useApp } from "../components/Shell";

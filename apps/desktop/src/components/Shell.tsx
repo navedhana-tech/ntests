@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
-import { Activity, Bug, Circle, ClipboardList, Factory, FolderPlus, Home as HomeIcon, Inbox as InboxIcon, LayoutGrid, ListOrdered, Search, Settings as SettingsIcon, Users, type LucideIcon } from "lucide-react";
+import { Activity, Bug, Circle, ClipboardList, Factory, FolderPlus, Home as HomeIcon, Inbox as InboxIcon, LayoutGrid, ListOrdered, Search, Settings as SettingsIcon, Users, type LucideIcon } from "../icons";
 import { VIEWS, useViewAsState, type ViewAs } from "./viewAs";
 import { Guide } from "./Guide";
-import { HelpCircle } from "lucide-react";
+import { HelpCircle } from "../icons";
 import { api, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { atAGlance, useLive, type Live } from "../screens/floor/live";

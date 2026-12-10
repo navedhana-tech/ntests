@@ -3,7 +3,7 @@
  * developer who fixes what broke. It changes what the app leads with, not what anyone may do: every screen stays reachable.
  */
 import { useCallback, useState } from "react";
-import { Briefcase, Code2, Store, type LucideIcon } from "lucide-react";
+import { Briefcase, Code2, Store, type LucideIcon } from "../icons";
 
 export type ViewAs = "client" | "manager" | "developer";
 

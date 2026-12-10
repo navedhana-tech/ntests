@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router";
-import { ArrowRight, CheckCircle2, Globe, Play, Plus, Settings2, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, Globe, Play, Plus, Settings2, XCircle } from "../icons";
 import { PageHeader, useApp } from "../components/Shell";
 import { Badge, Button, RunStatusBadge, timeAgo } from "../components/ui";
 import type { ProjectSummary } from "../api/types";

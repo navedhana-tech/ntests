@@ -3,7 +3,7 @@
  * what waits on you for a project manager, and the bugs and work orders for a developer.
  */
 import type { ReactNode } from "react";
-import { ArrowRight, Bug, CheckCircle2, ClipboardList, Compass, ListChecks, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX } from "lucide-react";
+import { ArrowRight, Bug, CheckCircle2, ClipboardList, Compass, ListChecks, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX } from "../../icons";
 import { api } from "../../api/client";
 import type { Finding, Project, ProjectSummary, Run } from "../../api/types";
 import { useApp } from "../../components/Shell";

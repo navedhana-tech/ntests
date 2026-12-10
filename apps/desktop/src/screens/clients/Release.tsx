@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
+import { Check, Copy, ShieldAlert, ShieldCheck, ShieldX } from "../../icons";
 import { api } from "../../api/client";
 import type { GateItem, Project, ReleaseCall, ReleaseVerdict } from "../../api/types";
 import { useApp } from "../../components/Shell";

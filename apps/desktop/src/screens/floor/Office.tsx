@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
-import { X } from "lucide-react";
+import { X } from "../../icons";
 import { api } from "../../api/client";
 import type { Agent, Requirement, RunEvent, TestPlan } from "../../api/types";
 import { useApp } from "../../components/Shell";

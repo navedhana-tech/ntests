@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Briefcase, CheckCircle2, FileText, Plus, Radio, Send, ShieldAlert, ShieldCheck, Trash2, Undo2 } from "lucide-react";
+import { Briefcase, CheckCircle2, FileText, Plus, Radio, Send, ShieldAlert, ShieldCheck, Trash2, Undo2 } from "../../icons";
 import { api } from "../../api/client";
 import type { Agent, Project, Question, Requirement, RequirementKind, TestPlan } from "../../api/types";
 import { useApp } from "../../components/Shell";

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { ArrowLeft, Square, Users } from "lucide-react";
+import { ArrowLeft, Square, Users } from "../../icons";
 import { api, onRunUpdate } from "../../api/client";
 import type { RunDetail, RunEvent } from "../../api/types";
 import { PageHeader, useApp } from "../../components/Shell";

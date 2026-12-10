@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router";
-import { History } from "lucide-react";
+import { History } from "../icons";
 import { api } from "../api/client";
 import { PageHeader, useApp } from "../components/Shell";
 import { Empty, ErrorBox, Loading, RunStatusBadge, duration, timeAgo, useLoad } from "../components/ui";

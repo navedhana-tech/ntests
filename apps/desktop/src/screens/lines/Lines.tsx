@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { ListOrdered } from "lucide-react";
+import { ListOrdered } from "../../icons";
 import { api } from "../../api/client";
 import type { Plan } from "../../api/types";
 import { PageHeader, useApp } from "../../components/Shell";

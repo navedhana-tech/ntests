@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, CircleDashed, HelpCircle, Loader2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleDashed, HelpCircle, Loader2, XCircle } from "../icons";
 import type { RunStatus, Verdict } from "../api/types";
 
 /** Loads data, and loads it again on demand. Errors are kept for the screen to show with a retry. */

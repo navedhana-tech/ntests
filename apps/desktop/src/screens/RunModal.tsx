@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { AlertTriangle, Info } from "lucide-react";
+import { AlertTriangle, Info } from "../icons";
 import { api } from "../api/client";
 import type { Agent, AgentOption, Project, Run, RunOptions } from "../api/types";
 import { useApp } from "../components/Shell";

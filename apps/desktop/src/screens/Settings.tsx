@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Copy, Cpu, Download, FileDown, FolderOpen, HardDrive, Info, RefreshCw, Terminal, Trash2, Upload, Users, XCircle } from "lucide-react";
+import { CheckCircle2, Copy, Cpu, Download, FileDown, FolderOpen, HardDrive, Info, RefreshCw, Terminal, Trash2, Upload, Users, XCircle } from "../icons";
 import { api, desktop, inDesktop } from "../api/client";
 import type { Settings as SettingsT } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";

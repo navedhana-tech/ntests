@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bug, CheckCircle2, CircleDashed, HelpCircle, Lightbulb, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
+import { Bug, CheckCircle2, CircleDashed, HelpCircle, Lightbulb, ShieldAlert, ShieldCheck, XCircle } from "../../icons";
 import { api } from "../../api/client";
 import type { RunEvent } from "../../api/types";
 import { RoleBadge } from "../../components/staff";

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { Bug, CheckCheck, ShieldAlert, Wrench, XCircle } from "lucide-react";
+import { Bug, CheckCheck, ShieldAlert, Wrench, XCircle } from "../../icons";
 import { useApp } from "../../components/Shell";
 import { useRole } from "../../components/staff";
 import { Button } from "../../components/ui";

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Monitor, Send } from "lucide-react";
+import { Monitor, Send } from "../../icons";
 import { api } from "../../api/client";
 import type { RunEvent } from "../../api/types";
 import { Button } from "../../components/ui";

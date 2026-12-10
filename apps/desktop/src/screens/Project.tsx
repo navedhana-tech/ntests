@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import { Download, ExternalLink, FileText, Play, Radio } from "lucide-react";
+import { Download, ExternalLink, FileText, Play, Radio } from "../icons";
 import { api, onRunUpdate } from "../api/client";
 import type { Project as ProjectT, Understanding } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";

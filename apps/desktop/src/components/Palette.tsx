@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { Bot, Bug, Factory, FolderPlus, Globe, History, Inbox, Keyboard, LayoutGrid, ListOrdered, Play, Search, Settings, Sun } from "lucide-react";
+import { Bot, Bug, Factory, FolderPlus, Globe, History, Inbox, Keyboard, LayoutGrid, ListOrdered, Play, Search, Settings, Sun } from "../icons";
 import type { ProjectSummary } from "../api/types";
 
 export interface Command {

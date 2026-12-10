@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { Bell, Monitor, Moon, Sun } from "lucide-react";
+import { Bell, Monitor, Moon, Sun } from "../icons";
 import { desktop } from "../api/client";
 import type { ProjectSummary } from "../api/types";
 import { Button, Modal } from "./ui";

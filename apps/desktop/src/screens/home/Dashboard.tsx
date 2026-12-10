@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { ArrowRight, Bug, CalendarClock, Copy, Download, FileText, Globe, Plus, Radio, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, Terminal } from "lucide-react";
+import { ArrowRight, Bug, CalendarClock, Copy, Download, FileText, Globe, Plus, Radio, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, Terminal } from "../../icons";
 import { api } from "../../api/client";
 import type { Finding, ProjectSummary, ReleaseVerdict, TestPlan } from "../../api/types";
 import { PageHeader, useApp } from "../../components/Shell";

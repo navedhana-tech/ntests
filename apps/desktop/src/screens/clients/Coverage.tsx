@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { FileCode, Play, Wrench } from "lucide-react";
+import { FileCode, Play, Wrench } from "../../icons";
 import type { Finding, ProjectSummary, Run, Understanding } from "../../api/types";
 import { RoleBadge } from "../../components/staff";
 import { Badge, Button, timeAgo } from "../../components/ui";

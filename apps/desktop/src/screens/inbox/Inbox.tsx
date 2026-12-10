@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router";
-import { Trash2 } from "lucide-react";
+import { Trash2 } from "../../icons";
 import { PageHeader, useApp } from "../../components/Shell";
 import { Button, timeAgo } from "../../components/ui";
 import { NeedsList } from "../floor/Needs";

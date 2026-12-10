@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { useNavigate } from "react-router";
-import { CalendarClock, ChevronRight, Pencil, Play, Trash2 } from "lucide-react";
+import { CalendarClock, ChevronRight, Pencil, Play, Trash2 } from "../../icons";
 import type { Plan, Run, RunOptions } from "../../api/types";
 import { useApp } from "../../components/Shell";
 import { RoleBadge, StatusLight, useRole } from "../../components/staff";

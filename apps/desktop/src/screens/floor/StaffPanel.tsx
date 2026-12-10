@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { ExternalLink, Square, X } from "lucide-react";
+import { ExternalLink, Square, X } from "../../icons";
 import { api } from "../../api/client";
 import type { Agent, RunDetail, RunEvent } from "../../api/types";
 import { useApp } from "../../components/Shell";

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { CalendarClock, LayoutGrid, List, Plus } from "lucide-react";
+import { CalendarClock, LayoutGrid, List, Plus } from "../../icons";
 import type { Agent, Plan, Run } from "../../api/types";
 import { PageHeader, useApp } from "../../components/Shell";
 import { StaffCard } from "../../components/staff";

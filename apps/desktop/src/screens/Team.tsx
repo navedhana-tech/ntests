@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, FolderOpen, HardHat, RefreshCw, XCircle } from "lucide-react";
+import { CheckCircle2, FolderOpen, HardHat, RefreshCw, XCircle } from "../icons";
 import { api, desktop, inDesktop, onRunUpdate } from "../api/client";
 import type { Agent, Run } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";

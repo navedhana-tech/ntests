@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "../../icons";
 import type { Finding, TriageStatus } from "../../api/types";
 import { useApp } from "../../components/Shell";
 import { RoleBadge, useRole } from "../../components/staff";

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "../icons";
 import { api } from "../api/client";
 import type { Environment, Project, ProjectInput } from "../api/types";
 import { Button, Field, Modal, Toggle } from "../components/ui";
