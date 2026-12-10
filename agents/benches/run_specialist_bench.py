@@ -18,12 +18,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from qa_agents.paths import DATA_HOME
-from qa_agents.specialists import accessibility, performance
+from qa_agents.specialists import accessibility, performance, visual
 from qa_agents.specialists.base import Screen
 from qa_agents.specialists.runner import audit
 from qa_agents.tests.specialist_site import FAULTS, PAGES, SpecialistSite
 
-SPECIALISTS = ('accessibility', 'speed')
+SPECIALISTS = ('accessibility', 'speed', 'visual')
 
 
 async def driver_for(url: str, headless: bool, folder: Path):
@@ -43,6 +43,14 @@ async def one_round(kind: str, site: SpecialistSite, headless: bool, folder: Pat
             faults, gaps = await audit(driver, screens, lambda d, s: accessibility.look(d, s.page), accessibility.CHECKED, say=lambda t: print(t))
         elif kind == 'speed':
             faults, gaps = await audit(driver, screens, lambda d, s: performance.look(d, s.page), performance.CHECKED, say=lambda t: print(t))
+        elif kind == 'visual':
+            looked: set[str] = set()
+
+            def look(d, s):  # the second look at a screen confirms: it keeps no picture
+                first = s.page not in looked
+                looked.add(s.page)
+                return visual.look(d, s.page, visual.Baselines(folder / 'baselines'), keep=first)
+            faults, gaps = await audit(driver, screens, look, visual.CHECKED, say=lambda t: print(t))
     finally:
         await driver.close()
     for gap in gaps:
@@ -60,6 +68,14 @@ async def main() -> int:
     rows, scores = [], {}
     for kind in [k for k in args.only.split(',') if k]:
         planted = [f for f in FAULTS.values() if f.specialist == kind and not f.active]
+        if kind == 'visual':  # the pictures the clean site gives become the baselines
+            print(f'\n=== {kind}: baseline round ===')
+            site = SpecialistSite()
+            site.start()
+            try:
+                await one_round(kind, site, args.headless, folder)
+            finally:
+                site.stop()
         print(f'\n=== {kind}: clean round ===')
         site = SpecialistSite()
         site.start()

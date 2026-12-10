@@ -1154,6 +1154,26 @@ class WebDriver(Driver):
         except Exception:
             return {}
 
+    async def screen_picture(self, width: int, height: int) -> tuple[bytes, list[list[int]]] | None:
+        """The viewport at this size as a PNG, without the agent's pointer or status line, and the boxes of what changes on its
+        own (times, dates, frames, live regions): what a visual comparison masks."""
+        from qa_agents.drivers.web_audit import MASKS_JS
+
+        page = await self.session.get_current_page()
+        if page is None:
+            return None
+        cdp = await self.session.get_or_create_cdp_session()
+        await cdp.cdp_client.send.Emulation.setDeviceMetricsOverride(params={'width': width, 'height': height, 'deviceScaleFactor': 1, 'mobile': width < 768},
+                                                                     session_id=cdp.session_id)
+        try:
+            await page.evaluate('() => { window.scrollTo(0, 0); return document.fonts ? document.fonts.ready.then(() => 1) : 1; }')
+            await asyncio.sleep(0.4)  # the layout settles at the new size
+            masks = json.loads(await page.evaluate(MASKS_JS))
+            shot = await self.screenshot()
+        finally:
+            await cdp.cdp_client.send.Emulation.clearDeviceMetricsOverride(session_id=cdp.session_id)
+        return (base64.b64decode(shot), masks) if shot else None
+
     async def screenshot(self) -> str | None:
         page = await self.session.get_current_page()
         if page is None:

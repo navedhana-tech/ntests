@@ -728,6 +728,12 @@ def cmd_audit(args: argparse.Namespace) -> int:
     return asyncio.run(run_audit(_given_project(args), args, say=lambda text: console.print(text, markup=False)))
 
 
+def cmd_baselines(args: argparse.Namespace) -> int:
+    from qa_agents.specialists.command import run_baselines
+
+    return run_baselines(need(args.name), args, say=lambda text: console.print(text, markup=False))
+
+
 def cmd_runs(args: argparse.Namespace) -> int:
     project = need(args.name)
     table = Table('Run', 'Feature', 'Cases', 'Result')
@@ -959,7 +965,7 @@ def parser() -> argparse.ArgumentParser:
     watch(p)
     driven(p)
 
-    p = command('audit', 'The specialists on the screens the learner knows: accessibility (WCAG 2.2 A and AA) and speed (Core Web Vitals, light load)', cmd_audit)
+    p = command('audit', 'The specialists on the screens the learner knows: accessibility (WCAG 2.2 A and AA), speed (Core Web Vitals, light load) and visual (baselines)', cmd_audit)
     p.add_argument('name')
     p.add_argument('--only', help='Which specialists, comma separated; all by default')
     p.add_argument('--test-environment', action='store_true', help='The site is a test environment the client owns: only then may it be loaded or probed')
@@ -967,6 +973,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--load-seconds', type=float, default=20, help='How long the load lasts (at most 60)')
     p.add_argument('--build', help='The build these results are for, as the release gate reads them')
     watch(p)
+
+    p = command('baselines', "The visual reviewer's changed pictures waiting for a call, or approve or reject one", cmd_baselines)
+    p.add_argument('name')
+    p.add_argument('--approve', metavar='KEY', help='The candidate becomes the baseline')
+    p.add_argument('--reject', metavar='KEY', help='The candidate is dropped and the change stays a fault')
+    p.add_argument('--by', help='Who decided, for the record')
 
     p = command('runs', 'List the test runs', cmd_runs)
     p.add_argument('name')

@@ -86,3 +86,18 @@ VITALS_JS = r"""() => new Promise(resolve => {
             requests: performance.getEntriesByType('resource').length + 1}));
     }, 400);
 })"""
+
+# What changes on its own and so is masked in a visual comparison: times and dates, frames (ads), video, live regions, and
+# anything the site marks with data-qa-mask. Boxes in screenshot pixels, of what shows in the viewport
+MASKS_JS = r"""() => {
+    const dated = /\b\d{1,2}:\d{2}(:\d{2})?\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/;
+    const out = [], ratio = devicePixelRatio || 1;
+    const box = e => { const r = e.getBoundingClientRect(); if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight)
+        out.push([r.left, r.top, r.right, r.bottom].map(v => Math.round(v * ratio))); };
+    document.querySelectorAll('time,iframe,video,[aria-live],[data-qa-mask],marquee').forEach(box);
+    for (const e of document.querySelectorAll('body *')) {
+        const own = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' ');
+        if (dated.test(own)) box(e);
+    }
+    return JSON.stringify(out);
+}"""

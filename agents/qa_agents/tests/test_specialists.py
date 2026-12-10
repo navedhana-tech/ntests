@@ -118,3 +118,52 @@ def test_a_light_load_measures_percentiles_and_errors_and_judges_them():
     assert performance.judge_load(stats) == []
     [slow] = performance.judge_load({**stats, 'p95_ms': 2400})
     assert slow.rule == 'load-p95' and slow.severity == 'high'
+
+
+def _picture(colour=(255, 255, 255), box=None, fill=(0, 0, 0), clock=''):
+    import io
+
+    from PIL import Image, ImageDraw
+
+    image = Image.new('RGB', (200, 100), colour)
+    draw = ImageDraw.Draw(image)
+    if box:
+        draw.rectangle(box, fill=fill)
+    if clock:
+        draw.text((150, 85), clock, fill=(0, 0, 0))
+    out = io.BytesIO()
+    image.save(out, 'PNG')
+    return out.getvalue()
+
+
+def test_a_picture_differs_only_by_a_clear_change_outside_the_masks():
+    from qa_agents.specialists import visual
+
+    clock = [[140, 80, 200, 100]]
+    assert visual.difference(_picture(clock='10:01'), _picture(clock='10:02'), clock) == (0.0, None), 'the time is masked'
+    share, box = visual.difference(_picture(box=[20, 20, 60, 40]), _picture(box=[20, 20, 60, 40], fill=(200, 0, 0)), clock)
+    assert share > visual.THRESHOLD and box[0] <= 20 and box[2] >= 60, 'the button changed colour'
+    assert visual.difference(_picture(), _picture((254, 255, 255)), [])[0] == 0.0, 'not a clear change'
+
+
+def test_the_first_picture_is_the_baseline_and_a_changed_one_waits_for_a_persons_call(tmp_path):
+    from qa_agents.specialists import visual
+
+    class Driver:
+        png = _picture()
+
+        async def screen_picture(self, width, height):
+            return self.png, []
+    driver, baselines = Driver(), visual.Baselines(tmp_path)
+    one = {'desktop': (200, 100)}
+    assert asyncio.run(visual.look(driver, '/pricing', baselines, one)) == ([], 'picture') and baselines.picture('desktop/pricing')
+    driver.png = _picture(box=[20, 20, 60, 40])
+    faults, _ = asyncio.run(visual.look(driver, '/pricing', baselines, one, keep=False))
+    assert faults and not baselines.candidates(), 'a confirming look keeps nothing'
+    faults, _ = asyncio.run(visual.look(driver, '/pricing', baselines, one, build='b2'))
+    assert [c['key'] for c in baselines.candidates()] == ['desktop/pricing'] and baselines.candidates()[0]['build'] == 'b2'
+    assert baselines.decide('desktop/pricing', approve=True, by='ana') and not baselines.candidates()
+    assert asyncio.run(visual.look(driver, '/pricing', baselines, one))[0] == [], 'the approved change is the baseline now'
+    driver.png = _picture(box=[100, 20, 140, 40])
+    asyncio.run(visual.look(driver, '/pricing', baselines, one))
+    assert baselines.decide('desktop/pricing', approve=False) and asyncio.run(visual.look(driver, '/pricing', baselines, one))[0], 'rejected: still a fault'

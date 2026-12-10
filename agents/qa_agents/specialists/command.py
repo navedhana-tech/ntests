@@ -9,13 +9,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from qa_agents import events
-from qa_agents.specialists import accessibility, performance
+from qa_agents.specialists import accessibility, performance, visual
 from qa_agents.specialists.base import Screen, results
 from qa_agents.specialists.runner import audit, known_screens
 
-SPECIALISTS = ('accessibility', 'speed')
+SPECIALISTS = ('accessibility', 'speed', 'visual')
 NEXT_STEP = {'accessibility': 'Check {f.standard} on {f.page} by hand, with a screen reader or the keyboard',
-             'speed': 'Open {f.page} with the browser\'s performance panel and find what makes {f.rule} slow: {f.evidence}'}
+             'speed': 'Open {f.page} with the browser\'s performance panel and find what makes {f.rule} slow: {f.evidence}',
+             'visual': 'Compare {f.page} with its baseline. If the change is meant, approve it: qa baselines NAME --approve KEY'}
 
 
 def keyboard_findings(memory_db, website: str) -> dict[str, list[dict[str, Any]]]:
@@ -35,6 +36,38 @@ def keyboard_findings(memory_db, website: str) -> dict[str, list[dict[str, Any]]
         if keys:
             found[page] = keys
     return found
+
+
+def baselines_of(project: Any) -> visual.Baselines:
+    return visual.Baselines(project.dir / 'baselines')
+
+
+def visual_look(baselines: visual.Baselines, build: str):
+    """The visual look for audit(): the first look at a screen keeps its pictures, the second, which confirms, keeps none."""
+    looked: set[str] = set()
+
+    def look(driver, screen):
+        first = screen.page not in looked
+        looked.add(screen.page)
+        return visual.look(driver, screen.page, baselines, build=build, keep=first)
+    return look
+
+
+def run_baselines(project: Any, args: argparse.Namespace, say=print) -> int:
+    """The candidates waiting for a person's call, or the call: approved, a candidate becomes the baseline."""
+    baselines = baselines_of(project)
+    key = args.approve or args.reject
+    if key:
+        if not baselines.decide(key, bool(args.approve), by=args.by or ''):
+            say(f'No candidate {key}. See: qa baselines {project.name}')
+            return 2
+        say(f"{'Approved' if args.approve else 'Rejected'} {key}")
+        return 0
+    waiting = baselines.candidates()
+    for c in waiting:
+        say(f"  {c['key']}: {c.get('change', 0):.1%} changed, build {c.get('build') or '-'}, {c.get('at')}")
+    say(f'{len(waiting)} candidates waiting' + (f'. Approve one: qa baselines {project.name} --approve KEY' if waiting else ''))
+    return 0
 
 
 async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
@@ -70,9 +103,11 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
             if kind == 'accessibility':
                 keyboard = keyboard_findings(memory_db, project.host)
                 faults, gaps = await audit(driver, screens, lambda d, s: accessibility.look(d, s.page, keyboard.get(s.page)), accessibility.CHECKED, say)
-            else:
+            elif kind == 'speed':
                 lines = performance.budgets(config.get('budgets'))
                 faults, gaps = await audit(driver, screens, lambda d, s: performance.look(d, s.page, lines), performance.CHECKED, say)
+            else:
+                faults, gaps = await audit(driver, screens, visual_look(baselines_of(project), getattr(args, 'build', '') or ''), visual.CHECKED, say)
         finally:
             await driver.close()
         if kind == 'speed' and getattr(args, 'load', 0):

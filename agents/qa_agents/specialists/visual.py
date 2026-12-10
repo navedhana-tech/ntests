@@ -1,0 +1,138 @@
+"""
+The visual reviewer: each screen's picture at each viewport against its approved baseline.
+
+What changes on its own is masked in both pictures before they are compared: times and dates, frames such as ads, video,
+live regions, what the site marks data-qa-mask, and the agent's own pointer, which is never in the picture. The comparison is
+perceptual, not pixel for pixel: both are blurred a little, so anti-aliasing and sub-pixel shifts don't count, and only a
+clear change in colour counts. A screen whose changed share is past the threshold (0.2% by default) is a fault, with the box
+of what changed. Only the viewport is compared, as a person first sees it.
+
+Baselines are kept per page template and viewport. The first picture of a screen becomes its baseline. A changed one is kept
+as a candidate: a person approves it in the app, and it becomes the baseline, or rejects it, and the change stays a fault.
+Changes since the last passing build are risks for the gate.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from qa_agents.specialists.base import Fault
+
+KIND = 'visual'
+VIEWPORTS = {'desktop': (1280, 800), 'mobile': (390, 844)}
+CHECKED = ['looks-changed']
+THRESHOLD = 0.002  # share of the picture that changed clearly
+MIN_PIXELS = 60  # fewer changed pixels than this is noise, whatever the share
+APPROVED, CANDIDATE = 'approved', 'candidate'
+
+
+def masked(png: bytes, boxes: list[list[int]]) -> Any:
+    from PIL import Image, ImageDraw
+
+    image = Image.open(io.BytesIO(png)).convert('RGB')
+    draw = ImageDraw.Draw(image)
+    for left, top, right, bottom in boxes:
+        draw.rectangle([left - 2, top - 2, right + 2, bottom + 2], fill=(255, 0, 255))
+    return image
+
+
+def difference(before: bytes, after: bytes, masks: list[list[int]]) -> tuple[float, list[int] | None]:
+    """The share of the picture that changed clearly, and the box around the change, with `masks` painted out of both. A picture
+    of another size is all changed."""
+    from PIL import ImageChops, ImageFilter
+
+    a, b = masked(before, masks), masked(after, masks)
+    if a.size != b.size:
+        return 1.0, [0, 0, *b.size]
+    blur = ImageFilter.GaussianBlur(1)
+    changed = ImageChops.difference(a.filter(blur), b.filter(blur)).convert('L').point(lambda v: 255 if v > 24 else 0)
+    count = changed.histogram()[255]
+    if count < MIN_PIXELS:
+        return 0.0, None
+    return round(count / (a.size[0] * a.size[1]), 4), list(changed.getbbox() or [])
+
+
+class Baselines:
+    """The approved picture of each screen at each viewport, and a candidate for each that changed, with who decided what."""
+
+    def __init__(self, folder: Path):
+        self.folder = Path(folder)
+        self.index_file = self.folder / 'index.json'
+
+    def _index(self) -> dict[str, Any]:
+        try:
+            return json.loads(self.index_file.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self, index: dict[str, Any]) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.index_file.write_text(json.dumps(index, indent=1), encoding='utf-8')
+
+    @staticmethod
+    def key(page: str, viewport: str) -> str:
+        slug = re.sub(r'[^\w.-]+', '_', page).strip('_') or 'home'
+        return f'{viewport}/{slug}'
+
+    def picture(self, key: str, which: str = APPROVED) -> bytes | None:
+        path = self.folder / f'{key}.{which}.png'
+        return path.read_bytes() if path.is_file() else None
+
+    def keep(self, key: str, png: bytes, which: str, build: str = '', change: float = 0.0) -> None:
+        path = self.folder / f'{key}.{which}.png'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(png)
+        index = self._index()
+        entry = index.setdefault(key, {})
+        entry[which] = {'at': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'build': build, 'change': change}
+        self._save(index)
+
+    def decide(self, key: str, approve: bool, by: str = '') -> bool:
+        """A person's call on a candidate: approved, it becomes the baseline; rejected, it is dropped and the change stays a fault."""
+        candidate = self.folder / f'{key}.{CANDIDATE}.png'
+        if not candidate.is_file():
+            return False
+        index = self._index()
+        entry = index.setdefault(key, {})
+        if approve:
+            candidate.replace(self.folder / f'{key}.{APPROVED}.png')
+            entry[APPROVED] = {**entry.pop(CANDIDATE, {}), 'approved_by': by}
+        else:
+            candidate.unlink()
+            entry['rejected'] = {**entry.pop(CANDIDATE, {}), 'rejected_by': by}
+        self._save(index)
+        return True
+
+    def candidates(self) -> list[dict[str, Any]]:
+        return [{'key': key, **entry[CANDIDATE]} for key, entry in self._index().items() if CANDIDATE in entry]
+
+
+async def look(driver, page: str, baselines: Baselines, viewports: dict[str, tuple[int, int]] | None = None, build: str = '',
+               threshold: float = THRESHOLD, keep: bool = True) -> tuple[list[Fault], str]:
+    """Each viewport's picture against its baseline. The first becomes the baseline; one that changed is kept as a candidate.
+    With keep off (the second look that confirms a fault), nothing is written."""
+    faults, read = [], False
+    for name, (width, height) in (viewports or VIEWPORTS).items():
+        taken = await driver.screen_picture(width, height)
+        if taken is None:
+            continue
+        read = True
+        png, masks = taken
+        key = Baselines.key(page, name)
+        baseline = baselines.picture(key)
+        if baseline is None:
+            if keep:
+                baselines.keep(key, png, APPROVED, build)
+            continue
+        share, box = difference(baseline, png, masks)
+        if share > threshold:
+            faults.append(Fault(KIND, 'looks-changed', 'medium', page, f'Looks different at {name} size',
+                                f'{share:.1%} of the {name} picture ({width}x{height}) changed, around {box}; baseline {key}', f'Baseline {key}'))
+            if keep:
+                baselines.keep(key, png, CANDIDATE, build, share)
+    return faults, 'picture' if read else 'none'

@@ -43,7 +43,7 @@ class Screen:
 def confirmed(first: list[Fault], second: list[Fault]) -> list[Fault]:
     """The faults both looks found, with the second look's evidence."""
     again = {f.key: f for f in second}
-    return [again[f.key] for f in first if f.key in again]
+    return [again[key] for key in dict.fromkeys(f.key for f in first) if key in again]
 
 
 def results(kind: str, project: str, url: str, screens: list[Screen], faults: list[Fault], build: str = '', extra: dict[str, Any] | None = None) -> dict[str, Any]:
