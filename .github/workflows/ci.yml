@@ -13,11 +13,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install ruff==0.15.5 pyright==1.1.408
+      - name: Install (the type check reads the packages' own types)
+        run: pip install -e "agents[dev]" -r backend/requirements.txt
       - name: Lint (ruff.toml at the root)
         run: ruff check .
       - name: Type-check (basic)
-        run: pyright -p pyrightconfig.json
+        run: pyright -p pyrightconfig.json  # pythonPlatform Windows: the app's own platform, whatever the runner's
 
   agents:
     runs-on: ubuntu-latest
@@ -50,7 +51,7 @@ jobs:
       - uses: actions/setup-python@v5  # the runner test starts the fake agent
         with:
           python-version: '3.11'
-      - run: pip install keyring pytest
+      - run: pip install keyring keyrings.alt pytest  # a Linux runner has no keychain; keyrings.alt stands in for it
       - name: Test the backend and the CLI
         run: python -m pytest ntests/tests
 
@@ -71,3 +72,29 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Type-check and build
         run: pnpm build
+
+  gate:
+    # The release gate in a real pipeline: the API tester on the admin bench site (its API bugs planted, no model needed),
+    # then `ntests gate` on that build. The right verdict is No-go; the bench fails unless the gate says so.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ANONYMIZED_TELEMETRY: 'false'
+    defaults:
+      run:
+        working-directory: agents
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: pip install -e ".[dev]" keyring
+      - name: Gate a bench build
+        run: python benches/run_gate_bench.py --out gate-out
+      - name: Keep the JUnit XML and the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gate
+          path: agents/gate-out/
