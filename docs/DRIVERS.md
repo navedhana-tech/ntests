@@ -62,6 +62,23 @@ Some extras have answers that are right for a platform without them, so the agen
 | `send_again` | Not sent. |
 | `place_refusal` | Nothing refused. |
 | `field_problems`, `text_around_fields` | Nothing found. |
+| `accessibility_violations`, `focus_walk`, `web_vitals`, `screen_picture`, `security_surface` | Nothing measured: the specialist records the screen as not covered. |
+
+## The specialists' extras
+
+The specialists (`agents/qa_agents/specialists`) judge what a driver measures, and know nothing of the platform. Each extra
+answers in a shape any platform can fill:
+
+| Extra | Answer | Web driver |
+|---|---|---|
+| `accessibility_violations()` | axe-shaped violations: `{id, impact, tags, nodes: [{target, html}]}` | axe-core from `vendor/axe/axe.min.js` (or `QA_AXE_JS`), never a CDN; its own checks of the same rules without it |
+| `focus_walk(stops)` | The order Tab reaches controls, each with whether its focus shows | Real Tab presses; the focus ring compared with and without focus |
+| `web_vitals()` | `{lcp, cls, inp, ttfb, weight_kb}` | PerformanceObserver; one Tab press for INP |
+| `screen_picture(width, height)` | PNG bytes at that size, dates, ads and the agent's pointer masked | Device metrics override, then a screenshot |
+| `security_surface()` | `{headers, cookies, https, html, text, scripts, insecure, link_answers, query_fields}` | The page's answer headers, CDP cookies, same-site scripts; link answers only where the safety gate allows the click |
+
+An Android or desktop driver fills the same shapes (an accessibility tree's labels, frame timings, a screenshot, the app's
+traffic), and the specialists judge them unchanged. Web-only JavaScript lives in `drivers/web_audit.py`.
 
 ## What the web driver does like a person
 

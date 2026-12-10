@@ -974,6 +974,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--allow-probes', action='store_true', help='With --test-environment: the security reviewer probes for IDOR, reflected input and SQL errors, reads only')
     p.add_argument('--build', help='The build these results are for, as the release gate reads them')
     watch(p)
+    driven(p)
 
     p = command('baselines', "The visual reviewer's changed pictures waiting for a call, or approve or reject one", cmd_baselines)
     p.add_argument('name')

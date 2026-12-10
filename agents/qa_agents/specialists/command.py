@@ -104,7 +104,7 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
     gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None, allow_credentials=True))
     stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
     session = session_file(project.dir)
-    code = 0
+    code, total = 0, {}
     for kind in asked:
         run_dir = project.runs_dir / f'{stamp}-{kind}'
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -159,4 +159,6 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
             say(f'  not covered: {gap}')
         say(f'{kind.capitalize()}: {len(faults)} faults on {len(screens)} screens. Results: {run_dir}')
         code = code or (1 if any(f.severity in ('critical', 'high') for f in faults) else 0)
+        total[kind] = len(faults)
+    events.emit('done', '; '.join(f'{k}: {n} fault{"s" if n != 1 else ""}' for k, n in total.items()), report=str(project.runs_dir))
     return code

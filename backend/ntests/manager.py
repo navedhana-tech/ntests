@@ -51,7 +51,7 @@ _NEEDS = {
 # also have a role a contractor fills: until one does, a built-in agent that declares the kind covers it only partly (the
 # Site analyst's automatic checks).
 _OPEN_ROLES = {'accessibility': 'Accessibility auditor', 'speed': 'Performance analyst', 'visual': 'Visual reviewer', 'security': 'Security reviewer'}
-_TITLES = {LEARNER: 'Site analyst', 'functional': 'Functional tester', 'api': 'API tester', 'playwright': 'Automation engineer'}
+_TITLES = {LEARNER: 'Site analyst', 'functional': 'Functional tester', 'api': 'API tester', 'playwright': 'Automation engineer', **agents.SPECIALISTS}
 _ORDER = [LEARNER, 'functional', 'api', 'playwright']  # discovery before testing before automation; contractors after
 
 
@@ -124,10 +124,13 @@ def assign(kind: str, platform: str, staff: list[agents.Agent]) -> tuple[str, st
     """Who takes a kind of requirement on a platform: (agent, open role, partly only, why). An added agent that declares the
     kind, or fills its open role, comes first; then a built-in one that declares it."""
     role = _OPEN_ROLES.get(kind, '')
-    able = [a for a in staff if a.command and platform in a.platforms]
+    able = [a for a in staff if a.command and a.enabled and platform in a.platforms]  # a member switched off takes nothing
     added = next((a for a in able if not a.builtin and (kind in a.kinds or (role and a.role.lower() == role.lower()))), None)
     if added is not None:
         return added.id, '', False, f'Our {role or added.role or added.name} takes it.'
+    specialist = next((a for a in able if a.builtin and role and a.role.lower() == role.lower() and kind in a.kinds), None)
+    if specialist is not None:
+        return specialist.id, '', False, f'Our {role} takes it.'
     builtin = next((a for a in able if a.builtin and kind in a.kinds), None)
     where = '' if platform == 'web' else f' on {platform}'
     if builtin is None:
@@ -274,8 +277,8 @@ def sign_off(store: Store, db_path: Path, id: str, listener: Listener) -> TestPl
             r.note = 'Waits for a test login.' if 'login' in r.needs and answer.get('login') == 'later' else 'Waits for forms to be allowed.'
     who = {r.agent for r in work}
     site = Site.open(project)
-    if who & {'functional', 'playwright'} and LEARNER not in who and not (site and site.overview().pages):
-        who.add(LEARNER)  # testing and automation work from the site map: the Site analyst maps it first
+    if who & {'functional', 'playwright', *agents.SPECIALISTS} and LEARNER not in who and not (site and site.overview().pages):
+        who.add(LEARNER)  # testing, automation and the specialists work from the site map: the Site analyst maps it first
     settings = store.settings()
     ordered = [a for a in _ORDER if a in who] + sorted(who - set(_ORDER))
     steps = []
@@ -283,7 +286,8 @@ def sign_off(store: Store, db_path: Path, id: str, listener: Listener) -> TestPl
         mine = [r for r in work if r.agent == a]
         # The built-in staff share one memory of the site, so they work one after another; contractors start at once, beside them
         earlier = [k for k, b in enumerate(ordered[:n]) if b in _ORDER]
-        after = earlier[-1:] if a in _ORDER else []
+        # A specialist reads the screens the Site analyst mapped, so it waits for the analyst; beside the testers after that
+        after = earlier[-1:] if a in _ORDER else [ordered.index(LEARNER)] if a in agents.SPECIALISTS and LEARNER in ordered[:n] else []
         if a == LEARNER:
             step = RunOptions(visits=settings.default_visits, actions=settings.default_actions, headless=settings.default_headless,
                               allow_forms=forms, agent=a)

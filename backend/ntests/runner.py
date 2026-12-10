@@ -259,9 +259,25 @@ def builtin_command(agent: Agent, settings: Settings, project: Project, options:
     values = options.values
     on = lambda name, default: values[name] if isinstance(values.get(name), bool) else default
     learner = agent.id == LEARNER
-    subcommand = 'learn' if learner else ('repair-tests' if on('repair', True) else 'export-tests') if agent.id == agents.PLAYWRIGHT         else 'test-api' if agent.id == agents.API_TESTER else 'test'
+    subcommand = 'learn' if learner else ('repair-tests' if on('repair', True) else 'export-tests') if agent.id == agents.PLAYWRIGHT         else 'test-api' if agent.id == agents.API_TESTER else 'audit' if agent.id in agents.SPECIALISTS else 'test'
     folder = health.agent_dir(settings)
     command = [str(python), '-u', '-m', 'qa_agents.cli', subcommand, project.id, '--url', project.url, '--json']
+    if subcommand == 'audit':
+        env = {'PYTHONPATH': health.python_path(folder), 'QA_WORKSPACE': str(paths.projects_dir())}
+        command += ['--only', agent.id]
+        if options.build.strip():
+            command += ['--build', options.build.strip()]
+        if not on('headless', True):
+            command.append('--watch')
+        # Loading and probing a site is for a test environment only: never for one the client marked production
+        if project.environment != 'production':
+            command.append('--test-environment')
+            users = _whole(values.get('loadUsers'))
+            if agent.id == 'speed' and users:
+                command += ['--load', str(min(max(users, 1), 50))]
+            if agent.id == 'security' and on('allowProbes', False):
+                command.append('--allow-probes')
+        return command, env
     if options.build.strip() and subcommand in ('test', 'test-api'):
         command += ['--build', options.build.strip()]
     env = {'PYTHONPATH': health.python_path(folder), 'QA_WORKSPACE': str(paths.projects_dir())}

@@ -103,7 +103,7 @@ export interface OpenRole {
   coveredBy?: string;
 }
 
-/** Kinds of testing nobody on the team does in full yet. Shown honestly as open, not as staff. */
+/** The specialists' roles. A built-in specialist or a hired contractor with the title fills one; one nobody fills is shown honestly as open. */
 export const OPEN_ROLES: OpenRole[] = [
   {
     title: "Accessibility auditor",

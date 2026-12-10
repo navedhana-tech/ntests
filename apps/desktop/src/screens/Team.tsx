@@ -104,8 +104,9 @@ export function Team() {
   const [agents, setAgents] = useState<Agent[]>();
   const [busy, setBusy] = useState("");
   const shown = agents ?? data;
-  // A contractor hired under an open role's title fills it
-  const filled = new Set((shown ?? []).filter((a) => !a.builtin).map((a) => openRoleFor(a.role || a.name)?.title));
+  // A specialist, built in or hired under an open role's title, fills it
+  const filled = new Set((shown ?? []).map((a) => openRoleFor(a.role || (a.builtin ? "" : a.name))?.title));
+  const open = OPEN_ROLES.filter((r) => !filled.has(r.title));
   const clientName = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "A removed client";
 
   // Who is working changes as work orders start and end
@@ -163,9 +164,9 @@ export function Team() {
         </div>
       )}
 
-      <h2 className="section-title">Open roles</h2>
+      {open.length > 0 && <h2 className="section-title">Open roles</h2>}
       <div className="staff-grid">
-        {OPEN_ROLES.filter((r) => !filled.has(r.title)).map((r) => (
+        {open.map((r) => (
           <div key={r.title} className="card open-role">
             <div className="staff-head">
               <RoleBadge role={{ ...r, does: r.would }} />

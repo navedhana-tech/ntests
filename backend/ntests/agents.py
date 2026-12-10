@@ -15,6 +15,8 @@ from ntests import health, paths
 from ntests.models import LEARNER, Check, Settings
 
 TESTER, API_TESTER, PLAYWRIGHT, MANIFEST = 'functional', 'api', 'playwright', 'agent.json'
+# The specialists: each fills its open role, runs `qa audit --only KIND` on the screens the learner knows, and takes that kind
+SPECIALISTS = {'accessibility': 'Accessibility auditor', 'speed': 'Performance analyst', 'visual': 'Visual reviewer', 'security': 'Security reviewer'}
 
 
 @dataclass
@@ -101,11 +103,27 @@ def _builtins() -> list[Agent]:
                      _option('repair', 'Run and repair', 'bool', True, 'Run the tests and repair those whose controls moved. Off only writes them'),
                      _option('actions', 'Actions for the repair visit', 'int', 40, 'Most actions while the learner replays the broken flows'),
                      replace(HIDE), replace(FORMS)], ['automation']),
+        _builtin('accessibility', 'Accessibility auditor', 'Checks every screen the learner knows against WCAG 2.2 A and AA: labels, names, '
+                 'contrast, language, landmarks, a visible focus, and what the keyboard alone cannot do. A critical failure on a P0 screen '
+                 'stops the release.', 'audit', [replace(HIDE)], ['accessibility'], role=SPECIALISTS['accessibility']),
+        _builtin('speed', 'Performance analyst', "Measures each screen's Core Web Vitals (LCP, CLS, INP, TTFB) and weight against the "
+                 "budgets, Google's good lines by default, and on a test environment a light load of a few users at once.", 'audit', [
+                     replace(HIDE), _option('loadUsers', 'Users at once for the load', 'int', 0,
+                                            '0 runs no load. 10 to 50 users read the pages at once, on a test environment only')],
+                 ['speed'], role=SPECIALISTS['speed']),
+        _builtin('visual', 'Visual reviewer', 'Compares each screen at desktop and mobile size with its approved picture, with times, '
+                 'ads and the agent pointer masked. A changed screen waits for your approval.', 'audit', [replace(HIDE)], ['visual'],
+                 role=SPECIALISTS['visual']),
+        _builtin('security', 'Security reviewer', 'Reads what each screen shows a visitor: security headers, cookie flags, mixed content, '
+                 'keys in pages and scripts, stack traces, folder listings. Probes for IDOR and injection only on a test environment, '
+                 'when allowed.', 'audit', [replace(HIDE), _option('allowProbes', 'Allow security probes', 'bool', False,
+                                                                     'IDOR, reflected input and SQL error probes, reads only, on a test environment only')],
+                 ['security'], role=SPECIALISTS['security']),
     ]
 
 
 def is_builtin(id: str) -> bool:
-    return id in (LEARNER, TESTER, API_TESTER, PLAYWRIGHT)
+    return id in (LEARNER, TESTER, API_TESTER, PLAYWRIGHT, *SPECIALISTS)
 
 
 def _read_manifest(folder: Path) -> Agent:

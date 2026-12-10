@@ -131,3 +131,31 @@ def test_a_speed_breach_is_a_risk_unless_the_project_stops_on_one_on_a_p0_screen
         {'id': 'SPE-1', 'title': 'Largest contentful paint over budget on /', 'severity': 'high', 'status': 'confirmed', 'kind': 'speed', 'priority': 'P0'}]}
     assert gate.decide('p', 'b', *gate.from_results(data, 'audit')).verdict == gate.RISKS
     assert gate.decide('p', 'b', *gate.from_results(data, 'audit'), rules=gate.Rules(speed_breach_on_p0_stops=True)).verdict == gate.NO_GO
+
+
+def _audit(project, kind, bugs, name, results=None):
+    folder = paths.projects_dir() / project.id / 'test_runs' / name
+    folder.mkdir(parents=True, exist_ok=True)
+    cases = results or [{'case_id': f'{kind}:/:{b["rule"]}', 'title': f'/: {b["title"]}', 'kind': kind, 'weight': 'confirmable', 'status': 'failed'} for b in bugs]
+    (folder / 'results.json').write_text(json.dumps({'project': project.name, 'feature': kind.capitalize(), 'kind': kind, 'build': 'b7', 'results': cases,
+                                                     'bugs': bugs, 'gaps': ['active probes: not run']}), encoding='utf-8')
+
+
+def test_the_specialists_verdicts_reach_the_gate_and_the_client_report(home):
+    from ntests import report
+    store, project = home
+    bug = lambda kind, sev, prio, rule, title: {'id': f'{kind[:3].upper()}-1', 'title': title, 'severity': sev, 'status': 'confirmed', 'kind': kind,
+                                               'priority': prio, 'rule': rule, 'standard': 'WCAG 2.2 1.1.1 A' if kind == 'accessibility' else 'OWASP'}
+    _audit(project, 'accessibility', [bug('accessibility', 'critical', 'P0', 'image-alt', 'An image has no text alternative on /')], '20261210-100000-accessibility')
+    _audit(project, 'visual', [bug('visual', 'medium', 'P1', 'changed', 'The screen changed on /plans')], '20261210-100100-visual')
+    verdict = gate.judge(store, project, 'b7')
+    assert verdict.verdict == gate.NO_GO and any('Critical accessibility' in r for r in verdict.reasons)
+    assert any('changed' in r for r in verdict.risks), 'a visual change is a risk, not a stop'
+    _audit(project, 'accessibility', [], '20261210-110000-accessibility', [{'case_id': 'accessibility:/:image-alt', 'title': '/: image-alt', 'kind': 'accessibility',
+                                                                          'weight': 'confirmable', 'status': 'passed'}])
+    _audit(project, 'security', [bug('security', 'high', 'P1', 'secret-in-page', 'A AWS access key is shipped to every visitor on /')], '20261210-110100-security')
+    verdict = gate.judge(store, project, 'b7')
+    assert verdict.verdict == gate.NO_GO and any('AWS access key' in r for r in verdict.reasons), 'a confirmed high security finding stops it'
+    text = report.markdown(store, project)
+    assert '## Specialists' in text and '| Accessibility auditor | 1 | 1 | No problems found |' in text
+    assert 'Security reviewer: high A AWS access key' in text and '[OWASP]' in text and 'Visual reviewer: medium The screen changed' in text

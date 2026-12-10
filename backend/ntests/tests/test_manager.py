@@ -59,8 +59,8 @@ def test_without_a_model_the_rules_plan_it_and_say_so(home):
     assert plan.source == 'rules' and "didn't answer" in plan.said
     by = {r.kind: r for r in plan.requirements}
     assert by['functional'].agent == 'functional' and not by['functional'].partial
-    assert by['accessibility'].agent == 'learning' and by['accessibility'].partial and by['accessibility'].open_role == 'Accessibility auditor'
-    assert by['security'].agent == '' and by['security'].open_role == 'Security reviewer', 'nobody covers it: said, not pretended'
+    assert by['accessibility'].agent == 'accessibility' and not by['accessibility'].partial, 'the Accessibility auditor takes it'
+    assert by['security'].agent == 'security' and not by['security'].open_role
     assert [q.about for q in plan.questions] == ['forms', 'login']
     assert store.latest_test_plan(project.id).id == plan.id
     with pytest.raises(Exception, match='Write or paste'):
@@ -257,6 +257,7 @@ def test_sign_off_starts_the_staff_in_order_after_the_questions(home, monkeypatc
     store, project = home
     settings = store.settings()
     settings.default_visits = 1  # the fake learner breaks a flow from its second visit on; here only the tester does
+    settings.disabled_agents = ['accessibility', 'speed', 'visual', 'security']  # switched off: the analyst covers a11y partly, security nobody
     store.save_settings(settings)
     monkeypatch.setenv('NTESTS_FAKE_BREAK', 'register')
     plan = manager.plan_tests(store, project, REQUIREMENTS.replace('The contact form sends a message', 'A visitor can register a new account'))
@@ -337,9 +338,9 @@ def test_the_manager_staffs_by_kind_and_the_projects_platform(home):
     staff = manager._staff(store)
     web = {kind: manager.assign(kind, 'web', staff)[:3] for kind in manager.KINDS}
     assert web == {'functional': ('functional', '', False), 'journey': ('learning', '', False), 'discovery': ('learning', '', False),
-                   'automation': ('playwright', '', False), 'accessibility': ('learning', 'Accessibility auditor', True),
-                   'speed': ('learning', 'Performance analyst', True), 'visual': ('learning', 'Visual reviewer', True),
-                   'security': ('', 'Security reviewer', False), 'api': ('api', '', False)}, 'the web is staffed as it always was'
+                   'automation': ('playwright', '', False), 'accessibility': ('accessibility', '', False),
+                   'speed': ('speed', '', False), 'visual': ('visual', '', False),
+                   'security': ('security', '', False), 'api': ('api', '', False)}, 'each kind has its own specialist on the web'
     assert manager.assign('api', 'api', staff)[0] == 'api', 'an API-only project has its API tested'
     assert manager.kind_of('The orders endpoint answers 401 without a token') == 'api'
     agent, _, _, why = manager.assign('functional', 'android', staff)
@@ -357,3 +358,21 @@ def test_the_manager_staffs_by_kind_and_the_projects_platform(home):
     assert plan.requirements[0].agent == 'android-tester'
     with pytest.raises(Exception, match='Platform'):
         store.create_project(ProjectInput(name='X', url='https://x.test/', environment='staging', platform='fridge'))
+
+
+def test_the_specialists_fill_their_open_roles_fully_and_run_qa_audit(home):
+    from pathlib import Path
+
+    from ntests import agents, runner
+    from ntests.models import RunOptions, Settings
+
+    store, _ = home
+    staff = manager._staff(store)
+    without = [a for a in staff if a.id not in agents.SPECIALISTS]
+    assert manager.assign('speed', 'web', without)[:3] == ('learning', 'Performance analyst', True), 'without the specialist, the learner covers it partly'
+    security = next(a for a in staff if a.id == 'security')
+    for env, probes in (('staging', True), ('production', False)):
+        made = store.create_project(ProjectInput(name=f'Shop {env}', url='http://127.0.0.1:8000/', environment=env))
+        command, _env = runner.builtin_command(security, Settings(), made, RunOptions(agent='security', values={'allowProbes': True}), Path('python'))
+        assert command[4:6] == ['audit', made.id] and command[command.index('--only') + 1] == 'security'
+        assert ('--allow-probes' in command) is probes and ('--test-environment' in command) is probes, 'never probe production'
