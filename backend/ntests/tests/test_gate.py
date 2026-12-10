@@ -159,3 +159,27 @@ def test_the_specialists_verdicts_reach_the_gate_and_the_client_report(home):
     text = report.markdown(store, project)
     assert '## Specialists' in text and '| Accessibility auditor | 1 | 1 | No problems found |' in text
     assert 'Security reviewer: high A AWS access key' in text and '[OWASP]' in text and 'Visual reviewer: medium The screen changed' in text
+
+
+def test_a_flow_broken_in_a_browser_stops_only_a_p0_and_the_report_shows_the_matrix(home):
+    from ntests import report
+    store, project = home
+    folder = paths.projects_dir() / project.id / 'test_runs' / '20261210-120000-compatibility'
+    folder.mkdir(parents=True)
+    bug = lambda sev, prio, flow: {'id': 'COM-1', 'title': f'"{flow}" does not work in Firefox on /order', 'severity': sev, 'status': 'confirmed',
+                                   'kind': 'compatibility', 'priority': prio, 'rule': 'broken-in-browser', 'standard': 'browser:firefox'}
+    data = {'project': project.name, 'feature': 'Compatibility', 'kind': 'compatibility', 'build': 'b8', 'bugs': [bug('medium', 'P1', 'Save details')],
+            'results': [{'case_id': 'compatibility:/order:broken-in-browser', 'title': '/order: broken', 'kind': 'compatibility', 'weight': '', 'status': 'failed'}],
+            'matrix': {'chrome': {'Save details': True}, 'firefox': {'Save details': False}}, 'browsers': ['chrome', 'firefox']}
+    (folder / 'results.json').write_text(json.dumps(data), encoding='utf-8')
+    assert gate.judge(store, project, 'b8').verdict != gate.NO_GO, 'a P1 flow broken in one browser is a risk'
+    data['bugs'] = [bug('high', 'P0', 'Save details')]
+    (folder / 'results.json').write_text(json.dumps(data), encoding='utf-8')
+    assert gate.judge(store, project, 'b8').verdict == gate.NO_GO, 'a P0 flow broken in a supported browser stops it'
+    mobile = paths.projects_dir() / project.id / 'test_runs' / '20261210-120100-mobile'
+    mobile.mkdir()
+    (mobile / 'results.json').write_text(json.dumps({**data, 'kind': 'mobile', 'feature': 'Mobile', 'matrix': {}, 'bugs': [
+        {**bug('high', 'P0', 'x'), 'kind': 'mobile', 'title': 'The page scrolls sideways on a phone', 'rule': 'horizontal-overflow', 'id': 'MOB-1'}]}), encoding='utf-8')
+    assert any('scrolls sideways' in r for r in gate.judge(store, project, 'b8').risks), 'mobile problems are risks'
+    text = report.markdown(store, project)
+    assert '### Browsers' in text and '| Save details | works | **broken** |' in text and '| Compatibility tester |' in text

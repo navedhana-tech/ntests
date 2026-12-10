@@ -77,6 +77,8 @@ answers in a shape any platform can fill:
 | `screen_picture(width, height)` | PNG bytes at that size, dates, ads and the agent's pointer masked | Device metrics override, then a screenshot |
 | `security_surface()` | `{headers, cookies, https, html, text, scripts, insecure, link_answers, query_fields}` | The page's answer headers, CDP cookies, same-site scripts; link answers only where the safety gate allows the click |
 
+| `layout_facts()` | `{viewport, too_wide, small_targets, tiny_text, fixed, cut, rows, aligned, blocks, dir, lang, locale, text}` | `drivers/web_layout.py`, at the device size and locale the browser has |
+
 An Android or desktop driver fills the same shapes (an accessibility tree's labels, frame timings, a screenshot, the app's
 traffic), and the specialists judge them unchanged. Web-only JavaScript lives in `drivers/web_audit.py`.
 
@@ -89,6 +91,22 @@ traffic), and the specialists judge them unchanged. Web-only JavaScript lives in
 - **Uploads.** With no file given, a small valid file is made of a type the field accepts (`learning_agent/sample_files.py`). A field that names its types also gets a check with a file of another type, which must be refused.
 - **Frames and shadow DOM.** Controls inside same-origin iframes and open shadow roots are in the controls tree like any other.
 - **Endless lists.** Reading a page scrolls until it stops growing, waiting for what each scroll asked the server for, up to a cap. `scroll_to_end` goes further when a flow needs the end.
+
+## The Playwright web driver
+
+`drivers/web_playwright.py` is a second web driver for the browsers browser-use can't reach: Firefox, WebKit (Safari's
+engine), and Chrome or Edge by their installed channel. It keeps the same contract and rules: the safety gate judges each
+action and each page load first (a route on the browser context aborts a page load the gate refuses), the agent's pointer
+moves along cursor.py's path and presses through Playwright's mouse, keyboard and touchscreen (the browser's own input events),
+and a control something else lies over is not pressed (`CONTROL_COVERED`). Its controls are read in the shape browser-use gives,
+so the knowledge layer and the testers can't tell the two apart.
+
+One exception: a native `<select>` opens a list drawn outside the page in Firefox and WebKit, which no page input reaches, so a
+choice in one uses Playwright's `select_option`, which sends the same input and change events.
+
+`start_playwright_driver(url, gate, browser=..., device=..., locale=..., timezone=...)` makes it a phone or tablet (size, pixel
+ratio, touch, mobile user agent) and a visitor from another country (Accept-Language, `navigator.language`, `Intl`, time zone).
+The compatibility, mobile web and localization testers (`specialists/reach.py`) use it.
 
 ## The API driver
 

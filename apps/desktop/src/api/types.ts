@@ -104,7 +104,8 @@ export interface Settings {
   managerLlmUrl: string;
 }
 
-export type RequirementKind = "functional" | "journey" | "discovery" | "accessibility" | "speed" | "visual" | "security" | "automation" | "api";
+export type RequirementKind = "functional" | "journey" | "discovery" | "accessibility" | "speed" | "visual" | "security" | "automation" | "api"
+  | "compatibility" | "mobile" | "localization";
 
 /** One thing the client wants tested, as the Project manager planned it */
 export interface Requirement {

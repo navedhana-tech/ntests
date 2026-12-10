@@ -1,7 +1,7 @@
 """A project's report in Markdown, to share or attach to a ticket. Site text is quoted as plain text; secrets never appear, as
 the app never holds them outside the keychain."""
 
-from ntests import findings, paths
+from ntests import agents, findings, paths
 from ntests.knowledge import Site
 from ntests.models import Project
 from ntests.store import Store, now
@@ -16,7 +16,8 @@ def _number(x: float) -> str:
     return str(int(x)) if float(x).is_integer() else repr(x)  # as Rust prints a float: 12, not 12.0
 
 
-SPECIALIST_TITLES = {'accessibility': 'Accessibility auditor', 'speed': 'Performance analyst', 'visual': 'Visual reviewer', 'security': 'Security reviewer'}
+SPECIALIST_TITLES = dict(agents.SPECIALISTS)
+BROWSERS = {'chrome': 'Chrome', 'msedge': 'Edge', 'edge': 'Edge', 'chromium': 'Chromium', 'firefox': 'Firefox', 'webkit': 'Safari (WebKit)'}
 
 
 def specialists(project: Project) -> str:
@@ -49,7 +50,21 @@ def specialists(project: Project) -> str:
         lines += [f"- {title}: {b.get('severity')} {'(P0) ' if b.get('priority') == 'P0' else ''}{cell(str(b.get('title')))}"
                   f"{' [' + cell(str(b.get('standard'))) + ']' if b.get('standard') else ''}\n" for b in bugs[:8]]
         lines += [f'- {title}: not checked: {cell(str(g))}\n' for g in (data.get('gaps') or [])[:3]]
-    return ''.join(out) + '\n' + ''.join(lines) + ('\n' if lines else '')
+    return ''.join(out) + '\n' + ''.join(lines) + ('\n' if lines else '') + matrix(latest.get('compatibility'))
+
+
+def matrix(data: dict | None) -> str:
+    """Each flow the Compatibility tester repeated, by browser: works or broken."""
+    runs = (data or {}).get('matrix') or {}
+    browsers = [b for b in (data or {}).get('browsers') or list(runs) if b in runs]
+    flows = sorted({flow for results in runs.values() for flow in results})
+    if not browsers or not flows:
+        return ''
+    out = ['### Browsers\n\n| Flow | ' + ' | '.join(BROWSERS.get(b, b) for b in browsers) + ' |\n| :--- |' + ' :---: |' * len(browsers) + '\n']
+    for flow in flows:
+        cells = [{True: 'works', False: '**broken**'}.get(runs[b].get(flow), 'not run') for b in browsers]
+        out.append(f'| {cell(flow)} | ' + ' | '.join(cells) + ' |\n')
+    return ''.join(out) + '\n'
 
 
 def markdown(store: Store, project: Project) -> str:

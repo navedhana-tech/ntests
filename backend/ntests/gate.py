@@ -25,7 +25,9 @@ from ntests.models import Project, Run, TestPlan, from_wire
 GO, RISKS, NO_GO = 'go', 'go_with_risks', 'no_go'
 SAID = {GO: 'Go', RISKS: 'Go with risks', NO_GO: 'No-go'}
 NOT_PASSED = ('failed', 'blocked', 'flaky', 'not_covered')
-QUALITY_KINDS = ('accessibility', 'speed', 'visual')  # problems of these are risks, not reasons to stop
+# Problems of these are risks, not reasons to stop. A flow broken in a supported browser (compatibility) stops a release only on a
+# P0 flow, which the tester reports as high; elsewhere it is medium, a risk
+QUALITY_KINDS = ('accessibility', 'speed', 'visual', 'mobile', 'localization')
 
 
 @dataclass

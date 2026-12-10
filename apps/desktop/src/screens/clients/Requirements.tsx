@@ -18,6 +18,9 @@ const KINDS: { id: RequirementKind; label: string }[] = [
   { id: "security", label: "Security" },
   { id: "automation", label: "Automation" },
   { id: "api", label: "API" },
+  { id: "compatibility", label: "Browsers" },
+  { id: "mobile", label: "Mobile web" },
+  { id: "localization", label: "Languages" },
 ];
 const STATUS: Record<string, [string, string]> = {
   passed: ["Passed", "pass"],

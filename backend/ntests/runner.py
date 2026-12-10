@@ -277,6 +277,9 @@ def builtin_command(agent: Agent, settings: Settings, project: Project, options:
                 command += ['--load', str(min(max(users, 1), 50))]
             if agent.id == 'security' and on('allowProbes', False):
                 command.append('--allow-probes')
+        for option, flag in (('browsers', '--browsers'), ('locales', '--locales')):
+            if isinstance(values.get(option), str) and values[option].strip():
+                command += [flag, values[option].strip()]
         return command, env
     if options.build.strip() and subcommand in ('test', 'test-api'):
         command += ['--build', options.build.strip()]

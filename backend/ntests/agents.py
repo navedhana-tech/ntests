@@ -16,7 +16,8 @@ from ntests.models import LEARNER, Check, Settings
 
 TESTER, API_TESTER, PLAYWRIGHT, MANIFEST = 'functional', 'api', 'playwright', 'agent.json'
 # The specialists: each fills its open role, runs `qa audit --only KIND` on the screens the learner knows, and takes that kind
-SPECIALISTS = {'accessibility': 'Accessibility auditor', 'speed': 'Performance analyst', 'visual': 'Visual reviewer', 'security': 'Security reviewer'}
+SPECIALISTS = {'accessibility': 'Accessibility auditor', 'speed': 'Performance analyst', 'visual': 'Visual reviewer', 'security': 'Security reviewer',
+               'compatibility': 'Compatibility tester', 'mobile': 'Mobile web tester', 'localization': 'Localization tester'}
 
 
 @dataclass
@@ -119,6 +120,17 @@ def _builtins() -> list[Agent]:
                  'when allowed.', 'audit', [replace(HIDE), _option('allowProbes', 'Allow security probes', 'bool', False,
                                                                      'IDOR, reflected input and SQL error probes, reads only, on a test environment only')],
                  ['security'], role=SPECIALISTS['security']),
+        _builtin('compatibility', 'Compatibility tester', 'Repeats the flows that worked in Chrome, Edge, Firefox and Safari (WebKit), step '
+                 'by step. A flow that works in one and not another is that browser\'s bug.', 'audit', [replace(HIDE),
+                     _option('browsers', 'Browsers', 'text', 'chrome,msedge,firefox,webkit', 'The one the flows passed in first')],
+                 ['compatibility'], role=SPECIALISTS['compatibility']),
+        _builtin('mobile', 'Mobile web tester', 'Looks at every screen on a phone and a tablet: sideways scrolling, targets too small to '
+                 'tap, text too small to read, fixed bars over the content, a page not sized for the screen.', 'audit', [replace(HIDE)],
+                 ['mobile'], role=SPECIALISTS['mobile']),
+        _builtin('localization', 'Localization tester', 'Compares every screen in German, Arabic and Japanese with the first language: '
+                 'text left untranslated or cut off, right to left not mirrored, dates and numbers written another way.', 'audit', [
+                     replace(HIDE), _option('locales', 'Languages', 'text', 'de-DE,ar-SA,ja-JP', 'Locales to compare with the first')],
+                 ['localization'], role=SPECIALISTS['localization']),
     ]
 
 

@@ -2,7 +2,7 @@
  * The testing company's words, in one place (docs/desktop/FACTORY-REDESIGN.md): sites are clients, agents are staff
  * with a role, runs are work orders, plans are lines, findings are bug tickets. The API keeps its own names.
  */
-import { Briefcase, ClipboardCheck, Code2, Compass, Eye, Gauge, HardHat, Accessibility, ShieldCheck, Webhook, type LucideIcon } from "lucide-react";
+import { Briefcase, ClipboardCheck, Code2, Compass, Eye, Gauge, HardHat, Accessibility, AppWindow, Languages, ShieldCheck, Smartphone, Webhook, type LucideIcon } from "lucide-react";
 
 export const WORDS = {
   client: "client",
@@ -131,6 +131,24 @@ export const OPEN_ROLES: OpenRole[] = [
     desk: "Security",
     icon: ShieldCheck,
     would: "Look for common web security problems the site shows from the outside, within what you allow.",
+  },
+  {
+    title: "Compatibility tester",
+    desk: "Browsers",
+    icon: AppWindow,
+    would: "Repeat what works in Chrome, Edge, Firefox and Safari, and say which browser breaks what.",
+  },
+  {
+    title: "Mobile web tester",
+    desk: "Mobile",
+    icon: Smartphone,
+    would: "Use every page on a phone and a tablet, and find what doesn't fit, can't be tapped or can't be read.",
+  },
+  {
+    title: "Localization tester",
+    desk: "Languages",
+    icon: Languages,
+    would: "Read every page in each language it offers: missed translations, cut-off text, right to left, local dates and numbers.",
   },
 ];
 

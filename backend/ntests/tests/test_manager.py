@@ -257,7 +257,7 @@ def test_sign_off_starts_the_staff_in_order_after_the_questions(home, monkeypatc
     store, project = home
     settings = store.settings()
     settings.default_visits = 1  # the fake learner breaks a flow from its second visit on; here only the tester does
-    settings.disabled_agents = ['accessibility', 'speed', 'visual', 'security']  # switched off: the analyst covers a11y partly, security nobody
+    settings.disabled_agents = ['accessibility', 'speed', 'visual', 'security', 'compatibility', 'mobile', 'localization']  # switched off: the analyst covers a11y partly, security nobody
     store.save_settings(settings)
     monkeypatch.setenv('NTESTS_FAKE_BREAK', 'register')
     plan = manager.plan_tests(store, project, REQUIREMENTS.replace('The contact form sends a message', 'A visitor can register a new account'))
@@ -340,7 +340,8 @@ def test_the_manager_staffs_by_kind_and_the_projects_platform(home):
     assert web == {'functional': ('functional', '', False), 'journey': ('learning', '', False), 'discovery': ('learning', '', False),
                    'automation': ('playwright', '', False), 'accessibility': ('accessibility', '', False),
                    'speed': ('speed', '', False), 'visual': ('visual', '', False),
-                   'security': ('security', '', False), 'api': ('api', '', False)}, 'each kind has its own specialist on the web'
+                   'security': ('security', '', False), 'api': ('api', '', False), 'compatibility': ('compatibility', '', False),
+                   'mobile': ('mobile', '', False), 'localization': ('localization', '', False)}, 'each kind has its own specialist on the web'
     assert manager.assign('api', 'api', staff)[0] == 'api', 'an API-only project has its API tested'
     assert manager.kind_of('The orders endpoint answers 401 without a token') == 'api'
     agent, _, _, why = manager.assign('functional', 'android', staff)
@@ -376,3 +377,10 @@ def test_the_specialists_fill_their_open_roles_fully_and_run_qa_audit(home):
         command, _env = runner.builtin_command(security, Settings(), made, RunOptions(agent='security', values={'allowProbes': True}), Path('python'))
         assert command[4:6] == ['audit', made.id] and command[command.index('--only') + 1] == 'security'
         assert ('--allow-probes' in command) is probes and ('--test-environment' in command) is probes, 'never probe production'
+
+
+def test_the_rules_read_browsers_phones_and_languages_as_their_kinds():
+    assert manager.kind_of('The shop works the same in Firefox and Safari') == 'compatibility'
+    assert manager.kind_of('Pages are usable on a phone') == 'mobile'
+    assert manager.kind_of('Every page is translated into German and Arabic') == 'localization'
+    assert manager.kind_of('The layout looks right') == 'visual'

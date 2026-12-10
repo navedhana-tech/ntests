@@ -28,14 +28,14 @@ def test_agents_are_the_built_in_ones_and_the_folders_added(tmp_path, monkeypatc
         (paths.agents_dir() / folder / agents.MANIFEST).write_text(text, encoding='utf-8')
     settings = Settings(agent_dir='Z:/nowhere', disabled_agents=['a11y'])
     found = agents.list_agents(settings, False)
-    assert [a.id for a in found] == ['learning', 'functional', 'api', 'playwright', 'accessibility', 'speed', 'visual', 'security', 'a11y', 'bad', 'copy', 'long']
-    assert (found[8].role, found[8].desk, found[0].role) == ('Accessibility auditor', 'Accessibility', ''), 'a contractor picks its title'
-    assert '40 characters' in found[11].checks[0].detail
+    assert [a.id for a in found] == ['learning', 'functional', 'api', 'playwright', 'accessibility', 'speed', 'visual', 'security', 'compatibility', 'mobile', 'localization', 'a11y', 'bad', 'copy', 'long']
+    assert (found[11].role, found[11].desk, found[0].role) == ('Accessibility auditor', 'Accessibility', ''), 'a contractor picks its title'
+    assert '40 characters' in found[14].checks[0].detail
     assert found[0].builtin and found[0].enabled and found[1].builtin
     assert (len(found[0].options), len(found[1].options)) == (4, 5)
     assert found[0].folder.endswith('agents'), 'a checkout finds its own agents folder'
-    assert not found[8].enabled and found[8].ready, "an agent that's off still says whether it could run"
-    assert found[9].checks[0].detail.startswith(agents.MANIFEST) and 'built-in' in found[10].checks[0].detail
+    assert not found[11].enabled and found[11].ready, "an agent that's off still says whether it could run"
+    assert found[12].checks[0].detail.startswith(agents.MANIFEST) and 'built-in' in found[13].checks[0].detail
     assert not agents.is_enabled(settings, 'a11y') and agents.is_enabled(settings, 'learning')
 
 

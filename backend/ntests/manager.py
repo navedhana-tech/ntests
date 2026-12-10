@@ -26,7 +26,8 @@ from ntests.report import cell
 from ntests.runner import Ended, Listener, PlanEnded, Update
 from ntests.store import Store, new_id, now
 
-KINDS = ('functional', 'journey', 'discovery', 'accessibility', 'speed', 'visual', 'security', 'automation', 'api')
+KINDS = ('functional', 'journey', 'discovery', 'accessibility', 'speed', 'visual', 'security', 'automation', 'api', 'compatibility', 'mobile',
+         'localization')
 TEXT_LIMIT = 20_000
 MOST_REQUIREMENTS = 30
 MODEL_SECONDS = 180
@@ -37,7 +38,10 @@ _KIND_WORDS = [
     ('security', r'secur|xss|injection|csrf|vulnerab|brute.?force|https|permission|unauthori[sz]ed|leak'),
     ('accessibility', r'accessib|wcag|a11y|screen.?reader|keyboard|contrast|aria|alt text'),
     ('speed', r'\bfast|speed|load(s|ing)? (time|in)|performance|\bslow|within \d+ ?(s|sec)|lcp\b|core web vitals'),
-    ('visual', r'\blooks?\b|layout|visual|design|responsive|mobile|screen sizes?|broken images?|styling|pixel'),
+    ('compatibility', r'cross.?browser|every browser|all browsers|browsers? (support|matrix)|firefox|safari|\bedge\b|webkit|compatib'),
+    ('localization', r'locali[sz]|translat|\blanguages?\b|i18n|l10n|\brtl\b|right.to.left|arabic|german|japanese|french|spanish|time ?zones?|currenc|date formats?'),
+    ('mobile', r'mobile|phones?\b|tablets?|responsive|touch|small screens?|screen sizes?'),
+    ('visual', r'\blooks?\b|layout|visual|design|broken images?|styling|pixel'),
     ('automation', r'automat|playwright|regression (suite|tests?)|\bci\b|test scripts?'),
     ('discovery', r'every page|all pages|site ?map|broken links?|\bexplore|\bmap the'),
     ('journey', r'end.to.end|journey|whole (flow|process)|from .{3,40} (through|until|to) .{3,40}(complete|order|confirm)'),
@@ -50,7 +54,7 @@ _NEEDS = {
 # Who takes each kind is whoever declares it (an agent's `kinds`) for the project's platform (its `platforms`). These kinds
 # also have a role a contractor fills: until one does, a built-in agent that declares the kind covers it only partly (the
 # Site analyst's automatic checks).
-_OPEN_ROLES = {'accessibility': 'Accessibility auditor', 'speed': 'Performance analyst', 'visual': 'Visual reviewer', 'security': 'Security reviewer'}
+_OPEN_ROLES = dict(agents.SPECIALISTS)
 _TITLES = {LEARNER: 'Site analyst', 'functional': 'Functional tester', 'api': 'API tester', 'playwright': 'Automation engineer', **agents.SPECIALISTS}
 _ORDER = [LEARNER, 'functional', 'api', 'playwright']  # discovery before testing before automation; contractors after
 
@@ -150,6 +154,9 @@ def _default_passing(kind: str) -> str:
         'speed': "Its pages load within Google's \"good\" lines.",
         'visual': 'Its pages look the same as on the visit before, with nothing broken.',
         'security': 'No security problem found.',
+        'compatibility': 'What works in one browser works the same in Chrome, Edge, Firefox and Safari.',
+        'mobile': 'Its pages fit a phone and a tablet: no sideways scroll, targets big enough to tap, text big enough to read.',
+        'localization': 'Every language it offers is whole: all text translated, nothing cut off, right to left where it should be, dates and numbers the local way.',
         'automation': 'A Playwright test for it is written and passes.',
         'api': 'Its endpoints answer as they should: right status and fields, refused without sign-in or with bad input, never a server error.',
         'discovery': 'Every page it is about is reached and read.',
