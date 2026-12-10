@@ -87,3 +87,6 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 80-vscode-bugs-light.jpg | The Bugs board in Light Modern (demo data) |
 | 81-titlebar-inbox.jpg | One VS Code-style title bar in place of the Windows bar and the app header: role menu, centred search, window buttons (demo data) |
 | 82-titlebar-home-light.jpg | The same title bar in Light Modern (demo data) |
+| 83-mascots.png | The ntests mascot (a test tube in goggles and a lab coat) and one per agent, each in its own colour with the tool of its trade; drawn by `apps/desktop/src/components/Mascot.tsx`, shown by `pnpm dev` at /gallery.html |
+| 84-mascot-office.jpg | The Live office with each agent's mascot (demo data) |
+| 85-mascot-team.jpg | The Team with each agent's mascot (demo data) |

@@ -4,6 +4,7 @@ import { Bug, ClipboardList, Factory, Home as HomeIcon, Inbox as InboxIcon, Layo
 import { VIEWS, useViewAsState, type ViewAs } from "./viewAs";
 import { Guide } from "./Guide";
 import { ChevronDown, HelpCircle } from "../icons";
+import { Mascot } from "./Mascot";
 import { api, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { atAGlance, useLive, type Live } from "../screens/floor/live";
@@ -73,15 +74,6 @@ export function useApp(): AppContext {
   return value;
 }
 
-export function Logo({ size = 22 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="9" style={{ fill: "var(--accent)" }} />
-      <path d="M10 23v-9.5a4.5 4.5 0 0 1 9 0V23" fill="none" style={{ stroke: "var(--accent-ink)" }} strokeWidth="3.2" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 export function Shell() {
   const navigate = useNavigate();
   const theme = useTheme();
@@ -142,7 +134,7 @@ export function Shell() {
       <div className="app">
         <header className="titlebar pywebview-drag-region" onDoubleClick={(e) => e.target === e.currentTarget && windowBar.toggleMaximize()}>
           <div className="titlebar-left pywebview-drag-region">
-            <Logo size={16} />
+            <Mascot size={24} title="ntests" />
             <ViewSwitch value={viewAs} onChange={setViewAs} />
           </div>
           <button className="search-trigger" onClick={() => setPaletteOpen(true)}>

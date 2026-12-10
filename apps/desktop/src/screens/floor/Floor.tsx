@@ -1,3 +1,4 @@
+import { Mascot } from "../../components/Mascot";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { CalendarClock, LayoutGrid, List, Plus } from "../../icons";
@@ -127,11 +128,10 @@ function StaffStrip({ agents, live, now }: { agents: Agent[]; live: Live; now: n
         const done = state === "free" && last?.status === "completed" && new Date(last.endedAt ?? last.startedAt).toDateString() === today;
         const ring = done ? "pass" : STAFF_STATES[state].tone;
         const word = done ? "Done today" : STAFF_STATES[state].label;
-        const initials = role.title.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
         return (
           <button key={a.folder + a.id} role="listitem" className={`staff-chip ring-${ring}${state === "working" ? " staff-chip-live" : ""}`}
             onClick={() => navigate(jobs[0] ? `/runs/${jobs[0].detail.run.id}` : "/team")} title={`${role.title}: ${word}`}>
-            <span className="staff-chip-avatar" aria-hidden="true">{initials}</span>
+            <span className="staff-chip-avatar"><Mascot who={role.title} size={28} /></span>
             <span className="staff-chip-text"><span className="truncate">{role.title}</span><span className="staff-chip-state">{word}</span></span>
           </button>
         );

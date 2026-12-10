@@ -1,4 +1,4 @@
-/* VS Code's Dark Modern and Light Modern: neutral greys, its blue as the one accent, the activity bar on the left. */
+/* VS Code's Dark Modern and Light Modern greys, with the mascot's teal as the one accent, the activity bar on the left. */
 :root, :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #1f1f1f;
@@ -11,13 +11,13 @@
   --text: #cccccc;
   --muted: #9d9d9d;
   --faint: #8b8b8b;
-  --accent: #0078d4;
-  --accent-text: #4daafc;
-  --accent-ink: #ffffff;
-  --accent-soft: rgb(0 120 212 / 0.18);
-  --primary: #0078d4;
-  --primary-hover: #026ec1;
-  --primary-ink: #ffffff;
+  --accent: #2dd4bf;
+  --accent-text: #5eead4;
+  --accent-ink: #042f2e;
+  --accent-soft: rgb(45 212 191 / 0.14);
+  --primary: #2dd4bf;
+  --primary-hover: #5eead4;
+  --primary-ink: #042f2e;
   --pass: #73c991;
   --pass-soft: rgb(115 201 145 / 0.13);
   --warn: #cca700;
@@ -50,12 +50,12 @@
   --text: #3b3b3b;
   --muted: #616161;
   --faint: #6e6e6e;
-  --accent: #005fb8;
-  --accent-text: #005fb8;
+  --accent: #0f766e;
+  --accent-text: #0f766e;
   --accent-ink: #ffffff;
-  --accent-soft: rgb(0 95 184 / 0.09);
-  --primary: #005fb8;
-  --primary-hover: #0258a8;
+  --accent-soft: rgb(15 118 110 / 0.09);
+  --primary: #0f766e;
+  --primary-hover: #115e59;
   --primary-ink: #ffffff;
   --pass: #2e7d32;
   --pass-soft: rgb(46 125 50 / 0.09);
@@ -813,7 +813,7 @@ kbd { font: 11px var(--mono); background: var(--raised); border: 1px solid var(-
 .rail-item.active { color: var(--icon-on); }
 .rail-item.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--accent); }
 .rail-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 0; }
-.rail-count { position: absolute; bottom: 8px; right: 7px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font: 600 10px/16px var(--mono); text-align: center; }
+.rail-count { position: absolute; bottom: 8px; right: 7px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font: 600 10px/16px var(--mono); text-align: center; }
 .rail-tip { position: absolute; left: 52px; top: 50%; transform: translate(-4px, -50%); opacity: 0; pointer-events: none; white-space: nowrap; background: var(--raised); color: var(--text); border: 1px solid var(--line-strong); border-radius: 4px; padding: 4px 8px; font-size: 12px; z-index: 40; box-shadow: var(--shadow); transition: opacity 0.1s, transform 0.1s; }
 .rail-item:hover .rail-tip, .rail-item:focus-visible .rail-tip { opacity: 1; transform: translate(0, -50%); }
 .rail-foot { margin-top: auto; display: flex; flex-direction: column; align-items: center; padding-bottom: 6px; }
@@ -830,7 +830,7 @@ kbd { font: 11px var(--mono); background: var(--raised); border: 1px solid var(-
 .staff-chip { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font-family: inherit; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
 .staff-chip:hover { background: var(--raised); }
 .staff-chip-live { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
-.staff-chip-avatar { --ring: var(--line-strong); width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; background: var(--raised); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; box-shadow: 0 0 0 2px var(--ring); }
+.staff-chip-avatar { --ring: var(--line-strong); width: 28px; height: 28px; flex-shrink: 0; border-radius: 8px; display: grid; place-items: center; background: var(--raised); font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; box-shadow: 0 0 0 2px var(--ring); }
 .ring-accent .staff-chip-avatar { --ring: var(--accent); }
 .ring-warn .staff-chip-avatar { --ring: var(--warn); }
 .ring-pass .staff-chip-avatar { --ring: var(--pass); }

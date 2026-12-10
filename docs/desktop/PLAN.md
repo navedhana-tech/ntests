@@ -167,3 +167,7 @@ The app uses the words most testing tools use, so every kind of user reads it th
 3. Knowledge reader and the Understanding screens.
 4. Findings, triage, report export.
 5. Settings, keychain logins, polish, end-to-end check as a user on a real site.
+
+## Mascot and brand
+
+The logo is the ntests mascot, a test tube in goggles and a lab coat; each agent is the same character in its own colour, holding the tool of its trade (`src/components/Mascot.tsx`). The main mascot's teal is the app's one brand colour. The app, tray and window icons in `backend/ntests/assets` and `public/ntests.svg` are drawn from it: with `pnpm dev` running, `gallery.html?icon=256` shows one at a given size.
