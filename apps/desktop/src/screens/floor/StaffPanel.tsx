@@ -69,7 +69,7 @@ export function StaffPanel({ role, agent, manager, staff, live, onClose }: {
   const events: RunEvent[] = job?.events ?? past?.events ?? [];
   const said = useMemo(() => thread(events).map((message) => ({ message, agent: detail?.run.agentId ?? "" })), [events, detail?.run.agentId]);
   const answeredIds = useMemo(() => new Set(events.filter((e) => e.kind === "approval_answered").map((e) => e.id ?? "")), [events]);
-  const client = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed client";
+  const client = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed project";
   const count = (pred: (e: RunEvent) => boolean) => events.filter(pred).length;
   const last = [...events].reverse().find((e) => !QUIET.includes(e.kind));
   const tickets = events.filter((e) => e.kind === "finding");
@@ -115,11 +115,11 @@ export function StaffPanel({ role, agent, manager, staff, live, onClose }: {
       </div>
       <div className="staff-panel-body">
         {!detail && runId && <Loading />}
-        {!runId && tab !== "history" && <p className="muted small">No work orders yet. {role.does}</p>}
+        {!runId && tab !== "history" && <p className="muted small">No test runs yet. {role.does}</p>}
         {detail && tab === "now" && (
           <div className="stack">
             <p><strong>{client(detail.run.projectId)}</strong>{detail.plan && <span className="muted small"> · pipeline {detail.plan.name}</span>}</p>
-            <p className="selectable">{running ? (staff?.state === "waiting_you" ? "Waiting for your OK: see Conversation." : nowDoing(last)) : `Last work order, ${timeAgo(detail.run.endedAt ?? detail.run.startedAt)}: ${detail.run.summary || detail.run.status}`}</p>
+            <p className="selectable">{running ? (staff?.state === "waiting_you" ? "Waiting for your OK: see Conversation." : nowDoing(last)) : `Last test run, ${timeAgo(detail.run.endedAt ?? detail.run.startedAt)}: ${detail.run.summary || detail.run.status}`}</p>
             <p className="small muted">{running ? `Working for ${duration(detail.run.startedAt)}` : `Took ${duration(detail.run.startedAt, detail.run.endedAt)}`}</p>
             <dl className="staff-progress">
               {([
@@ -133,7 +133,7 @@ export function StaffPanel({ role, agent, manager, staff, live, onClose }: {
               ] as [string, number][]).map(([label, n]) => <div key={label}><dt>{label}</dt><dd>{n}</dd></div>)}
             </dl>
             <div className="toolbar">
-              <Button onClick={() => navigate(`/runs/${detail.run.id}`)}><ExternalLink size={14} /> Open the work order</Button>
+              <Button onClick={() => navigate(`/runs/${detail.run.id}`)}><ExternalLink size={14} /> Open the test run</Button>
               {running && <Button kind="danger" onClick={stop}><Square size={13} /> Stop</Button>}
             </div>
           </div>
@@ -146,11 +146,11 @@ export function StaffPanel({ role, agent, manager, staff, live, onClose }: {
           </div>
         )}
         {detail && tab === "screen" && (
-          events.some((e) => e.kind === "artifact") ? <AgentScreen runId={detail.run.id} events={events} running={running} /> : <p className="muted small">No pictures from this work order.</p>
+          events.some((e) => e.kind === "artifact") ? <AgentScreen runId={detail.run.id} events={events} running={running} /> : <p className="muted small">No pictures from this test run.</p>
         )}
         {runId && tab === "log" && (lines ? <pre className="evidence log-box selectable">{lines.slice(-400).join("\n")}</pre> : <Loading />)}
         {detail && tab === "tickets" && (
-          tickets.length === 0 ? <p className="muted small">No tickets filed in this work order.</p> : (
+          tickets.length === 0 ? <p className="muted small">No tickets filed in this test run.</p> : (
             <ul className="staff-panel-list">
               {tickets.map((t, n) => (
                 <li key={n}><Badge tone={t.severity === "high" ? "fail" : t.severity === "medium" ? "warn" : "muted"}>{t.severity ?? "medium"}</Badge> <span className="selectable">{t.text}</span>
@@ -161,7 +161,7 @@ export function StaffPanel({ role, agent, manager, staff, live, onClose }: {
           )
         )}
         {tab === "history" && (
-          history.length === 0 ? <p className="muted small">No work orders yet.</p> : (
+          history.length === 0 ? <p className="muted small">No test runs yet.</p> : (
             <ul className="staff-panel-list">
               {history.map((r) => (
                 <li key={r.id}><button className="link-btn" onClick={() => navigate(`/runs/${r.id}`)}>{client(r.projectId)}</button>

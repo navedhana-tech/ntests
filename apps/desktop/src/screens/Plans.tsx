@@ -83,7 +83,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
         </Field>
         <div className="field">
           <span className="field-label">Stations, in order</span>
-          <span className="muted small">Each station starts when the one before is done, and the whole job shows on one work order page.</span>
+          <span className="muted small">Each station starts when the one before is done, and the whole job shows on one test run page.</span>
         </div>
         {steps.map((step, n) => (
           <div key={n} className="card plan-step">

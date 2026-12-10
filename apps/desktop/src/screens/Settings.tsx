@@ -42,7 +42,7 @@ export function Settings() {
 
   return (
     <div className="page">
-      <PageHeader title="Settings" subtitle="Where your team works from, which model they think with, and work order defaults." />
+      <PageHeader title="Settings" subtitle="Where your team works from, which model they think with, and test run defaults." />
       <div className="stack narrow">
         <div className="card">
           <div className="card-title-row">
@@ -74,13 +74,13 @@ export function Settings() {
               <Field label="Python" hint={`Leave empty to use the virtual environment next to the agents folder. Now using: ${health?.python ?? "?"}`}>
                 <input className="input mono" value={settings.python} onChange={(e) => set({ python: e.target.value })} placeholder="Found next to the agents folder" spellCheck={false} />
               </Field>
-              <Field label="Model address" hint="An OpenAI-style endpoint. A local llama-server is started by a work order when it's down.">
+              <Field label="Model address" hint="An OpenAI-style endpoint. A local llama-server is started by a test run when it's down.">
                 <input className="input mono" value={settings.llmUrl} onChange={(e) => set({ llmUrl: e.target.value })} spellCheck={false} />
               </Field>
               <Field label="Project manager's model (optional)" hint="A stronger model for reading requirements into a test plan. Empty uses the model above.">
                 <input className="input mono" value={settings.managerLlmUrl ?? ""} placeholder={settings.llmUrl} onChange={(e) => set({ managerLlmUrl: e.target.value })} spellCheck={false} />
               </Field>
-              <h3>Work order defaults</h3>
+              <h3>Test run defaults</h3>
               <div className="form-row">
                 <Field label="Visits"><input className="input" type="number" min={1} max={10} value={settings.defaultVisits} onChange={(e) => set({ defaultVisits: Number(e.target.value) })} /></Field>
                 <Field label="Actions per visit"><input className="input" type="number" min={1} max={500} value={settings.defaultActions} onChange={(e) => set({ defaultActions: Number(e.target.value) })} /></Field>
@@ -92,7 +92,7 @@ export function Settings() {
         )}
         <div className="card">
           <h3><Terminal size={15} /> Command line</h3>
-          <p className="muted small">The <span className="mono">ntests</span> command uses the same clients and data, for scripts and CI (it says project and run). A work order that ends with flows that did not work exits with code 2.</p>
+          <p className="muted small">The <span className="mono">ntests</span> command uses the same projects and test runs, for scripts and CI. A work order that ends with flows that did not work exits with code 2.</p>
           <pre className="raw selectable">{`ntests doctor
 ntests project add --name Shop --url https://staging.example.com/ --env staging
 ntests run Shop --visits 2 --headless   # exit 2: flows did not work, 3: a flow broke
@@ -121,7 +121,7 @@ function TeamCard() {
   const exportAll = async () => {
     try {
       const where = await desktop.saveText("ntests-projects.json", await api.exportProjects());
-      if (where) toast(`Clients saved to ${where}`, "pass");
+      if (where) toast(`Projects saved to ${where}`, "pass");
     } catch (e) {
       toast((e as Error).message, "fail");
     }
@@ -132,18 +132,18 @@ function TeamCard() {
       if (text === null) return;
       const added = await api.importProjects(text);
       reloadProjects();
-      toast(added ? `Added ${added} client${added === 1 ? "" : "s"}` : "Those clients are already here", added ? "pass" : "info");
+      toast(added ? `Added ${added} project${added === 1 ? "" : "s"}` : "Those projects are already here", added ? "pass" : "info");
     } catch (e) {
       toast((e as Error).message, "fail");
     }
   };
   return (
     <div className="card">
-      <h3><Users size={15} /> Share clients</h3>
-      <p className="muted small">Save your clients to a file a teammate can import: addresses, environments, forms and fixed values. Test logins are not included; the file only says which fields need one.</p>
+      <h3><Users size={15} /> Share projects</h3>
+      <p className="muted small">Save your projects to a file a teammate can import: addresses, environments, forms and fixed values. Test logins are not included; the file only says which fields need one.</p>
       <div className="card-foot">
-        <Button onClick={exportAll}><Upload size={14} /> Export clients</Button>
-        <Button onClick={importFile}><Download size={14} /> Import clients</Button>
+        <Button onClick={exportAll}><Upload size={14} /> Export projects</Button>
+        <Button onClick={importFile}><Download size={14} /> Import projects</Button>
       </div>
     </div>
   );
@@ -158,7 +158,7 @@ function DataCard() {
     setBusy(true);
     try {
       const n = await api.deleteOldLogs(days);
-      toast(n ? `Deleted ${n} old work order logs` : "No work order logs that old", "pass");
+      toast(n ? `Deleted ${n} old test run logs` : "No test run logs that old", "pass");
       disk.reload();
     } catch (e) {
       toast((e as Error).message, "fail");
@@ -180,11 +180,11 @@ function DataCard() {
             {disk.data.sites.map(([name, bytes]) => <li key={name}>What the team learned about {name}: {formatBytes(bytes)}</li>)}
           </ul>
           <div className="card-foot">
-            <span className="small">Delete work order logs older than</span>
+            <span className="small">Delete test run logs older than</span>
             <input className="input input-small" style={{ width: 70 }} type="number" min={1} value={days} onChange={(e) => setDays(Math.max(1, Number(e.target.value)))} aria-label="Days" />
             <span className="small">days</span>
             <Button small onClick={clean} busy={busy}><Trash2 size={13} /> Delete</Button>
-            <span className="muted small">The work orders stay in the history, without their lines.</span>
+            <span className="muted small">The test runs stay in the history, without their lines.</span>
           </div>
         </>
       )}
@@ -215,7 +215,7 @@ function AboutCard() {
     <div className="card">
       <h3><Info size={15} /> About</h3>
       {about.data && <p className="small">ntests {about.data.version} · {about.data.os}</p>}
-      <p className="muted small">Diagnostics hold versions, settings, readiness and the last lines of recent work orders, to attach to a bug report. They never include login values, which the app never holds outside your keychain.</p>
+      <p className="muted small">Diagnostics hold versions, settings, readiness and the last lines of recent test runs, to attach to a bug report. They never include login values, which the app never holds outside your keychain.</p>
       <div className="card-foot">
         <Button onClick={copyDiagnostics}><Copy size={14} /> Copy diagnostics</Button>
         <Button onClick={saveDiagnostics}><FileDown size={14} /> Save diagnostics</Button>

@@ -83,7 +83,7 @@ export function LineCard({ plan, client, busy, confirmDelete, onRun, onEdit, onD
             <Fragment key={n}>
               {n > 0 && <li className="station-arrow" aria-hidden="true"><ChevronRight size={16} /></li>}
               <li className={`station${lit?.state === "working" ? " station-on" : ""}`}>
-                <button className="station-body" disabled={!run} onClick={() => run && navigate(`/runs/${run.id}`)} title={run ? "Open this station's work order" : undefined}>
+                <button className="station-body" disabled={!run} onClick={() => run && navigate(`/runs/${run.id}`)} title={run ? "Open this station's test run" : undefined}>
                   <span className="station-no">{n + 1}</span>
                   <RoleBadge role={role(step.agent || LEARNER)} small />
                   <span className="small muted">{options(step)}</span>

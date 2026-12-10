@@ -146,11 +146,11 @@ export function WorkOrder() {
   return (
     <div className="page page-run">
       <PageHeader
-        title={<><button className="icon-btn" onClick={() => navigate(`/p/${project.id}`)} aria-label="Back to the client"><ArrowLeft size={16} /></button> {project.name} <RunStatusBadge status={run.status} /></>}
-        subtitle={<>{plan ? `Pipeline ${plan.name}` : job ? "Job" : "Work order"} · {me.title} · started {new Date(run.startedAt).toLocaleString()} · {duration(run.startedAt, run.endedAt)}</>}
+        title={<><button className="icon-btn" onClick={() => navigate(`/p/${project.id}`)} aria-label="Back to the project"><ArrowLeft size={16} /></button> {project.name} <RunStatusBadge status={run.status} /></>}
+        subtitle={<>{plan ? `Pipeline ${plan.name}` : job ? "Job" : "Test run"} · {me.title} · started {new Date(run.startedAt).toLocaleString()} · {duration(run.startedAt, run.endedAt)}</>}
         actions={running ? <Button kind="danger" onClick={stop} busy={stopping}><Square size={13} /> Stop {me.title}</Button> :
           learner ? <Button onClick={() => navigate(`/p/${project.id}`)}>See what the analyst learned</Button> :
-          <Button onClick={openTickets}>See the bug tickets</Button>}
+          <Button onClick={openTickets}>See the bugs</Button>}
       />
       {job && (
         <div className="lanes" role="tablist" aria-label={plan ? "Steps of the pipeline" : "Staff on this job"}>
@@ -193,7 +193,7 @@ export function WorkOrder() {
           <div className="card wo-brief">
             <h3>The brief</h3>
             <dl>
-              <dt>Client</dt><dd className="truncate">{project.name}</dd>
+              <dt>Project</dt><dd className="truncate">{project.name}</dd>
               <dt>Address</dt><dd className="mono small truncate" title={project.url}>{project.url}</dd>
               {learner && <><dt>Visits</dt><dd>{run.visits}, up to {run.actions} actions each</dd></>}
               <dt>Browser</dt><dd>{run.headless ? "Hidden" : "Visible"}</dd>

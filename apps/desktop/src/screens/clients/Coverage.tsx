@@ -55,12 +55,12 @@ function Specialist({ id, title, runs, tickets, onStart, extra, empty }: {
   const level: Level = !mine.length && !extra ? "none" : open.length ? "problems" : mine.length ? "good" : "some";
   return (
     <Cell title={title} who={<RoleBadge role={roleOf(id)} small />} level={level} problems={open.length} empty={empty}
-      action={<Button small onClick={() => onStart(id)}><Play size={13} /> {mine.length ? "Check again" : "Give a work order"}</Button>}>
+      action={<Button small onClick={() => onStart(id)}><Play size={13} /> {mine.length ? "Check again" : "Give a test run"}</Button>}>
       {last && <p className="small">{last.summary || "Done"} <span className="muted">· {timeAgo(last.startedAt)}</span></p>}
       {open.length > 0 && (
         <ul className="list small">
           {open.slice(0, 3).map((t) => <li key={t.id} className="selectable"><Badge tone={t.severity === "high" ? "fail" : t.severity === "medium" ? "warn" : "muted"}>{t.severity}</Badge> {t.title}</li>)}
-          {open.length > 3 && <li className="muted">and {open.length - 3} more in Bug tickets</li>}
+          {open.length > 3 && <li className="muted">and {open.length - 3} more in Bugs</li>}
         </ul>
       )}
       {extra}
@@ -101,8 +101,8 @@ export function Coverage({ u, runs, tickets, onStart, onTests, testsBusy }: {
       <div className="coverage-grid">
       <Cell title="Discovery" who={<RoleBadge role={roleOf("learning")} small />}
         level={!o || (o.pages === 0 && o.visits === 0) ? "none" : o.flowsUntried === 0 && o.visits > 1 ? "good" : "some"}
-        empty="Nobody has mapped the site yet: give the Site analyst a work order."
-        action={!o?.pages && !o?.visits ? <Button small kind="primary" onClick={() => onStart()}><Play size={13} /> New work order</Button> : undefined}>
+        empty="Nobody has mapped the site yet: give the Site analyst a test run."
+        action={!o?.pages && !o?.visits ? <Button small kind="primary" onClick={() => onStart()}><Play size={13} /> New test run</Button> : undefined}>
         {o && <>
           <p><strong>{o.pages}</strong> kinds of page mapped{o.visits > 0 && <> over <strong>{o.visits}</strong> visit{o.visits === 1 ? "" : "s"}</>}</p>
           <p className="small muted">{u?.flows.length ?? 0} flows found, {o.flowsUntried} not tried yet · {u?.journeys.length ?? 0} journeys · {o.rules.length} rules learned</p>
@@ -112,7 +112,7 @@ export function Coverage({ u, runs, tickets, onStart, onTests, testsBusy }: {
         level={tried.length === 0 && !testerRuns.length ? "none" : flowProblems > 0 ? "problems" : testerRuns.length ? "good" : "some"} problems={flowProblems}
         empty="No flow tried yet. The Site analyst tries what each page offers; the Functional tester then runs what worked as test cases.">
         {tried.length > 0 && <p><strong>{o?.flowsWorked ?? 0}</strong> of <strong>{tried.length}</strong> flows tried work{o?.flowsBroken ? <>, <span className="tone-fail">{o.flowsBroken} didn't</span></> : ""}{o?.flowsUnclear ? `, ${o.flowsUnclear} unclear` : ""}</p>}
-        <p className="small muted">{lastTest ? `Functional tester: ${testerRuns.length} work order${testerRuns.length === 1 ? "" : "s"}, last ${timeAgo(lastTest.startedAt)}${lastTest.summary ? `: ${lastTest.summary}` : ""}` : "The Functional tester hasn't run them as test cases yet."}</p>
+        <p className="small muted">{lastTest ? `Functional tester: ${testerRuns.length} test run${testerRuns.length === 1 ? "" : "s"}, last ${timeAgo(lastTest.startedAt)}${lastTest.summary ? `: ${lastTest.summary}` : ""}` : "The Functional tester hasn't run them as test cases yet."}</p>
       </Cell>
       <Specialist id="api" title="API" runs={runs} tickets={tickets} onStart={onStart}
         empty="The server's API isn't tested yet. The API tester checks each endpoint's answers, sign-in, bad input and limits." />
@@ -125,7 +125,7 @@ export function Coverage({ u, runs, tickets, onStart, onTests, testsBusy }: {
             {automation.length > 0 && <Button small onClick={() => onTests(true)} busy={testsBusy === "repair"} disabled={!!testsBusy}><Wrench size={13} /> Repair tests</Button>}
           </span>
         ) : undefined}>
-        {lastAuto && <p className="small">{automation.length} work order{automation.length === 1 ? "" : "s"}, last {timeAgo(lastAuto.startedAt)}{lastAuto.summary ? `: ${lastAuto.summary}` : ""}</p>}
+        {lastAuto && <p className="small">{automation.length} test run{automation.length === 1 ? "" : "s"}, last {timeAgo(lastAuto.startedAt)}{lastAuto.summary ? `: ${lastAuto.summary}` : ""}</p>}
       </Cell>
       </div>
       <h2 className="section-title">Is it good to use</h2>

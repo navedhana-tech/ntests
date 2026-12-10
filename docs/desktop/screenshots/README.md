@@ -64,3 +64,6 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 57-client-overview-light.jpg | A client's new Overview (light): release status, the three areas, what waits on you, the five steps to a release with the next one lit, open bugs (demo data) |
 | 58-client-overview-developer.jpg | The same Overview as a developer: bugs first, tabs ordered Bugs, Work orders, Site map (demo data) |
 | 59-how-ntests-works.jpg | "How ntests works": shown on first open and from the ? button, with where each kind of user starts and the words |
+| 60-projects-new-words.jpg | Projects (was Clients): each website is a project, with its new bugs and latest release verdict (demo data) |
+| 61-test-runs.jpg | Test runs (was Work orders): every job the team took on, newest first (demo data) |
+| 62-bugs-board.jpg | A project's Bugs board (was Bug tickets): New, Not a bug, Fixed (demo data) |

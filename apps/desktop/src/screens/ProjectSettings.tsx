@@ -162,15 +162,15 @@ export function ProjectSettings({ project, onSaved }: { project: Project; onSave
       <TestInbox project={project} />
       <FieldValues value={input.fieldValues} onChange={(fieldValues) => { const next = { ...input, fieldValues }; setInput(next); save(next); }} />
       <div className="card card-danger">
-        <h3>Drop this client</h3>
-        <p className="muted small">Removes the client, its work orders, ticket decisions and saved logins.</p>
-        <div className="card-foot"><span className="grow" /><Button kind="danger" onClick={() => setDeleting(true)}><Trash2 size={14} /> Drop client</Button></div>
+        <h3>Remove this project</h3>
+        <p className="muted small">Removes the project, its test runs, bug decisions and saved logins.</p>
+        <div className="card-foot"><span className="grow" /><Button kind="danger" onClick={() => setDeleting(true)}><Trash2 size={14} /> Remove project</Button></div>
       </div>
       {deleting && (
         <Modal title={`Delete ${project.name}?`} onClose={() => setDeleting(false)} footer={<><Button kind="ghost" onClick={() => setDeleting(false)}>Cancel</Button><Button kind="danger" onClick={remove}>Delete</Button></>}>
           <div className="form">
             <p>This can't be undone.</p>
-            <Toggle checked={forgetSite} onChange={setForgetSite} label="Also forget what the team learned about this site" hint="Keep it if another client uses the same site, or you may take it on again." />
+            <Toggle checked={forgetSite} onChange={setForgetSite} label="Also forget what the team learned about this site" hint="Keep it if another project uses the same site, or you may add it again." />
           </div>
         </Modal>
       )}

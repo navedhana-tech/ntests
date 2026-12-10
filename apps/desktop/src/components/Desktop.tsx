@@ -114,7 +114,7 @@ export function CloseGuard() {
   if (!running) return null;
   return (
     <Modal
-      title={running === 1 ? "The team is still working" : `${running} work orders are going on`}
+      title={running === 1 ? "The team is still working" : `${running} test runs are going on`}
       onClose={() => setRunning(0)}
       footer={
         <>

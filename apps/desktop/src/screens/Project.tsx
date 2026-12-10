@@ -55,8 +55,8 @@ function Overview({ u, onTab }: { u: Understanding; onTab: (t: string) => void }
       </div>
       <div className="two-col">
         <div className="card">
-          <div className="card-title-row"><h3>Needs a look</h3><Button small kind="ghost" onClick={() => onTab("findings")}>All bug tickets</Button></div>
-          {broken.length === 0 ? <p className="muted">No flow failed. Check the bug tickets for errors and wrong data.</p> : (
+          <div className="card-title-row"><h3>Needs a look</h3><Button small kind="ghost" onClick={() => onTab("findings")}>All bugs</Button></div>
+          {broken.length === 0 ? <p className="muted">No flow failed. Check the bugs for errors and wrong data.</p> : (
             <ul className="list">
               {broken.map((f) => (
                 <li key={f.id}><VerdictBadge verdict={f.verdict} intent={f.intent} /> <span className="selectable">{f.goal}</span> <span className="mono muted small">{f.page}</span></li>
@@ -108,7 +108,7 @@ function RunsTab({ project }: { project: ProjectT }) {
   const role = useRole();
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (loading && !data) return <Loading />;
-  if (!data?.length) return <Empty title="No work orders yet" />;
+  if (!data?.length) return <Empty title="No test runs yet" />;
   return (
     <table className="table runs-table">
       <thead><tr><th>Started</th><th>Staff</th><th>Status</th><th>Visits</th><th>Took</th><th>Result</th></tr></thead>
@@ -166,7 +166,7 @@ function Report({ project }: { project: ProjectT }) {
   const exportReport = async () => {
     setExporting(true);
     try {
-      toast(`Client report saved to ${await api.exportReport(project.id)}`, "pass");
+      toast(`Report saved to ${await api.exportReport(project.id)}`, "pass");
     } catch (e) {
       toast((e as Error).message, "fail");
     } finally {
@@ -176,7 +176,7 @@ function Report({ project }: { project: ProjectT }) {
   return (
     <div className="stack">
       <div className="toolbar">
-        <p className="muted grow">The report to hand over: what the site is, what was tested, the tickets you decided are bugs, and what's still open. Saved as Markdown in your Downloads folder.</p>
+        <p className="muted grow">The report to hand over: what the site is, what was tested, the bugs you confirmed, and what's still open. Saved as Markdown in your Downloads folder.</p>
         <Button kind="primary" onClick={exportReport} busy={exporting}><Download size={15} /> Save the report</Button>
       </div>
       {error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Loading /> : <pre className="card report-preview selectable">{data}</pre>}
@@ -233,7 +233,7 @@ export function Project() {
     release: { label: "Release" },
     tickets: { label: "Bugs", count: summary?.openFindings },
     sitemap: { label: "Site map", count: u?.pages.length },
-    history: { label: "Work orders" },
+    history: { label: "Test runs" },
     lines: { label: "Pipelines" },
     report: { label: "Report" },
     settings: { label: "Settings" },
@@ -254,8 +254,8 @@ export function Project() {
     }
   };
   const nothingYet = (
-    <Empty icon={<FileText size={28} />} title="Nothing learned yet" action={!running && <Button kind="primary" onClick={() => setRunOpen({})}><Play size={15} /> Give the first work order</Button>}>
-      Nobody on the team has visited {p.url} yet. A first work order for the Site analyst reads the site, tries what each page offers, and writes down what they understood.
+    <Empty icon={<FileText size={28} />} title="Nothing learned yet" action={!running && <Button kind="primary" onClick={() => setRunOpen({})}><Play size={15} /> Give the first test run</Button>}>
+      Nobody on the team has visited {p.url} yet. A first test run by the Site analyst reads the site, tries what each page offers, and writes down what they understood.
     </Empty>
   );
   const needsU = (show: (u: Understanding) => ReactNode) =>
@@ -269,16 +269,16 @@ export function Project() {
         actions={viewAs === "client" ? <Button kind="primary" onClick={saveReport}><Download size={15} /> Download the report</Button> : running ? (
           <>
             {/* Another staff member can start beside the one working */}
-            <Button onClick={() => setRunOpen({})}><Play size={15} /> New work order</Button>
+            <Button onClick={() => setRunOpen({})}><Play size={15} /> New test run</Button>
             <Button kind="primary" onClick={() => navigate(`/runs/${running.id}`)}><Radio size={15} className="pulse" /> Watch the work</Button>
           </>
-        ) : <Button kind="primary" onClick={() => setRunOpen({})}><Play size={15} /> New work order</Button>}
+        ) : <Button kind="primary" onClick={() => setRunOpen({})}><Play size={15} /> New test run</Button>}
       >
         <Tabs tabs={tabs} value={tab} onChange={(t) => setTab(t)} />
       </PageHeader>
       {running && tab !== "history" && (
         <div className="banner banner-info">
-          <Radio size={15} className="pulse" /> A work order started {timeAgo(running.startedAt)} is going on. <button className="link" onClick={() => navigate(`/runs/${running.id}`)}>Watch it live</button>
+          <Radio size={15} className="pulse" /> A test run started {timeAgo(running.startedAt)} is going on. <button className="link" onClick={() => navigate(`/runs/${running.id}`)}>Watch it live</button>
         </div>
       )}
       {tab === "overview" ? (

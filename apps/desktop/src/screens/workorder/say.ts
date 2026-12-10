@@ -75,7 +75,7 @@ export function say(e: RunEvent): Extract<Message, { type: "say" }> {
 /** The learner names the folder it saved to, which means nothing to a person; other agents say what they did. */
 function endOf(e: RunEvent): Extract<Message, { type: "end" }> {
   if (e.kind === "fatal") return { type: "end", event: e, text: `I had to stop: ${e.text}`, tone: "fail" };
-  const text = e.text.includes("website_knowledge") ? "I'm done, and I've saved what I learned. It shows on the client's page." : e.text ? `Done. ${e.text}` : "Done.";
+  const text = e.text.includes("website_knowledge") ? "I'm done, and I've saved what I learned. It shows on the project's page." : e.text ? `Done. ${e.text}` : "Done.";
   return { type: "end", event: e, text, tone: "pass" };
 }
 
@@ -128,7 +128,7 @@ export function nowDoing(e: RunEvent | undefined): string {
     case "journey": return `Journey ${e.text}`;
     case "note": return e.text;
     case "refused": return "Refused an action for safety; choosing another";
-    case "finding": return `Filing a bug ticket: ${e.text}`;
+    case "finding": return `Filing a bug: ${e.text}`;
     case "approval_needed": return "Waiting for your OK";
     default: return "Working";
   }

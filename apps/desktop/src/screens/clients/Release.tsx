@@ -40,7 +40,7 @@ function Verdict({ v }: { v: ReleaseVerdict }) {
       </section>
       <div className="stats">
         <Stat label="P0 requirements passed" value={`${p0.filter((i) => i.status === "passed").length} of ${p0.length}`} tone={p0.every((i) => i.status === "passed") ? "pass" : "fail"} />
-        <Stat label="High tickets" value={high.length} tone={high.length ? "fail" : "pass"} hint="Confirmed high or critical bugs found on this build" />
+        <Stat label="High bugs" value={high.length} tone={high.length ? "fail" : "pass"} hint="Confirmed high or critical bugs found on this build" />
         <Stat label="Flaky rate" value={`${Math.round(v.flakyRate * 100)}%`} tone={v.flakyRate >= 0.05 ? "warn" : undefined} hint="Failures that passed on their clean re-run. The limit is 5%" />
         <Stat label="Not covered" value={v.notCovered.length} tone={v.notCovered.length ? "warn" : undefined} />
       </div>
@@ -85,7 +85,7 @@ function Verdict({ v }: { v: ReleaseVerdict }) {
       )}
       {v.tickets.length > 0 && (
         <>
-          <h2 className="section-title">Bug tickets on this build</h2>
+          <h2 className="section-title">Bugs on this build</h2>
           <ul className="card list">
             {v.tickets.map((t) => (
               <li key={t.id} className="selectable">

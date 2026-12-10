@@ -40,7 +40,7 @@ export function Board({ tickets, showClient, onTriage }: {
   const [over, setOver] = useState<TriageStatus>();
   const [moved, setMoved] = useState<string>();
   const board = useRef<HTMLDivElement>(null);
-  const clientName = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed client";
+  const clientName = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed project";
 
   // A card moved with the keyboard keeps the focus in its new column
   useEffect(() => {
@@ -60,10 +60,10 @@ export function Board({ tickets, showClient, onTriage }: {
   return (
     <div className="stack">
       <div className="toolbar board-filters">
-        <p className="muted grow small">Drag a ticket to decide, or focus it and press <kbd>1</kbd> New, <kbd>2</kbd> Not a bug, <kbd>3</kbd> Fixed. <kbd>Enter</kbd> opens it.</p>
+        <p className="muted grow small">Drag a bug to decide, or focus it and press <kbd>1</kbd> New, <kbd>2</kbd> Not a bug, <kbd>3</kbd> Fixed. <kbd>Enter</kbd> opens it.</p>
         {showClient && clients.length > 1 && (
           <select className="input input-small" value={client} onChange={(e) => setClient(e.target.value)} aria-label="Client">
-            <option value="">Every client</option>
+            <option value="">Every project</option>
             {clients.map((id) => <option key={id} value={id}>{clientName(id)}</option>)}
           </select>
         )}
@@ -81,7 +81,7 @@ export function Board({ tickets, showClient, onTriage }: {
         </select>
       </div>
       {tickets.length === 0 ? (
-        <Empty icon={<ShieldCheck size={28} />} title="No tickets yet">The team files a ticket when a flow fails, the site accepts bad input, a page shows errors, or data is wrong.</Empty>
+        <Empty icon={<ShieldCheck size={28} />} title="No bugs yet">The team files a bug when a flow fails, the site accepts bad input, a page shows errors, or data is wrong.</Empty>
       ) : (
         <div className="board" ref={board}>
           {COLUMNS.map((c) => {
@@ -101,7 +101,7 @@ export function Board({ tickets, showClient, onTriage }: {
                 }}>
                 <header className="board-head">
                   <strong>{c.title}</strong> <span className="tab-count">{cards.length}</span>
-                  <kbd className="board-key" title={`Press ${c.key} on a ticket to move it here`}>{c.key}</kbd>
+                  <kbd className="board-key" title={`Press ${c.key} on a bug to move it here`}>{c.key}</kbd>
                 </header>
                 <p className="small muted board-hint">{c.hint}</p>
                 <ul className="board-cards">
@@ -137,7 +137,7 @@ export function Board({ tickets, showClient, onTriage }: {
                       </div>
                     </li>
                   ))}
-                  {cards.length === 0 && <li className="board-empty small muted">Drop a ticket here</li>}
+                  {cards.length === 0 && <li className="board-empty small muted">Drop a bug here</li>}
                 </ul>
               </section>
             );
@@ -146,7 +146,7 @@ export function Board({ tickets, showClient, onTriage }: {
       )}
       {opened && (
         <Modal wide title={`Ticket on ${clientName(opened.projectId)}`} onClose={() => setOpen(undefined)}
-          footer={<Button kind="ghost" onClick={() => navigate(`/p/${opened.projectId}`)}>Open the client</Button>}>
+          footer={<Button kind="ghost" onClick={() => navigate(`/p/${opened.projectId}`)}>Open the project</Button>}>
           <TicketCard finding={opened} filedBy={role(opened.agent)} onTriage={async (status, note) => {
             await onTriage(opened, status, note);
             setOpen(undefined);

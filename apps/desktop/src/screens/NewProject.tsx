@@ -95,13 +95,13 @@ export function NewProjectModal({ onClose, onCreated }: { onClose: () => void; o
   };
   return (
     <Modal
-      title="New client"
+      title="New project"
       onClose={onClose}
       footer={
         <>
           {error && <span className="field-error grow">{error}</span>}
           <Button kind="ghost" onClick={onClose}>Cancel</Button>
-          <Button kind="primary" onClick={create} disabled={!ready} busy={busy}>Take on client</Button>
+          <Button kind="primary" onClick={create} disabled={!ready} busy={busy}>Create project</Button>
         </>
       }
     >

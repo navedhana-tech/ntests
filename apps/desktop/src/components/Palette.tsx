@@ -22,18 +22,18 @@ export function Palette({ projects, onClose, actions }: { projects: ProjectSumma
   const commands = useMemo<Command[]>(() => [
     ...projects.flatMap((p) => [
       { id: `open-${p.project.id}`, label: p.project.name, hint: p.project.url, icon: <Globe size={15} />, run: go(`/p/${p.project.id}`) },
-      { id: `findings-${p.project.id}`, label: `${p.project.name}: bug tickets`, hint: `${p.openFindings} new`, icon: <Search size={15} />, run: go(`/p/${p.project.id}?tab=tickets`) },
+      { id: `findings-${p.project.id}`, label: `${p.project.name}: bugs`, hint: `${p.openFindings} new`, icon: <Search size={15} />, run: go(`/p/${p.project.id}?tab=tickets`) },
       { id: `flows-${p.project.id}`, label: `${p.project.name}: flows`, icon: <Search size={15} />, run: go(`/p/${p.project.id}?tab=sitemap&view=flows`) },
-      ...(p.running ? [{ id: `watch-${p.project.id}`, label: `${p.project.name}: watch the work order`, icon: <Play size={15} />, run: go(`/runs/${p.running.id}`) }] : []),
+      ...(p.running ? [{ id: `watch-${p.project.id}`, label: `${p.project.name}: watch the test run`, icon: <Play size={15} />, run: go(`/runs/${p.running.id}`) }] : []),
     ]),
-    { id: "new", label: "New client", hint: "Ctrl+N", icon: <FolderPlus size={15} />, run: actions.newProject },
+    { id: "new", label: "New project", hint: "Ctrl+N", icon: <FolderPlus size={15} />, run: actions.newProject },
     { id: "home", label: "Home", hint: "What needs you, for the view you picked", icon: <Factory size={15} />, run: go("/") },
     { id: "floor", label: "Live office", hint: "Who is working on what, right now", icon: <Factory size={15} />, run: go("/floor") },
-    { id: "inbox", label: "Inbox", hint: "Approvals, regressions, new tickets", icon: <Inbox size={15} />, run: go("/inbox") },
-    { id: "projects", label: "Clients", icon: <LayoutGrid size={15} />, run: go("/clients") },
-    { id: "tickets", label: "Bugs", hint: "Every client's bug tickets: New, Not a bug, Fixed", icon: <Bug size={15} />, run: go("/tickets") },
+    { id: "inbox", label: "Inbox", hint: "Approvals, regressions, new bugs", icon: <Inbox size={15} />, run: go("/inbox") },
+    { id: "projects", label: "Projects", icon: <LayoutGrid size={15} />, run: go("/clients") },
+    { id: "tickets", label: "Bugs", hint: "Every project's bugs: New, Not a bug, Fixed", icon: <Bug size={15} />, run: go("/tickets") },
     { id: "lines", label: "Pipelines", hint: "Testers in order, by hand or on a schedule", icon: <ListOrdered size={15} />, run: go("/lines") },
-    { id: "runs", label: "Work orders", icon: <History size={15} />, run: go("/runs") },
+    { id: "runs", label: "Test runs", icon: <History size={15} />, run: go("/runs") },
     { id: "team", label: "Team", hint: "Your testing staff: on or off duty, hire a contractor", icon: <Bot size={15} />, run: go("/team") },
     { id: "settings", label: "Settings", hint: "Ctrl+,", icon: <Settings size={15} />, run: go("/settings") },
     { id: "theme", label: "Switch light and dark", icon: <Sun size={15} />, run: actions.toggleTheme },
@@ -65,7 +65,7 @@ export function Palette({ projects, onClose, actions }: { projects: ProjectSumma
           <input
             autoFocus
             value={query}
-            placeholder="Go to a client, screen or action"
+            placeholder="Go to a project, screen or action"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); setSelected((s) => Math.min(s + 1, shown.length - 1)); }
@@ -91,10 +91,10 @@ export function Palette({ projects, onClose, actions }: { projects: ProjectSumma
 }
 
 export const SHORTCUTS: [string, string][] = [
-  ["Ctrl+K", "Go to a client, screen or action"],
-  ["Ctrl+N", "New client"],
+  ["Ctrl+K", "Go to a project, screen or action"],
+  ["Ctrl+N", "New project"],
   ["Ctrl+,", "Settings"],
-  ["Ctrl+1 to 9", "Open the first nine clients"],
+  ["Ctrl+1 to 9", "Open the first nine projects"],
   ["?", "This list"],
   ["Esc", "Close a dialog"],
 ];

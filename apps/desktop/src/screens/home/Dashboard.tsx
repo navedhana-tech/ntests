@@ -192,7 +192,7 @@ function ManagerHome({ known }: { known?: Record<string, Known> }) {
       <div className="two-col">
         <Section title="Test plans" action={<span className="small muted">Requirements in, results back</span>}>
           {plans.length === 0 ? (
-            <div className="card muted small">No test plan yet. Open a client and paste its requirements on the Requirements tab; the Project manager plans who tests what.</div>
+            <div className="card muted small">No test plan yet. Open a project and paste its requirements on the Requirements tab; the Project manager plans who tests what.</div>
           ) : <div className="card stack-tight">{plans.map((p) => <PlanRow key={p.project.id} summary={p} plan={known![p.project.id].plan!} />)}</div>}
         </Section>
         <Section title="Release readiness">
@@ -216,7 +216,7 @@ function ManagerHome({ known }: { known?: Record<string, Known> }) {
       <div className="two-col">
         <Section title="The team now" action={<Button small kind="ghost" onClick={() => navigate("/floor")}>Open the live office <ArrowRight size={13} /></Button>}>
           <div className="card">
-            {running.length === 0 ? <p className="muted small">Everyone is free. Start a work order from a client's page.</p> : (
+            {running.length === 0 ? <p className="muted small">Everyone is free. Start a test run from a project's page.</p> : (
               <ul className="list">
                 {running.map((r) => (
                   <li key={r.id}>
@@ -267,7 +267,7 @@ function DeveloperHome({ known }: { known?: Record<string, Known> }) {
   return (
     <div className="dash">
       <Section title="Waiting on you">
-        <NeedsList needs={atAGlance(live.needs).filter((n) => n.kind !== "all_tickets" && n.kind !== "tickets")} empty="No failed work order, regression or question." />
+        <NeedsList needs={atAGlance(live.needs).filter((n) => n.kind !== "all_tickets" && n.kind !== "tickets")} empty="No failed test run, regression or question." />
       </Section>
       <div className="dash-split">
         <Section title="Bugs to fix" action={<Button small kind="ghost" onClick={() => navigate("/tickets")}>All bugs <ArrowRight size={13} /></Button>}>
@@ -290,7 +290,7 @@ function DeveloperHome({ known }: { known?: Record<string, Known> }) {
           )}
         </Section>
         <div className="stack">
-          <Section title="Work orders" action={<Button small kind="ghost" onClick={() => navigate("/runs")}>All <ArrowRight size={13} /></Button>}>
+          <Section title="Test runs" action={<Button small kind="ghost" onClick={() => navigate("/runs")}>All <ArrowRight size={13} /></Button>}>
             <ul className="card run-list">
               {runs.length === 0 && <li className="muted small">None yet.</li>}
               {runs.map((r) => (
@@ -322,7 +322,7 @@ function DeveloperHome({ known }: { known?: Record<string, Known> }) {
 const SAYS = {
   client: { title: "How your sites are doing", subtitle: "Whether each one can be released, and what the testing team found." },
   manager: { title: "Today", subtitle: "What waits on you, how each test plan is going, and who on the team is busy." },
-  developer: { title: "Your work", subtitle: "Bugs to fix, most severe first, the team's work orders, and how to run it all from CI." },
+  developer: { title: "Your work", subtitle: "Bugs to fix, most severe first, the team's test runs, and how to run it all from CI." },
 };
 
 export function Dashboard() {
@@ -338,13 +338,13 @@ export function Dashboard() {
       <PageHeader
         title={s.title}
         subtitle={<><Icon size={13} /> {s.subtitle}</>}
-        actions={viewAs !== "client" && projects.length > 0 && <Button kind="primary" onClick={openNewProject}><Play size={15} /> New client</Button>}
+        actions={viewAs !== "client" && projects.length > 0 && <Button kind="primary" onClick={openNewProject}><Play size={15} /> New project</Button>}
       />
       <SetupCard />
       {projects.length === 0 ? <Welcome /> : (
         <>
           <div className="glance" role="list" aria-label="At a glance">
-            <span role="listitem"><strong>{projects.length}</strong> {viewAs === "client" ? "sites" : "clients"}</span>
+            <span role="listitem"><strong>{projects.length}</strong> {viewAs === "client" ? "sites" : "projects"}</span>
             <span role="listitem" className={notReady ? "tone-fail" : ""}><strong>{notReady}</strong> not ready to release</span>
             <span role="listitem" className={bugs ? "tone-warn" : ""}><strong>{bugs}</strong> open bugs</span>
             {viewAs !== "client" && <span role="listitem" className={running ? "tone-info" : ""}><strong>{running}</strong> being tested now</span>}

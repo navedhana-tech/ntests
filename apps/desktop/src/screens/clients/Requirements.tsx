@@ -258,7 +258,7 @@ function RequirementRow({ r, agents, editable, projectId, onChange, onRemove }: 
               <li key={n} className="selectable">
                 {e.text}
                 {e.findingId ? <> <Link className="link" to={`/p/${projectId}?tab=tickets`}>Ticket</Link></>
-                  : e.runId ? <> <Link className="link" to={`/runs/${e.runId}`}>Work order</Link></> : null}
+                  : e.runId ? <> <Link className="link" to={`/runs/${e.runId}`}>Test run</Link></> : null}
               </li>
             ))}
           </ul>

@@ -35,13 +35,13 @@ function Experience({ runs, clientName }: { runs: Run[]; clientName: (id: string
     const seen = byClient.get(r.projectId);
     byClient.set(r.projectId, { count: (seen?.count ?? 0) + 1, last: seen && seen.last > r.startedAt ? seen.last : r.startedAt });
   }
-  if (byClient.size === 0) return <p className="small muted">No work orders yet.</p>;
+  if (byClient.size === 0) return <p className="small muted">No test runs yet.</p>;
   return (
     <ul className="experience">
       {[...byClient.entries()].sort((a, b) => b[1].last.localeCompare(a[1].last)).map(([id, e]) => (
         <li key={id}>
           <span className="truncate">{clientName(id)}</span>
-          <span className="muted small">{e.count} work order{e.count === 1 ? "" : "s"} · last {timeAgo(e.last)}</span>
+          <span className="muted small">{e.count} test run{e.count === 1 ? "" : "s"} · last {timeAgo(e.last)}</span>
         </li>
       ))}
     </ul>
@@ -89,7 +89,7 @@ function Staff({ agent, runs, clientName, busy, onToggle }: { agent: Agent; runs
       <div className="card-title-row">
         {broken ? <span /> : (
           <Toggle checked={agent.enabled} disabled={busy} onChange={onToggle} label={agent.enabled ? "On duty" : "Off duty"}
-            hint={agent.builtin ? "Off duty, they can't take work orders." : "Off duty, they aren't offered for work orders."} />
+            hint={agent.builtin ? "Off duty, they can't take test runs." : "Off duty, they aren't offered for test runs."} />
         )}
         {inDesktop && agent.folder && <Button small kind="ghost" onClick={() => desktop.openFolder(agent.folder)}><FolderOpen size={13} /> Show folder</Button>}
       </div>
@@ -107,7 +107,7 @@ export function Team() {
   // A specialist, built in or hired under an open role's title, fills it
   const filled = new Set((shown ?? []).map((a) => openRoleFor(a.role || (a.builtin ? "" : a.name))?.title));
   const open = OPEN_ROLES.filter((r) => !filled.has(r.title));
-  const clientName = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "A removed client";
+  const clientName = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "A removed project";
 
   // Who is working changes as work orders start and end
   useEffect(() => onRunUpdate((u) => u.type === "Ended" && runs.reload()), [runs.reload]);
@@ -155,7 +155,7 @@ export function Team() {
         <div className="staff-grid">
           <StaffCard role={MANAGER} state="free" stateLabel="Ready for requirements" tags={<span>Built in</span>}>
             <p className="selectable staff-says">{MANAGER.does}</p>
-            <p className="small muted">Give them a client's requirements on that client's Requirements tab.</p>
+            <p className="small muted">Give them a client's requirements on that project's Requirements tab.</p>
           </StaffCard>
           {shown.map((a) => (
             <Staff key={a.folder + a.id} agent={a} runs={(runs.data ?? []).filter((r) => r.agentId === a.id)} clientName={clientName}
@@ -185,7 +185,7 @@ export function Team() {
         </div>
         <p>
           Any agent that speaks the ntests protocol can join: put it in its own folder inside the contractors' folder, with an <code>agent.json</code> that
-          says what it is and how to start it. Its <code>role</code> is the job title it works under: an open role's title fills that role. It shows here after <strong>Check again</strong>. <code>{"{url}"}</code> is the client's site,
+          says what it is and how to start it. Its <code>role</code> is the job title it works under: an open role's title fills that role. It shows here after <strong>Check again</strong>. <code>{"{url}"}</code> is the project's site,
           <code>{"{workspace}"}</code> the folder it may write to, and <code>{"{python}"}</code> the Python set in Settings.
         </p>
         <pre className="evidence selectable">{EXAMPLE}</pre>

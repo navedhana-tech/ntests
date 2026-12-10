@@ -62,13 +62,13 @@ function TicketMessage({ e, onOpenTickets }: { e: RunEvent; onOpenTickets: () =>
     <div className="msg-card ticket-msg">
       <div className="msg-card-head">
         <Bug size={14} className={`tone-${tone}`} />
-        <span className="grow">I filed a bug ticket</span>
+        <span className="grow">I filed a bug</span>
         {e.severity && <Badge tone={tone}>{e.severity}</Badge>}
       </div>
       <strong className="selectable">{e.text}</strong>
       {e.page && <span className="mono small muted">{e.page}</span>}
       {e.evidence && <pre className="evidence selectable">{e.evidence}</pre>}
-      <div><Button small kind="ghost" onClick={onOpenTickets}>Open the client's bug tickets</Button></div>
+      <div><Button small kind="ghost" onClick={onOpenTickets}>Open the project's bugs</Button></div>
     </div>
   );
 }

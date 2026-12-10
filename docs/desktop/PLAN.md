@@ -145,6 +145,16 @@ notifications, save and open dialogs) wait for a Windows build to be tried, as S
 - Approvals for risky actions and pausing on a CAPTCHA.
 - Teams: shared projects, a server instead of localhost.
 
+## Words
+
+The app uses the words most testing tools use, so every kind of user reads it the same way:
+
+- **Project**: one website the team tests (was "client").
+- **Test run**: one job given to a tester (was "work order").
+- **Bug**: something a tester filed, New until you decide (was "bug ticket").
+- Pipeline, Live office, Release and Team keep their names.
+- "Client" stays only where it means the person whose site it is: the "View as: Client" switch and the client report.
+
 ## Safety rules the app keeps
 - Forms are off by default; production shows a warning and keeps forms off unless the user turns them on knowingly.
 - Secrets live only in the OS keychain and the agent's environment, never in app.db, profiles, logs or reports.

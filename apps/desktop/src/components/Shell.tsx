@@ -36,13 +36,13 @@ interface NavEntry { to: string; label: string; icon: LucideIcon; end?: boolean;
 const NAV: Record<string, NavEntry> = {
   home: { to: "/", label: "Home", icon: HomeIcon, end: true },
   inbox: { to: "/inbox", label: "Inbox", icon: InboxIcon, count: true },
-  clients: { to: "/clients", label: "Clients", icon: LayoutGrid },
+  clients: { to: "/clients", label: "Projects", icon: LayoutGrid },
   projects: { to: "/clients", label: "Your projects", icon: LayoutGrid },
   bugs: { to: "/tickets", label: "Bugs", icon: Bug },
   office: { to: "/floor", label: "Live office", icon: Factory },
   team: { to: "/team", label: "Team", icon: Users },
   pipelines: { to: "/lines", label: "Pipelines", icon: ListOrdered },
-  runs: { to: "/runs", label: "Work orders", icon: ClipboardList },
+  runs: { to: "/runs", label: "Test runs", icon: ClipboardList },
 };
 /** Each kind of user's menu, most used first; anything left out is still a click away from the screens that link to it. */
 const MENU: Record<ViewAs, string[][]> = {
@@ -89,8 +89,8 @@ export function Logo({ size = 22 }: { size?: number }) {
 function projectDot(p: ProjectSummary): { tone: string; label: string } {
   if (p.running) return { tone: "info", label: "The team is working on it now" };
   if (!p.overview) return { tone: "muted", label: "Nobody has visited it yet" };
-  if (p.overview.flowsBroken > 0 || p.openFindings > 0) return { tone: "fail", label: `${p.openFindings} new bug ticket${p.openFindings === 1 ? "" : "s"}` };
-  return { tone: "pass", label: "No new bug tickets" };
+  if (p.overview.flowsBroken > 0 || p.openFindings > 0) return { tone: "fail", label: `${p.openFindings} new bug${p.openFindings === 1 ? "" : "s"}` };
+  return { tone: "pass", label: "No new bugs" };
 }
 
 export function Shell() {
@@ -130,7 +130,7 @@ export function Shell() {
     const stop = onRunUpdate((u) => {
       if (u.type === "Ended") {
         reloadProjects();
-        const name = projectsRef.current.find((p) => p.project.id === u.run.projectId)?.project.name ?? "A work order";
+        const name = projectsRef.current.find((p) => p.project.id === u.run.projectId)?.project.name ?? "A test run";
         toast(`${name}: ${u.run.summary || u.run.status}`, u.run.status === "completed" ? "pass" : "fail");
       }
     });
@@ -156,7 +156,7 @@ export function Shell() {
           <Logo />
           <span className="brand">ntests</span>
           <button className="search-trigger" onClick={() => setPaletteOpen(true)}>
-            <Search size={14} /> <span className="grow">Go to a client, screen or action</span> <kbd>Ctrl K</kbd>
+            <Search size={14} /> <span className="grow">Go to a project, screen or action</span> <kbd>Ctrl K</kbd>
           </button>
           <div className="titlebar-right">
             <ViewSwitch value={viewAs} onChange={setViewAs} />
@@ -181,11 +181,11 @@ export function Shell() {
             </div>
           ))}
           <div className="nav-section">
-            <span>{client ? "Projects" : "Clients"}</span>
-            {!client && <button className="icon-btn" title="New client" aria-label="New client" onClick={() => setNewProject(true)}><FolderPlus size={15} /></button>}
+            <span>Projects</span>
+            {!client && <button className="icon-btn" title="New project" aria-label="New project" onClick={() => setNewProject(true)}><FolderPlus size={15} /></button>}
           </div>
           <div className="nav-projects">
-            {projects.length === 0 && <p className="nav-empty">No clients yet.</p>}
+            {projects.length === 0 && <p className="nav-empty">No projects yet.</p>}
             {projects.map((p) => {
               const dot = projectDot(p);
               return (
@@ -200,7 +200,7 @@ export function Shell() {
             <NavLink to="/settings" className="nav-item"><SettingsIcon size={16} /> Settings</NavLink>
             <button className="health-line" onClick={() => navigate("/settings")} title={model?.detail}>
               <Circle size={8} fill="currentColor" className={health === undefined ? "tone-muted" : health?.ready ? (model?.ok ? "tone-pass" : "tone-warn") : "tone-fail"} />
-              {health === undefined ? "Checking readiness" : !health ? "Backend not answering" : !health.ready ? "The team needs setting up" : model?.ok ? "Team ready, model answering" : "Team ready, model starts with a work order"}
+              {health === undefined ? "Checking readiness" : !health ? "Backend not answering" : !health.ready ? "The team needs setting up" : model?.ok ? "Team ready, model answering" : "Team ready, model starts with a test run"}
             </button>
           </div>
         </nav>
