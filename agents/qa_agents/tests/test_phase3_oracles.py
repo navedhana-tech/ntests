@@ -136,3 +136,21 @@ def test_a_visit_sent_to_one_page_runs_no_journey_that_misses_it(tmp_path):
         agent._plan_experiments()
         assert (agent.journey.steps[0] if agent.journey else None) == through
     memory.close()
+
+
+def test_a_visit_sent_to_one_page_runs_only_that_pages_checks(tmp_path):
+    """A visit sent to the calendar spent its budget repeating a check of the order page, and never booked a day."""
+    from qa_agents.learning_agent.learning_agent import LearningAgent
+    from qa_agents.learning_agent.learning_memory import LearningMemory
+    from qa_agents.learning_agent.llm_advisor import LlmAdvisor
+
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/date', 'Book a day', 5, [{'component': 'book'}], 'llm')
+    memory.add_flow('http://x/popup', 'Confirm the order', 5, [{'component': 'confirm'}], 'llm')
+    book, confirm = (next(f for f in memory.flows() if f.goal == g) for g in ('Book a day', 'Confirm the order'))
+    memory.experiments.plan = lambda facts: [('repeat', confirm), ('repeat', book)]
+    for start, planned in (('http://x/date', [book.id]), ('http://x/', [confirm.id, book.id])):
+        agent = LearningAgent(None, memory, LlmAdvisor(None, memory), start)
+        agent.facts = set()
+        assert [f.id for _, f in agent._plan_experiments()] == planned, start
+    memory.close()
