@@ -44,6 +44,7 @@ def test_a_session_with_a_partitioned_cookie_opens_in_playwright(tmp_path):
                          {'name': 'b', 'value': '2', 'partitionKey': {}}, {'name': 'c', 'value': '3'}], 'origins': []}
     (tmp_path / 's.json').write_text(json.dumps(saved), encoding='utf-8')
     cookies = playwright_storage(tmp_path / 's.json')['cookies']
+    assert playwright_storage({'origins': [{'origin': 'https://x.com'}]})['origins'] == [{'origin': 'https://x.com', 'localStorage': []}]
     assert cookies[0]['partitionKey'] == 'https://x.com' and 'partitionKey' not in cookies[1] and cookies[2] == saved['cookies'][2]
 
 

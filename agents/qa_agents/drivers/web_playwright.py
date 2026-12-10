@@ -421,10 +421,10 @@ class PlaywrightWebDriver(Driver):
     # ------------------------------------------------------------------------------------------------ what the specialists read
 
     async def accessibility_violations(self) -> tuple[str, list[dict[str, Any]]]:
-        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, axe_source, with_stricter
+        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, SHOWN_PAGE_JS, axe_source, with_stricter
 
-        if not await self.page.evaluate('() => /html/i.test(document.contentType)'):
-            return 'none', []  # a feed, an XML or JSON answer shown by the browser: no page for a person to use
+        if not await self.page.evaluate(SHOWN_PAGE_JS):
+            return 'none', []  # an XML or JSON answer, or an empty one, shown by the browser: no page for a person to use
         if source := axe_source():
             try:
                 if await self.page.evaluate('() => typeof window.axe') != 'object':
@@ -528,7 +528,9 @@ def playwright_storage(storage_state: Any) -> dict[str, Any]:
         if isinstance(key, dict):
             cookie = {**cookie, 'partitionKey': key.get('topLevelSite')} if key.get('topLevelSite') else {k: v for k, v in cookie.items() if k != 'partitionKey'}
         cookies.append(cookie)
-    return {**state, 'cookies': cookies}
+    # An origin saved with no localStorage list, as the other driver may write it, is refused by Playwright the same way
+    origins = [{**o, 'localStorage': o.get('localStorage') or []} for o in state.get('origins') or [] if o.get('origin')]
+    return {**state, 'cookies': cookies, 'origins': origins}
 
 
 async def start_playwright_driver(url: str, gate: Any, *, browser: str = 'firefox', headless: bool = True, device: dict[str, Any] | None = None,

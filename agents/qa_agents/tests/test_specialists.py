@@ -231,7 +231,8 @@ def test_a_focus_ring_that_fades_in_is_seen():
     from qa_agents.drivers.web_audit import FOCUS_LOOK_JS, UNFOCUSED_LOOK_JS
 
     page_html = ('<style>input{transition:box-shadow .5s,border-color .5s;border:1px solid #ccc}'
-                 'input:focus{box-shadow:0 0 0 4px #88f;border-color:#00f;outline:none}</style><input id="a"><iframe id="f"></iframe>')
+                 'input:focus{box-shadow:0 0 0 4px #88f;border-color:#00f;outline:none}.on{background:#ffd}</style><input id="a"><iframe id="f"></iframe>'
+                 '<input id="b" onfocus="setTimeout(()=>this.classList.add(\'on\'))" onblur="setTimeout(()=>this.classList.remove(\'on\'))" style="outline:none">')
 
     async def look():
         async with async_playwright() as p:
@@ -243,9 +244,13 @@ def test_a_focus_ring_that_fades_in_is_seen():
             plain = await page.evaluate(UNFOCUSED_LOOK_JS)
             await page.focus('#f')
             framed = json.loads(await page.evaluate(FOCUS_LOOK_JS))
+            await page.focus('#b')
+            await page.wait_for_timeout(100)
+            scripted = (json.loads(await page.evaluate(FOCUS_LOOK_JS))['look'], await page.evaluate(UNFOCUSED_LOOK_JS))
             await browser.close()
-            return focused, plain, framed
+            return focused, plain, framed, scripted
 
-    focused, plain, framed = asyncio.run(look())
+    focused, plain, framed, scripted = asyncio.run(look())
+    assert scripted[0] != scripted[1], 'a focus class a script removes a moment after blur'
     assert focused['look'] != plain, 'the ring is read where the fade ends'
     assert framed['inside'] and not focused['inside']

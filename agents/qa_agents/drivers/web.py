@@ -1213,13 +1213,13 @@ class WebDriver(Driver):
     async def accessibility_violations(self) -> tuple[str, list[dict[str, Any]]]:
         """axe-core's violations of WCAG A and AA on the open page, when a copy is kept locally; else the same rules checked by the
         driver. Returns which of the two read it, and the violations, axe-shaped."""
-        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, axe_source, with_stricter
+        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, SHOWN_PAGE_JS, axe_source, with_stricter
 
         page = await self.session.get_current_page()
         if page is None:
             return 'none', []
-        if not await page.evaluate('() => /html/i.test(document.contentType)'):
-            return 'none', []  # a feed, an XML or JSON answer shown by the browser: no page for a person to use
+        if not await page.evaluate(SHOWN_PAGE_JS):
+            return 'none', []  # an XML or JSON answer, or an empty one, shown by the browser: no page for a person to use
         if source := axe_source():
             try:
                 if await page.evaluate('() => typeof window.axe') != 'object':

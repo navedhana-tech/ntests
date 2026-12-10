@@ -47,6 +47,8 @@ AXE_RUN_JS = """() => axe.run(document, {runOnly: {type: 'tag', values: ['wcag2a
             nodes: v.nodes.slice(0, 5).map(n => ({target: n.target.map(String), summary: (n.failureSummary || '').slice(0, 200)}))})));
     })"""
 
+SHOWN_PAGE_JS = "() => /html/i.test(document.contentType) && !!document.body && (document.body.innerText.trim() !== '' || document.body.children.length > 0)"
+
 STRICTER = ('label',)  # axe takes a placeholder for a field's label; one that vanishes on typing is no label (WCAG 3.3.2)
 
 
@@ -109,8 +111,10 @@ FOCUS_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === doc
     const inside = /^(IFRAME|FRAME|OBJECT|EMBED)$/.test(e.tagName) || !!e.shadowRoot || e.tagName.includes('-');
     return JSON.stringify({where: (e.id ? '#' + e.id : e.tagName.toLowerCase() + (e.name ? `[name=${e.name}]` : '')) + `@${Math.round(box.left + scrollX)},${Math.round(box.top + scrollY)}`, name: (e.innerText || e.getAttribute('aria-label') || e.name || '').trim().slice(0, 60),
         inside, look: look(e)}); }"""
-UNFOCUSED_LOOK_JS = """() => { const e = document.activeElement; if (!e || e === document.body) return null; """ + _LOOK + """
-    const was = e.style.transition; e.style.transition = 'none'; e.blur(); const plain = look(e); e.style.transition = was; return plain; }"""  # Chrome's next Tab starts from the blurred element, so the walk goes on
+# A script may restyle on blur a moment later (Vue and React set a focus class on their next tick), so the plain look waits for it
+UNFOCUSED_LOOK_JS = """async () => { const e = document.activeElement; if (!e || e === document.body) return null; """ + _LOOK + """
+    const was = e.style.transition; e.style.transition = 'none'; e.blur(); await new Promise(r => setTimeout(r, 80));
+    const plain = look(e); e.style.transition = was; return plain; }"""  # Chrome's next Tab starts from the blurred element, so the walk goes on
 
 # Core Web Vitals and weight of the open page, read once it has loaded: largest paint, layout shift, the slowest interaction
 # (one key press the driver made, as INP needs an interaction), first byte, and what was transferred
