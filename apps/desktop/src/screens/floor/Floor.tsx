@@ -1,4 +1,3 @@
-import { Mascot } from "../../components/Mascot";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { CalendarClock, LayoutGrid, List, Plus } from "../../icons";
@@ -6,7 +5,7 @@ import type { Agent, Plan, Run } from "../../api/types";
 import { PageHeader, useApp } from "../../components/Shell";
 import { StaffCard } from "../../components/staff";
 import { Button, duration, timeAgo } from "../../components/ui";
-import { roleOf, STAFF_STATES } from "../../words";
+import { roleOf } from "../../words";
 import { SetupCard } from "../Home";
 import { nowDoing } from "../workorder/say";
 import { AgentScreen } from "../workorder/Talk";
@@ -116,30 +115,6 @@ function LiveNow({ live }: { live: Live }) {
   );
 }
 
-/** Everyone on duty as one row of chips; the ring says what they're doing: violet working, amber needs you, teal done today. */
-function StaffStrip({ agents, live, now }: { agents: Agent[]; live: Live; now: number }) {
-  const navigate = useNavigate();
-  const today = new Date(now).toDateString();
-  return (
-    <div className="staff-strip" role="list" aria-label="The team now">
-      {agents.filter((a) => a.enabled).map((a) => {
-        const role = roleOf(a);
-        const { state, jobs, last } = staffNow(a, live, now);
-        const done = state === "free" && last?.status === "completed" && new Date(last.endedAt ?? last.startedAt).toDateString() === today;
-        const ring = done ? "pass" : STAFF_STATES[state].tone;
-        const word = done ? "Done today" : STAFF_STATES[state].label;
-        return (
-          <button key={a.folder + a.id} role="listitem" className={`staff-chip ring-${ring}${state === "working" ? " staff-chip-live" : ""}`}
-            onClick={() => navigate(jobs[0] ? `/runs/${jobs[0].detail.run.id}` : "/team")} title={`${role.title}: ${word}`}>
-            <span className="staff-chip-avatar"><Mascot who={role.title} size={28} /></span>
-            <span className="staff-chip-text"><span className="truncate">{role.title}</span><span className="staff-chip-state">{word}</span></span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 /** The home screen: what needs you, who is working on what right now, today, and what's coming up. */
 export function Floor() {
   const { live, projects, openNewProject } = useApp();
@@ -166,7 +141,6 @@ export function Floor() {
       <PageHeader title="Live office" subtitle="What your team is doing right now, and what waits on you."
         actions={projects.length === 0 ? <Button kind="primary" onClick={openNewProject}><Plus size={15} /> Add a project</Button> : undefined} />
       <SetupCard />
-      {live.agents && <StaffStrip agents={staff} live={live} now={now} />}
       <LiveNow live={live} />
       <section aria-labelledby="needs-you">
         <h2 className="section-title" id="needs-you">Needs you{needs.length > 0 && <span className="count-pill">{needs.length}</span>}</h2>

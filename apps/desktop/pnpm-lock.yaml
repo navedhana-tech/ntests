@@ -8,12 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@fontsource-variable/sora':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource/ibm-plex-mono':
-        specifier: ^5.3.2
-        version: 5.3.2
       '@phosphor-icons/react':
         specifier: ^2.1.10
         version: 2.1.10(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -44,12 +38,6 @@ importers:
         version: 8.4.1
 
 packages:
-
-  '@fontsource-variable/sora@5.3.1':
-    resolution: {integrity: sha512-51uJPQjPEb8Laes5+iVksx/Zv4sLPbhkF+/d6W8AlD+bsdsEQIROdCd6o9Blt3RVxwtiUup3BdoJjjVips5LGA==}
-
-  '@fontsource/ibm-plex-mono@5.3.2':
-    resolution: {integrity: sha512-FTiS2Eikv25AeMo5qslJhEAV4VWzREQE37VzgXCd3ekccNCGaegEhJdj+rPTvAIxNbshImF1GzOcLFQR9d6T/w==}
 
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
@@ -402,10 +390,6 @@ packages:
         optional: true
 
 snapshots:
-
-  '@fontsource-variable/sora@5.3.1': {}
-
-  '@fontsource/ibm-plex-mono@5.3.2': {}
 
   '@oxc-project/types@0.160.0': {}
 

@@ -10,8 +10,6 @@
     "desktop": "python -m ntests.desktop --dev"
   },
   "dependencies": {
-    "@fontsource-variable/sora": "^5.3.1",
-    "@fontsource/ibm-plex-mono": "^5.3.2",
     "@phosphor-icons/react": "^2.1.10",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

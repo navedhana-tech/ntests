@@ -61,10 +61,8 @@ export function Mascot({ who = "ntests", size = 48, title, face = size < 32 }: {
     <svg width={size} height={size} viewBox={face ? "12 2 40 40" : "0 0 64 64"} role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}>
       <defs>
         <clipPath id={`t${id}`}><path d={tube} /></clipPath>
-        <radialGradient id={`g${id}`} cx="50%" cy="40%" r="60%"><stop offset="0" stopColor={l.deep} stopOpacity={0.55} /><stop offset="1" stopColor={l.deep} stopOpacity={0} /></radialGradient>
       </defs>
       <rect x={face ? 12 : 0} y={face ? 2 : 0} width={face ? 40 : 64} height={face ? 40 : 64} rx={face ? 10 : 15} fill="#141a26" />
-      <rect x={face ? 12 : 0} y={face ? 2 : 0} width={face ? 40 : 64} height={face ? 40 : 64} rx={face ? 10 : 15} fill={`url(#g${id})`} />
       {!face && <>
         <path {...line} d="M27 52v5M37 52v5" stroke="#e8edf5" strokeWidth={3.2} />
         <path {...line} d="M24 58.2h5M35 58.2h5" stroke="#e8edf5" strokeWidth={3} />

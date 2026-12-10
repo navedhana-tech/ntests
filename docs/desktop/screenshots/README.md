@@ -90,3 +90,4 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 83-mascots.png | The ntests mascot (a test tube in goggles and a lab coat) and one per agent, each in its own colour with the tool of its trade; drawn by `apps/desktop/src/components/Mascot.tsx`, shown by `pnpm dev` at /gallery.html |
 | 84-mascot-office.jpg | The Live office with each agent's mascot (demo data) |
 | 85-mascot-team.jpg | The Team with each agent's mascot (demo data) |
+| 86-flat-office.jpg … 91-flat-office-light.jpg | Flat like VS Code (no glows or shadows), VS Code's fonts (Segoe UI, Cascadia Code or Consolas), pages using the full width at 1920 px: Live office, Overview, Team, Settings, Bugs, Live office in light (demo data) |
