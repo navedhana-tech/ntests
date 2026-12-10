@@ -1,0 +1,94 @@
+"""The specialists' judging, which holds on any platform: no browser here."""
+
+import asyncio
+import json
+import sqlite3
+
+from qa_agents.specialists import accessibility
+from qa_agents.specialists.base import Fault, Screen, confirmed, results
+from qa_agents.specialists.runner import audit, known_screens
+
+
+def test_axe_shaped_violations_become_faults_with_their_wcag_criterion_and_severity():
+    violations = [
+        {'id': 'label', 'impact': 'critical', 'nodes': [{'target': ['#email']}]},
+        {'id': 'color-contrast', 'nodes': [{'target': ['p.note']}, {'target': ['span.hint']}]},
+        {'id': 'aria-hidden-body', 'impact': 'critical', 'tags': ['cat.aria', 'wcag2a', 'wcag412'], 'help': 'aria-hidden on the body', 'nodes': [{}]},
+        {'id': 'region', 'impact': 'moderate', 'tags': ['best-practice'], 'nodes': [{}]},  # no WCAG criterion: left out
+    ]
+    faults = {f.rule: f for f in accessibility.judge('/signup', violations)}
+    assert set(faults) == {'label', 'color-contrast', 'aria-hidden-body'}
+    assert faults['label'].severity == 'critical' and faults['label'].standard == 'WCAG 2.2 A 4.1.2' and '#email' in faults['label'].evidence
+    assert faults['color-contrast'].severity == 'high' and faults['color-contrast'].standard == 'WCAG 2.2 AA 1.4.3' and faults['color-contrast'].count == 2
+    assert faults['aria-hidden-body'].standard == 'WCAG 2.2 A 4.1.2'
+
+
+def test_only_what_the_keyboard_surely_could_not_do_is_a_fault():
+    unsure = [{'rule': 'keyboard-no-response', 'example': 'Send: has the focus but does nothing on Enter or Space'}]
+    assert accessibility.judge('/form', [], unsure) == []
+    sure = [{'rule': 'keyboard-drag-only', 'example': 'Book the room can only be moved by dragging'}]
+    [fault] = accessibility.judge('/reorder', [], sure)
+    assert fault.rule == 'keyboard' and fault.severity == 'critical' and fault.standard == 'WCAG 2.2 A 2.1.1'
+
+
+def test_a_focus_that_looks_the_same_breaks_focus_visible():
+    walked = [{'where': '#a', 'name': 'Home', 'visible': True}, {'where': '#b', 'name': 'Buy', 'visible': False}]
+    [fault] = accessibility.judge_focus('/', walked)
+    assert fault.rule == 'focus-visible' and 'Buy' in fault.evidence and fault.standard == 'WCAG 2.2 AA 2.4.7'
+    assert accessibility.judge_focus('/', walked[:1]) == []
+
+
+def test_a_fault_counts_only_when_a_second_look_finds_it_again():
+    a, b = Fault('accessibility', 'label', 'critical', '/x', 'no label'), Fault('accessibility', 'image-alt', 'critical', '/x', 'no alt')
+    assert confirmed([a, b], [b]) == [b]
+
+
+def test_results_have_the_shape_the_gate_reads_with_a_p0_screen_as_p0_cases():
+    screens = [Screen('http://x/pay', '/pay', 'P0', ['label', 'image-alt']), Screen('http://x/about', '/about', 'P1', ['label'])]
+    fault = Fault('accessibility', 'label', 'critical', '/pay', 'A form field has no label', 'WCAG 2.2 A 4.1.2: #card', 'WCAG 2.2 A 4.1.2')
+    saved = results('accessibility', 'shop', 'http://x/', screens, [fault])
+    by_id = {c['case_id']: c for c in saved['results']}
+    assert by_id['accessibility:/pay:label']['status'] == 'failed' and by_id['accessibility:/pay:label']['weight'] == 'confirmable'
+    assert by_id['accessibility:/pay:image-alt']['status'] == 'passed' and by_id['accessibility:/about:label']['weight'] == 'review'
+    [bug] = saved['bugs']
+    assert bug['status'] == 'confirmed' and bug['severity'] == 'critical' and bug['priority'] == 'P0' and bug['kind'] == 'accessibility'
+
+
+def test_known_screens_are_the_opened_pages_and_the_important_flows_pages_are_p0(tmp_path):
+    db = sqlite3.connect(tmp_path / 'm.db')
+    db.execute('CREATE TABLE nodes (website TEXT, id TEXT, type TEXT, props TEXT)')
+    db.execute('CREATE TABLE learned_flows (website TEXT, page TEXT, importance INTEGER, intent TEXT)')
+    for path, opened in (('/', True), ('/pay', True), ('/later', False)):
+        db.execute("INSERT INTO nodes VALUES ('x', ?, 'page', ?)", (f'page:{path}', json.dumps({'url': f'http://x{path}', 'opened': opened})))
+    db.execute("INSERT INTO learned_flows VALUES ('x', '/pay', 5, 'normal')")
+    db.commit()
+    db.close()
+    screens = {s.page: s.priority for s in known_screens(tmp_path / 'm.db', 'x')}
+    assert screens == {'/': 'P1', '/pay': 'P0'}
+    assert {s.page: s.priority for s in known_screens(tmp_path / 'm.db', 'x', ['/'])} == {'/': 'P0', '/pay': 'P1'}
+
+
+def test_an_audit_reports_what_both_looks_found_and_a_screen_it_cannot_read_as_a_gap():
+    class Opened:
+        succeeded, error = True, ''
+
+    class Driver:
+        looks = 0
+
+        async def open_url(self, url):
+            return Opened()
+
+        async def settle(self):
+            pass
+
+    driver = Driver()
+
+    async def look(d, screen):
+        d.looks += 1
+        if screen.page == '/app':
+            return [], 'none'
+        flicker = [Fault('accessibility', 'color-contrast', 'high', '/', 'contrast')] if d.looks == 1 else []
+        return [Fault('accessibility', 'label', 'critical', '/', 'no label'), *flicker], 'own checks'
+    faults, gaps = asyncio.run(audit(driver, [Screen('http://x/', '/'), Screen('http://x/app', '/app')], look, ['label'], say=lambda _: None))
+    assert [f.rule for f in faults] == ['label'], 'the contrast read mid-animation was not seen again'
+    assert gaps and gaps[0].startswith('/app')

@@ -722,6 +722,12 @@ def _run_dir(project: Project, run: str | None) -> Path:
     return matching[-1]
 
 
+def cmd_audit(args: argparse.Namespace) -> int:
+    from qa_agents.specialists.command import run_audit
+
+    return asyncio.run(run_audit(_given_project(args), args, say=lambda text: console.print(text, markup=False)))
+
+
 def cmd_runs(args: argparse.Namespace) -> int:
     project = need(args.name)
     table = Table('Run', 'Feature', 'Cases', 'Result')
@@ -952,6 +958,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--password', help='Test login password (saved to project)')
     watch(p)
     driven(p)
+
+    p = command('audit', 'The specialists on the screens the learner knows: accessibility (WCAG 2.2 A and AA)', cmd_audit)
+    p.add_argument('name')
+    p.add_argument('--only', help='Which specialists, comma separated; all by default')
+    p.add_argument('--build', help='The build these results are for, as the release gate reads them')
+    watch(p)
 
     p = command('runs', 'List the test runs', cmd_runs)
     p.add_argument('name')

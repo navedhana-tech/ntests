@@ -33,6 +33,7 @@ class Rules:
     p0_must_pass: bool = True
     no_confirmed_high: bool = True
     no_new_regression: bool = True
+    no_critical_a11y_on_p0: bool = True  # a critical accessibility fault on a P0 screen: some people can't use it at all
     flaky_rate_below: float = 0.05
 
 
@@ -56,6 +57,7 @@ class Ticket:
     status: str  # confirmed, intermittent, found or not reproduced
     kind: str = ''
     detail: str = ''
+    priority: str = ''  # P0 for a fault on a screen a release can't ship broken, as a specialist reports it
 
 
 @dataclass
@@ -122,7 +124,7 @@ def from_results(data: dict[str, Any], source: str) -> tuple[list[Item], list[Ti
         items.append(Item(f"{feature}:{r.get('title')}", str(r.get('title')), status, 'P0' if r.get('weight') == 'confirmable' else 'P1',
                           str(r.get('kind') or ''), str(r.get('actual') or '')[:200], f'case in {source}'))
     tickets = [Ticket(str(b.get('id')), str(b.get('title')), str(b.get('severity')), str(b.get('status')), str(b.get('kind') or ''),
-                      str(b.get('actual') or '')[:200]) for b in bugs]
+                      str(b.get('actual') or '')[:200], str(b.get('priority') or '')) for b in bugs]
     return items, tickets
 
 
@@ -151,6 +153,8 @@ def decide(project_id: str, build: str, items: list[Item], tickets: list[Ticket]
     for t in tickets:
         if t.status == 'confirmed' and t.severity in ('critical', 'high') and rules.no_confirmed_high and not quality(t.kind):
             reasons.append(f'Confirmed {t.severity} ticket {t.id}: {t.title}')
+        elif t.status == 'confirmed' and t.kind == 'accessibility' and t.severity == 'critical' and t.priority == 'P0' and rules.no_critical_a11y_on_p0:
+            reasons.append(f'Critical accessibility failure on a P0 screen, {t.id}: {t.title}')  # some people can't use it at all
         elif t.status == 'confirmed':
             risks.append(f'{t.severity.capitalize()} ticket {t.id}: {t.title}')
     if rules.no_new_regression and last_passing is not None:

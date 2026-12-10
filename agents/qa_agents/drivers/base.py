@@ -339,6 +339,18 @@ class Driver(ABC):
     async def page_quality(self) -> dict[str, Any]:
         return {}
 
+    # What the specialists read of a screen (qa_agents/specialists). A platform that can't read one says so by its empty answer,
+    # which the specialist reports as a coverage gap, never as a pass
+
+    async def accessibility_violations(self) -> tuple[str, list[dict[str, Any]]]:
+        """axe-shaped violations of WCAG A and AA ({id, impact, tags, help, nodes: [{target}]}), and what read them: on the web
+        axe-core or the driver's own checks, elsewhere the platform's accessibility tree. ('none', []) if it can't be read."""
+        return 'none', []
+
+    async def focus_walk(self, stops: int = 20) -> list[dict[str, Any]]:
+        """The keyboard focus moved stop by stop: [{where, name, visible}], visible when the focused control looks different."""
+        return []
+
     async def control_state(self, control: dict[str, Any]) -> dict[str, Any] | None:
         """What the control really holds now: value, enabled, checked. None if the platform can't read it apart from observe()."""
         return None

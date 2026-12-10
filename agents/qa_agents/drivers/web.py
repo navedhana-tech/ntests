@@ -1095,6 +1095,46 @@ class WebDriver(Driver):
         page = await self.session.get_current_page()
         return json.loads(await page.evaluate(QUALITY_JS)) if page else {}
 
+    async def accessibility_violations(self) -> tuple[str, list[dict[str, Any]]]:
+        """axe-core's violations of WCAG A and AA on the open page, when a copy is kept locally; else the same rules checked by the
+        driver. Returns which of the two read it, and the violations, axe-shaped."""
+        from qa_agents.drivers.web_audit import AXE_RUN_JS, OWN_RULES_JS, axe_source
+
+        page = await self.session.get_current_page()
+        if page is None:
+            return 'none', []
+        if source := axe_source():
+            try:
+                if await page.evaluate('() => typeof window.axe') != 'object':
+                    await page.evaluate('() => {' + source + '\n}')
+                return 'axe-core', json.loads(await page.evaluate(AXE_RUN_JS))
+            except Exception as e:
+                self.gaps_seen.append((await self.current_url(), f'axe-core did not run, so the own checks were used: {e}'[:200]))
+        return 'own checks', json.loads(await page.evaluate(OWN_RULES_JS))
+
+    async def focus_walk(self, stops: int = 20) -> list[dict[str, Any]]:
+        """Tab through the page as a keyboard user does, a few stops, and at each say whether the focused control looks any
+        different than without the focus: an outline, a shadow, a colour. Those that don't are where the focus can't be seen."""
+        from qa_agents.drivers.web_audit import FOCUS_LOOK_JS, UNFOCUSED_LOOK_JS
+
+        page = await self.session.get_current_page()
+        if page is None:
+            return []
+        seen, walked = set(), []
+        for _ in range(stops):
+            await self._key('Tab')
+            await asyncio.sleep(0.15)  # a focus style may fade in
+            try:
+                focused = json.loads(await page.evaluate(FOCUS_LOOK_JS) or 'null')
+                if not focused or focused['where'] in seen:
+                    break  # back at the start, or out of the page
+                seen.add(focused['where'])
+                plain = await page.evaluate(UNFOCUSED_LOOK_JS)
+            except Exception:
+                break
+            walked.append({'where': focused['where'], 'name': focused['name'], 'visible': focused['look'] != plain})
+        return walked
+
     async def screenshot(self) -> str | None:
         page = await self.session.get_current_page()
         if page is None:

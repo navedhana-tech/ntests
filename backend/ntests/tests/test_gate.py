@@ -115,3 +115,12 @@ def test_the_verdict_shows_on_the_job_and_leads_the_client_report(home):
     assert verdict.verdict == gate.GO and [i.title for i in verdict.items] == ['The staff API answers']
     assert store.test_plan('tp1').gate == 'Go: build b9' and store.run('r1').build == 'b9'
     assert '## Release gate: Go on build b9' in report.markdown(store, project)
+
+
+def test_a_critical_accessibility_fault_stops_the_release_only_on_a_p0_screen():
+    from_audit = lambda priority: gate.from_results({'results': [_case('/pay: A form field has no label', 'failed', kind='accessibility')], 'bugs': [
+        {'id': 'ACC-1', 'title': 'A form field has no label on /pay', 'severity': 'critical', 'status': 'confirmed', 'kind': 'accessibility', 'priority': priority}]}, 'audit')
+    verdict = gate.decide('p', 'b', *from_audit('P0'))
+    assert verdict.verdict == gate.NO_GO and any('Critical accessibility failure on a P0 screen, ACC-1' in r for r in verdict.reasons)
+    assert gate.decide('p', 'b', *from_audit('P1')).verdict == gate.RISKS, 'elsewhere it is a risk'
+    assert gate.decide('p', 'b', *from_audit('P0'), rules=gate.Rules(no_critical_a11y_on_p0=False)).verdict == gate.RISKS
