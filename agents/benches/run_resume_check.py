@@ -62,7 +62,7 @@ def main() -> int:
             checkpoint, saved = None, []
             deadline = time.monotonic() + 1800
             while child.poll() is None and time.monotonic() < deadline:
-                checkpoint = next((p for p in (workspace / 'projects').rglob('checkpoint.jsonl')), None)
+                checkpoint = next((p for p in workspace.rglob('checkpoint.jsonl')), None)
                 saved = checkpoint.read_text(encoding='utf-8').splitlines() if checkpoint else []
                 if len(saved) >= args.after:
                     break
@@ -79,13 +79,11 @@ def main() -> int:
         with log.open('a', encoding='utf-8') as out:
             out.write(f'\n=== resumed, {len(saved)} cases saved before the kill ===\n')
             out.flush()
-            mark = out.tell()
             resumed = subprocess.run(qa('test', NAME, '--url', url, '--no-learning', '--resume', headless=args.headless),
                                      cwd=AGENTS, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=3600).returncode
-        second = log.read_text(encoding='utf-8')[mark:]
+        first, _, second = log.read_text(encoding='utf-8').partition('=== resumed')  # tell() counts bytes, not characters
         results = json.loads((run_dir / 'results.json').read_text(encoding='utf-8')) if (run_dir / 'results.json').exists() else {}
         ids = [r.get('case_id') for r in results.get('results', [])]
-        first = log.read_text(encoding='utf-8')[:mark]
         total = max((int(n) for n in re.findall(r'^\[\d+/(\d+)\]', first, re.M)), default=0)
         ran_again = len(re.findall(r'^\[\d+/\d+\]', second, re.M))
         checks = {
