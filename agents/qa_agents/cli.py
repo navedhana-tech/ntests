@@ -567,8 +567,10 @@ def suite_of(cases: list, suite: str) -> list:
     runs in minutes. Full, or none named, is every case. A requirement's suite is --feature in its words."""
     if suite != 'smoke':
         return cases
-    picked = [c for c in cases if c.kind in SMOKE_KINDS and c.weight == CONFIRMABLE]
-    return (picked or [c for c in cases if c.kind in SMOKE_KINDS] or cases)[:SMOKE_MOST]
+    # What was seen working first; room left goes to the features seen working once, so one sure login case never leaves
+    # the rest of a site untested
+    main = [c for c in cases if c.kind in SMOKE_KINDS]
+    return (sorted(main, key=lambda c: c.weight != CONFIRMABLE) or cases)[:SMOKE_MOST]
 
 
 CHECKPOINT = 'checkpoint.jsonl'  # one finished case per line, so a run cut short carries on from the next case

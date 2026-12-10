@@ -155,6 +155,9 @@ def test_the_smoke_suite_is_the_main_journeys_seen_working_and_full_is_everythin
     assert [c.id for c in smoke[:2]] == ['c1', 'c3'] and len(smoke) == qa_cli.SMOKE_MOST
     assert all(c.kind != 'validation' and c.weight == 'confirmable' for c in smoke)
     assert qa_cli.suite_of(cases, 'full') == cases and qa_cli.suite_of(cases[:1], 'smoke') == cases[:1], 'no journey known: every case'
+    # One sure case leaves room: the features seen working once fill it, after the sure ones
+    few = [case(1, 'access'), case(2, 'feature', 'review'), case(3, 'validation')]
+    assert [c.id for c in qa_cli.suite_of(few, 'smoke')] == ['c1', 'c2']
 
 
 def test_forms_without_accounts_types_no_password_unless_the_owner_saved_a_login(home, monkeypatch):
