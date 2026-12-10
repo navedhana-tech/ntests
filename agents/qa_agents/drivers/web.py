@@ -59,6 +59,8 @@ FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'up
 DRAG_STEPS = 8  # mouse moves between press and release: sortable lists react to movement, not to a jump
 MAX_WAIT_SECONDS = 10
 _FORM_WAITS_JS = 'function() { return !!this.form && !this.form.checkValidity(); }'  # a send button whose form isn't filled in yet
+_VISIBLE_CONTROLS_JS = ('() => [...document.querySelectorAll("button,a[href],input,select,textarea,[role=option],[role=gridcell],[role=menuitem]")]'
+                        '.filter(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; }).length')
 _TICKED_JS = 'function() { return String(this.checked) + this.getAttribute("aria-checked"); }'
 _LIVE_STATE_JS = """function() {
     const box = this.getBoundingClientRect(), style = getComputedStyle(this);
@@ -681,6 +683,13 @@ class WebDriver(Driver):
             text = ''
         return f'{text}|{len(self.calls)}|{len(await self._tab_ids())}|{len(getattr(self.session, "downloaded_files", None) or [])}'  # a file arriving is an answer
 
+    async def _visible_controls(self) -> int:
+        page = await self.session.get_current_page()
+        try:
+            return int(await page.evaluate(_VISIBLE_CONTROLS_JS)) if page else 0
+        except Exception:
+            return 0
+
     async def _by_keyboard(self, action: str, control: dict[str, Any], value: str, url: str) -> ActionResult:
         """The action done with keys only: Tab until the control has the focus, then Enter, Space, typing, or the context-menu
         key. What can't be reached, or reached and not used, is an accessibility finding, and the step is not used."""
@@ -703,9 +712,19 @@ class WebDriver(Driver):
         # Clicking a field, its label or a frame only puts the focus there. A read-only field is no such field: it is a picker,
         # like a calendar, and must open with Enter or Space as it does on a click
         attrs = control.get('attributes') or {}
-        if ((action_kind(control) == 'input' and await self._live_state(control, 'function() { return !!this.readOnly; }') not in (True, 'true')) or str(control.get('tag_name')).lower() in ('iframe', 'label')
+        picker = action_kind(control) == 'input' and await self._live_state(control, 'function() { return !!this.readOnly; }') in (True, 'true')
+        if ((action_kind(control) == 'input' and not picker) or str(control.get('tag_name')).lower() in ('iframe', 'label')
                 or str(attrs.get('contenteditable')).lower() == 'true'):
             return ActionResult(True, content='focused with the keyboard')
+        if picker:
+            # Only its choices showing up opens it: Enter in a field sends its form, which is the page answering, not the picker
+            shown = await self._visible_controls()
+            for key in ('Space', 'Enter'):
+                await self._key(key)
+                await asyncio.sleep(0.3)
+                if await self._visible_controls() > shown:
+                    return ActionResult(True, content=f'opened with {key}')
+            return self._keyboard_finding(control, 'keyboard-no-response', 'has the focus but its picker does not open on Enter or Space', url)
         # A box ticked changes nothing on the page but itself, so its own state is part of what is compared
         before = f"{await self._fingerprint()}|{await self._live_state(control, _TICKED_JS)}"
         kind = str((control.get('attributes') or {}).get('type') or '').lower()
