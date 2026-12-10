@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from qa_agents.paths import DATA_HOME
@@ -55,7 +55,7 @@ async def one_round(area: str, site: ReachSite, headless: bool, browsers: list[s
         for device in mobile.DEVICES:
             driver = await start(url, headless, browser='chrome', device=mobile.DEVICES[device])
             try:
-                faults, gaps = await audit(driver, [Screen(s.url, s.page, s.priority) for s in screens], mobile.look_as(device), mobile.CHECKED, say=print)
+                faults, _gaps = await audit(driver, [Screen(s.url, s.page, s.priority) for s in screens], mobile.look_as(device), mobile.CHECKED, say=print)
             finally:
                 await driver.close()
             found += faults
@@ -127,7 +127,7 @@ def main() -> None:
     out = DATA_HOME / 'reach_bench_results.jsonl'
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open('a', encoding='utf-8') as f:
-        f.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'browsers': browsers, 'scores': scores}) + '\n')
+        f.write(json.dumps({'at': datetime.now(UTC).isoformat(), 'label': args.label, 'browsers': browsers, 'scores': scores}) + '\n')
 
 
 if __name__ == '__main__':

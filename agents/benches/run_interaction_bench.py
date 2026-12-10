@@ -19,7 +19,7 @@ import json
 import os
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
@@ -164,7 +164,7 @@ async def main() -> int:
             print(f'  {page}: {"; ".join(found)[:160]}')
     history = DATA_HOME / 'interaction_bench_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
-        output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'keyboard_only': args.keyboard_only,
+        output.write(json.dumps({'at': datetime.now(UTC).isoformat(), 'label': args.label, 'keyboard_only': args.keyboard_only,
                                  'rows': rows, 'false_alarms': len(false_alarms), 'gaps': gaps, 'keyboard': keyboard, 'events': widgets.events}) + '\n')
     print(f'Saved to {history}; site folder {site_dir}')
     return 0

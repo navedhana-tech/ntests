@@ -13,9 +13,10 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ntests import Error, agents, events, findings, health, paths, secrets
 from ntests.agents import Agent
@@ -103,7 +104,7 @@ class _Log:
     """A run's log, written by both of its outputs and by what is sent to it."""
 
     def __init__(self, path: Path):
-        self.file, self.lock = open(path, 'wb'), threading.Lock()
+        self.file, self.lock = open(path, 'wb'), threading.Lock()  # noqa: SIM115 - open for the run's whole life, closed in close()
 
     def write(self, line: str) -> None:
         with self.lock:
@@ -259,7 +260,12 @@ def builtin_command(agent: Agent, settings: Settings, project: Project, options:
     values = options.values
     on = lambda name, default: values[name] if isinstance(values.get(name), bool) else default
     learner = agent.id == LEARNER
-    subcommand = 'learn' if learner else ('repair-tests' if on('repair', True) else 'export-tests') if agent.id == agents.PLAYWRIGHT         else 'test-api' if agent.id == agents.API_TESTER else 'audit' if agent.id in agents.SPECIALISTS else 'test'
+    if learner:
+        subcommand = 'learn'
+    elif agent.id == agents.PLAYWRIGHT:
+        subcommand = 'repair-tests' if on('repair', True) else 'export-tests'
+    else:
+        subcommand = 'test-api' if agent.id == agents.API_TESTER else 'audit' if agent.id in agents.SPECIALISTS else 'test'
     folder = health.agent_dir(settings)
     command = [str(python), '-u', '-m', 'qa_agents.cli', subcommand, project.id, '--url', project.url, '--json']
     if subcommand == 'audit':
@@ -328,8 +334,12 @@ def test_data_env(store: Store, project: Project) -> dict[str, str]:
     inbox, env = store.test_inbox(project.id), {}
     password = secrets.read(project.id, secrets.IMAP_PASSWORD)
     if inbox.get('host') and inbox.get('user') and password:
-        env.update(NTESTS_IMAP_HOST=str(inbox['host']), NTESTS_IMAP_USER=str(inbox['user']), NTESTS_IMAP_PORT=str(inbox.get('port') or 993),
-                   NTESTS_IMAP_PASSWORD=password)
+        env.update(
+            NTESTS_IMAP_HOST=str(inbox['host']),
+            NTESTS_IMAP_USER=str(inbox['user']),
+            NTESTS_IMAP_PORT=str(inbox.get('port') or 993),
+            NTESTS_IMAP_PASSWORD=password,
+        )
     if secret := secrets.read(project.id, secrets.TOTP_SECRET):
         env['NTESTS_TOTP_SECRET'] = secret
     return env
@@ -419,17 +429,36 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
         env['NTESTS_INBOX'] = str(inbox)
     try:
         # stdin stays open only for an agent that reads the orchestrator's messages: a version 1 agent reading it would wait forever
-        child = subprocess.Popen(command, cwd=folder, env={**os.environ, **env}, creationflags=health.QUIET,
-                                 stdin=subprocess.PIPE if agent.protocol.max >= 2 else subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        child = subprocess.Popen(
+            command,
+            cwd=folder,
+            env={**os.environ, **env},
+            creationflags=health.QUIET,
+            stdin=subprocess.PIPE if agent.protocol.max >= 2 else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
     except OSError as e:
         raise Error('not_ready', f'Could not start {command[0] if command else agent.id}: {e}') from None
 
     learner = agent.id == LEARNER
-    run = Run(id=run_id, project_id=project.id, agent_id=_agent_of(options), group_id=options.group_id or run_id,
-              plan_id=options.plan_id, status='running', visits=options.visits if learner else 0,
-              actions=options.actions if learner else 0, headless=options.headless, allow_forms=options.allow_forms,
-              vision=options.vision, started_at=now(), pid=child.pid, log_path=str(log_path), build=options.build.strip())
+    run = Run(
+        id=run_id,
+        project_id=project.id,
+        agent_id=_agent_of(options),
+        group_id=options.group_id or run_id,
+        plan_id=options.plan_id,
+        status='running',
+        visits=options.visits if learner else 0,
+        actions=options.actions if learner else 0,
+        headless=options.headless,
+        allow_forms=options.allow_forms,
+        vision=options.vision,
+        started_at=now(),
+        pid=child.pid,
+        log_path=str(log_path),
+        build=options.build.strip(),
+    )
     store.insert_run(run)
     with _lock:
         _watched.add(run_id)
@@ -438,8 +467,17 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
     if child.stdin is not None:
         with _lock:
             _pipes[run_id] = _Pipe(child.stdin, log, listener)
-        send(run_id, 'welcome', {'run': run_id, 'project': project.id, 'protocol': agents.PROTOCOL.max, 'dataTag': f'ntests-{run_id}',
-                                 **({'paths': {'inbox': str(inbox)}} if inbox is not None else {})})
+        send(
+            run_id,
+            'welcome',
+            {
+                'run': run_id,
+                'project': project.id,
+                'protocol': agents.PROTOCOL.max,
+                'dataTag': f'ntests-{run_id}',
+                **({'paths': {'inbox': str(inbox)}} if inbox is not None else {}),
+            },
+        )
         if options.focus.strip():
             send(run_id, 'hint', {'text': options.focus.strip()[:HINT_LIMIT], 'from': 'Project manager'})
     readers = [_follow(child.stdout, run_id, log, seen, listener, heard), _follow(child.stderr, run_id, log, seen, listener, heard)]
@@ -472,14 +510,23 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
 def _watch_silence(run_id: str, log: _Log, seen: list[Event], listener: Listener, heard: _Heard) -> None:
     """Says once in the run when an agent that sends heartbeats has been silent too long, as it is then likely stuck. It isn't
     killed for that: a person can stop it, and its deadline ends it anyway."""
+
     def watch() -> None:
         while _talking(run_id):
             time.sleep(5)
             quiet = time.monotonic() - heard.last
             if heard.v2 and quiet > SILENCE and _talking(run_id):
-                line = json.dumps({'v': 2, 'type': 'error', 'data': {
-                    'source': 'ntests', 'text': f'The agent has said nothing for {int(quiet)} s, not even its heartbeat, so it may be stuck'}},
-                    separators=(',', ':'))
+                line = json.dumps(
+                    {
+                        'v': 2,
+                        'type': 'error',
+                        'data': {
+                            'source': 'ntests',
+                            'text': f'The agent has said nothing for {int(quiet)} s, not even its heartbeat, so it may be stuck',
+                        },
+                    },
+                    separators=(',', ':'),
+                )
                 log.write(line)
                 event = events.parse_v2(line)
                 seen.append(event)
@@ -504,7 +551,11 @@ def _notify_end(store: Store, run: Run) -> None:
     if run.status != 'completed':
         tone, title, body = 'fail', f'{who}: the run failed', run.summary
     elif regressions:
-        tone, title, body = 'fail', f"{who}: {len(regressions)} flow{'' if len(regressions) == 1 else 's'} broke since an earlier visit", '\n'.join(regressions)
+        tone, title, body = (
+            'fail',
+            f"{who}: {len(regressions)} flow{'' if len(regressions) == 1 else 's'} broke since an earlier visit",
+            '\n'.join(regressions),
+        )
     else:
         tone, title, body = 'pass', f'{who}: run finished', run.summary
     store.notify(tone, title, body, project.id, run.id)
@@ -518,10 +569,12 @@ def stop(store: Store, run_id: str) -> Run:
     if run.pid:
         # A version 2 agent is asked to stop, so it ends its step and saves what it learned; killed only if it doesn't
         if send(run_id, 'cancel', {'reason': 'stopped by a person', 'graceSeconds': CANCEL_GRACE}):
+
             def kill_late() -> None:
                 time.sleep(CANCEL_GRACE)
                 if _talking(run_id):
                     kill_tree(run.pid)
+
             threading.Thread(target=kill_late, daemon=True).start()
         else:
             kill_tree(run.pid)

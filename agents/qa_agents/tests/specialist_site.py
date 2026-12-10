@@ -154,7 +154,7 @@ class SpecialistSite:
             if q:
                 self.probes.append(path)
             shown = q if 'reflected_marker' in f else html.escape(q)
-            return self._page('Search', f'<form action="/search"><label for="q">Search</label> <input id="q" name="q"><button type="submit">Search</button></form>'
+            return self._page('Search', '<form action="/search"><label for="q">Search</label> <input id="q" name="q"><button type="submit">Search</button></form>'
                                         + (f'<p>Results for {shown}</p>' if q else ''))
         if path == '/report':
             return self._page('Report', '<p>Monthly report.</p><p><a href="/report?month=13">Month 13</a></p>') if 'month' not in query else None

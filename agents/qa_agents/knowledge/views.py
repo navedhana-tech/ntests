@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -40,8 +40,8 @@ class WebsiteIdentity(BaseModel):
     domain: str
     origin: str
     environment: str = 'production'
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -58,8 +58,8 @@ class LogicalElement(BaseModel):
     component_context: str | None = None
     stable_attributes: dict[str, Any] = Field(default_factory=dict)
     first_observed_state_id: str | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -81,7 +81,7 @@ class ElementDescriptor(BaseModel):
     logical_element_id: str | None = None
     is_visible: bool | None = None
     is_enabled: bool | None = None
-    observed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    observed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -98,7 +98,7 @@ class LocatorCandidate(BaseModel):
     validation_status: LocatorValidationStatus = LocatorValidationStatus.NOT_TESTED
     confidence_score: float = 0.5
     last_validated_at: datetime | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -115,7 +115,7 @@ class LocatorValidation(BaseModel):
     execution_time_ms: float = 0.0
     evidence: dict[str, Any] = Field(default_factory=dict)
     failure_reason: str | None = None
-    tested_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    tested_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -133,7 +133,7 @@ class RuntimeValidationResult(BaseModel):
     evidence: dict[str, Any] = Field(default_factory=dict)
     failure_reason: str | None = None
     validator_token: str = Field(default="")
-    tested_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    tested_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -148,8 +148,8 @@ class PageState(BaseModel):
     structural_hash: str  # Hash of normalized DOM tree / landmark skeleton
     content_hash: str     # Hash of snapshot data
     snapshot_path: str | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    last_seen_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    last_seen_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     visit_count: int = 1
 
     # Phase 6 Canonical Identity Fields
@@ -183,8 +183,8 @@ class ActionTransition(BaseModel):
     preconditions: dict[str, Any] | None = Field(default_factory=dict)
     precondition_status: str = 'unverified'
     expected_outcome: str | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    last_tested_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    last_tested_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @property
     def is_success(self) -> bool:
@@ -215,7 +215,7 @@ class SnapshotData(BaseModel):
     tabs: list[dict[str, Any]] = Field(default_factory=list)
     active_tab_id: str | None = None
     is_challenge_state: bool = False
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     content_hash: str = ''
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -226,7 +226,7 @@ class ExplorationRun(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid4()))
     website_id: str
     task: str
-    start_time: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    start_time: datetime = Field(default_factory=lambda: datetime.now(UTC))
     end_time: datetime | None = None
     discovered_states_count: int = 0
     reused_transitions_count: int = 0
@@ -239,7 +239,7 @@ class ExplorationRun(BaseModel):
 class ObservationDataset(BaseModel):
     """Standardized, versioned observation dataset contract for downstream analysis agents."""
     schema_version: str = '2.0'
-    exported_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    exported_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     website: WebsiteIdentity
     runs: list[ExplorationRun] = Field(default_factory=list)
     page_states: list[PageState] = Field(default_factory=list)
@@ -255,7 +255,7 @@ class ObservationDataset(BaseModel):
         """Loads dataset from JSON string or file path without requiring a browser session."""
         p = Path(json_str_or_path)
         if p.exists() and p.is_file():
-            with open(p, 'r', encoding='utf-8') as f:
+            with open(p, encoding='utf-8') as f:
                 content = f.read()
         else:
             content = str(json_str_or_path)
@@ -407,7 +407,7 @@ class WebsiteReliabilityReport(BaseModel):
     """Comprehensive read-only health and reliability report for an analyzer agent."""
     website_id: str
     domain: str
-    generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    generated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     accessibility_gaps: list[AccessibilityIssueReport] = Field(default_factory=list)
     locator_health: LocatorHealthReport = Field(default_factory=LocatorHealthReport)
     identity_health: LogicalIdentityHealthReport = Field(default_factory=LogicalIdentityHealthReport)
@@ -545,7 +545,7 @@ class TestCompilationRecord(BaseModel):
     is_archived: bool = False
     diagnostics: list[dict[str, Any]] = Field(default_factory=list)
     provenance: dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     reviewed_at: datetime | None = None
     approved_at: datetime | None = None
     archived_at: datetime | None = None
@@ -581,8 +581,8 @@ class ExecutionAttemptRecord(BaseModel):
     started_at: datetime | None = None
     ended_at: datetime | None = None
     duration_ms: float = 0.0
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     def can_transition_to(self, next_status: ExecutionLifecycleStatus) -> bool:
         return can_transition_execution_state(self.lifecycle_status, next_status)
@@ -628,7 +628,7 @@ class ReplayPreconditionEvaluationRecord(BaseModel):
     failure_reason_code: str | None = None
     failure_rationale: str | None = None
     validation_provenance: dict[str, Any] = Field(default_factory=dict)
-    evaluated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    evaluated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @model_validator(mode="after")
     def validate_satisfaction_consistency(self) -> ReplayPreconditionEvaluationRecord:
@@ -665,7 +665,7 @@ class OutcomeVerificationRecord(BaseModel):
     evidence_reference: str | None = None
     evidence_payload: dict[str, Any] = Field(default_factory=dict)
     failure_reason: str | None = None
-    verified_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    verified_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @model_validator(mode="after")
     def validate_outcome_consistency(self) -> OutcomeVerificationRecord:

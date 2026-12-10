@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, fields
-from typing import Any, Iterable
+from typing import Any
 
 from ntests.models import _camel
 
@@ -59,7 +60,7 @@ def _event_from(value: Any) -> Event | None:
     given: dict[str, Any] = {}
     for key, v in value.items():
         name = 'kind' if key == 'type' else re.sub(r'(?<!^)([A-Z])', r'_\1', key).lower()
-        if name not in _TYPES or _camel(name) != key and key != 'type':
+        if name not in _TYPES or (_camel(name) != key and key != 'type'):
             continue
         kind = _TYPES[name]
         optional = '| None' in kind

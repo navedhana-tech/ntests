@@ -20,9 +20,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from pydantic import BaseModel, Field
 
-from qa_agents.functional.bugs import _classify_browser_error
-from qa_agents.functional.cases import ECHO_LENGTH, echoed, REVIEW, TYPED, TestCase, key_paths, missing_paths
 from qa_agents.drivers.base import CONTROL_COVERED
+from qa_agents.functional.bugs import _classify_browser_error
+from qa_agents.functional.cases import ECHO_LENGTH, REVIEW, TYPED, TestCase, echoed, key_paths, missing_paths
 from qa_agents.knowledge.memory_graph import component_id, page_type_of
 from qa_agents.learning_agent.learning_memory import flow_id_of, sign_in_flow
 from qa_agents.learning_agent.understanding.data_checks import in_order
@@ -334,7 +334,7 @@ async def _run_case_once(case: TestCase, memory: Any, url: str, browser_factory:
         if not case.flows:
             return await asyncio.wait_for(_check_page(case, agent, browser, close, memory, site, out_dir, result), timeout=seconds)
         return await asyncio.wait_for(_run(case, memory, agent, browser, close, out_dir, result, site), timeout=seconds)
-    except asyncio.TimeoutError:  # the case's own finally has closed its browser
+    except TimeoutError:  # the case's own finally has closed its browser
         return result(NOT_RUN, f'stopped after {int(seconds)} seconds')
     except Exception as e:  # the tool broke, not the site: this case is not run, and the others still are
         return result(NOT_RUN, f'the test tool failed: {type(e).__name__}: {str(e)[:150]}')
@@ -595,15 +595,15 @@ def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headle
                     keep_session: bool = False, ask_before_risky: int = 0) -> Any:
     """What run_case() calls for each case: a browser of its own, with the learning agent's safety gate and runner on the test
     run's memory. Forms only where the caller allows them, as for the learning agent."""
-    from qa_agents.llm.inference import local_llm
-    from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
     from qa_agents.drivers.web import start_web_driver
-    from qa_agents.llm.vision import vision_from_env
+    from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
     from qa_agents.learning_agent.approvals import Approvals
     from qa_agents.learning_agent.learning_agent import LearningAgent
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
     from qa_agents.learning_agent.made_up_password import made_up_password_for
     from qa_agents.learning_agent.run import session_file
+    from qa_agents.llm.inference import local_llm
+    from qa_agents.llm.vision import vision_from_env
 
     parts = urlsplit(url)
     llm = local_llm(max_tokens=2048)

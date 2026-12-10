@@ -16,16 +16,23 @@ from qa_agents.exploration.safety import (
 )
 
 if TYPE_CHECKING:
-    from cdp_use.cdp.fetch.events import RequestPausedEvent
     from browser_use.browser.session import BrowserSession
 
 logger = logging.getLogger(__name__)
+
+_RUNNING: set[asyncio.Task[Any]] = set()
+
+
+def _keep(task: asyncio.Task[Any]) -> None:
+    """Holds a task until it ends: the event loop keeps only a weak reference, so one nobody holds can vanish mid-way."""
+    _RUNNING.add(task)
+    task.add_done_callback(_RUNNING.discard)
 
 
 class PreCommitNavigationEnforcer:
     """
     Enforces strict pre-commit navigation safety for PersistentExplorationAgent.
-    
+
     Guarantees:
     1. Direct navigation is evaluated and intercepted before dispatch (NavigateToUrlEvent).
     2. Popups and new tabs are inspected immediately on creation (TabCreatedEvent)
@@ -81,9 +88,7 @@ class PreCommitNavigationEnforcer:
         """
         if not self._is_attached:
             return False
-        if self.safety_gate.policy.network_isolation_mode == 'strict_isolation' and not self._interception_enabled:
-            return False
-        return True
+        return not (self.safety_gate.policy.network_isolation_mode == 'strict_isolation' and not self._interception_enabled)
 
     async def detach(self) -> None:
         """Detaches event bus listeners and clears registered interception sessions."""
@@ -153,9 +158,7 @@ class PreCommitNavigationEnforcer:
         try:
             # Handler closure for this session
             def _session_handler(event: Any, s_id: str | None = session_id):
-                asyncio.create_task(
-                    self.on_request_paused(event, session_id=s_id, cdp_client=cdp_client)
-                )
+                _keep(asyncio.create_task(self.on_request_paused(event, session_id=s_id, cdp_client=cdp_client)))
 
             cdp_client.register.Fetch.requestPaused(_session_handler)
             await cdp_client.send.Fetch.enable(
@@ -175,9 +178,7 @@ class PreCommitNavigationEnforcer:
     def _handle_root_request_paused(self, event: Any, session_id: str | None = None) -> None:
         """Dispatches paused requests on the root client."""
         cdp_root = getattr(self.browser_session, '_cdp_client_root', None)
-        asyncio.create_task(
-            self.on_request_paused(event, session_id=session_id, cdp_client=cdp_root)
-        )
+        _keep(asyncio.create_task(self.on_request_paused(event, session_id=session_id, cdp_client=cdp_root)))
 
     async def on_NavigateToUrlEvent(self, event: NavigateToUrlEvent) -> None:
         """

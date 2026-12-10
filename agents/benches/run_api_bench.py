@@ -15,9 +15,8 @@ import asyncio
 import json
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
@@ -125,7 +124,7 @@ async def main() -> int:
             print(f'  {r.status}: {r.title[:70]}: {r.actual[:120]}')
     history = DATA_HOME / 'api_bench_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
-        output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'site': args.site, 'runs': args.runs, 'bugs': args.bugs,
+        output.write(json.dumps({'at': datetime.now(UTC).isoformat(), 'label': args.label, 'site': args.site, 'runs': args.runs, 'bugs': args.bugs,
                                  'found': found, 'false_alarms': len(false_alarms), 'counts': counts, 'results': [r.model_dump() for r in results]}) + '\n')
     print(f'Saved to {history}')
     return 0

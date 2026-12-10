@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from qa_agents.knowledge.memory_graph import component_id, component_name
-from qa_agents.learning_agent.browser_actions_kinds import WRONG_PASSWORD, _kind_of, action_kind  # noqa: F401  # kept here for its users
+from qa_agents.learning_agent.browser_actions_kinds import WRONG_PASSWORD, _kind_of, action_kind  # kept here for its users
 from qa_agents.learning_agent.flow_verdict import ERROR, SHOWS_MESSAGE
 from qa_agents.learning_agent.llm_advisor import ProposedFlow
 from qa_agents.learning_agent.sample_files import WRONG_FILE

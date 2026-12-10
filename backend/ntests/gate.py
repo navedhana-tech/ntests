@@ -83,7 +83,7 @@ class Verdict:
         return SAID[self.verdict]
 
     @staticmethod
-    def from_wire(data: dict[str, Any]) -> 'Verdict':
+    def from_wire(data: dict[str, Any]) -> Verdict:
         verdict = from_wire(Verdict, data)
         verdict.items = [from_wire(Item, i) for i in data.get('items') or []]
         verdict.tickets = [from_wire(Ticket, t) for t in data.get('tickets') or []]

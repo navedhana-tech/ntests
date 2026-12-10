@@ -17,14 +17,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import time
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-from qa_agents.drivers.base import (CONTROL_COVERED, CONTROL_NOT_READY, GATE_NAMES, VALUE_DID_NOT_LAND, Action, ActionResult, Capabilities,
-                                    Control, Driver, Screen, landed)
+from qa_agents.drivers.base import CONTROL_COVERED, CONTROL_NOT_READY, VALUE_DID_NOT_LAND, Action, ActionResult, Capabilities, Control, Driver, Screen, landed
 from qa_agents.drivers.cursor import CURSOR_JS, Cursor
 from qa_agents.exploration.safety import SafetyDecisionStatus
 
@@ -114,6 +114,7 @@ class PlaywrightWebDriver(Driver):
         self.document_headers: dict[str, str] = {}
         self.document_status: int | None = None
         self._responses: dict[int, Any] = {}
+        self._pending: set[Any] = set()
         self._playwright = self._browser = None
         self._watch(page)
 
@@ -151,7 +152,9 @@ class PlaywrightWebDriver(Driver):
 
     def _on_dialog(self, dialog: Any) -> None:
         accept = self.answer_dialog(dialog.type, dialog.message)
-        asyncio.ensure_future(dialog.accept() if accept else dialog.dismiss())
+        task = asyncio.ensure_future(dialog.accept() if accept else dialog.dismiss())
+        self._pending.add(task)  # held until done: the loop only keeps a weak reference
+        task.add_done_callback(self._pending.discard)
 
     async def guard_page_loads(self) -> None:
         """Every page load is judged as a link before it happens, whatever started it: a click, a script, a redirect, a new tab."""
@@ -205,7 +208,7 @@ class PlaywrightWebDriver(Driver):
             await asyncio.sleep(0.5)  # the page was between documents
             read = json.loads(await self.page.evaluate(CONTROLS_JS))
         controls = [Control.from_dict(record) for record in read['controls']]
-        for control, record in zip(controls, read['controls']):
+        for control, record in zip(controls, read['controls'], strict=False):
             control.bounds = tuple(record['bounds'])
         since = self._load_started()
         details = {'texts': read['texts'], 'dialog_open': read['dialog'], 'errors': list(self.errors_seen), 'downloads': list(self.downloads),
@@ -346,10 +349,8 @@ class PlaywrightWebDriver(Driver):
 
     async def sign_out(self) -> None:
         await self.context.clear_cookies()
-        try:
+        with contextlib.suppress(Exception):
             await self.page.evaluate('() => { localStorage.clear(); sessionStorage.clear(); }')
-        except Exception:
-            pass
 
     async def storage_state(self) -> dict[str, Any] | None:
         try:
@@ -367,10 +368,8 @@ class PlaywrightWebDriver(Driver):
     async def close(self) -> None:
         for closing in (self.context.close, getattr(self._browser, 'close', None), getattr(self._playwright, 'stop', None)):
             if closing is not None:
-                try:
+                with contextlib.suppress(Exception):
                     await closing()
-                except Exception:
-                    pass
 
     # ------------------------------------------------------------------------------------------------ what the agents call
 

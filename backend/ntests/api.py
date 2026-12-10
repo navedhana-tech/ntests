@@ -3,13 +3,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import platform
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import fields
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ntests import Error, agents, findings, health, housekeeping, manager, paths, plans, report, runner, secrets
 from ntests.events import parse_all
@@ -241,10 +243,8 @@ def pending_approvals(project_id='', **_):
     folder = _approvals(project_id)
     pending = []
     for path in sorted(folder.glob('*.json')) if folder.is_dir() else []:
-        try:
+        with contextlib.suppress(OSError, ValueError):
             pending.append(json.loads(path.read_text(encoding='utf-8')))
-        except (OSError, ValueError):
-            pass
     return pending
 
 

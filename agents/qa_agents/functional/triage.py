@@ -32,7 +32,7 @@ class Bug(BugFinding):
 def _error_cause(error: str) -> tuple[str, str, str]:
     """(key, title, severity) of one site error, with what varies between runs taken out: the port, ids in the route."""
     if error.startswith('HTTP '):
-        _, code, target = (error.split(' ', 2) + [''])[:3]
+        _, code, target = ([*error.split(' ', 2), ''])[:3]
         route = page_type_of(urlsplit(target).path or '/')
         if code.startswith('5'):
             return f'HTTP {code} {route}', f'Server error {code} from {route}', 'critical'

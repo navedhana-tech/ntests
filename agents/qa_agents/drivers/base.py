@@ -183,9 +183,9 @@ class Driver(ABC):
     approvals: Any = None  # set to ask a person before a risky action instead of refusing it
     allow_forms = False
     allow_scripts = False
-    upload_files: list[str] = []
+    upload_files: list[str] = []  # noqa: RUF012 - each driver sets its own; never changed in place
     flow_intent = 'normal'
-    controls: list[dict[str, Any]] = []  # the records of the screen read last, as read_page() gave them
+    controls: list[dict[str, Any]] = []  # noqa: RUF012 - replaced, never changed in place. the records of the screen read last, as read_page() gave them
 
     # The contract
     @abstractmethod
@@ -319,19 +319,19 @@ class Driver(ABC):
 
     # What a platform may not have: these answers are right for one that doesn't
     async def show_status(self, message: str) -> None:
-        pass
+        return None
 
     async def load_whole_page(self) -> None:
-        pass
+        return None
 
     async def settle(self, longest: float = 3.0) -> None:
-        pass
+        return None
 
     async def guard_page_loads(self) -> None:
-        pass
+        return None
 
     async def capture_calls_and_errors(self) -> None:
-        pass
+        return None
 
     async def small_screenshot(self, width: int = 640) -> bytes | None:
         return None

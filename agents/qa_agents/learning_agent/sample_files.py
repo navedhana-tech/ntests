@@ -42,7 +42,7 @@ def _accepts(accept: str, extension: str, mime: str) -> bool:
     tokens = [t.strip().lower() for t in accept.split(',') if t.strip()]
     if not tokens:
         return True
-    return any(t == extension or t == mime or (t.endswith('/*') and mime.startswith(t[:-1])) for t in tokens)
+    return any(t in (extension, mime) or (t.endswith('/*') and mime.startswith(t[:-1])) for t in tokens)
 
 
 def sample_for(accept: str, folder: Path) -> Path:

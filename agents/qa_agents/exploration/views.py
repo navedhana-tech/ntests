@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -135,10 +139,6 @@ class ExplorationSummary(BaseModel):
 # Phase 1 Target Contracts (Baseline Interface Definitions)
 # ============================================================================
 
-from datetime import datetime, timezone
-from enum import Enum
-from uuid import uuid4
-
 
 class ValidationOutcome(str, Enum):
     """Fine-grained verification status of an action's observable effect."""
@@ -172,7 +172,7 @@ class ExplorationRunContext(BaseModel):
     discovered_states_count: int = 0
     current_state_id: str | None = None
     status: str = 'running'
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -269,7 +269,7 @@ class ActionAttempt(BaseModel):
     target_state_id: str | None = None
     resulting_observation_hash: str | None = None
     duration_ms: float = 0.0
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -294,7 +294,7 @@ class ValidationResult(BaseModel):
     assertion_details: dict[str, Any] = Field(default_factory=dict)
     evidence_snapshot_id: str | None = None
     validator_version: str = '1.0.0'
-    validated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    validated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @property
     def timestamp(self) -> datetime:

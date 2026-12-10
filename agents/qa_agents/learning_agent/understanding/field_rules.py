@@ -57,7 +57,7 @@ def build_value(base: str, rules: list[tuple[str, str]], fresh: str = '') -> str
     """Bends a value to the rules: a date in the asked format, digits only, long enough, short enough, and unique when asked."""
     rule = dict(rules)
     value = base
-    if 'format' in rule and rule['format']:
+    if rule.get('format'):
         value = re.sub('|'.join(sorted(SAMPLE_DATE, key=len, reverse=True)), lambda m: SAMPLE_DATE[m.group()], rule['format'])
     if 'numeric' in rule:
         value = re.sub(r'\D', '', value) or '5550100'

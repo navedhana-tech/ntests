@@ -6,6 +6,7 @@ once when it opens again the same day. For runs with nothing open, call `ntests 
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import threading
 import time
@@ -196,10 +197,8 @@ def run_scheduler(db_path: Path, listener: Listener) -> None:
     """Starts each scheduled plan when its time comes, checking twice a minute, for as long as this process runs."""
     def loop() -> None:
         while True:
-            try:
+            with contextlib.suppress(Exception):
                 run_due(db_path, listener)
-            except Exception:  # noqa: BLE001  a scheduler that stops is worse than one check missed
-                pass
             time.sleep(30)
 
     threading.Thread(target=loop, daemon=True).start()

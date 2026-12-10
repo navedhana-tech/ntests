@@ -8,8 +8,8 @@ import asyncio
 import pytest
 
 from browser_use.browser import BrowserProfile, BrowserSession
-from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.drivers.web import CONTROL_COVERED, WebDriver
+from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 
 MARK = "onclick=\"document.body.dataset.clicked = (document.body.dataset.clicked || '') + this.id + ' '\""
@@ -80,7 +80,9 @@ def test_a_control_under_a_banner_is_refused_and_says_what_covers_it(clicked):
     assert 'under-banner' not in marked
 
 
-@pytest.mark.parametrize('name, element_id', [('Far down', 'far-down'), ('I agree', 'agree'), ('In the shadow', 'in-shadow'), ('Under the spinner', 'under-spinner')])
+@pytest.mark.parametrize(
+    'name, element_id', [('Far down', 'far-down'), ('I agree', 'agree'), ('In the shadow', 'in-shadow'), ('Under the spinner', 'under-spinner')]
+)
 def test_what_a_person_could_click_is_clicked(clicked, name, element_id):
     """Below the fold (scrolled to), under its own label, inside a shadow root, or under a spinner that goes away."""
     results, marked, _ = clicked

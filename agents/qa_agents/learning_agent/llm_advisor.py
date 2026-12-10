@@ -14,13 +14,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from browser_use.llm.messages import ContentPartImageParam, ContentPartTextParam, ImageURL, UserMessage
 from qa_agents.knowledge.memory_graph import component_id, component_name
 from qa_agents.learning_agent.browser_actions_kinds import WRONG_PASSWORD, action_kind, fits, is_search_box
 from qa_agents.learning_agent.context_builder import LLM_ACTIONS, ContextBuilder, controls_for_llm
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.next_step_decider import MAIN_FEATURE
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
-from browser_use.llm.messages import ContentPartImageParam, ContentPartTextParam, ImageURL, UserMessage
 
 logger = logging.getLogger(__name__)
 

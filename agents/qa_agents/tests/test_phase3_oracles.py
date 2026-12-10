@@ -81,6 +81,7 @@ def test_one_button_id_on_two_pages_is_two_forms():
 
 def test_a_flow_seen_working_once_that_fails_twice_now_is_a_failure(monkeypatch):
     import asyncio
+
     from qa_agents.functional import runner
     from qa_agents.functional.cases import REVIEW
     from qa_agents.functional.runner import INCONCLUSIVE, REVIEW_NOTE, CaseResult
@@ -127,7 +128,7 @@ def test_a_visit_sent_to_one_page_runs_no_journey_that_misses_it(tmp_path):
     memory = LearningMemory(tmp_path, 'site')
     memory.add_flow('http://x/combo', 'Ship to a city', 5, [{'component': 'ship'}], 'llm')
     memory.add_flow('http://x/canvas', 'Start the game', 5, [{'component': 'start'}], 'llm')
-    ship, start = (next(f for f in memory.flows() if f.goal == g) for g in ('Ship to a city', 'Start the game'))
+    ship, _start = (next(f for f in memory.flows() if f.goal == g) for g in ('Ship to a city', 'Start the game'))
     for page, through in (('http://x/canvas', None), ('http://x/combo', ship.id)):
         memory.journeys.next_to_run = lambda: Journey('j', 'Ship somewhere', [ship.id])
         agent = LearningAgent(None, memory, LlmAdvisor(None, memory), page)

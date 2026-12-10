@@ -120,15 +120,15 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
             try:
                 if kind == 'accessibility':
                     keyboard = keyboard_findings(memory_db, project.host)
-                    faults, gaps = await audit(driver, screens, lambda d, s: accessibility.look(d, s.page, keyboard.get(s.page)), accessibility.CHECKED, say)
+                    faults, gaps = await audit(driver, screens, lambda d, s: accessibility.look(d, s.page, keyboard.get(s.page)), accessibility.CHECKED, say)  # noqa: B023 - called within this iteration
                 elif kind == 'speed':
                     lines = performance.budgets(config.get('budgets'))
-                    faults, gaps = await audit(driver, screens, lambda d, s: performance.look(d, s.page, lines), performance.CHECKED, say)
+                    faults, gaps = await audit(driver, screens, lambda d, s: performance.look(d, s.page, lines), performance.CHECKED, say)  # noqa: B023 - called within this iteration
                 elif kind == 'visual':
                     faults, gaps = await audit(driver, screens, visual_look(baselines_of(project), getattr(args, 'build', '') or ''), visual.CHECKED, say)
                 else:
                     fields: set[tuple[str, str]] = set()
-                    faults, gaps = await audit(driver, screens, lambda d, s: security.look(d, s.page, fields), security.CHECKED, say)
+                    faults, gaps = await audit(driver, screens, lambda d, s: security.look(d, s.page, fields), security.CHECKED, say)  # noqa: B023 - called within this iteration
                     faults = security.site_wide(faults)
             finally:
                 await driver.close()

@@ -17,7 +17,7 @@ from __future__ import annotations
 import io
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +89,7 @@ class Baselines:
         path.write_bytes(png)
         index = self._index()
         entry = index.setdefault(key, {})
-        entry[which] = {'at': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'build': build, 'change': change}
+        entry[which] = {'at': datetime.now(UTC).isoformat(timespec='seconds'), 'build': build, 'change': change}
         self._save(index)
 
     def decide(self, key: str, approve: bool, by: str = '') -> bool:

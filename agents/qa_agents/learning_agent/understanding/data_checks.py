@@ -12,6 +12,7 @@ relevance or match words it doesn't show.
 
 from __future__ import annotations
 
+import itertools
 import re
 from typing import Any
 
@@ -29,7 +30,7 @@ def first_number(text: str) -> float | None:
 
 
 def in_order(values: list[Any]) -> bool:
-    pairs = list(zip(values, values[1:]))
+    pairs = list(itertools.pairwise(values))
     return all(a <= b for a, b in pairs) or all(a >= b for a, b in pairs)
 
 

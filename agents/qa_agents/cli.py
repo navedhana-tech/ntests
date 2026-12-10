@@ -30,25 +30,24 @@ from getpass import getpass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from qa_agents.learning_agent import hints
-from qa_agents.learning_agent.run import run_once
-from qa_agents.paths import AGENTS_DIR, DATA_HOME, python_path
-from qa_agents import events
-
 from rich.console import Console
 from rich.table import Column, Table
 
-from qa_agents.functional.bugs import write_bug_reports
+from qa_agents import events
+from qa_agents.exploration.safety import is_local_dev_host
+from qa_agents.exploration.views import SiteProfile
 from qa_agents.functional import playwright_export, playwright_repair
+from qa_agents.functional.bugs import write_bug_reports
 from qa_agents.functional.cases import build_cases
 from qa_agents.functional.report import write_report
 from qa_agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
 from qa_agents.functional.triage import CONFIRMED, confirm, triage
-from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready, llm_answers
-from qa_agents.exploration.safety import is_local_dev_host
-from qa_agents.exploration.views import SiteProfile
+from qa_agents.learning_agent import hints
 from qa_agents.learning_agent.knowledge import KnowledgePackage, export
 from qa_agents.learning_agent.learning_memory import LearningMemory
+from qa_agents.learning_agent.run import run_once
+from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready, llm_answers
+from qa_agents.paths import AGENTS_DIR, DATA_HOME, python_path
 
 HOME = Path(os.environ.get('QA_WORKSPACE') or DATA_HOME / 'projects').resolve()
 DONE, BUGS, COULD_NOT = 0, 1, 2
@@ -320,7 +319,7 @@ async def learn(project: Project, args: argparse.Namespace) -> int:
         except LlmNotReady as e:
             console.print(f'[red]Stopped before opening the browser:[/] {e}')
             return COULD_NOT
-        except asyncio.TimeoutError:
+        except TimeoutError:
             console.print(f'[yellow]Visit {visit} stopped after {visit_seconds(options.actions) // 60} minutes; what it learned is kept.[/]')
             memory = LearningMemory(project.dir, project.host)
         try:
@@ -451,12 +450,26 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
         worked = sum(f.get('verdict') == 'worked' or (f.get('verdict') in ('', None) and f.get('last_visit')) for f in flows)
         claims = read('intelligence/claims.json')
         table = Table(show_header=False, box=None)
-        for key, value in [('Site', overview.get('purpose') or project.load()['url']),
-                           ('Pages', f"{counts.get('structure/pages.json', 0)} understood, {counts.get('structure/routes.json', 0)} routes, {counts.get('structure/page_templates.json', 0)} templates"),
-                           ('Flows', f'{len(flows)} known, {worked} run'), ('API endpoints', str(counts.get('application_data/api_catalog.json', 0))),
-                           ('Components', f"{counts.get('components/widgets.json', 0)} lists, tabs, pagers and filters; {counts.get('components/component_inventory.json', 0)} controls"),
-                           ('Claims', ', '.join(f"{sum(c.get('status') == s for c in claims)} {s}" for s in ('observed', 'inferred', 'unverified', 'contradicted', 'stale'))),
-                           ('Read more', f"{project.dir / 'site_knowledge.md'}  and  {project.knowledge}")]:
+        for key, value in [
+            ('Site', overview.get('purpose') or project.load()['url']),
+            (
+                'Pages',
+                f"{counts.get('structure/pages.json', 0)} understood, {counts.get('structure/routes.json', 0)} routes, {counts.get('structure/page_templates.json', 0)} templates",
+            ),
+            ('Flows', f'{len(flows)} known, {worked} run'),
+            ('API endpoints', str(counts.get('application_data/api_catalog.json', 0))),
+            (
+                'Components',
+                f"{counts.get('components/widgets.json', 0)} lists, tabs, pagers and filters; {counts.get('components/component_inventory.json', 0)} controls",
+            ),
+            (
+                'Claims',
+                ', '.join(
+                    f"{sum(c.get('status') == s for c in claims)} {s}" for s in ('observed', 'inferred', 'unverified', 'contradicted', 'stale')
+                ),
+            ),
+            ('Read more', f"{project.dir / 'site_knowledge.md'}  and  {project.knowledge}"),
+        ]:
             table.add_row(f'[bold]{key}[/]', str(value))
         console.print(table)
     elif args.view == 'features':
@@ -469,34 +482,38 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
             console.print(f'Test one with: qa test {project.name} --feature {found[0][0]}   (any words work, like "sign in")')
     elif args.view == 'pages':
         table = Table('Route', 'Opened')
-        for route in read('structure/routes.json')[:args.limit]:
+        for route in read('structure/routes.json')[: args.limit]:
             table.add_row(route['route'], 'yes' if route.get('opened') else 'no')
         console.print(table)
     elif args.view == 'flows':
         table = Table('Page', 'What it does', 'Result')
-        for flow in read('behaviour/flows.json')[:args.limit]:
+        for flow in read('behaviour/flows.json')[: args.limit]:
             table.add_row(flow.get('page', ''), str(flow.get('goal', ''))[:80], flow.get('verdict') or 'not run')
         console.print(table)
     elif args.view == 'operations':
         operations = read('behaviour/operations.json') if 'behaviour/operations.json' in package.manifest.get('files', []) else []
         table = Table('Page', 'Operation', 'Kind', 'Fields', 'Request', 'Shows in')
-        for op in operations[:args.limit]:
+        for op in operations[: args.limit]:
             fields = ', '.join(f['name'] + ('*' if f['required'] else '') for f in op['fields'])
             shown = ', '.join(p for place in op['shows_in'] for p in place['pages'])
             table.add_row(op['page'], op['name'], op['kind'], fields[:60], op['submit']['request'], shown[:40])
         console.print(table if operations else 'No operations known yet: learn more with qa learn.')
     elif args.view == 'apis':
         table = Table('Endpoint', 'Answers', 'Seen')
-        for api in read('application_data/api_catalog.json')[:args.limit]:
+        for api in read('application_data/api_catalog.json')[: args.limit]:
             table.add_row(f"{api['method']} {api['route']}", ', '.join(map(str, api.get('statuses') or [])), str(api.get('seen', '')))
         console.print(table)
     elif args.view == 'gaps':
         gaps = read('intelligence/knowledge_gaps.json')
-        for kind, title in [('unopened_pages', 'Pages seen but not opened'), ('untested_pages', 'Pages opened but not tried'),
-                            ('uncertain', 'Results it is unsure of'), ('unverified_claims', 'Claims not yet checked')]:
+        for kind, title in [
+            ('unopened_pages', 'Pages seen but not opened'),
+            ('untested_pages', 'Pages opened but not tried'),
+            ('uncertain', 'Results it is unsure of'),
+            ('unverified_claims', 'Claims not yet checked'),
+        ]:
             found = gaps.get(kind) or []
             console.print(f'[bold]{title}: {len(found)}[/]')
-            for gap in found[:args.limit] if kind.endswith('pages') else []:
+            for gap in found[: args.limit] if kind.endswith('pages') else []:
                 console.print(f"  {gap.get('page')}" + (f" ({gap['label']})" if gap.get('label') else ''), markup=False)
     elif args.view == 'export':
         memory = LearningMemory(project.dir, project.host, read_only=True)
@@ -508,6 +525,7 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------------------------------------------- testing
+
 
 def _snapshot(project: Project, run_dir: Path) -> KnowledgePackage:
     """The knowledge as it is now, copied into the run: learning that happens later can't change what the cases came from."""
@@ -544,7 +562,9 @@ async def test(project: Project, args: argparse.Namespace) -> int:
         events.emit('fatal', f'Stopped before testing: {e}')
         console.print(f'[red]Stopped before testing:[/] {e}')
         return COULD_NOT
-    console.print(f"\n[bold]Testing {project.name}[/]{f' (feature: {feature})' if feature else ''}; forms {'allowed' if allow_forms else 'not allowed'}")
+    console.print(
+        f"\n[bold]Testing {project.name}[/]{f' (feature: {feature})' if feature else ''}; forms {'allowed' if allow_forms else 'not allowed'}"
+    )
     if not (project.dir / 'site_memory.db').exists() or args.learn_first:
         if args.no_learning:
             console.print(f'Nothing is learned about {project.name} yet. Run: qa learn {project.name}')
@@ -561,16 +581,27 @@ async def test(project: Project, args: argparse.Namespace) -> int:
         cases = build_cases(package, feature, requirements)
     if not cases:
         events.emit('fatal', f"No test cases: nothing known {'matches ' + repr(feature) if feature else 'can be tested yet'}")
-        console.print(f"\nNo test cases: nothing known {'matches ' + repr(feature) if feature else 'can be tested yet'}. See: qa knowledge {project.name} features")
+        console.print(
+            f"\nNo test cases: nothing known {'matches ' + repr(feature) if feature else 'can be tested yet'}. See: qa knowledge {project.name} features"
+        )
         shutil.rmtree(run_dir, ignore_errors=True)
         return COULD_NOT
 
     cases = _assigned_first(cases)
     console.print(f"Test cases drafted: {write_report(cases, package, run_dir / 'test_cases.html', url, feature=feature)}")
     memory = LearningMemory(copy_memory(project.dir, run_dir), project.host)
-    factory = browser_factory(url, memory, project.dir, run_dir, headless=not args.watch, allow_forms=allow_forms, profile=profile,
-                              keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0),
-                              keyboard_only=getattr(args, 'keyboard_only', False))
+    factory = browser_factory(
+        url,
+        memory,
+        project.dir,
+        run_dir,
+        headless=not args.watch,
+        allow_forms=allow_forms,
+        profile=profile,
+        keep_session=not getattr(args, 'fresh_browser', False),
+        ask_before_risky=getattr(args, 'ask_before_risky', 0),
+        keyboard_only=getattr(args, 'keyboard_only', False),
+    )
     results = []
     try:
         for number, case in enumerate(cases, 1):
@@ -595,17 +626,31 @@ async def test(project: Project, args: argparse.Namespace) -> int:
 
     write_bug_reports(bugs, run_dir, url, 'local development' if is_local_dev_host(url) else url)
     report = write_report(cases, package, run_dir / 'report.html', url, results, feature=feature, bugs=bugs)
-    saved = {'project': project.name, 'url': url, 'feature': feature, 'build': getattr(args, 'build', None) or '',
-             'results': [r.model_dump() for r in results], 'bugs': [b.model_dump() for b in bugs]}
+    saved = {
+        'project': project.name,
+        'url': url,
+        'feature': feature,
+        'build': getattr(args, 'build', None) or '',
+        'results': [r.model_dump() for r in results],
+        'bugs': [b.model_dump() for b in bugs],
+    }
     (run_dir / 'results.json').write_text(json.dumps(saved, indent=1), encoding='utf-8')
     confirmed = [b for b in bugs if b.status == CONFIRMED]
-    console.print(f'\n[bold]{len(cases)} test cases: {_result_line(saved)}[/] ({sum(r.status == FAILED for r in results)} failed cases, {len(bugs)} bugs found)')
+    console.print(
+        f'\n[bold]{len(cases)} test cases: {_result_line(saved)}[/] ({sum(r.status == FAILED for r in results)} failed cases, {len(bugs)} bugs found)'
+    )
     for bug in bugs:
         console.print(f'  {bug.id} {bug.severity:8} {bug.status:22} {bug.title[:90]}', markup=False)
         if bug.status != 'not reproduced':
-            events.emit('finding', bug.title, severity=events.SEVERITIES.get(bug.severity, 'medium'), page=(bug.routes or [''])[0],
-                        evidence='; '.join([bug.actual, *bug.evidence][:3]), nextStep=f"{bug.status}. Steps: {' > '.join(bug.steps[:8])}",
-                        report=str(run_dir / 'bugs' / f'{bug.id}.md'))
+            events.emit(
+                'finding',
+                bug.title,
+                severity=events.SEVERITIES.get(bug.severity, 'medium'),
+                page=(bug.routes or [''])[0],
+                evidence='; '.join([bug.actual, *bug.evidence][:3]),
+                nextStep=f"{bug.status}. Steps: {' > '.join(bug.steps[:8])}",
+                report=str(run_dir / 'bugs' / f'{bug.id}.md'),
+            )
     events.emit('done', f'{len(cases)} test cases: {_result_line(saved)}. Report: {report}', report=str(report))
     console.print(f'Report: {report}\nOpen it with: qa report {project.name}')
     # Exit 1 lets a CI job stop on bugs. A driving program reads the findings instead: for it, finding bugs is the work done (docs/AGENT_PROTOCOL.md)
@@ -629,6 +674,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------------------------------------------- results
+
 
 async def test_api(project: Project, args: argparse.Namespace) -> int:
     """The API tester: cases per endpoint of the learned API catalog (and an OpenAPI file), sent straight to the server. Signed-in
@@ -654,10 +700,18 @@ async def test_api(project: Project, args: argparse.Namespace) -> int:
         console.print('No API test cases: no endpoint is known. Learn the site, or give --openapi')
         shutil.rmtree(run_dir, ignore_errors=True)
         return COULD_NOT
-    console.print(f"\n[bold]API testing {project.name}[/]: {len(endpoints)} endpoints, {len(cases)} cases; writes {'allowed' if allow_forms else 'not allowed'}")
+    console.print(
+        f"\n[bold]API testing {project.name}[/]: {len(endpoints)} endpoints, {len(cases)} cases; writes {'allowed' if allow_forms else 'not allowed'}"
+    )
     parts = urlsplit(url)
-    gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None,
-                                                    defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
+    gate = ExplorationSafetyGate(
+        DomainPolicyConfig(
+            authorized_hostnames=[parts.hostname],
+            allow_custom_ports=parts.port is not None,
+            defer_ambiguous_submissions=not allow_forms,
+            allow_credentials=True,
+        )
+    )
     headers = dict(h.split(':', 1) for h in args.header or [] if ':' in h)
     headers = {k.strip(): v.strip() for k, v in headers.items()}
     memory = LearningMemory(copy_memory(project.dir, run_dir), project.host) if package else None
@@ -682,6 +736,7 @@ async def test_api(project: Project, args: argparse.Namespace) -> int:
             console.print(f'  [{colour}]{result.status.upper():12}[/] {case.title[:90]}', markup=True)
             if result.status != 'passed':
                 console.print(f'               {result.actual[:150]}', markup=False)
+
     sessions = Sessions(url, endpoints, gate, sign_in, allow_writes=allow_forms, allow_delete=bool(config.get('allow_delete')), headers=headers)
     try:
         results, bugs = await run_all(cases, sessions, confirm_bugs=not args.no_confirm, on_result=show)
@@ -690,17 +745,30 @@ async def test_api(project: Project, args: argparse.Namespace) -> int:
             memory.close()
     write_bug_reports(bugs, run_dir, url, 'local development' if is_local_dev_host(url) else url)
     report = write_report(cases, package, run_dir / 'report.html', url, results, feature='API', bugs=bugs) if package else None
-    saved = {'project': project.name, 'url': url, 'feature': 'API', 'kind': 'api', 'build': args.build or '',
-             'results': [r.model_dump() for r in results], 'bugs': [b.model_dump() for b in bugs]}
+    saved = {
+        'project': project.name,
+        'url': url,
+        'feature': 'API',
+        'kind': 'api',
+        'build': args.build or '',
+        'results': [r.model_dump() for r in results],
+        'bugs': [b.model_dump() for b in bugs],
+    }
     (run_dir / 'results.json').write_text(json.dumps(saved, indent=1), encoding='utf-8')
     confirmed = [b for b in bugs if b.status == CONFIRMED]
     console.print(f'\n[bold]{len(cases)} API cases: {_result_line(saved)}[/] ({len(bugs)} bugs found)')
     for bug in bugs:
         console.print(f'  {bug.id} {bug.severity:8} {bug.status:22} {bug.title[:90]}', markup=False)
         if bug.status != 'not reproduced':
-            events.emit('finding', bug.title, severity=events.SEVERITIES.get(bug.severity, 'medium'), page=(bug.routes or [''])[0],
-                        evidence='; '.join([bug.actual, *bug.evidence][:3]), nextStep=f"{bug.status}. Steps: {' > '.join(bug.steps[:8])}",
-                        report=str(run_dir / 'bugs' / f'{bug.id}.md'))
+            events.emit(
+                'finding',
+                bug.title,
+                severity=events.SEVERITIES.get(bug.severity, 'medium'),
+                page=(bug.routes or [''])[0],
+                evidence='; '.join([bug.actual, *bug.evidence][:3]),
+                nextStep=f"{bug.status}. Steps: {' > '.join(bug.steps[:8])}",
+                report=str(run_dir / 'bugs' / f'{bug.id}.md'),
+            )
     events.emit('done', f'{len(cases)} API cases: {_result_line(saved)}' + (f'. Report: {report}' if report else ''), report=str(report or run_dir))
     console.print(f'Results: {run_dir}')
     return BUGS if confirmed and not events.on() else DONE
@@ -737,7 +805,7 @@ def cmd_baselines(args: argparse.Namespace) -> int:
 def cmd_runs(args: argparse.Namespace) -> int:
     project = need(args.name)
     table = Table('Run', 'Feature', 'Cases', 'Result')
-    for run in project.runs()[-args.limit:]:
+    for run in project.runs()[-args.limit :]:
         saved = json.loads((run / 'results.json').read_text(encoding='utf-8'))
         table.add_row(run.name, saved.get('feature') or 'everything', str(len(saved['results'])), _result_line(saved))
     console.print(table if project.runs() else f'No test runs yet. Run: qa test {project.name}')
@@ -766,6 +834,7 @@ def cmd_bugs(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------------------------------------------- tools
+
 
 def _script(name: str, *args: str) -> int:
     """One of the bench or check scripts in agents/benches, with the packages importable."""
@@ -797,6 +866,7 @@ def cmd_llm(args: argparse.Namespace) -> int:
         console.print('The local LLM is running.')
         return DONE
     import psutil
+
     stopped = [p.pid for p in psutil.process_iter(['name']) if (p.info['name'] or '').lower().startswith('llama-server') and not p.kill()]
     console.print(f'Stopped the local LLM ({len(stopped)} process).' if stopped else 'The local LLM was not running.')
     return DONE
@@ -810,6 +880,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     async def browser_starts() -> bool:
         from browser_use.browser import BrowserProfile, BrowserSession
+
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         try:
             await asyncio.wait_for(session.start(), timeout=90)
@@ -818,6 +889,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             return False
         finally:
             await session.kill()
+
     started = asyncio.run(browser_starts())
     checks.append(('Browser', started, 'starts headless' if started else 'did not start: is Chrome or Chromium installed?'))
     checks.append(('Projects', True, ', '.join(p.name for p in projects()) or 'none yet: qa project add <name> <url>'))
@@ -844,24 +916,40 @@ EXAMPLES = {
 
 
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog='qa', description='Learn websites and test them, one project per website.',
-                                   formatter_class=argparse.RawDescriptionHelpFormatter,
-                                   epilog='Start: qa doctor, then qa project add <name> <url>, qa learn <name>, qa test <name>.')
+    root = argparse.ArgumentParser(
+        prog='qa',
+        description='Learn websites and test them, one project per website.',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='Start: qa doctor, then qa project add <name> <url>, qa learn <name>, qa test <name>.',
+    )
     commands = root.add_subparsers(dest='command', required=True, metavar='command')
 
     def command(name: str, help: str, func, parent=commands) -> argparse.ArgumentParser:
-        p = parent.add_parser(name, help=help, description=help, formatter_class=argparse.RawDescriptionHelpFormatter,
-                              epilog=f'Examples:\n  {EXAMPLES[name]}' if name in EXAMPLES else None)
+        p = parent.add_parser(
+            name,
+            help=help,
+            description=help,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+            epilog=f'Examples:\n  {EXAMPLES[name]}' if name in EXAMPLES else None,
+        )
         if func:
             p.set_defaults(func=func)
         return p
 
     def watch(p: argparse.ArgumentParser) -> None:
         p.add_argument('--watch', action='store_true', help='Show the browser (runs are headless without it)')
-        p.add_argument('--fresh-browser', action='store_true',
-                       help="Start signed out, with no cookies or storage. Without it the browser keeps the project's last session, so a login carries over")
-        p.add_argument('--ask-before-risky', type=int, default=0, metavar='SECONDS',
-                       help='Ask before deleting, paying, publishing or changing security settings instead of refusing, waiting this long (no answer is a no)')
+        p.add_argument(
+            '--fresh-browser',
+            action='store_true',
+            help="Start signed out, with no cookies or storage. Without it the browser keeps the project's last session, so a login carries over",
+        )
+        p.add_argument(
+            '--ask-before-risky',
+            type=int,
+            default=0,
+            metavar='SECONDS',
+            help='Ask before deleting, paying, publishing or changing security settings instead of refusing, waiting this long (no answer is a no)',
+        )
 
     def driven(p: argparse.ArgumentParser) -> None:
         """What a program that runs the agents, like the desktop app, passes instead of keeping a qa project up to date itself."""
@@ -911,7 +999,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--password', help='Test login password (saved to project). Stays in shell history: prefer the QA_PASSWORD environment variable')
     p.add_argument('--visits', type=int, help="Visits (default: the project's, 2)")
     p.add_argument('--actions', type=int, help=f"Most actions per visit (default: the project's, {DEFAULT_ACTIONS})")
-    p.add_argument('--keyboard-only', action='store_true', help='Reach and use every control with the keyboard only; what it cannot is an accessibility finding')
+    p.add_argument(
+        '--keyboard-only', action='store_true', help='Reach and use every control with the keyboard only; what it cannot is an accessibility finding'
+    )
     p.add_argument('--pace', choices=['fast', 'human'], help="The agent's pointer and typing speed (default: human when watched, else fast)")
     watch(p)
     driven(p)
@@ -934,18 +1024,25 @@ def parser() -> argparse.ArgumentParser:
     watch(p)
     driven(p)
 
-    for name, help, func in [('test', 'Test the site, or one feature of it, from what is known', cmd_test),
-                             ('run', 'Learn the site, then test it', cmd_run)]:
+    for name, help, func in [
+        ('test', 'Test the site, or one feature of it, from what is known', cmd_test),
+        ('run', 'Learn the site, then test it', cmd_run),
+    ]:
         p = command(name, help, func)
         p.add_argument('name', nargs='?' if name == 'test' else None)
         p.add_argument('--username', help='Test login username (saved to project)')
-        p.add_argument('--password', help='Test login password (saved to project). Stays in shell history: prefer the QA_PASSWORD environment variable')
+        p.add_argument(
+            '--password', help='Test login password (saved to project). Stays in shell history: prefer the QA_PASSWORD environment variable'
+        )
         p.add_argument('--feature', help='Only this feature, in your words: "sign in", "PIM", "checkout"')
         p.add_argument('--visits', type=int, help='Visits when it learns first')
         p.add_argument('--actions', type=int)
         p.add_argument('--no-confirm', action='store_true', help="Don't re-run each bug in a clean browser to confirm it")
-        p.add_argument('--requirements', help='A JSON file of what fields must hold, by operation and field name, checked as well as what '
-                                              'the site declares: {"Add Employee": {"First Name": {"required": true, "maxlength": 30}}}')
+        p.add_argument(
+            '--requirements',
+            help='A JSON file of what fields must hold, by operation and field name, checked as well as what '
+            'the site declares: {"Add Employee": {"First Name": {"required": true, "maxlength": 30}}}',
+        )
         watch(p)
         driven(p)
         if name == 'test':
@@ -957,7 +1054,9 @@ def parser() -> argparse.ArgumentParser:
     p = command('test-api', "Test the site's API: each endpoint by contract, sign-in, required fields, types, limits and read-back", cmd_test_api)
     p.add_argument('name')
     p.add_argument('--openapi', help='An OpenAPI file (JSON or YAML) of the API: its endpoints, required fields and limits join what was learned')
-    p.add_argument('--header', action='append', help='A header for signed-in cases, like "Authorization: Bearer <token>", instead of signing in as learned')
+    p.add_argument(
+        '--header', action='append', help='A header for signed-in cases, like "Authorization: Bearer <token>", instead of signing in as learned'
+    )
     p.add_argument('--no-confirm', action='store_true', help="Don't re-run each bug in a clean session to confirm it")
     p.add_argument('--build', help='The build these results are for, as the release gate reads them')
     p.add_argument('--username', help='Test login username (saved to project)')
@@ -965,15 +1064,25 @@ def parser() -> argparse.ArgumentParser:
     watch(p)
     driven(p)
 
-    p = command('audit', 'The specialists on the screens the learner knows: accessibility (WCAG 2.2 A and AA), speed (Core Web Vitals, light load), visual (baselines) and security (passive; probes opt-in)', cmd_audit)
+    p = command(
+        'audit',
+        'The specialists on the screens the learner knows: accessibility (WCAG 2.2 A and AA), speed (Core Web Vitals, light load), visual (baselines) and security (passive; probes opt-in)',
+        cmd_audit,
+    )
     p.add_argument('name')
     p.add_argument('--only', help='Which specialists, comma separated; all by default')
-    p.add_argument('--test-environment', action='store_true', help='The site is a test environment the client owns: only then may it be loaded or probed')
+    p.add_argument(
+        '--test-environment', action='store_true', help='The site is a test environment the client owns: only then may it be loaded or probed'
+    )
     p.add_argument('--load', type=int, default=0, metavar='USERS', help='With --test-environment: that many users at once (10 to 50), reads only')
     p.add_argument('--load-seconds', type=float, default=20, help='How long the load lasts (at most 60)')
     p.add_argument('--browsers', help='compatibility: the browsers, the one the flows passed in first (default chrome,msedge,firefox,webkit)')
     p.add_argument('--locales', help='localization: the languages to compare with the first (default de-DE,ar-SA,ja-JP)')
-    p.add_argument('--allow-probes', action='store_true', help='With --test-environment: the security reviewer probes for IDOR, reflected input and SQL errors, reads only')
+    p.add_argument(
+        '--allow-probes',
+        action='store_true',
+        help='With --test-environment: the security reviewer probes for IDOR, reflected input and SQL errors, reads only',
+    )
     p.add_argument('--build', help='The build these results are for, as the release gate reads them')
     watch(p)
     driven(p)
@@ -996,7 +1105,11 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--all', action='store_true', help='Also the bugs that were not confirmed')
 
     p = command('bench', 'Measure the agents on sites with known answers', cmd_bench)
-    p.add_argument('kind', choices=['functional', 'learning', 'sites'], help='functional: planted bugs on a local site; learning: local sites; sites: Toolshop and ParaBank')
+    p.add_argument(
+        'kind',
+        choices=['functional', 'learning', 'sites'],
+        help='functional: planted bugs on a local site; learning: local sites; sites: Toolshop and ParaBank',
+    )
     p.add_argument('--runs', type=int, default=2)
     p.add_argument('extra', nargs=argparse.REMAINDER, help='Passed on to the bench')
     watch(p)

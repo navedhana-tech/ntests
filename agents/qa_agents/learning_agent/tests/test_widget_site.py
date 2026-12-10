@@ -10,6 +10,7 @@ import re
 import urllib.error
 import urllib.request
 from http.cookiejar import CookieJar
+from pathlib import Path
 
 import pytest
 
@@ -93,7 +94,7 @@ def _use_every_widget(page, url, mail_dir):
     page.goto(url + 'download')
     with page.expect_download() as download:
         page.click('text=Download the report')
-    size = len(open(download.value.path(), 'rb').read())
+    size = len(Path(download.value.path()).read_bytes())
     page.goto(url + 'upload')
     page.set_input_files('input[type=file]', files=[{'name': 'photo.png', 'mimeType': 'image/png', 'buffer': PNG}])
     page.click('button:has-text("Upload")')
@@ -181,7 +182,7 @@ def test_a_person_can_use_every_widget_and_each_bug_shows(tmp_path):
             page.goto(url + 'download')
             with page.expect_download() as download:
                 page.click('text=Download the report')
-            assert open(download.value.path(), 'rb').read() == b''
+            assert Path(download.value.path()).read_bytes() == b''
             page.goto(url + 'hover')
             page.hover('text=Menu (point at it)')  # one jump, no movement over it: the menu stays shut
             assert not page.locator('text=Reports').is_visible()

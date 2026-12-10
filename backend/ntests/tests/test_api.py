@@ -158,7 +158,7 @@ def test_the_server_answers_only_with_its_token_from_an_allowed_origin_and_serve
         status, headers, body = _ask(backend, 'GET', '/assets/app.js')
         assert status == 200 and headers['Content-Type'] == 'text/javascript' and body == b'console.log(1)'
         assert b'<title>ntests</title>' in _ask(backend, 'GET', '/projects/p1')[2], "the app's own routes get its page"
-        assert b'no' != _ask(backend, 'GET', '/../secret.txt')[2] and b'<title>' in _ask(backend, 'GET', '/%2e%2e/secret.txt')[2]
+        assert _ask(backend, 'GET', '/../secret.txt')[2] != b'no' and b'<title>' in _ask(backend, 'GET', '/%2e%2e/secret.txt')[2]
 
         # Run updates reach a page listening on the event stream
         connection = http.client.HTTPConnection('127.0.0.1', backend.port, timeout=10)

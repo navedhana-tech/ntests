@@ -200,10 +200,6 @@ def test_the_tester_drafts_and_runs_cases_on_it_and_finds_what_is_not_kept(tmp_p
     assert cases
     test_memory = LearningMemory(copy_memory(tmp_path / 'site', tmp_path / 'run'), 'app.test')
 
-    async def factory():
-        driver = FakeDriver(app)
-        return LearningAgent(driver, test_memory, LlmAdvisor(None, test_memory), HOME, test_password='Made-up-1'), driver, driver.close
-
     drivers = []
 
     async def factory():

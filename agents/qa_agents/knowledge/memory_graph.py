@@ -16,7 +16,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -499,13 +499,17 @@ class SiteMemory:
             props['input_type'] = props.pop('type', None)
             graph.add_node(row['id'], type=row['type'], name=row['name'], **props)
         for row in self.db.execute('SELECT * FROM edges WHERE website = ?', (self.website,)):
-            graph.add_edge(row['src'], row['dst'], key=row['relation'], relation=row['relation'], confidence=confidence(row['support'], row['contradict']), support=row['support'], contradict=row['contradict'])
+            graph.add_edge(row['src'], row['dst'], key=row['relation'], relation=row['relation'], confidence=confidence(row['support'], row['contradict']),
+                           support=row['support'], contradict=row['contradict'])
         return graph
 
     def path_to_page(self, from_url: str, page_type: str) -> list[str] | None:
         """The controls to use to reach a page, as learned from watching. None if no route is known yet."""
         graph = nx.DiGraph()
-        for row in self.db.execute('SELECT src, relation, dst, support, contradict FROM edges WHERE website = ? AND relation IN (?, ?, ?, ?)', (self.website, CONTAINS, LINKS_TO, LEADS_TO, REVEALS)):
+        for row in self.db.execute(
+            'SELECT src, relation, dst, support, contradict FROM edges WHERE website = ? AND relation IN (?, ?, ?, ?)',
+            (self.website, CONTAINS, LINKS_TO, LEADS_TO, REVEALS),
+        ):
             if confidence(row['support'], row['contradict']) >= 0.5:
                 graph.add_edge(row['src'], row['dst'])
         source, target = f'{PAGE}:{page_type_of(from_url)}', f'{PAGE}:{page_type}'
@@ -535,7 +539,15 @@ class SiteMemory:
         if not effects['effects']:
             return 'never tried' if not effects['tried'] else 'tried, effect unclear'
         top = sorted(effects['effects'], key=lambda e: -e['confidence'])[:2]
-        words = {LEADS_TO: 'leads to', REVEALS: 'reveals', HIDES: 'hides', NO_EFFECT: 'did nothing on', SHOWS: 'shows', CALLS: 'calls', FAILED: 'failed on'}
+        words = {
+            LEADS_TO: 'leads to',
+            REVEALS: 'reveals',
+            HIDES: 'hides',
+            NO_EFFECT: 'did nothing on',
+            SHOWS: 'shows',
+            CALLS: 'calls',
+            FAILED: 'failed on',
+        }
         return '; '.join(f"{words.get(e['relation'], e['relation'])} {e['target'][:40]}" for e in top)
 
     def report(self) -> str:
@@ -546,22 +558,41 @@ class SiteMemory:
 
         understood = self.understanding()
         lines = [
-            '# Site knowledge', '',
-            *([f"**What this site is for, as understood in run {understood['run']}:** {understood['purpose']}", ''] if understood.get('purpose') else []),
+            '# Site knowledge',
+            '',
+            *(
+                [f"**What this site is for, as understood in run {understood['run']}:** {understood['purpose']}", '']
+                if understood.get('purpose')
+                else []
+            ),
             *(['## Main flows', *[f'- {flow}' for flow in understood.get('main_flows', [])], ''] if understood.get('main_flows') else []),
-            '## Flows seen', *[f'- {flow[:200]}' for flow in known_flows(self, limit=30)], '',
+            '## Flows seen',
+            *[f'- {flow[:200]}' for flow in known_flows(self, limit=30)],
+            '',
             f"After {stats['run']} run(s): {stats['pages_opened']} of {stats['pages']} pages opened, {stats['components_tried']} of {stats['components']} controls tried, "
-            f"{stats['learned_relationships']} relationships learned, {stats['messages']} messages and {stats['apis']} APIs seen.", '',
-            '## Learning by run', '| Run | Actions | New things | New relationships | Surprises |', '| :--- | :--- | :--- | :--- | :--- |',
-            *[f"| {r['run']} | {r['actions']} | {r['new_nodes']} | {r['new_edges']} | {r['surprises']} |" for r in self.run_history()], '',
-            '## Learned relationships', '| Control | Does | To | Confidence |', '| :--- | :--- | :--- | :--- |',
+            f"{stats['learned_relationships']} relationships learned, {stats['messages']} messages and {stats['apis']} APIs seen.",
+            '',
+            '## Learning by run',
+            '| Run | Actions | New things | New relationships | Surprises |',
+            '| :--- | :--- | :--- | :--- | :--- |',
+            *[f"| {r['run']} | {r['actions']} | {r['new_nodes']} | {r['new_edges']} | {r['surprises']} |" for r in self.run_history()],
+            '',
+            '## Learned relationships',
+            '| Control | Does | To | Confidence |',
+            '| :--- | :--- | :--- | :--- |',
         ]
         rows = self.db.execute(
-            "SELECT * FROM edges WHERE website = ? AND relation NOT IN ('CONTAINS', 'LINKS_TO', 'HIDES', 'HAS_TEXT') ORDER BY support DESC LIMIT 60", (self.website,),
+            "SELECT * FROM edges WHERE website = ? AND relation NOT IN ('CONTAINS', 'LINKS_TO', 'HIDES', 'HAS_TEXT') ORDER BY support DESC LIMIT 60",
+            (self.website,),
         ).fetchall()
         for row in rows:
             src, dst = self.node(row['src']) or {}, self.node(row['dst']) or {}
-            cells = [src.get('name', row['src']), row['relation'], dst.get('name', row['dst'])[:70], f"{confidence(row['support'], row['contradict']):.2f}"]
+            cells = [
+                src.get('name', row['src']),
+                row['relation'],
+                dst.get('name', row['dst'])[:70],
+                f"{confidence(row['support'], row['contradict']):.2f}",
+            ]
             lines.append('| ' + ' | '.join(str(c).replace('|', '/') for c in cells) + ' |')
         lines += ['', '## Gaps to fill next', f"- Pages never opened: {', '.join(g['page'] for g in gaps['unopened_pages'][:20]) or 'none'}"]
         lines += [f"- Controls never tried on {g['page']}: {', '.join(g['controls'][:8])}" for g in gaps['untested_pages'][:10]]
@@ -574,4 +605,4 @@ class SiteMemory:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()

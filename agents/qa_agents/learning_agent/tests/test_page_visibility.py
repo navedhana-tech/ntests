@@ -7,13 +7,12 @@ import asyncio
 import pytest
 
 from browser_use.browser import BrowserProfile, BrowserSession
-from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.drivers.web import WebDriver
+from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.learning_agent import LearningAgent
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor
 from qa_agents.learning_agent.task_groups import is_submit_type
-from qa_agents.learning_agent.tests.sector_sites import BankSite, NewsSite, PortalSite, RunningSite, _page, _Site
 from qa_agents.learning_agent.tests.hidden_elements_site import (
     CANNOT_SEE_YET,
     NAMELESS_BUTTON_CLASS,
@@ -22,6 +21,7 @@ from qa_agents.learning_agent.tests.hidden_elements_site import (
     SEEN_AS_TEXT,
     HiddenElementsSite,
 )
+from qa_agents.learning_agent.tests.sector_sites import BankSite, NewsSite, PortalSite, RunningSite, _page, _Site
 
 
 @pytest.fixture(scope='module')

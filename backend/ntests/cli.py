@@ -4,6 +4,7 @@ project made in one shows in the other, and runs started here appear in the app'
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import queue
@@ -251,10 +252,8 @@ def cmd_project(store: Store, a) -> int:
         store.set_logins(project.id, logins)
     elif a.action == 'logout':
         project = store.find_project(a.project)
-        try:
+        with contextlib.suppress(Error):
             secrets.delete(project.id, a.keyword)
-        except Error:
-            pass
         store.set_logins(project.id, [k for k in project.logins if k.lower() != a.keyword.lower()])
     return 0
 
@@ -471,7 +470,5 @@ def main(argv: list[str] | None = None) -> int:
         print(f'error: {e}', file=sys.stderr)
         return 1
     finally:
-        try:
+        with contextlib.suppress(Exception):
             store.close()
-        except Exception:  # noqa: BLE001  serve closed it already
-            pass

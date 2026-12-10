@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import io
 import json
 import time
@@ -17,20 +18,38 @@ from urllib.parse import parse_qs, urlsplit
 import browser_use.agent.service  # noqa: F401  # tools and agent import each other, so the agent has to load first
 from browser_use.browser import BrowserSession
 from browser_use.dom.service import DomService
+from browser_use.filesystem.file_system import FileSystem
+from browser_use.tools.service import Tools
+from qa_agents.drivers.base import (
+    AUTOMATION_FAILED,
+    CAPTCHA,
+    CAPTCHA_GAP,
+    CONTROL_ACTIONS,
+    CONTROL_COVERED,
+    CONTROL_NOT_READY,
+    GATE_NAMES,
+    NOT_BY_KEYBOARD,
+    REQUIRED_FIELDS_EMPTY,
+    VALUE_DID_NOT_LAND,
+    Action,
+    ActionResult,
+    Capabilities,
+    Driver,
+    PageView,
+    Screen,
+    landed,
+)
+from qa_agents.drivers.cursor import CURSOR_JS, HIDE_CURSOR_JS, LONG_TEXT, Cursor, point_in_quad
 from qa_agents.exploration.live_page import ERROR_CAPTURE_SCRIPT, collect_page_evidence
 from qa_agents.exploration.precommit import PreCommitNavigationEnforcer
 from qa_agents.exploration.safety import ExplorationSafetyGate, SafetyDecisionStatus
 from qa_agents.exploration.state_engine import StateEngine
-from browser_use.filesystem.file_system import FileSystem
 from qa_agents.knowledge.memory_graph import component_id, component_name
-from qa_agents.llm.vision import NO_VISION_GAP
-from qa_agents.drivers.cursor import CURSOR_JS, HIDE_CURSOR_JS, LONG_TEXT, Cursor, point_in_quad
-from qa_agents.drivers.base import landed, AUTOMATION_FAILED, CAPTCHA, CAPTCHA_GAP, NOT_BY_KEYBOARD, CONTROL_ACTIONS, CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, GATE_NAMES, Action, ActionResult, Capabilities, Driver, PageView, Screen
 from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type, scope_fields
 from qa_agents.learning_agent.understanding.widgets import SURVEY_JS as WIDGETS_JS
-from browser_use.tools.service import Tools
+from qa_agents.llm.vision import NO_VISION_GAP
 
 CALL_TYPES = ('XHR', 'Fetch')  # requests a page script sends; a page load counts only when it sends a form
 
@@ -93,7 +112,9 @@ _STATUS_JS = """(message) => {
     if (!line) {
         line = document.createElement('div');
         line.id = 'learning-agent-status';
-        line.style.cssText = 'all:initial;position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:rgba(20,20,20,.88);color:#fff;font:13px/1.4 sans-serif;padding:5px 12px;border-radius:6px;max-width:80vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        line.style.cssText = 'all:initial;position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;'
+            + 'background:rgba(20,20,20,.88);color:#fff;font:13px/1.4 sans-serif;padding:5px 12px;border-radius:6px;max-width:80vw;white-space:nowrap;'
+            + 'overflow:hidden;text-overflow:ellipsis';
         document.documentElement.appendChild(line);
     }
     line.textContent = message;
@@ -220,6 +241,7 @@ def _cropped(png: bytes, left: float, top: float, width: float, height: float) -
     """The part of a screenshot where an element is, so a vision model looks at it alone. The whole picture without Pillow."""
     try:
         from PIL import Image
+
         image = Image.open(io.BytesIO(png))
         out = io.BytesIO()
         image.crop((int(left), int(top), int(left + width), int(top + height))).save(out, 'PNG')
@@ -261,7 +283,17 @@ def _typed(value: str) -> str:
     return value
 
 
-ACTION_WORDS = {'long_press': 'Pressing and holding', 'scroll_to_end': 'Scrolling to the end of', 'click': 'Clicking', 'input': 'Typing into', 'select_dropdown': 'Choosing in', 'hover': 'Pointing at', 'drag': 'Dragging', 'double_click': 'Double-clicking', 'right_click': 'Right-clicking'}
+ACTION_WORDS = {
+    'long_press': 'Pressing and holding',
+    'scroll_to_end': 'Scrolling to the end of',
+    'click': 'Clicking',
+    'input': 'Typing into',
+    'select_dropdown': 'Choosing in',
+    'hover': 'Pointing at',
+    'drag': 'Dragging',
+    'double_click': 'Double-clicking',
+    'right_click': 'Right-clicking',
+}
 READY_LOOKS = 6
 READY_WAIT_SECONDS = 0.5
 MAX_SCROLL_ROUNDS = 8  # an endless feed would otherwise never finish
@@ -269,7 +301,8 @@ MAX_SCROLL_TO_END_ROUNDS = 40  # when asked to reach the end of one
 WHOLE_PAGE = 10_000_000  # px beyond the viewport still read: every page, however long
 TOO_LITTLE_TEXT = 50  # characters, below which the page's meaning must be in pictures
 
-_SURVEY_JS = """() => {
+_SURVEY_JS = (
+    """() => {
     const seen = new Set(), texts = [];
     const selector = 'h1,h2,h3,h4,h5,h6,p,li,label,legend,caption,figcaption,th,td,[role=alert],[role=status]';
     for (const element of document.querySelectorAll(selector)) {
@@ -339,16 +372,18 @@ _SURVEY_JS = """() => {
     for (const e of document.querySelectorAll('[itemtype]')) types.add(String(e.getAttribute('itemtype')).split('/').pop());
     const tables = [...document.querySelectorAll('table')].filter(t => t.getClientRects().length).slice(0, 3)
         .map(t => [...t.querySelectorAll('th')].map(th => (th.innerText || '').trim()).filter(Boolean).slice(0, 8));
-""" + WIDGETS_JS + """
+"""
+    + WIDGETS_JS
+    + """
     // A CAPTCHA, by the widgets every provider ships and the words every one uses
     const captchaFrame = [...document.querySelectorAll('iframe')].find(f => /recaptcha|hcaptcha|turnstile|captcha|arkoselabs|funcaptcha/i.test(f.src || ''));
     const captchaBox = document.querySelector('.g-recaptcha,.h-captcha,.cf-turnstile,[data-sitekey],[id*=captcha i],[class*=captcha i],[name*=captcha i],img[alt*=captcha i]');
     const captchaWords = /\\b(i'?m not a robot|verify (that )?you are (a )?human|verify you are not a robot|are you a robot)\\b/i.exec(document.body ? document.body.innerText : '');
-    const captcha = captchaFrame ? 'a CAPTCHA frame from ' + new URL(captchaFrame.src, location.href).hostname : captchaBox ? 'a CAPTCHA widget' : captchaWords ? 'the words "' + captchaWords[0] + '"' : '';
+    const captcha = captchaFrame ? 'a CAPTCHA frame from ' + new URL(captchaFrame.src, location.href).hostname
+        : captchaBox ? 'a CAPTCHA widget' : captchaWords ? 'the words "' + captchaWords[0] + '"' : '';
     return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items, structure, entities: {types: [...types].slice(0, 10), tables}, widgets, captcha});
 }"""
-
-
+)
 
 
 def _place_on_page(node: Any) -> dict[str, Any]:
@@ -479,20 +514,24 @@ class WebDriver(Driver):
                 return await method(*args, **kwargs)
             finally:
                 self.seconds[name] = self.seconds.get(name, 0) + time.perf_counter() - started
+
         return run
 
     def capabilities(self) -> Capabilities:
         """Every action browser-use has, read from its registry, so what it adds later shows up here too, and this agent's own."""
-        return Capabilities({
-            **{
-                name: {
-                    'params': [k for k, f in action.param_model.model_fields.items() if f.is_required() and k != 'index'],
-                    'needs_control': 'index' in action.param_model.model_fields and action.param_model.model_fields['index'].is_required(),
-                }
-                for name, action in self.tools.registry.registry.actions.items()
+        return Capabilities(
+            {
+                **{
+                    name: {
+                        'params': [k for k, f in action.param_model.model_fields.items() if f.is_required() and k != 'index'],
+                        'needs_control': 'index' in action.param_model.model_fields and action.param_model.model_fields['index'].is_required(),
+                    }
+                    for name, action in self.tools.registry.registry.actions.items()
+                },
+                **OWN_ACTIONS,
             },
-            **OWN_ACTIONS,
-        }, FEATURES)
+            FEATURES,
+        )
 
     async def open(self, target: str) -> ActionResult:
         return await self.open_url(target)
@@ -505,7 +544,9 @@ class WebDriver(Driver):
         if action.as_the_control_takes and action.target is not None:
             return await self._use(action.target, action.value, action.where)
         known = action.kind in self.tools.registry.registry.actions or action.kind in OWN_ACTIONS
-        return await self._perform(action.kind if known else GATE_NAMES.get(action.kind, action.kind), action.target, action.value, action.where, action.secret)
+        return await self._perform(
+            action.kind if known else GATE_NAMES.get(action.kind, action.kind), action.target, action.value, action.where, action.secret
+        )
 
     def signals(self) -> dict[str, Any]:
         return {'network': list(self.calls), 'console': list(self.errors_seen), 'dialogs': list(self.dialogs), 'timings': dict(self.seconds)}
@@ -541,7 +582,12 @@ class WebDriver(Driver):
         if action not in self.tools.registry.registry.actions:
             return ActionResult(False, error=f'browser-use has no action named {action}')
         params = self.params_for(action, control, value)
-        if self.captcha and control is not None and action in CONTROL_ACTIONS and (is_submit_type(control) or 'captcha' in json.dumps(control).lower()):
+        if (
+            self.captcha
+            and control is not None
+            and action in CONTROL_ACTIONS
+            and (is_submit_type(control) or 'captcha' in json.dumps(control).lower())
+        ):
             return ActionResult(False, refused=CAPTCHA, error=f'{CAPTCHA_GAP} ({self.captcha})')  # never sent, never solved
         refusal = await self._refusal_or_approval(action, params, control, url)
         if refusal is not None:
@@ -563,7 +609,12 @@ class WebDriver(Driver):
                 return await self._input(control, _typed(value))
             if action == 'select_dropdown':
                 return await self._select(control, value)
-        if action == 'send_keys' and 'enter' in str(params.get('keys')).lower() and self.flow_intent == 'normal' and await self._focused_field_is_empty():
+        if (
+            action == 'send_keys'
+            and 'enter' in str(params.get('keys')).lower()
+            and self.flow_intent == 'normal'
+            and await self._focused_field_is_empty()
+        ):
             return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True)  # Enter submits, so it passes the same rule as a button
         if action == 'wait':
             seconds = str(params.get('seconds') or '')
@@ -573,8 +624,13 @@ class WebDriver(Driver):
             params['text'], secrets = '<secret>value</secret>', {'value': value}
         try:
             result = await self.tools.registry.execute_action(
-                action, params, browser_session=self.session, page_extraction_llm=self.extraction_llm, file_system=self.file_system,
-                sensitive_data=secrets, available_file_paths=self.upload_files,
+                action,
+                params,
+                browser_session=self.session,
+                page_extraction_llm=self.extraction_llm,
+                file_system=self.file_system,
+                sensitive_data=secrets,
+                available_file_paths=self.upload_files,
             )
         except Exception as e:
             return ActionResult(False, error=str(e)[:200])
@@ -595,7 +651,9 @@ class WebDriver(Driver):
         if node is not None and path:
             try:
                 cdp = await self.session.cdp_client_for_node(node)
-                await cdp.cdp_client.send.DOM.setFileInputFiles(params={'files': [path], 'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
+                await cdp.cdp_client.send.DOM.setFileInputFiles(
+                    params={'files': [path], 'backendNodeId': node.backend_node_id}, session_id=cdp.session_id
+                )
             except Exception:
                 pass
             if await self._live_state(control, _FILES_JS) not in (0, None):
@@ -649,9 +707,20 @@ class WebDriver(Driver):
     async def _key(self, name: str, modifiers: int = 0) -> None:
         cdp = await self.session.get_or_create_cdp_session()
         key, code, text = KEYS[name]
-        down = {'type': 'keyDown' if text else 'rawKeyDown', 'key': key, 'code': 'Space' if name == 'Space' else name, 'windowsVirtualKeyCode': code, 'modifiers': modifiers}
-        await cdp.cdp_client.send.Input.dispatchKeyEvent(params={**down, **({'text': text, 'unmodifiedText': text} if text else {})}, session_id=cdp.session_id)
-        await cdp.cdp_client.send.Input.dispatchKeyEvent(params={'type': 'keyUp', 'key': key, 'code': down['code'], 'windowsVirtualKeyCode': code, 'modifiers': modifiers}, session_id=cdp.session_id)
+        down = {
+            'type': 'keyDown' if text else 'rawKeyDown',
+            'key': key,
+            'code': 'Space' if name == 'Space' else name,
+            'windowsVirtualKeyCode': code,
+            'modifiers': modifiers,
+        }
+        await cdp.cdp_client.send.Input.dispatchKeyEvent(
+            params={**down, **({'text': text, 'unmodifiedText': text} if text else {})}, session_id=cdp.session_id
+        )
+        await cdp.cdp_client.send.Input.dispatchKeyEvent(
+            params={'type': 'keyUp', 'key': key, 'code': down['code'], 'windowsVirtualKeyCode': code, 'modifiers': modifiers},
+            session_id=cdp.session_id,
+        )
 
     async def _focus_by_keys(self, control: dict[str, Any]) -> bool:
         """Tabs through the page, as a keyboard user does, until the control has the focus: True, or False when it never does."""
@@ -677,8 +746,15 @@ class WebDriver(Driver):
         page = await self.session.get_current_page()
         try:
             # A same-site frame's text too, as a form in a frame answers there
-            text = await page.evaluate('() => { const t = [document.body, ...[...document.querySelectorAll("iframe")].map(f => { try { return f.contentDocument && f.contentDocument.body; } catch (e) { return null; } })]'
-                                       '.filter(Boolean).map(b => b.innerText).join(" "); return location.href + "|" + t.length + ":" + t.slice(0, 400); }') if page else ''
+            text = (
+                await page.evaluate(
+                    '() => { const t = [document.body, ...[...document.querySelectorAll("iframe")]'
+                    '.map(f => { try { return f.contentDocument && f.contentDocument.body; } catch (e) { return null; } })]'
+                    '.filter(Boolean).map(b => b.innerText).join(" "); return location.href + "|" + t.length + ":" + t.slice(0, 400); }'
+                )
+                if page
+                else ''
+            )
         except Exception:
             text = ''
         return f'{text}|{len(self.calls)}|{len(await self._tab_ids())}|{len(getattr(self.session, "downloaded_files", None) or [])}'  # a file arriving is an answer
@@ -713,8 +789,11 @@ class WebDriver(Driver):
         if action == 'input' and not picker:
             await self._type_into(control, value, 'keys')
             return ActionResult(True, content='typed with the keyboard')
-        if ((action_kind(control) == 'input' and not picker) or str(control.get('tag_name')).lower() in ('iframe', 'label')
-                or str(attrs.get('contenteditable')).lower() == 'true'):
+        if (
+            (action_kind(control) == 'input' and not picker)
+            or str(control.get('tag_name')).lower() in ('iframe', 'label')
+            or str(attrs.get('contenteditable')).lower() == 'true'
+        ):
             return ActionResult(True, content='focused with the keyboard')
         if picker:
             # Only its choices showing up opens it: Enter in a field sends its form, which is the page answering, not the picker
@@ -752,7 +831,9 @@ class WebDriver(Driver):
             await self._press(cdp, x, y)
             return ActionResult(True, content='clicked the middle of the canvas: no vision model to find its parts')
         node = self._nodes.get(control.get('index'))
-        quads = (await cdp.cdp_client.send.DOM.getContentQuads(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)).get('quads') or []
+        quads = (await cdp.cdp_client.send.DOM.getContentQuads(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)).get(
+            'quads'
+        ) or []
         left, top = min(quads[0][0::2]), min(quads[0][1::2])
         width, height = max(quads[0][0::2]) - left, max(quads[0][1::2]) - top
         picture = base64.b64decode(await self.screenshot() or '')
@@ -770,7 +851,12 @@ class WebDriver(Driver):
         await self._press(cdp, at_x, at_y)
         await self.settle(1.5)
         if await self._fingerprint() == before:
-            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'clicked where the vision model pointed ({point[0]:.2f}, {point[1]:.2f}), and nothing changed')
+            return ActionResult(
+                False,
+                refused=AUTOMATION_FAILED,
+                deferred=True,
+                error=f'clicked where the vision model pointed ({point[0]:.2f}, {point[1]:.2f}), and nothing changed',
+            )
         return ActionResult(True, content=f'clicked where the vision model saw it ({point[0]:.2f}, {point[1]:.2f} of the canvas)')
 
     def take_gaps(self) -> list[tuple[str, str]]:
@@ -817,8 +903,9 @@ class WebDriver(Driver):
                 return quads
             at_x = min(max(self.cursor.x if self.cursor.x is not None else width / 2, 1), width - 1)
             at_y = min(max(self.cursor.y if self.cursor.y is not None else height / 2, 1), height - 1)
-            await cdp.cdp_client.send.Input.dispatchMouseEvent(params={'type': 'mouseWheel', 'x': at_x, 'y': at_y, 'deltaX': 0, 'deltaY': middle - height / 2},
-                                                               session_id=cdp.session_id)
+            await cdp.cdp_client.send.Input.dispatchMouseEvent(
+                params={'type': 'mouseWheel', 'x': at_x, 'y': at_y, 'deltaX': 0, 'deltaY': middle - height / 2}, session_id=cdp.session_id
+            )
             await asyncio.sleep(0.15 if self.cursor.human else 0.06)
         await cdp.cdp_client.send.DOM.scrollIntoViewIfNeeded(params=params, session_id=cdp.session_id)
         return (await cdp.cdp_client.send.DOM.getContentQuads(params=params, session_id=cdp.session_id)).get('quads') or []
@@ -848,8 +935,9 @@ class WebDriver(Driver):
         node = self._nodes.get(control.get('index'))
         try:
             resolved = await cdp.cdp_client.send.DOM.resolveNode(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
-            label = await cdp.cdp_client.send.Runtime.callFunctionOn(params={'objectId': resolved['object']['objectId'], 'functionDeclaration': _LABEL_JS},
-                                                                     session_id=cdp.session_id)
+            label = await cdp.cdp_client.send.Runtime.callFunctionOn(
+                params={'objectId': resolved['object']['objectId'], 'functionDeclaration': _LABEL_JS}, session_id=cdp.session_id
+            )
             described = await cdp.cdp_client.send.DOM.describeNode(params={'objectId': label['result']['objectId']}, session_id=cdp.session_id)
             return await self._bring_into_view(cdp, described['node']['backendNodeId'])
         except Exception:
@@ -953,7 +1041,11 @@ class WebDriver(Driver):
         else:
             aim = await self._aim(control)
             if not isinstance(aim, tuple):
-                return aim if isinstance(aim, ActionResult) else ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{name} has no place on screen')
+                return (
+                    aim
+                    if isinstance(aim, ActionResult)
+                    else ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{name} has no place on screen')
+                )
             _, x, y = aim
             await self._move_to(cdp, x, y)
             await self._press(cdp, x, y)  # opens the list; the arrow keys move in it either way
@@ -962,8 +1054,12 @@ class WebDriver(Driver):
         steps = where['wanted'] - max(where.get('now', 0), 0)
         key = ('ArrowDown', 40) if steps >= 0 else ('ArrowUp', 38)
         for _ in range(abs(steps)):
-            await cdp.cdp_client.send.Input.dispatchKeyEvent(params={'type': 'rawKeyDown', 'key': key[0], 'code': key[0], 'windowsVirtualKeyCode': key[1]}, session_id=cdp.session_id)
-            await cdp.cdp_client.send.Input.dispatchKeyEvent(params={'type': 'keyUp', 'key': key[0], 'code': key[0], 'windowsVirtualKeyCode': key[1]}, session_id=cdp.session_id)
+            await cdp.cdp_client.send.Input.dispatchKeyEvent(
+                params={'type': 'rawKeyDown', 'key': key[0], 'code': key[0], 'windowsVirtualKeyCode': key[1]}, session_id=cdp.session_id
+            )
+            await cdp.cdp_client.send.Input.dispatchKeyEvent(
+                params={'type': 'keyUp', 'key': key[0], 'code': key[0], 'windowsVirtualKeyCode': key[1]}, session_id=cdp.session_id
+            )
             if pause := self.cursor.key_pause():
                 await asyncio.sleep(pause)
         # Enter on a closed list could send the form, so the open list is left as a person moves on to the next field: Tab
@@ -988,10 +1084,17 @@ class WebDriver(Driver):
     @staticmethod
     async def _mouse(cdp: Any, kind: str, x: float, y: float, held: bool = False, button: str = 'left', clicks: int = 1) -> None:
         pressing = kind in ('mousePressed', 'mouseReleased')
-        await cdp.cdp_client.send.Input.dispatchMouseEvent(params={
-            'type': kind, 'x': x, 'y': y, 'button': button if pressing or held else 'none',
-            'buttons': ({'left': 1, 'right': 2}[button] if held or kind == 'mousePressed' else 0), 'clickCount': clicks if pressing else 0,
-        }, session_id=cdp.session_id)
+        await cdp.cdp_client.send.Input.dispatchMouseEvent(
+            params={
+                'type': kind,
+                'x': x,
+                'y': y,
+                'button': button if pressing or held else 'none',
+                'buttons': ({'left': 1, 'right': 2}[button] if held or kind == 'mousePressed' else 0),
+                'clickCount': clicks if pressing else 0,
+            },
+            session_id=cdp.session_id,
+        )
 
     async def _drag(self, cdp: Any, x: float, y: float, target: dict[str, Any]) -> ActionResult:
         """Press, move in steps, release, as a hand does. A list sorted by script follows the mouse; an HTML5 drag (draggable=true)
@@ -1020,7 +1123,9 @@ class WebDriver(Driver):
             await self._move_to(cdp, to_x, to_y, held=True, least=DRAG_STEPS)
             if self._drag_data is not None:
                 for kind in ('dragEnter', 'dragOver', 'drop'):
-                    await client.send.Input.dispatchDragEvent(params={'type': kind, 'x': to_x, 'y': to_y, 'data': self._drag_data}, session_id=cdp.session_id)
+                    await client.send.Input.dispatchDragEvent(
+                        params={'type': kind, 'x': to_x, 'y': to_y, 'data': self._drag_data}, session_id=cdp.session_id
+                    )
             await self._mouse(cdp, 'mouseReleased', to_x, to_y)
         finally:
             await client.send.Input.setInterceptDrags(params={'enabled': False}, session_id=cdp.session_id)
@@ -1036,8 +1141,13 @@ class WebDriver(Driver):
         if watchdog._dom_service is None:
             profile = self.session.browser_profile
             watchdog._dom_service = DomService(
-                browser_session=self.session, logger=watchdog.logger, cross_origin_iframes=profile.cross_origin_iframes, paint_order_filtering=profile.paint_order_filtering,
-                max_iframes=profile.max_iframes, max_iframe_depth=profile.max_iframe_depth, viewport_threshold=WHOLE_PAGE,
+                browser_session=self.session,
+                logger=watchdog.logger,
+                cross_origin_iframes=profile.cross_origin_iframes,
+                paint_order_filtering=profile.paint_order_filtering,
+                max_iframes=profile.max_iframes,
+                max_iframe_depth=profile.max_iframe_depth,
+                viewport_threshold=WHOLE_PAGE,
             )
         watchdog._dom_service.viewport_threshold = WHOLE_PAGE
 
@@ -1075,15 +1185,19 @@ class WebDriver(Driver):
             view = metrics.get('cssLayoutViewport') or {}
             width, height = view.get('clientWidth') or 1280, view.get('clientHeight') or 720
             before = await page.evaluate('() => String(window.scrollY)')
-            delta = 10 ** 6 if where == 'end' else -10 ** 6
-            await cdp.cdp_client.send.Input.dispatchMouseEvent(params={'type': 'mouseWheel', 'x': self.cursor.x or width / 2, 'y': self.cursor.y or height / 2,
-                                                                       'deltaX': 0, 'deltaY': delta}, session_id=cdp.session_id)
+            delta = 10**6 if where == 'end' else -(10**6)
+            await cdp.cdp_client.send.Input.dispatchMouseEvent(
+                params={'type': 'mouseWheel', 'x': self.cursor.x or width / 2, 'y': self.cursor.y or height / 2, 'deltaX': 0, 'deltaY': delta},
+                session_id=cdp.session_id,
+            )
             await asyncio.sleep(0.15)
             if await page.evaluate('() => String(window.scrollY)') != before:
                 return
         except Exception:
             pass
-        await page.evaluate('() => { window.scrollTo(0, %s); return "ok"; }' % ('document.body ? document.body.scrollHeight : 0' if where == 'end' else '0'))
+        await page.evaluate(
+            '() => { window.scrollTo(0, %s); return "ok"; }' % ('document.body ? document.body.scrollHeight : 0' if where == 'end' else '0')
+        )
 
     async def current_url(self) -> str:
         return await self.session.get_current_page_url()
@@ -1169,11 +1283,15 @@ class WebDriver(Driver):
             return {}
         cdp = await self.session.get_or_create_cdp_session()
         try:
-            cookies = (await cdp.cdp_client.send.Network.getCookies(params={'urls': [surface['url']]}, session_id=cdp.session_id)).get('cookies') or []
+            cookies = (await cdp.cdp_client.send.Network.getCookies(params={'urls': [surface['url']]}, session_id=cdp.session_id)).get(
+                'cookies'
+            ) or []
         except Exception:
             cookies = []
-        surface['cookies'] = [{'name': c.get('name'), 'httpOnly': bool(c.get('httpOnly')), 'secure': bool(c.get('secure')), 'sameSite': c.get('sameSite') or ''}
-                              for c in cookies]
+        surface['cookies'] = [
+            {'name': c.get('name'), 'httpOnly': bool(c.get('httpOnly')), 'secure': bool(c.get('secure')), 'sameSite': c.get('sameSite') or ''}
+            for c in cookies
+        ]
         answers = []
         for link in surface.pop('links', []):
             if self._judge_as_link(link, surface['url']).decision != SafetyDecisionStatus.ALLOWED:
@@ -1194,8 +1312,9 @@ class WebDriver(Driver):
         if page is None:
             return None
         cdp = await self.session.get_or_create_cdp_session()
-        await cdp.cdp_client.send.Emulation.setDeviceMetricsOverride(params={'width': width, 'height': height, 'deviceScaleFactor': 1, 'mobile': width < 768},
-                                                                     session_id=cdp.session_id)
+        await cdp.cdp_client.send.Emulation.setDeviceMetricsOverride(
+            params={'width': width, 'height': height, 'deviceScaleFactor': 1, 'mobile': width < 768}, session_id=cdp.session_id
+        )
         try:
             await page.evaluate('() => { window.scrollTo(0, 0); return document.fonts ? document.fonts.ready.then(() => 1) : 1; }')
             await asyncio.sleep(0.4)  # the layout settles at the new size
@@ -1230,6 +1349,7 @@ class WebDriver(Driver):
             await self._draw_status(self.status)
         try:
             from PIL import Image
+
             image = Image.open(io.BytesIO(shot))
             if image.width > width:
                 image = image.convert('RGB').resize((width, round(image.height * width / image.width)))
@@ -1249,8 +1369,13 @@ class WebDriver(Driver):
             cdp = await self.session.cdp_client_for_node(node)
             resolved = await cdp.cdp_client.send.DOM.resolveNode(params={'backendNodeId': node.backend_node_id}, session_id=cdp.session_id)
             result = await cdp.cdp_client.send.Runtime.callFunctionOn(
-                params={'objectId': resolved['object']['objectId'], 'functionDeclaration': script, 'returnByValue': True,
-                        **({'arguments': [{'value': a} for a in args]} if args else {})}, session_id=cdp.session_id,
+                params={
+                    'objectId': resolved['object']['objectId'],
+                    'functionDeclaration': script,
+                    'returnByValue': True,
+                    **({'arguments': [{'value': a} for a in args]} if args else {}),
+                },
+                session_id=cdp.session_id,
             )
             return result['result']['value']
         except Exception:
@@ -1278,7 +1403,12 @@ class WebDriver(Driver):
         # Empty fields come first: many forms keep their submit button disabled until the fields are filled
         # A normal flow means to succeed, as a person filling the form in would, so every empty field is filled, not only those the
         # site marks required: many sites check some fields, like a password, only in their own script
-        if sending and check['submit_type'] and self.flow_intent == 'normal' and (check['empty_fields'] or set(check['blank_fields']) - self.left_empty):
+        if (
+            sending
+            and check['submit_type']
+            and self.flow_intent == 'normal'
+            and (check['empty_fields'] or set(check['blank_fields']) - self.left_empty)
+        ):
             wanted = set(check['empty_fields']) | (set(check['blank_fields']) - self.left_empty)
             missing = [f for f in fields_for(control, self.controls) if component_name(f) in wanted]
             return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True, missing=missing, required=list(check['empty_fields']))
@@ -1336,9 +1466,15 @@ class WebDriver(Driver):
         """The real state of the page before this control is used: ready or not, and what its fields hold."""
         state = await self._live_state(control)
         check: dict[str, Any] = {
-            'control': component_name(control), 'submit_type': is_submit_type(control), 'empty_fields': [], 'fields': 0, 'unreadable': int(state is None),
-            'page_ready': state is None or state['page_loaded'], 'control_ready': state is None or (state['visible'] and state['enabled']),
-            'blank_fields': [], 'covered_by': '',
+            'control': component_name(control),
+            'submit_type': is_submit_type(control),
+            'empty_fields': [],
+            'fields': 0,
+            'unreadable': int(state is None),
+            'page_ready': state is None or state['page_loaded'],
+            'control_ready': state is None or (state['visible'] and state['enabled']),
+            'blank_fields': [],
+            'covered_by': '',
         }
         if check['control_ready'] and state is not None and action_kind(control) in ('click', 'select_dropdown'):
             hit = await self._live_state(control, _HIT_TEST_JS)
@@ -1354,7 +1490,9 @@ class WebDriver(Driver):
             empty = [(field, s) for field, s in shown if s is not None and not str(s['value']).strip()]
             required = [field for field, s in empty if s['required']]
             # With no field marked required, a form with every field empty still has nothing to send, like a search box
-            check['empty_fields'] = [component_name(f) for f in required] or ([component_name(f) for f, _ in empty] if empty and len(empty) == len(shown) else [])
+            check['empty_fields'] = [component_name(f) for f in required] or (
+                [component_name(f) for f, _ in empty] if empty and len(empty) == len(shown) else []
+            )
             check['blank_fields'] = [component_name(f) for f, _ in empty]
         return check
 
@@ -1390,10 +1528,22 @@ class WebDriver(Driver):
         self.errors_seen = [*self.errors_seen, *(evidence.get('errors') or [])][-100:]
         self.captcha = str(survey.get('captcha') or '')
         return PageView(
-            state.url, evidence.get('title') or state.title or '', text, controls, list(self.calls) if self.network_capture else evidence.get('calls') or [],
-            survey.get('texts') or [], bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT, bool(survey.get('dialog')),
-            survey.get('hidden_links') or [], evidence.get('errors') or [], survey.get('items') or [], survey.get('structure') or [], survey.get('entities') or {},
-            survey.get('widgets') or [], list(getattr(self.session, 'downloaded_files', None) or []), str(survey.get('captcha') or ''),
+            state.url,
+            evidence.get('title') or state.title or '',
+            text,
+            controls,
+            list(self.calls) if self.network_capture else evidence.get('calls') or [],
+            survey.get('texts') or [],
+            bool(survey.get('canvases')) or len(text.strip()) < TOO_LITTLE_TEXT,
+            bool(survey.get('dialog')),
+            survey.get('hidden_links') or [],
+            evidence.get('errors') or [],
+            survey.get('items') or [],
+            survey.get('structure') or [],
+            survey.get('entities') or {},
+            survey.get('widgets') or [],
+            list(getattr(self.session, 'downloaded_files', None) or []),
+            str(survey.get('captcha') or ''),
         )
 
     async def open_url(self, url: str) -> ActionResult:
@@ -1409,6 +1559,7 @@ class WebDriver(Driver):
     async def switch_target(self, target_id: str | None) -> ActionResult:
         """Moves to another tab or window, like one a link or a button just opened; None: the one opened last."""
         from browser_use.browser.events import SwitchTabEvent
+
         try:
             event = self.session.event_bus.dispatch(SwitchTabEvent(target_id=target_id))
             await event
@@ -1436,13 +1587,12 @@ class WebDriver(Driver):
         if not self.opener:
             return
         from browser_use.browser.events import CloseTabEvent
+
         opener, self.opener = self.opener, None
         for tab in await self._tab_ids():
             if tab != opener:
-                try:
+                with contextlib.suppress(Exception):
                     await self.session.event_bus.dispatch(CloseTabEvent(target_id=tab))
-                except Exception:
-                    pass
         await self.switch_target(opener)
 
     async def _use(self, control: dict[str, Any], value: str, current_url: str) -> ActionResult:
@@ -1478,9 +1628,19 @@ class WebDriver(Driver):
             state = await self._live_state(control) if again.succeeded else state
             if state and landed(wanted, state['chosen']):
                 return again
-            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f"{VALUE_DID_NOT_LAND}: {component_name(control)[:60]} shows '{(state or {}).get('chosen', '')[:40]}'")
+            return ActionResult(
+                False,
+                refused=AUTOMATION_FAILED,
+                deferred=True,
+                error=f"{VALUE_DID_NOT_LAND}: {component_name(control)[:60]} shows '{(state or {}).get('chosen', '')[:40]}'",
+            )
         if state.get('read_only'):
-            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{component_name(control)[:60]} is read-only: it is set through its own picker')
+            return ActionResult(
+                False,
+                refused=AUTOMATION_FAILED,
+                deferred=True,
+                error=f'{component_name(control)[:60]} is read-only: it is set through its own picker',
+            )
         typed_by_keys = self._typed_way == 'keys'  # the agent's own keys already went to the focused field
         for way in ('keys', 'insert') if self._typed_way == 'none' else ('keys',) if self._typed_way == 'insert' else ('insert',):
             focused = await self._type_into(control, wanted, way)
@@ -1488,7 +1648,10 @@ class WebDriver(Driver):
             if state is None:
                 return result
             if landed(wanted, state['value']) or (way == 'keys' and focused):
-                self.dialogs = [*self.dialogs[-19:], f"{component_name(control)[:40]}: the value landed only when {'inserted after a click' if way == 'insert' else 'typed key by key'}"]
+                self.dialogs = [
+                    *self.dialogs[-19:],
+                    f"{component_name(control)[:40]}: the value landed only when {'inserted after a click' if way == 'insert' else 'typed key by key'}",
+                ]
                 return ActionResult(True, content=result.content)
         if typed_by_keys:
             # Real keys into the focused field and a paste both left something else: that is the site's doing, like a mask
@@ -1529,7 +1692,9 @@ class WebDriver(Driver):
         else:
             for char in text:
                 if char == '\n':
-                    await send({'type': 'keyDown', 'key': 'Enter', 'code': 'Enter', 'windowsVirtualKeyCode': 13, 'text': '\r', 'unmodifiedText': '\r'})
+                    await send(
+                        {'type': 'keyDown', 'key': 'Enter', 'code': 'Enter', 'windowsVirtualKeyCode': 13, 'text': '\r', 'unmodifiedText': '\r'}
+                    )
                     await send({'type': 'keyUp', 'key': 'Enter', 'code': 'Enter', 'windowsVirtualKeyCode': 13})
                 else:
                     await send({'type': 'keyDown', 'key': char, 'text': char, 'unmodifiedText': char})
@@ -1562,10 +1727,8 @@ class WebDriver(Driver):
         await self.session._cdp_clear_cookies()  # the public clear_cookies sends a command the browser connection lacks
         page = await self.session.get_current_page()
         if page is not None:
-            try:
+            with contextlib.suppress(Exception):  # a page without storage, like an error page, has nothing to forget
                 await page.evaluate('() => { localStorage.clear(); sessionStorage.clear(); }')
-            except Exception:
-                pass  # a page without storage, like an error page, has nothing to forget
 
     async def session_state(self) -> str:
         """A fingerprint of what the browser keeps for this site: cookies, including those scripts can't read, and local and session
@@ -1577,8 +1740,10 @@ class WebDriver(Driver):
             return ''
         cookies = sorted((c.get('name'), c.get('value')) for c in state.get('cookies') or [])
         # The agent's own record of calls lives in session storage and changes on every request, so it isn't the site's state
-        origins = [{**o, 'sessionStorage': [i for i in o.get('sessionStorage') or [] if not str(i.get('name')).startswith('__exploration')]}
-                   for o in state.get('origins') or []]
+        origins = [
+            {**o, 'sessionStorage': [i for i in o.get('sessionStorage') or [] if not str(i.get('name')).startswith('__exploration')]}
+            for o in state.get('origins') or []
+        ]
         return json.dumps([cookies, origins], sort_keys=True, default=str)
 
     async def storage_state(self) -> dict[str, Any] | None:
@@ -1633,9 +1798,17 @@ class WebDriver(Driver):
         if params.get('type') not in CALL_TYPES and not (params.get('type') == 'Document' and method != 'GET'):
             return
         # The body stays in this session only: the API catalog keeps its shape, never its values
-        call = {'method': method, 'url': request.get('url'), 'fields': _field_names(request.get('postData')), 'status': None,
-                'id': request_id, 'at': time.time(), 'body': request.get('postData'), 'session': session_id,
-                'sent_as': next((str(v) for k, v in (request.get('headers') or {}).items() if k.lower() == 'content-type'), '')}
+        call = {
+            'method': method,
+            'url': request.get('url'),
+            'fields': _field_names(request.get('postData')),
+            'status': None,
+            'id': request_id,
+            'at': time.time(),
+            'body': request.get('postData'),
+            'session': session_id,
+            'sent_as': next((str(v) for k, v in (request.get('headers') or {}).items() if k.lower() == 'content-type'), ''),
+        }
         self.calls = [*self.calls[-99:], call]
         self._call_by_request[request_id] = call
 
@@ -1651,7 +1824,9 @@ class WebDriver(Driver):
             return None
         try:
             cdp_session = await self.session.get_or_create_cdp_session()
-            answer = await cdp_session.cdp_client.send.Network.getResponseBody(params={'requestId': call['id']}, session_id=call.get('session') or cdp_session.session_id)
+            answer = await cdp_session.cdp_client.send.Network.getResponseBody(
+                params={'requestId': call['id']}, session_id=call.get('session') or cdp_session.session_id
+            )
             body = answer.get('body') or ''
             return json.loads(base64.b64decode(body) if answer.get('base64Encoded') else body)
         except Exception:
@@ -1668,8 +1843,10 @@ class WebDriver(Driver):
         page = await self.session.get_current_page()
         if page is None:
             return None, ''
-        script = ("(m, u, b, t, c) => fetch(u, {method: m, body: b, headers: t ? {'Content-Type': t} : {}, credentials: c, redirect: 'manual'})"
-                  ".then(async r => r.status + ' ' + (await r.text()).slice(0, 300)).catch(() => '')")
+        script = (
+            "(m, u, b, t, c) => fetch(u, {method: m, body: b, headers: t ? {'Content-Type': t} : {}, credentials: c, redirect: 'manual'})"
+            ".then(async r => r.status + ' ' + (await r.text()).slice(0, 300)).catch(() => '')"
+        )
         try:
             answer = str(await page.evaluate(script, method, url, body, call.get('sent_as') or '', 'omit' if signed_out else 'same-origin'))
         except Exception:
@@ -1710,20 +1887,49 @@ class WebDriver(Driver):
         return '' if decision.decision == SafetyDecisionStatus.ALLOWED else decision.reason_code
 
 
-async def start_web_driver(url: str, gate: ExplorationSafetyGate, *, headless: bool, files_dir: Any, downloads_path: Any, storage_state: Any = None,
-                           allow_forms: bool = False, allow_scripts: bool = False, upload_files: list[str] | None = None, extraction_llm: Any = None,
-                           approvals: Approvals | None = None, keyboard_only: bool = False, vision: Any = None, pace: str | None = None) -> WebDriver:
+async def start_web_driver(
+    url: str,
+    gate: ExplorationSafetyGate,
+    *,
+    headless: bool,
+    files_dir: Any,
+    downloads_path: Any,
+    storage_state: Any = None,
+    allow_forms: bool = False,
+    allow_scripts: bool = False,
+    upload_files: list[str] | None = None,
+    extraction_llm: Any = None,
+    approvals: Approvals | None = None,
+    keyboard_only: bool = False,
+    vision: Any = None,
+    pace: str | None = None,
+) -> WebDriver:
     """A browser of its own on the site, every page load guarded and every call recorded. Its close() ends the browser."""
     from browser_use.browser import BrowserProfile
 
-    session = BrowserSession(browser_profile=BrowserProfile(
-        headless=headless, keep_alive=False, allowed_domains=[urlsplit(url).hostname], minimum_wait_page_load_time=0.3,
-        wait_for_network_idle_page_load_time=0.7, storage_state=storage_state, downloads_path=downloads_path,
-    ))
+    session = BrowserSession(
+        browser_profile=BrowserProfile(
+            headless=headless,
+            keep_alive=False,
+            allowed_domains=[urlsplit(url).hostname],
+            minimum_wait_page_load_time=0.3,
+            wait_for_network_idle_page_load_time=0.7,
+            storage_state=storage_state,
+            downloads_path=downloads_path,
+        )
+    )
     try:
         await session.start()
-        driver = WebDriver(session, gate, allow_forms=allow_forms, allow_scripts=allow_scripts, upload_files=upload_files, files_dir=files_dir,
-                           extraction_llm=extraction_llm, show_status=not headless)
+        driver = WebDriver(
+            session,
+            gate,
+            allow_forms=allow_forms,
+            allow_scripts=allow_scripts,
+            upload_files=upload_files,
+            files_dir=files_dir,
+            extraction_llm=extraction_llm,
+            show_status=not headless,
+        )
         driver.approvals = approvals
         driver.keyboard_only = keyboard_only
         driver.vision = vision

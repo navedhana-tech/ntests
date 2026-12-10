@@ -20,11 +20,12 @@ import json
 import re
 import secrets
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 from urllib.parse import urlsplit
 
-from qa_agents.functional.cases import ACCESS, REVIEW, CONFIRMABLE, VALIDATION, TestCase, key_paths, missing_paths
+from qa_agents.functional.cases import ACCESS, CONFIRMABLE, REVIEW, VALIDATION, TestCase, key_paths, missing_paths
 from qa_agents.functional.runner import BLOCKED, FAILED, INCONCLUSIVE, PASSED, CaseResult
 from qa_agents.knowledge.memory_graph import page_type_of
 from qa_agents.learning_agent.understanding.api_catalog import resource_of
@@ -430,7 +431,7 @@ class Sessions:
         driver.load_state(self.state)
         return driver
 
-    def fresh(self) -> 'Sessions':
+    def fresh(self) -> Sessions:
         return Sessions(self.url, self.endpoints, self.gate, self.sign_in, self.allow_writes, self.allow_delete, self.headers)
 
 

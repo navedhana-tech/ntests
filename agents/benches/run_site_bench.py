@@ -15,7 +15,7 @@ import asyncio
 import json
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -23,10 +23,9 @@ from run_accuracy_check import COLUMNS, score_visit
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
 from qa_agents.learning_agent.run import run_once
-from qa_agents.paths import AGENTS_DIR, DATA_HOME
-
-from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready
 from qa_agents.learning_agent.tests.sector_sites import AnswerKey
+from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready
+from qa_agents.paths import AGENTS_DIR, DATA_HOME
 
 KEYS = AGENTS_DIR / 'qa_agents' / 'learning_agent' / 'site_keys'
 APPROVED_FOR_FORMS = {'practicesoftwaretesting.com', 'parabank.parasoft.com', 'opensource-demo.orangehrmlive.com'}  # the user approved forms and test accounts on these only
@@ -90,7 +89,7 @@ async def main() -> int:
     print_table(results)
     history = DATA_HOME / 'site_bench_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
-        output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'runs': args.runs, 'repeat': args.repeat, 'results': results}) + '\n')
+        output.write(json.dumps({'at': datetime.now(UTC).isoformat(), 'label': args.label, 'runs': args.runs, 'repeat': args.repeat, 'results': results}) + '\n')
     print(f'\nSaved to {history}')
     return 0
 

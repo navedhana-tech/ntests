@@ -103,13 +103,13 @@ def test_leaks_are_told_from_ordinary_answers():
 
 
 def test_drafts_each_technique_and_nothing_for_delete():
-    cases = draft(endpoints_from(ADMIN_CATALOG + [{'method': 'DELETE', 'route': '/api/staff/{id}', 'statuses': {'204': 1}}]), ADMIN_OPERATIONS)
+    cases = draft(endpoints_from([*ADMIN_CATALOG, {'method': 'DELETE', 'route': '/api/staff/{id}', 'statuses': {'204': 1}}]), ADMIN_OPERATIONS)
     techniques = {c.technique for c in cases}
     assert techniques == {'contract', 'auth', 'required', 'types', 'boundary'}
     assert not any('DELETE' in c.title for c in cases)
     assert any(c.title == 'Contract: POST /api/staff then read back' for c in cases)
     assert {c.title for c in cases if c.technique == 'required'} == {'Required: POST /api/staff without name', 'Required: POST /api/staff without email'}
-    assert not draft(endpoints_from(ADMIN_CATALOG), ADMIN_OPERATIONS, allow_writes=False)[-1].oracle['api']['method'] in ('POST', 'PATCH')
+    assert draft(endpoints_from(ADMIN_CATALOG), ADMIN_OPERATIONS, allow_writes=False)[-1].oracle['api']['method'] not in ('POST', 'PATCH')
 
 
 def test_an_openapi_file_adds_what_the_pages_never_showed():

@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from qa_agents.knowledge.memory_graph import page_type_of
 from qa_agents.specialists.base import Fault, Screen, confirmed

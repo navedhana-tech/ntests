@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+
 class BugFinding(BaseModel):
     """A problem seen while using the site. Evidence is what was observed, not a judgment of intent."""
     kind: str  # 'js_error' | 'failed_request' | 'crash' | 'wrong_outcome' | 'action_failed' | 'test_failed'

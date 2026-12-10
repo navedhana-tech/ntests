@@ -43,7 +43,7 @@ def test_a_server_that_answers_is_ready_at_once():
 
 
 def test_a_local_server_that_is_down_is_reported_when_it_may_not_be_started():
-    with pytest.raises(LlmNotReady, match='start_llm.ps1'):
+    with pytest.raises(LlmNotReady, match=r'start_llm\.ps1'):
         ensure_llm_ready(_free_port_url(), start=False)
 
 

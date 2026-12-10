@@ -198,7 +198,7 @@ def assigned() -> tuple[set, bool]:
     """The Focus: line of the run's inbox assignment.md, as words, and whether only those cases are wanted (a re-test)."""
     path = Path(os.environ.get('NTESTS_INBOX', '')) / 'assignment.md'
     text = path.read_text(encoding='utf-8') if os.environ.get('NTESTS_INBOX') and path.exists() else ''
-    line = next((l for l in text.splitlines() if l.startswith('Focus:')), '')
+    line = next((t for t in text.splitlines() if t.startswith('Focus:')), '')
     words = {w for w in re.findall(r'[a-z0-9]+', line.lower()) if len(w) > 3} - {'focus', 'with', 'that', 'from', 'they', 'their'}
     return words, 'Only the focus: yes' in text
 

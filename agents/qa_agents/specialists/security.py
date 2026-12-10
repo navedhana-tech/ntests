@@ -135,7 +135,7 @@ def own_ids(answer: Any) -> set[str]:
     """The ids an account's sign-in answer names as its own: fields called id or ending in _id, at the top level."""
     if not isinstance(answer, dict):
         return set()
-    return {str(v) for k, v in answer.items() if (k == 'id' or k.endswith('_id') or k.endswith('Id')) and isinstance(v, (int, str)) and str(v).strip()}
+    return {str(v) for k, v in answer.items() if (k == 'id' or k.endswith(('_id', 'Id'))) and isinstance(v, (int, str)) and str(v).strip()}
 
 
 async def probe(base: str, query_fields: list[tuple[str, str]], records: list[str], accounts: list[dict[str, Any]]) -> tuple[list[Fault], list[str]]:

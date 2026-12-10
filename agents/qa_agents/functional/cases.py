@@ -396,8 +396,8 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
         step = lambda f, value='': {'component': f['component'], 'name': f['name'], 'value': value}
 
         def plan(goal: str, steps: list[dict[str, Any]], outcome: str) -> dict[str, Any]:
-            steps = [*steps, button]
-            return {'id': flow_id_of(op['url'], steps), 'url': op['url'], 'goal': goal, 'steps': steps, 'intent': 'negative',
+            steps = [*steps, button]  # noqa: B023 - called within this iteration
+            return {'id': flow_id_of(op['url'], steps), 'url': op['url'], 'goal': goal, 'steps': steps, 'intent': 'negative',  # noqa: B023 - called within this iteration
                     'outcome': outcome, 'expect': 'shows_message'}
 
         def check(technique: str, goal: str, steps: list[dict[str, Any]], expected: str, field: dict[str, Any], refused: bool = True,
@@ -405,11 +405,11 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
             designed = plan(goal, steps, 'error' if refused else 'success')
             if designed['id'] in covered:
                 return
-            cases.append(TestCase(kind=VALIDATION, technique=technique, title=f"{technique.title()}: {goal}", flows=[designed['id']],
+            cases.append(TestCase(kind=VALIDATION, technique=technique, title=f"{technique.title()}: {goal}", flows=[designed['id']],  # noqa: B023 - called within this iteration
                                   oracle={'refused': True} if refused else {'last_worked': True}, expected=expected,
-                                  evidence=[f"operation:{op['id']}", f"field:{field['component']}"], weight=weight, pages=[op['page']], plans=[designed]))
+                                  evidence=[f"operation:{op['id']}", f"field:{field['component']}"], weight=weight, pages=[op['page']], plans=[designed]))  # noqa: B023 - called within this iteration
 
-        others = lambda field: [step(f) for f in fields if f is not field]
+        others = lambda field: [step(f) for f in fields if f is not field]  # noqa: B023 - called within this iteration
         sent = _best_normal(k, op)
         for field in fields:
             name = field['name']
@@ -430,7 +430,7 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
                 check('format', f'Enter {wrong!r} in {name} and use {op["name"]}', [*others(field), step(field, wrong)],
                       f"Refused: {wrong!r} is not what {name} takes, by {_source(field, 'pattern' if field.get('pattern') else 'type')}", field)
             text = field['type'] in PLAIN_TEXT
-            limits = {rule: value for rule, value in field['rules']}
+            limits = dict(field['rules'])
             shortest = field.get('minlength') or limits.get('min_length')
             longest = field.get('maxlength') or limits.get('max_length')
             if text and str(shortest or '').isdigit() and int(shortest) > 1:
@@ -578,7 +578,8 @@ def build_cases(package: KnowledgePackage, feature: str | None = None, requireme
     validation = _validation(k)
     covered = {c.flows[-1] for c in validation}
     access = _access(k)
-    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *access, *_signed_out(k, access), *_data(k), *_api(k, (requirements or {}).get('api')), *_components(k), *_behaviour(k), *_pages(k)]
+    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *access, *_signed_out(k, access), *_data(k),
+             *_api(k, (requirements or {}).get('api')), *_components(k), *_behaviour(k), *_pages(k)]
     words = [w for w in re.findall(r'\w+', (feature or '').lower()) if len(w) > 2]
     if words:
         cases = [c for c in cases if _mentions(c, k, words)]
@@ -594,9 +595,17 @@ def build_cases(package: KnowledgePackage, feature: str | None = None, requireme
 
 def cases_to_markdown(cases: list[TestCase], package: KnowledgePackage) -> str:
     goals = {f['id']: f['goal'] for f in package.read('behaviour/flows.json')}
-    lines = [f"# Test cases for {package.manifest['website']}", '', f'{len(cases)} cases from knowledge version {package.manifest["knowledge_version"]}.', '',
-             '| Case | Kind | Can confirm a bug | Steps | Expected |', '| :--- | :--- | :--- | :--- | :--- |']
+    lines = [
+        f"# Test cases for {package.manifest['website']}",
+        '',
+        f'{len(cases)} cases from knowledge version {package.manifest["knowledge_version"]}.',
+        '',
+        '| Case | Kind | Can confirm a bug | Steps | Expected |',
+        '| :--- | :--- | :--- | :--- | :--- |',
+    ]
     for case in cases:
         steps = ' → '.join(goals.get(f, f)[:40] for f in case.flows)
-        lines.append(f"| {case.title[:70]} | {case.kind} | {'yes' if case.weight == CONFIRMABLE else 'review only'} | {steps} | {case.expected[:90]} |")
+        lines.append(
+            f"| {case.title[:70]} | {case.kind} | {'yes' if case.weight == CONFIRMABLE else 'review only'} | {steps} | {case.expected[:90]} |"
+        )
     return '\n'.join(lines) + '\n'

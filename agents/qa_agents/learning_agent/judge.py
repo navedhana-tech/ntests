@@ -9,18 +9,19 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from qa_agents.drivers.base import PageView
 from qa_agents.events import say
 from qa_agents.knowledge.memory_graph import component_id, component_name, page_type_of
-from qa_agents.drivers.base import PageView
 from qa_agents.learning_agent.control_locators import find_control
-from qa_agents.learning_agent.form_checks import WRONG_PASSWORD
+from qa_agents.learning_agent.executor import FIELD_REFUSED, FIELD_VALUE, JOURNEY
 from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SUCCESS, UNCLEAR, WORKED, download_problem, judge_flow, new_downloads, what_happened
+from qa_agents.learning_agent.form_checks import WRONG_PASSWORD
 from qa_agents.learning_agent.learning_memory import DONE, LearnedFlow
-from qa_agents.learning_agent.task_groups import is_submit_type
 from qa_agents.learning_agent.next_step_decider import flow_action
+from qa_agents.learning_agent.task_groups import is_submit_type
 from qa_agents.learning_agent.understanding.data_checks import REFUSES, RELOAD, REORDER, RESULTS, check_reorder, check_results
 from qa_agents.learning_agent.understanding.site_state import SIGNED_IN, WRITE_METHODS, accepted_write_facts, facts_from_storage
-from qa_agents.learning_agent.executor import FIELD_REFUSED, FIELD_VALUE, JOURNEY
+
 
 class Judge:
     """The learning agent's verdicts on what a flow did. Mixed into LearningAgent."""
@@ -123,7 +124,12 @@ class Judge:
         if verdict != WORKED or len(self.journey_verdicts) == len(self.journey.steps):
             self.experiment_queue = [(kind, flow) for kind, flow in self.experiment_queue if kind != JOURNEY]
             result = self.memory.journeys.finish(self.journey, self.journey_verdicts)
-            say('journey', f'  Journey {result.replace("_", " ")}: {self.journey.goal[:80]}', text=f'{result.replace("_", " ")}: {self.journey.goal[:80]}', verdict=result if result in (WORKED, DID_NOT_WORK) else None)
+            say(
+                'journey',
+                f'  Journey {result.replace("_", " ")}: {self.journey.goal[:80]}',
+                text=f'{result.replace("_", " ")}: {self.journey.goal[:80]}',
+                verdict=result if result in (WORKED, DID_NOT_WORK) else None,
+            )
             self.journey = None
             self.journey_also = {}
 
@@ -132,7 +138,10 @@ class Judge:
         word. A failed check decides an unclear flow; on one that worked it is kept as a finding, as relevance can explain it."""
         if page_type_of(start.url) != page_type_of(end.url) and not end.items:
             return verdict, result_text
-        for kind, outcome in ((REORDER, check_reorder(start.items, end.items)), (RESULTS, check_results(list(self.typed_this_flow.values()), start.items, end.items))):
+        for kind, outcome in (
+            (REORDER, check_reorder(start.items, end.items)),
+            (RESULTS, check_results(list(self.typed_this_flow.values()), start.items, end.items)),
+        ):
             if outcome is None:
                 continue
             passed, detail = outcome
@@ -142,14 +151,18 @@ class Judge:
                 verdict = WORKED if passed else DID_NOT_WORK
         return verdict, result_text
 
-    def _check_refused(self, flow: LearnedFlow, start: PageView, end: PageView, effects: list[str], tone: str, verdict: str, result_text: str) -> tuple[str, str]:
+    def _check_refused(
+        self, flow: LearnedFlow, start: PageView, end: PageView, effects: list[str], tone: str, verdict: str, result_text: str
+    ) -> tuple[str, str]:
         """A check meant to be refused, like a required field left empty, that the site accepted: it said success, its server took
         the write, or it moved on with no error. That isn't the check working, it is a likely bug, kept as a finding."""
         if flow.intent != 'negative' or flow.outcome != ERROR or self.submitted is None:
             return verdict, result_text  # a check that sent no form, like one ending on a link, has nothing the site could accept
         if WRONG_PASSWORD in self.typed_this_flow.values() and self.memory.test_data.creates_accounts(self.submitted[0]):
             return UNCLEAR, f'{result_text} | a wrong password means nothing on a form that makes accounts'[:300]
-        took_write = any(c not in start.api_calls and str(c.get('method')).upper() in WRITE_METHODS and 200 <= (c.get('status') or 0) < 300 for c in end.api_calls)
+        took_write = any(
+            c not in start.api_calls and str(c.get('method')).upper() in WRITE_METHODS and 200 <= (c.get('status') or 0) < 300 for c in end.api_calls
+        )
         accepted = tone == SUCCESS or (tone != ERROR and (took_write or GOES_TO_PAGE in effects))
         if not accepted:
             self.memory.data_checks.record(flow.id, REFUSES, True, 'refused, as it should')
@@ -166,7 +179,9 @@ class Judge:
         self.actions_left -= 1
         lost = kept - facts_from_storage(await self.driver.storage_state() or {})
         what = ', '.join(sorted(kept))
-        self.memory.data_checks.record(flow.id, RELOAD, not lost, f'{what} survives a reload' if not lost else f"a reload lost {', '.join(sorted(lost))}")
+        self.memory.data_checks.record(
+            flow.id, RELOAD, not lost, f'{what} survives a reload' if not lost else f"a reload lost {', '.join(sorted(lost))}"
+        )
 
     async def _current_facts(self) -> set[str]:
         """What the site holds for this session now: browser storage, what its server accepted, and whether the agent is signed in."""
@@ -191,10 +206,20 @@ class Judge:
         self.memory.state.remember_server_facts(writes, self.memory.run)
         has_password = self._has_password_step(flow)
         after = await self._current_facts()
-        signs_in = verdict == WORKED and flow.intent == 'normal' and has_password and bool({f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))})
+        signs_in = (
+            verdict == WORKED
+            and flow.intent == 'normal'
+            and has_password
+            and bool({f for f in after - self.facts_before if f.startswith(('cookie:', 'local:', 'session:'))})
+        )
         # The given test login typed into a password field, and the site moved on from the form: that is signing in, even where the
         # session cookie existed before (so no new fact) or the agent typed the password the flow left out (so no verdict)
-        signs_in = signs_in or (flow.intent == 'normal' and self.typed_given_password and verdict not in (DID_NOT_WORK, ERROR) and page_type_of(end.url) != page_type_of(start.url))
+        signs_in = signs_in or (
+            flow.intent == 'normal'
+            and self.typed_given_password
+            and verdict not in (DID_NOT_WORK, ERROR)
+            and page_type_of(end.url) != page_type_of(start.url)
+        )
         if signs_in and self.submitted:
             self.memory.test_data.mark_signing_in(self.submitted[0])
         if signs_in:
@@ -212,17 +237,23 @@ class Judge:
         # A form with a password that the site took without signing in made an account; signing in leaves a session behind
         if verdict == WORKED and flow.intent == 'normal' and self.submitted and self.submitted[1] and writes and not signs_in:
             email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
-            password = next((v for c, v in self.typed_this_flow.items() if (self.memory.node(c) or {'props': {}})['props'].get('type') == 'password'), '')
+            password = next(
+                (v for c, v in self.typed_this_flow.items() if (self.memory.node(c) or {'props': {}})['props'].get('type') == 'password'), ''
+            )
             if email:
                 self.memory.test_data.created(email, self.submitted[0], password)  # the server took it: an account now exists with these
-        refused_sign_in = flow.intent == 'normal' and has_password and self.submitted and not self.memory.test_data.creates_accounts(self.submitted[0])
+        refused_sign_in = (
+            flow.intent == 'normal' and has_password and self.submitted and not self.memory.test_data.creates_accounts(self.submitted[0])
+        )
         if refused_sign_in and any(c.get('status') in (401, 403) for c in new_calls):
             email = next((v for v in self.typed_this_flow.values() if '@' in v), None)
             if email and email == self.memory.test_data.latest_email():
                 self.memory.test_data.forget(email)  # it worked before, so the site dropped it; the next sign-up makes another
         self._forget_account_a_form_may_change(flow, has_password, writes)
         unauthorised = not has_password and any(c.get('status') in (401, 403) and c.get('method') not in ('GET', 'OPTIONS') for c in new_calls)
-        refused_session = not has_password and any(c.get('status') in (401, 403) for c in new_calls)  # a read it asked for too, like "Show my bookings"
+        refused_session = not has_password and any(
+            c.get('status') in (401, 403) for c in new_calls
+        )  # a read it asked for too, like "Show my bookings"
         if refused_session and not self.signed_in and flow.intent == 'normal' and flow.id not in self.retried_after_sign_in:
             # Refused for want of a session: signing in comes next, then this again, or the visit may end with it only ever refused
             sign_in = self._a_way_to_sign_in()
@@ -231,7 +262,9 @@ class Judge:
                 self.experiment_queue[:0] = [('setup', sign_in), ('setup', flow)]
         self.memory.state.learn(flow.id, verdict, self.facts_before, after, unauthorised)
         if self.submitted is not None:
-            self.memory.state.note_touched(flow.id, {page_type_of(urlsplit(str(c.get('url'))).path) for c in new_calls if str(c.get('method')).upper() in WRITE_METHODS})
+            self.memory.state.note_touched(
+                flow.id, {page_type_of(urlsplit(str(c.get('url'))).path) for c in new_calls if str(c.get('method')).upper() in WRITE_METHODS}
+            )
         self.facts = after
         return after != self.facts_before  # whether it changed the state of the session
 
@@ -272,8 +305,11 @@ class Judge:
                 self.memory.see_messages(button, problems)
         # The server's own answer to what was sent: 4xx refused it and 5xx broke, in any language. A 200 can still carry a refusal,
         # so success is left to what the page says
-        refused = [f"The server answered {c.get('status')} to {c.get('method')} {urlsplit(str(c.get('url'))).path}"
-                   for c in end.api_calls if c not in start.api_calls and c.get('method') not in ('GET', 'OPTIONS') and (c.get('status') or 0) >= 400]
+        refused = [
+            f"The server answered {c.get('status')} to {c.get('method')} {urlsplit(str(c.get('url'))).path}"
+            for c in end.api_calls
+            if c not in start.api_calls and c.get('method') not in ('GET', 'OPTIONS') and (c.get('status') or 0) >= 400
+        ]
         problems += refused
         effects = what_happened(start, end, [*messages, *problems])
         # The browser's and server's word can't come from a live feed. New lines on the page can, so only those face that check
@@ -295,7 +331,9 @@ class Judge:
                 continue
             body = await self.driver.response_body(c) if status != 201 and hasattr(self.driver, 'response_body') else None
             if status == 201 or (isinstance(body, dict) and not any(body.get(key) for key in ('error', 'errors'))):
-                created.append(f"The server answered {status}{' Created' if status == 201 else ''} to {c.get('method')} {urlsplit(str(c.get('url'))).path}")
+                created.append(
+                    f"The server answered {status}{' Created' if status == 201 else ''} to {c.get('method')} {urlsplit(str(c.get('url'))).path}"
+                )
         if created:
             self.tone_from_browser = True
             # What the page said too, after the server's word: "Shipping to Paris" tells whether what was sent came back
@@ -314,10 +352,10 @@ class Judge:
 
     async def _tone_of(self, messages: list[str], goal: str = '') -> str:
         """Whether the site said it worked or that something was wrong. Each kind of message is asked about once, then known."""
-        keys = {m: 'tone:' + re.sub(r'\d+', '#', m.lower()) for m in messages[:self.MAX_MESSAGES_JUDGED]}
+        keys = {m: 'tone:' + re.sub(r'\d+', '#', m.lower()) for m in messages[: self.MAX_MESSAGES_JUDGED]}
         unknown = [m for m, key in keys.items() if self.memory.recall_answer(key) is None]
         if unknown and self.advisor.available:
-            for message, tone in zip(unknown, await self.advisor.message_tones(unknown, goal) or []):
+            for message, tone in zip(unknown, await self.advisor.message_tones(unknown, goal) or [], strict=False):
                 self.memory.remember_answer(keys[message], tone)
         tones = {self.memory.recall_answer(key) for key in keys.values()}
         return ERROR if ERROR in tones else SUCCESS if SUCCESS in tones else ''
@@ -371,7 +409,9 @@ class Judge:
         return [tuple(rule) for rule in json.loads(known)] if known else []
 
     def _last_outcome(self) -> str:
-        row = self.memory.db.execute('SELECT outcome FROM actions WHERE website = ? AND run = ? ORDER BY rowid DESC LIMIT 1', (self.memory.website, self.memory.run)).fetchone()
+        row = self.memory.db.execute(
+            'SELECT outcome FROM actions WHERE website = ? AND run = ? ORDER BY rowid DESC LIMIT 1', (self.memory.website, self.memory.run)
+        ).fetchone()
         return row['outcome'] if row else ''
 
     def _lines(self, text: str) -> list[str]:

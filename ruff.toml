@@ -1,0 +1,32 @@
+# Lint for our own Python: the agents (agents/qa_agents, agents/benches) and the backend (backend/ntests). The vendored
+# browser-use library is not ours to restyle.
+target-version = "py311"
+line-length = 200
+extend-exclude = ["agents/vendor", "apps", "**/node_modules"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "PIE", "RUF", "SIM"]
+ignore = [
+    "E731",    # a small lambda named for a page of logic reads better here than a def; the house style
+    "UP042",   # str + Enum to StrEnum changes how the members print, which saved files and messages depend on
+    "RUF001",  # the product writes in many languages, so non-ASCII letters in strings are meant
+    "RUF003",  # and in comments
+    "SIM108",  # a ternary isn't always clearer than an if
+    "SIM118",  # sqlite3.Row has .keys() and iterates its values, so `in row.keys()` is not `in row`
+]
+
+[lint.per-file-ignores]
+# Scripts and the learner's entry point set up the environment (paths, telemetry off) before importing
+"agents/benches/*.py" = ["E402"]
+"agents/qa_agents/learning_agent/run.py" = ["E402"]
+"agents/scripts/*.py" = ["E402"]
+# JavaScript, HTML and CSS kept in Python strings, where a line is the browser's, not Python's
+"agents/qa_agents/drivers/web_audit.py" = ["E501"]
+"agents/qa_agents/drivers/web_layout.py" = ["E501"]
+"agents/qa_agents/learning_agent/understanding/page_quality.py" = ["E501"]
+"agents/qa_agents/functional/report.py" = ["E501"]
+"agents/qa_agents/learning_agent/tests/sector_sites.py" = ["E501"]
+"agents/qa_agents/learning_agent/tests/test_actionability.py" = ["E501"]
+
+[lint.isort]
+known-first-party = ["qa_agents", "ntests", "browser_use"]

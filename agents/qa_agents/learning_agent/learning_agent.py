@@ -10,18 +10,18 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from browser_use.agent.views import ActionLoopDetector
+from qa_agents.drivers.base import Driver
 from qa_agents.events import cancelled, say
 from qa_agents.exploration.views import SiteProfile
-from qa_agents.drivers.base import Driver
+from qa_agents.learning_agent.executor import FIELD_REFUSED, FIELD_VALUE, JOURNEY, NEEDS_TEST_LOGIN, OPTION_ROLES, Executor  # noqa: F401  # where they were
+from qa_agents.learning_agent.explorer import DEFAULT_IMPORTANCE, EMPTY_FORM_IMPORTANCE, Explorer, search_word, structural_flows  # noqa: F401
 from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK
-from qa_agents.learning_agent.test_inbox import TestData
+from qa_agents.learning_agent.judge import Judge
 from qa_agents.learning_agent.learning_memory import LearnedFlow, LearningMemory
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor
-from browser_use.agent.views import ActionLoopDetector
+from qa_agents.learning_agent.test_inbox import TestData
 from qa_agents.learning_agent.understanding.journeys import Journey
-from qa_agents.learning_agent.executor import Executor, FIELD_REFUSED, FIELD_VALUE, JOURNEY, NEEDS_TEST_LOGIN, OPTION_ROLES  # noqa: F401  # where they were
-from qa_agents.learning_agent.explorer import DEFAULT_IMPORTANCE, EMPTY_FORM_IMPORTANCE, Explorer, search_word, structural_flows  # noqa: F401
-from qa_agents.learning_agent.judge import Judge
 
 
 class LearningAgent(Explorer, Executor, Judge):
@@ -127,8 +127,21 @@ class LearningAgent(Explorer, Executor, Judge):
                     self.flow_running = None
                 await self.driver.open_url(self.start_url)
         used = max_actions - self.actions_left
-        why = 'a person stopped it' if cancelled() else 'the action budget is used up' if self.actions_left <= 0 else 'steps kept failing' if failed_steps >= self.MAX_FAILED_STEPS else 'nothing was left to do'
-        spent = ', '.join(f'{name} {seconds:.0f}s' for name, seconds in sorted((self.driver.signals().get('timings') or {} if hasattr(self.driver, 'signals') else {}).items(), key=lambda item: -item[1]))
+        why = (
+            'a person stopped it'
+            if cancelled()
+            else 'the action budget is used up'
+            if self.actions_left <= 0
+            else 'steps kept failing'
+            if failed_steps >= self.MAX_FAILED_STEPS
+            else 'nothing was left to do'
+        )
+        spent = ', '.join(
+            f'{name} {seconds:.0f}s'
+            for name, seconds in sorted(
+                (self.driver.signals().get('timings') or {} if hasattr(self.driver, 'signals') else {}).items(), key=lambda item: -item[1]
+            )
+        )
         say('note', f'  Visit ended after {used} actions in {time.perf_counter() - began:.0f}s: {why}. Browser time: {spent or "not measured"}')
         for url in self.pages_to_rethink:
             self.memory.rethink_page(url)  # asked again next run, with this run's results in front of the LLM
