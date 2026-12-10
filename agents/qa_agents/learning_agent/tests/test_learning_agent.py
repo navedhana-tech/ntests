@@ -1618,6 +1618,26 @@ def test_a_normal_submit_fills_every_empty_field_but_only_a_required_one_cancels
     memory.close()
 
 
+
+def test_a_required_read_only_field_is_filled_through_its_own_picker(tmp_path, monkeypatch):
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    day, book = field('Day', index=1), button('Book', 'book', index=2)
+
+    class PickerBrowser(FakeBrowser):
+        async def use_control(self, control, value, url):
+            self.used = [*getattr(self, 'used', []), (control['ax_name'], value)]
+            if control['ax_name'] == 'Day' and value:
+                return ActionResult(False, refused='AUTOMATION_FAILED', deferred=True, error='Day is read-only: it is set through its own picker')
+            return await super().use_control(control, value, url)
+
+    memory = LearningMemory(tmp_path, 'site')
+    browser = PickerBrowser([day, book])
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
+    browser.left_empty = set()
+    result = asyncio.run(agent._fill_and_retry(ActionResult(False, missing=[day], required=['Day']), book, {'component': component_id(book), 'name': 'Book'}, view(controls=[day, book])))
+    assert result.succeeded and ('Day', '') in browser.used, 'typing was refused, so the field was opened to pick from'
+    memory.close()
+
 @pytest.mark.parametrize('end_url, given, signs_in', [
     ('http://x/home', True, True),  # the given login, and the site moved on: signed in, though no new cookie name appeared
     ('http://x/login', True, False),  # still on the form: refused

@@ -325,6 +325,8 @@ class Executor:
                 self.driver.left_empty.add(component_name(field))
                 continue  # an optional field nothing can fill, like a password with no test login, is left as it is
             filled = await self.driver.use_control(field, value, page.url)
+            if filled.refused == AUTOMATION_FAILED and 'read-only' in filled.error:
+                filled = await self._choose(field, value, page)  # set through its own picker, like a calendar
             self.actions_left -= 1
             if not filled.succeeded:
                 return filled
