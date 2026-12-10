@@ -32,6 +32,7 @@ from qa_agents.learning_agent.run import run_once
 from qa_agents.learning_agent.tests.widget_site import TOTP_SECRET, WIDGETS, RunningWidgetSite, WidgetSite
 from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready
 from qa_agents.paths import DATA_HOME
+from qa_agents.specialists.accessibility import SURE_KEYBOARD_RULES
 
 HOST = '127.0.0.1'
 
@@ -42,6 +43,16 @@ def gaps_of(site_dir: Path) -> tuple[list[str], dict[str, list[str]]]:
     try:
         keyboard = {q['page']: [i['example'] for i in q['issues'] if str(i.get('rule', '')).startswith('keyboard')] for q in memory.quality.latest()}
         return memory.coverage_gaps(), {page: found for page, found in keyboard.items() if found}
+    finally:
+        memory.close()
+
+
+def sure_keyboard_pages(site_dir: Path) -> list[str]:
+    """The pages where the keyboard run found what the accessibility auditor reports as a fault: a note it was unsure of is
+    no alarm."""
+    memory = LearningMemory(site_dir, HOST, read_only=True)
+    try:
+        return [q['page'] for q in memory.quality.latest() if any(i.get('rule') in SURE_KEYBOARD_RULES for i in q['issues'])]
     finally:
         memory.close()
 
@@ -159,8 +170,8 @@ async def main() -> int:
     if args.keyboard_only:
         mouse_only = [n for n in chosen if WIDGETS[n].mouse_only]
         reported = [n for n in mouse_only if any(p == WIDGETS[n].page or p.startswith(WIDGETS[n].page + '/') for p in keyboard)]
-        # A page reported that holds no mouse-only widget is the keyboard check's false alarm
-        wrong = [p for p in keyboard if not any(p == WIDGETS[n].page or p.startswith(WIDGETS[n].page + '/') for n in mouse_only)]
+        # A page with a sure keyboard fault (what the auditor reports) that holds no mouse-only widget is a false alarm
+        wrong = [p for p in sure_keyboard_pages(site_dir) if not any(p == WIDGETS[n].page or p.startswith(WIDGETS[n].page + '/') for n in mouse_only)]
         keyboard_score = {'found': len(reported), 'planted': len(mouse_only), 'false_alarms': len(wrong), 'alarms': wrong}
         if wrong:
             print(f'Keyboard-only false alarms: {", ".join(wrong)}')
