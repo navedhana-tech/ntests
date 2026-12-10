@@ -8,8 +8,8 @@ qa_agents/specialists and holds on any platform.
 from __future__ import annotations
 
 import os
-from typing import Any
 from pathlib import Path
+from typing import Any
 
 AXE_FILE = Path(__file__).resolve().parents[2] / 'vendor' / 'axe' / 'axe.min.js'
 
