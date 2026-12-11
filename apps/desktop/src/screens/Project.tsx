@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import { Download, ExternalLink, FileText, Play, Radio } from "lucide-react";
+import { Download, ExternalLink, FileText, Play, Radio } from "../icons";
 import { api, onRunUpdate } from "../api/client";
 import type { Project as ProjectT, Understanding } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
@@ -10,9 +10,14 @@ import { useRole } from "../components/staff";
 import { PlansTab } from "./Plans";
 import { FlowsTab, JourneysTab, LearnedTab, PagesTab } from "./Knowledge";
 import { FindingsTab } from "./Findings";
-import { ProjectSettings } from "./ProjectSettings";
+import { ProjectSettings, TestDataTab } from "./ProjectSettings";
+import { LookChanges } from "./clients/LookChanges";
 import { Requirements } from "./clients/Requirements";
 import { Coverage } from "./clients/Coverage";
+import { ProjectOverview } from "./clients/ProjectOverview";
+import { Builds } from "./clients/Builds";
+import { SiteMapGrid } from "./clients/SiteMap";
+import { Release } from "./clients/Release";
 import { openExternal } from "./util";
 
 function Overview({ u, onTab }: { u: Understanding; onTab: (t: string) => void }) {
@@ -53,8 +58,8 @@ function Overview({ u, onTab }: { u: Understanding; onTab: (t: string) => void }
       </div>
       <div className="two-col">
         <div className="card">
-          <div className="card-title-row"><h3>Needs a look</h3><Button small kind="ghost" onClick={() => onTab("findings")}>All bug tickets</Button></div>
-          {broken.length === 0 ? <p className="muted">No flow failed. Check the bug tickets for errors and wrong data.</p> : (
+          <div className="card-title-row"><h3>Needs a look</h3><Button small kind="ghost" onClick={() => onTab("findings")}>All bugs</Button></div>
+          {broken.length === 0 ? <p className="muted">No flow failed. Check the bugs for errors and wrong data.</p> : (
             <ul className="list">
               {broken.map((f) => (
                 <li key={f.id}><VerdictBadge verdict={f.verdict} intent={f.intent} /> <span className="selectable">{f.goal}</span> <span className="mono muted small">{f.page}</span></li>
@@ -106,7 +111,7 @@ function RunsTab({ project }: { project: ProjectT }) {
   const role = useRole();
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (loading && !data) return <Loading />;
-  if (!data?.length) return <Empty title="No work orders yet" />;
+  if (!data?.length) return <Empty title="No test runs yet" />;
   return (
     <table className="table runs-table">
       <thead><tr><th>Started</th><th>Staff</th><th>Status</th><th>Visits</th><th>Took</th><th>Result</th></tr></thead>
@@ -126,14 +131,14 @@ function RunsTab({ project }: { project: ProjectT }) {
   );
 }
 
-type Tab = "brief" | "requirements" | "coverage" | "tickets" | "sitemap" | "history" | "lines" | "report";
-type SiteView = "flows" | "pages" | "journeys" | "learned";
+type Tab = "overview" | "requirements" | "coverage" | "release" | "builds" | "tickets" | "sitemap" | "history" | "lines" | "report" | "data" | "settings";
+type SiteView = "map" | "looks" | "flows" | "pages" | "journeys" | "learned";
 /** Tabs before the client page was regrouped, so old links (notifications, bookmarks) still land well */
 const OLD: Record<string, [Tab, SiteView?]> = {
-  overview: ["brief"], settings: ["brief"], findings: ["tickets"], runs: ["history"], plans: ["lines"],
+  brief: ["overview"], findings: ["tickets"], runs: ["history"], plans: ["lines"],
   flows: ["sitemap", "flows"], pages: ["sitemap", "pages"], journeys: ["sitemap", "journeys"], learned: ["sitemap", "learned"],
 };
-const TABS: Tab[] = ["brief", "requirements", "coverage", "tickets", "sitemap", "history", "lines", "report"];
+const TABS: Tab[] = ["overview", "settings", "requirements", "coverage", "release", "builds", "tickets", "sitemap", "history", "lines", "report", "data"];
 
 /** How the site's results changed between visits: what broke and what was fixed, newest visit first. */
 function Changes({ u }: { u: Understanding }) {
@@ -164,7 +169,7 @@ function Report({ project }: { project: ProjectT }) {
   const exportReport = async () => {
     setExporting(true);
     try {
-      toast(`Client report saved to ${await api.exportReport(project.id)}`, "pass");
+      toast(`Report saved to ${await api.exportReport(project.id)}`, "pass");
     } catch (e) {
       toast((e as Error).message, "fail");
     } finally {
@@ -174,7 +179,7 @@ function Report({ project }: { project: ProjectT }) {
   return (
     <div className="stack">
       <div className="toolbar">
-        <p className="muted grow">The report to hand over: what the site is, what was tested, the tickets you decided are bugs, and what's still open. Saved as Markdown in your Downloads folder.</p>
+        <p className="muted grow">The report to hand over: what the site is, what was tested, the bugs you confirmed, and what's still open. Saved as Markdown in your Downloads folder.</p>
         <Button kind="primary" onClick={exportReport} busy={exporting}><Download size={15} /> Save the report</Button>
       </div>
       {error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Loading /> : <pre className="card report-preview selectable">{data}</pre>}
@@ -185,17 +190,17 @@ function Report({ project }: { project: ProjectT }) {
 export function Project() {
   const { projectId = "" } = useParams();
   const [params, setParams] = useSearchParams();
-  const asked = params.get("tab") ?? "brief";
-  const [tab, oldView] = OLD[asked] ?? [TABS.includes(asked as Tab) ? (asked as Tab) : "brief"];
-  const view = (params.get("view") as SiteView) ?? oldView ?? "flows";
+  const asked = params.get("tab") ?? "overview";
+  const [tab, oldView] = OLD[asked] ?? [TABS.includes(asked as Tab) ? (asked as Tab) : "overview"];
+  const view = (params.get("view") as SiteView) ?? oldView ?? "map";
   const setTab = (t: Tab, v?: SiteView) => setParams(v ? { tab: t, view: v } : { tab: t }, { replace: true });
   const navigate = useNavigate();
-  const { projects, toast, live } = useApp();
+  const { projects, toast, live, viewAs } = useApp();
   const summary = projects.find((p) => p.project.id === projectId);
   const project = useLoad(() => api.getProject(projectId), [projectId]);
   const understanding = useLoad(() => api.understanding(projectId), [projectId]);
   const tickets = useLoad(() => api.listFindings(projectId), [projectId, summary?.openFindings]);
-  const [runOpen, setRunOpen] = useState(false);
+  const [runOpen, setRunOpen] = useState<false | { agent?: string }>(false);
   const [testsBusy, setTestsBusy] = useState<"" | "export" | "repair">("");
 
   // What a run learns shows here as soon as it ends
@@ -220,23 +225,42 @@ export function Project() {
     }
   };
   const onOverviewTab = (t: string) => {
-    const [to, v] = OLD[t] ?? ["brief"];
+    const [to, v] = OLD[t] ?? (TABS.includes(t as Tab) ? [t as Tab] : ["overview"]);
     setTab(to, v);
   };
 
-  const tabs: { id: Tab; label: string; count?: number }[] = [
-    { id: "brief", label: "Brief" },
-    { id: "requirements", label: "Requirements" },
-    { id: "coverage", label: "Coverage" },
-    { id: "tickets", label: "Bug tickets", count: summary?.openFindings },
-    { id: "sitemap", label: "Site map", count: u?.pages.length },
-    { id: "history", label: "History" },
-    { id: "lines", label: "Lines" },
-    { id: "report", label: "Report" },
-  ];
+  const all: Record<Tab, { label: string; count?: number }> = {
+    overview: { label: "Overview" },
+    requirements: { label: "Requirements" },
+    coverage: { label: "What was tested" },
+    release: { label: "Release" },
+    builds: { label: "Builds and trends" },
+    tickets: { label: "Bugs", count: summary?.openFindings },
+    sitemap: { label: "Site map", count: u?.pages.length },
+    history: { label: "Test runs" },
+    lines: { label: "Pipelines" },
+    report: { label: "Report" },
+    data: { label: "Logins and data" },
+    settings: { label: "Settings" },
+  };
+  // Each kind of user's tabs, most used first; a tab reached by a link shows even when the view leaves it out
+  const order: Record<typeof viewAs, Tab[]> = {
+    client: ["overview", "release", "builds", "tickets", "coverage", "report"],
+    manager: ["overview", "requirements", "coverage", "release", "builds", "tickets", "sitemap", "lines", "history", "report", "data", "settings"],
+    developer: ["overview", "tickets", "history", "builds", "sitemap", "coverage", "release", "lines", "data", "settings"],
+  };
+  const shown = order[viewAs].includes(tab) ? order[viewAs] : [...order[viewAs], tab];
+  const tabs = shown.map((id) => ({ id, ...all[id] }));
+  const saveReport = async () => {
+    try {
+      toast(`Report saved to ${await api.exportReport(p.id)}`, "pass");
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    }
+  };
   const nothingYet = (
-    <Empty icon={<FileText size={28} />} title="Nothing learned yet" action={!running && <Button kind="primary" onClick={() => setRunOpen(true)}><Play size={15} /> Give the first work order</Button>}>
-      Nobody on the team has visited {p.url} yet. A first work order for the Site analyst reads the site, tries what each page offers, and writes down what they understood.
+    <Empty icon={<FileText size={28} />} title="Nothing learned yet" action={!running && <Button kind="primary" onClick={() => setRunOpen({})}><Play size={15} /> Give the first test run</Button>}>
+      Nobody on the team has visited {p.url} yet. A first test run by the Site analyst reads the site, tries what each page offers, and writes down what they understood.
     </Empty>
   );
   const needsU = (show: (u: Understanding) => ReactNode) =>
@@ -245,34 +269,39 @@ export function Project() {
   return (
     <div className={`page${tab === "tickets" ? " page-wide" : ""}`}>
       <PageHeader
-        title={<>{p.name} <Badge tone={p.environment === "production" ? "warn" : "muted"}>{p.environment}</Badge></>}
+        title={<>{p.name} <Badge tone="info">Web</Badge> <Badge tone={p.environment === "production" ? "warn" : "muted"}>{p.environment}</Badge></>}
         subtitle={<button className="link mono" onClick={() => openExternal(p.url)}>{p.url} <ExternalLink size={12} /></button>}
-        actions={running ? (
+        actions={viewAs === "client" ? <Button kind="primary" onClick={saveReport}><Download size={15} /> Download the report</Button> : running ? (
           <>
             {/* Another staff member can start beside the one working */}
-            <Button onClick={() => setRunOpen(true)}><Play size={15} /> New work order</Button>
+            <Button onClick={() => setRunOpen({})}><Play size={15} /> New test run</Button>
             <Button kind="primary" onClick={() => navigate(`/runs/${running.id}`)}><Radio size={15} className="pulse" /> Watch the work</Button>
           </>
-        ) : <Button kind="primary" onClick={() => setRunOpen(true)}><Play size={15} /> New work order</Button>}
+        ) : <Button kind="primary" onClick={() => setRunOpen({})}><Play size={15} /> New test run</Button>}
       >
         <Tabs tabs={tabs} value={tab} onChange={(t) => setTab(t)} />
       </PageHeader>
       {running && tab !== "history" && (
         <div className="banner banner-info">
-          <Radio size={15} className="pulse" /> A work order started {timeAgo(running.startedAt)} is going on. <button className="link" onClick={() => navigate(`/runs/${running.id}`)}>Watch it live</button>
+          <Radio size={15} className="pulse" /> A test run started {timeAgo(running.startedAt)} is going on. <button className="link" onClick={() => navigate(`/runs/${running.id}`)}>Watch it live</button>
         </div>
       )}
-      {tab === "brief" ? (
+      {tab === "overview" ? (
+        <ProjectOverview project={p} summary={summary} tickets={tickets.data ?? []} runs={(live.runs ?? []).filter((r) => r.projectId === p.id)}
+          onTab={onOverviewTab} onStart={() => setRunOpen({})} learned={u ? <Overview u={u} onTab={onOverviewTab} /> : null} />
+      ) : tab === "settings" ? (
         <div className="stack">
-          {needsU((u) => <Overview u={u} onTab={onOverviewTab} />)}
-          <h2 className="section-title">What you told the team</h2>
+          <p className="muted">What the team knows about {p.name} before they start: its address, what they may do there, test logins and values.</p>
           <ProjectSettings project={p} onSaved={project.reload} />
         </div>
-      ) : tab === "requirements" ? <Requirements project={p} /> : tab === "coverage" ? (
+) : tab === "requirements" ? <Requirements project={p} /> : tab === "coverage" ? (
         <Coverage u={u} runs={(live.runs ?? []).filter((r) => r.projectId === p.id)} tickets={tickets.data ?? []}
-          onStart={() => setRunOpen(true)} onTests={playwright} testsBusy={testsBusy} />
-      ) : tab === "tickets" ? <FindingsTab project={p} /> :
+          onStart={(agent) => setRunOpen({ agent })} onTests={playwright} testsBusy={testsBusy} />
+      ) : tab === "release" ? <Release project={p} /> :
+        tab === "builds" ? <Builds project={p} u={u} /> :
+        tab === "tickets" ? <FindingsTab project={p} /> :
         tab === "lines" ? <PlansTab project={p} /> :
+        tab === "data" ? <TestDataTab project={p} testAccounts={u?.testAccounts ?? []} onSaved={project.reload} /> :
         tab === "report" ? <Report project={p} /> :
         tab === "history" ? (
           <div className="stack">
@@ -283,14 +312,14 @@ export function Project() {
         ) : needsU((u) => (
           <div className="stack">
             <div className="segmented" role="tablist" aria-label="Site map">
-              {([["flows", "Flows"], ["pages", "Pages"], ["journeys", "Journeys"], ["learned", "What the analyst learned"]] as [SiteView, string][]).map(([id, label]) => (
+              {([["map", "Map"], ["looks", "Look changes"], ["flows", "Flows"], ["pages", "Pages"], ["journeys", "Journeys"], ["learned", "What the analyst learned"]] as [SiteView, string][]).map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={view === id} className={view === id ? "active" : ""} onClick={() => setTab("sitemap", id)}>{label}</button>
               ))}
             </div>
-            {view === "pages" ? <PagesTab u={u} /> : view === "journeys" ? <JourneysTab u={u} /> : view === "learned" ? <LearnedTab project={p} u={u} /> : <FlowsTab u={u} />}
+            {view === "map" ? <SiteMapGrid u={u} tickets={tickets.data ?? []} onOpenPage={() => setTab("sitemap", "pages")} /> : view === "looks" ? <LookChanges projectId={p.id} /> : view === "pages" ? <PagesTab u={u} /> : view === "journeys" ? <JourneysTab u={u} /> : view === "learned" ? <LearnedTab project={p} u={u} /> : <FlowsTab u={u} />}
           </div>
         ))}
-      {runOpen && <RunModal project={p} onClose={() => setRunOpen(false)} />}
+      {runOpen && <RunModal project={p} agent={runOpen.agent} onClose={() => setRunOpen(false)} />}
     </div>
   );
 }

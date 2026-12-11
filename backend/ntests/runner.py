@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ntests import Error, agents, events, findings, health, paths, secrets
+from ntests import Error, agents, events, findings, health, outside, paths, secrets
 from ntests.agents import Agent
 from ntests.events import Event
 from ntests.models import LEARNER, Project, Run, RunOptions, Settings, _camel, wire
@@ -61,11 +61,13 @@ def update_wire(update: Update) -> dict[str, Any]:
     return {'type': type(update).__name__, **{_camel(k): wire(v) for k, v in vars(update).items()}}
 
 
-def _write_profile(project: Project) -> Path | None:
-    """The site profile an added agent reads: fixed field values, and logins as names of environment variables."""
-    if not project.field_values and not project.logins:
+def _write_profile(project: Project, logins: list[str] | None = None) -> Path | None:
+    """The site profile an added agent reads: fixed field values, and logins (by keyword, the project's own unless given) as
+    names of environment variables."""
+    logins = project.logins if logins is None else logins
+    if not project.field_values and not logins:
         return None
-    profile = {'allowed_action_patterns': [], 'credentials': {k: secrets.env_name(n) for n, k in enumerate(project.logins)},
+    profile = {'allowed_action_patterns': [], 'credentials': {k: secrets.env_name(n) for n, k in enumerate(logins)},
                'environment': 'production' if project.environment == 'production' else 'test',
                'field_values': dict(sorted(project.field_values.items()))}
     paths.profiles_dir().mkdir(parents=True, exist_ok=True)
@@ -352,12 +354,18 @@ def test_data_env(store: Store, project: Project) -> dict[str, str]:
     return env
 
 
-def _login_env(project: Project) -> dict[str, str]:
+def _logins(project: Project, role: str) -> dict[str, str]:
+    """The login a run signs in with, by field keyword: the role's own, for a run signed in as a role, or the project's."""
+    if role:
+        return outside.role_logins(project, role)
+    return {k: v for k in project.logins if (v := secrets.read(project.id, k)) is not None}
+
+
+def _login_env(project: Project, role: str = '') -> dict[str, str]:
     """A project's login as the `qa` agents take it: a keyword naming a password field gives the password, any other the
     username. Values come from the OS keychain and go only into the agent's environment."""
     env = {}
-    for keyword in project.logins:
-        value = secrets.read(project.id, keyword)
+    for keyword, value in _logins(project, role).items():
         if value is not None:
             env['QA_LOGIN_PASSWORD' if 'pass' in keyword.lower() else 'QA_LOGIN_USERNAME'] = value
     return env
@@ -408,6 +416,9 @@ def _write_inbox(run_id: str, project: Project, files: dict[str, str]) -> Path |
 def start(store: Store, db_path: Path, project: Project, options: RunOptions, listener: Listener) -> Run:
     """Starts a run and returns at once. The listener hears every line, then the end."""
     agent = check_can_start(store, project, options)
+    role = str(options.values.get('role') or '').strip().lower()
+    if role:
+        outside.role_logins(project, role)  # a role with no saved login stops the run before it starts
     settings = store.settings()
     python = health.python_for(settings)
     run_id = new_id('r')
@@ -418,18 +429,17 @@ def start(store: Store, db_path: Path, project: Project, options: RunOptions, li
 
     if agent.builtin:
         command, env = builtin_command(agent, settings, project, options, python)
-        env.update(_login_env(project))
+        env.update(_login_env(project, role))
         folder = str(health.agent_dir(settings))
     else:
         command, folder = agent_command(agent, project, options, python)
         env = {}
-        profile = _write_profile(project)
+        logins = _logins(project, role)
+        profile = _write_profile(project, list(logins))
         if profile:
             env['NTESTS_PROFILE'] = str(profile)
-        for n, keyword in enumerate(project.logins):
-            value = secrets.read(project.id, keyword)
-            if value is not None:
-                env[secrets.env_name(n)] = value
+        for n, value in enumerate(logins.values()):
+            env[secrets.env_name(n)] = value
     env.update(test_data_env(store, project))
     env.update(PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8', LOCAL_LLM_BASE_URL=settings.llm_url)
     if inbox is not None:

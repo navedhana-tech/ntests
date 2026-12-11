@@ -174,3 +174,72 @@ def test_the_server_answers_only_with_its_token_from_an_allowed_origin_and_serve
         connection.close()
     finally:
         backend.stop()
+
+
+def test_judge_build_needs_results_and_a_name(home):
+    shop = _project()
+    with pytest.raises(Error, match='No results for build 42'):
+        api.dispatch('judge_build', {'projectId': shop['id'], 'build': '42'})
+    with pytest.raises(Error, match='Name the build'):
+        api.dispatch('judge_build', {'projectId': shop['id'], 'build': ' '})
+
+
+@pytest.fixture
+def keychain(monkeypatch):
+    """A dict in place of the OS keychain."""
+    from ntests import secrets
+    kept: dict[str, str] = {}
+    monkeypatch.setattr(secrets, '_set', lambda user, value: kept.__setitem__(user, value))
+    monkeypatch.setattr(secrets, '_get', lambda user: kept.get(user))
+    monkeypatch.setattr(secrets, '_delete', lambda user: kept.pop(user, None))
+    return kept
+
+
+def test_a_changed_screenshot_is_approved_or_rejected(home):
+    shop = _project()
+    folder = paths.project_dir(shop['id']) / 'baselines' / 'desktop'
+    folder.mkdir(parents=True)
+    for which in ('approved', 'candidate'):
+        (folder / f'cart.{which}.png').write_bytes(which.encode())
+    (folder.parent / 'index.json').write_text(json.dumps({'desktop/cart': {'approved': {}, 'candidate': {'change': 0.05, 'build': '7'}}}))
+    waiting = api.dispatch('baselines', {'projectId': shop['id']})
+    assert [(w['key'], w['page'], w['change']) for w in waiting] == [('desktop/cart', 'cart', 0.05)] and waiting[0]['candidate']
+    api.dispatch('decide_baseline', {'projectId': shop['id'], 'key': 'desktop/cart', 'allowed': True, 'note': 'Dana'})
+    assert (folder / 'cart.approved.png').read_bytes() == b'candidate' and not (folder / 'cart.candidate.png').exists()
+    assert api.dispatch('baselines', {'projectId': shop['id']}) == []
+    with pytest.raises(Error, match='no longer waiting'):
+        api.dispatch('decide_baseline', {'projectId': shop['id'], 'key': '../../x', 'allowed': True})
+
+
+def test_a_bug_goes_to_the_tracker_once(home, keychain, monkeypatch):
+    from ntests import outside
+    shop = _project()
+    with pytest.raises(Error, match='issue tracker first'):
+        api.dispatch('send_issue', {'projectId': shop['id'], 'findingId': 'f1', 'note': 'Cart broken', 'text': 'Steps'})
+    with pytest.raises(Error, match='owner/name'):
+        api.dispatch('save_issue_tracker', {'projectId': shop['id'], 'kind': 'github', 'repo': 'nope'})
+    saved = api.dispatch('save_issue_tracker', {'projectId': shop['id'], 'kind': 'github', 'repo': 'acme/shop', 'value': 'tok'})
+    assert saved['hasToken'] and 'tok' not in json.dumps(saved)
+    posted = []
+    monkeypatch.setattr(outside, '_post', lambda url, body, headers: posted.append((url, body, headers)) or {'html_url': 'https://github.com/acme/shop/issues/3', 'number': 3})
+    issue = api.dispatch('send_issue', {'projectId': shop['id'], 'findingId': 'f1', 'note': 'Cart broken', 'text': 'Steps'})
+    again = api.dispatch('send_issue', {'projectId': shop['id'], 'findingId': 'f1', 'note': 'Cart broken', 'text': 'Steps'})
+    assert issue['key'] == '#3' and again == issue and len(posted) == 1
+    assert posted[0][0] == 'https://api.github.com/repos/acme/shop/issues' and posted[0][2]['Authorization'] == 'Bearer tok'
+
+
+def test_a_run_signed_in_as_a_role_uses_its_login(home, keychain):
+    from ntests import outside, runner
+    from ntests.store import Store
+    shop = _project()
+    api.dispatch('save_role_login', {'projectId': shop['id'], 'role': 'Viewer', 'keyword': 'email', 'value': 'v@shop.test'})
+    api.dispatch('save_role_login', {'projectId': shop['id'], 'role': 'viewer', 'keyword': 'password', 'value': 'pw'})
+    assert api.dispatch('roles', {'projectId': shop['id']})['roles'] == {'viewer': ['email', 'password']}
+    store = Store.open_default()
+    project = store.project(shop['id'])
+    store.close()
+    assert runner._login_env(project, 'viewer') == {'QA_LOGIN_USERNAME': 'v@shop.test', 'QA_LOGIN_PASSWORD': 'pw'}
+    assert runner._login_env(project) == {}
+    with pytest.raises(Error, match='No login is saved for the role admin'):
+        outside.role_logins(project, 'admin')
+    assert api.dispatch('remove_role', {'projectId': shop['id'], 'role': 'viewer'}) == {} and keychain == {}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { AlertTriangle, Info } from "lucide-react";
+import { AlertTriangle, Info } from "../icons";
 import { api } from "../api/client";
 import type { Agent, AgentOption, Project, Run, RunOptions } from "../api/types";
 import { useApp } from "../components/Shell";
@@ -13,7 +13,7 @@ const LEARNER = "learning";
 function OptionField({ option, value, onChange, project }: { option: AgentOption; value: unknown; onChange: (v: unknown) => void; project: Project }) {
   if (option.kind === "bool") {
     const blocked = option.needsConsent && !project.allowForms;
-    return <Toggle checked={value === true} disabled={blocked} onChange={onChange} label={option.label} hint={blocked ? "Turned off in this client's settings." : option.help} />;
+    return <Toggle checked={value === true} disabled={blocked} onChange={onChange} label={option.label} hint={blocked ? "Turned off in this project's settings." : option.help} />;
   }
   return (
     <Field label={option.label} hint={option.help}>
@@ -46,13 +46,13 @@ export function StepFields({ agent, step, onChange, project }: { agent?: Agent; 
           onChange={(v) => onChange({ allowForms: v })}
           disabled={!project.allowForms}
           label="Submit forms"
-          hint={project.allowForms ? "Sign-ups, sign-ins and other forms are sent with test data." : "Turned off in this client's settings. The team fills forms but doesn't send them."}
+          hint={project.allowForms ? "Sign-ups, sign-ins and other forms are sent with test data." : "Turned off in this project's settings. The team fills forms but doesn't send them."}
         />
         <Toggle
           checked={Number(step.values?.askBeforeRisky ?? 0) > 0}
           onChange={(v) => onChange({ values: { ...step.values, askBeforeRisky: v ? 120 : 0 } })}
           label="Ask me before risky actions"
-          hint="Deleting, paying, publishing or changing security settings wait up to 2 minutes for you to allow them in the work order. Off, they are never done."
+          hint="Deleting, paying, publishing or changing security settings wait up to 2 minutes for you to allow them in the test run. Off, they are never done."
         />
       </>
     );
@@ -68,7 +68,7 @@ export function StepFields({ agent, step, onChange, project }: { agent?: Agent; 
   );
 }
 
-export function RunModal({ project, onClose }: { project: Project; onClose: () => void }) {
+export function RunModal({ project, onClose, agent }: { project: Project; onClose: () => void; /** Who to pick first, else the Site analyst */ agent?: string }) {
   const { health, reloadProjects, toast } = useApp();
   const navigate = useNavigate();
   const [options, setOptions] = useState<RunOptions>({ visits: 2, actions: 40, headless: false, allowForms: project.allowForms, vision: false });
@@ -85,7 +85,7 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
       setBusyAgents(running);
       setAgents(usable);
       setValues(Object.fromEntries(usable.map((a) => [a.id, Object.fromEntries(a.options.map((o) => [o.name, o.default]))])));
-      setChosen(usable.some((a) => a.id === LEARNER && !running.includes(LEARNER)) ? [LEARNER] : usable.filter((a) => a.ready && !running.includes(a.id)).slice(0, 1).map((a) => a.id));
+      setChosen(agent && usable.some((a) => a.id === agent && !running.includes(agent)) ? [agent] : usable.some((a) => a.id === LEARNER && !running.includes(LEARNER)) ? [LEARNER] : usable.filter((a) => a.ready && !running.includes(a.id)).slice(0, 1).map((a) => a.id));
     }).catch(() => {});
   }, []);
   const [busy, setBusy] = useState(false);
@@ -122,14 +122,14 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
 
   return (
     <Modal
-      title={`New work order for ${project.name}`}
+      title={`New test run for ${project.name}`}
       onClose={onClose}
       footer={
         <>
           {error && <span className="field-error grow selectable pre-line">{error}</span>}
           <Button kind="ghost" onClick={onClose}>Cancel</Button>
           <Button kind="primary" onClick={start} busy={busy} disabled={!order.length}>
-            {order.length > 1 ? `Put ${order.length} on the job` : "Start the work order"}
+            {order.length > 1 ? `Put ${order.length} on the job` : "Start the test run"}
           </Button>
         </>
       }
@@ -139,7 +139,7 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
           <div className="agent-picks">
             <span className="field-label">Who works on it</span>
             {agents.map((a) => {
-              const why = busyAgents.includes(a.id) ? "Already working on this client." : a.ready ? "" : "Can't work yet. See the Team page.";
+              const why = busyAgents.includes(a.id) ? "Already working on this project." : a.ready ? "" : "Can't work yet. See the Team page.";
               const role = roleOf(a);
               const Icon = role.icon;
               return (
@@ -162,7 +162,7 @@ export function RunModal({ project, onClose }: { project: Project; onClose: () =
             <StepFields step={options} onChange={set} project={project} />
             <div className="callout callout-info">
               <Info size={16} />
-              <span>About {minutes} minutes with a local model. {model?.ok ? "The model is answering." : "The model isn't running; the work order starts it first, which can take up to 3 minutes."}</span>
+              <span>About {minutes} minutes with a local model. {model?.ok ? "The model is answering." : "The model isn't running; the test run starts it first, which can take up to 3 minutes."}</span>
             </div>
           </>
         )}

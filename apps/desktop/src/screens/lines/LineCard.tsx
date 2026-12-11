@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { useNavigate } from "react-router";
-import { CalendarClock, ChevronRight, Pencil, Play, Trash2 } from "lucide-react";
+import { CalendarClock, ChevronRight, Pencil, Play, Trash2 } from "../../icons";
 import type { Plan, Run, RunOptions } from "../../api/types";
 import { useApp } from "../../components/Shell";
 import { RoleBadge, StatusLight, useRole } from "../../components/staff";
@@ -83,7 +83,7 @@ export function LineCard({ plan, client, busy, confirmDelete, onRun, onEdit, onD
             <Fragment key={n}>
               {n > 0 && <li className="station-arrow" aria-hidden="true"><ChevronRight size={16} /></li>}
               <li className={`station${lit?.state === "working" ? " station-on" : ""}`}>
-                <button className="station-body" disabled={!run} onClick={() => run && navigate(`/runs/${run.id}`)} title={run ? "Open this station's work order" : undefined}>
+                <button className="station-body" disabled={!run} onClick={() => run && navigate(`/runs/${run.id}`)} title={run ? "Open this station's test run" : undefined}>
                   <span className="station-no">{n + 1}</span>
                   <RoleBadge role={role(step.agent || LEARNER)} small />
                   <span className="small muted">{options(step)}</span>
@@ -94,7 +94,7 @@ export function LineCard({ plan, client, busy, confirmDelete, onRun, onEdit, onD
           );
         })}
       </ol>
-      {job.length > 0 && !going && <span className="small muted">Lights show how the line last went.</span>}
+      {job.length > 0 && !going && <span className="small muted">Lights show how the pipeline last went.</span>}
     </article>
   );
 }

@@ -1,11 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
-import { Activity, Bug, Circle, ClipboardList, Factory, FolderPlus, Inbox as InboxIcon, LayoutGrid, ListOrdered, Search, Settings as SettingsIcon, Users } from "lucide-react";
+import { Bug, ClipboardList, Factory, Home as HomeIcon, Inbox as InboxIcon, LayoutGrid, ListOrdered, Search, Settings as SettingsIcon, Users, type LucideIcon } from "../icons";
+import { VIEWS, useViewAsState, type ViewAs } from "./viewAs";
+import { Guide } from "./Guide";
+import { ChevronDown, HelpCircle } from "../icons";
+import { Mascot } from "./Mascot";
 import { api, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { atAGlance, useLive, type Live } from "../screens/floor/live";
 import { NewProjectModal } from "../screens/NewProject";
-import { CloseGuard, NotificationBell, ShortcutsHelp, ThemeButton, useShortcuts, useTheme } from "./Desktop";
+import { CloseGuard, NotificationBell, ShortcutsHelp, ThemeButton, WindowButtons, windowBar, useShortcuts, useTheme } from "./Desktop";
 import { Palette } from "./Palette";
 
 interface Toast {
@@ -24,6 +28,42 @@ interface AppContext {
   openNewProject: () => void;
   /** Who is working on what right now and what waits on you: the Floor, the Inbox and the counts */
   live: Live;
+  /** Who is looking, which decides what each screen leads with */
+  viewAs: ViewAs;
+  setViewAs: (v: ViewAs) => void;
+}
+
+interface NavEntry { to: string; label: string; icon: LucideIcon; end?: boolean; count?: boolean }
+const NAV: Record<string, NavEntry> = {
+  home: { to: "/", label: "Home", icon: HomeIcon, end: true },
+  inbox: { to: "/inbox", label: "Inbox", icon: InboxIcon, count: true },
+  clients: { to: "/clients", label: "Projects", icon: LayoutGrid },
+  projects: { to: "/clients", label: "Your projects", icon: LayoutGrid },
+  bugs: { to: "/tickets", label: "Bugs", icon: Bug },
+  office: { to: "/floor", label: "Live office", icon: Factory },
+  team: { to: "/team", label: "Team", icon: Users },
+  pipelines: { to: "/lines", label: "Pipelines", icon: ListOrdered },
+  runs: { to: "/runs", label: "Test runs", icon: ClipboardList },
+};
+/** Each kind of user's menu, most used first; anything left out is still a click away from the screens that link to it. */
+const MENU: Record<ViewAs, string[][]> = {
+  client: [["home", "projects", "bugs"], ["team"]],
+  manager: [["home", "inbox", "clients", "bugs"], ["office", "team", "pipelines", "runs"]],
+  developer: [["home", "inbox", "bugs", "runs"], ["clients", "pipelines", "team", "office"]],
+};
+
+/** Who is looking: changes what the app leads with. */
+/** Who is looking, as a small menu in the title bar. */
+function ViewSwitch({ value, onChange }: { value: ViewAs; onChange: (v: ViewAs) => void }) {
+  return (
+    <label className="view-switch" title={VIEWS[value].wants}>
+      <span className="sr-only">View as</span>
+      <select value={value} onChange={(e) => onChange(e.target.value as ViewAs)}>
+        {(Object.keys(VIEWS) as ViewAs[]).map((v) => <option key={v} value={v}>{VIEWS[v].label}</option>)}
+      </select>
+      <ChevronDown size={12} />
+    </label>
+  );
 }
 
 const Ctx = createContext<AppContext | null>(null);
@@ -34,28 +74,12 @@ export function useApp(): AppContext {
   return value;
 }
 
-export function Logo({ size = 22 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="8" fill="#C8F04A" />
-      <path d="M9 23V9l7 9" fill="none" stroke="#11140A" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="m16 18 7-9v14" fill="none" stroke="#11140A" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function projectDot(p: ProjectSummary): { tone: string; label: string } {
-  if (p.running) return { tone: "info", label: "The team is working on it now" };
-  if (!p.overview) return { tone: "muted", label: "Nobody has visited it yet" };
-  if (p.overview.flowsBroken > 0 || p.openFindings > 0) return { tone: "fail", label: `${p.openFindings} new bug ticket${p.openFindings === 1 ? "" : "s"}` };
-  return { tone: "pass", label: "No new bug tickets" };
-}
-
 export function Shell() {
   const navigate = useNavigate();
   const theme = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(() => !localStorage.getItem("ntests.guideSeen"));
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [health, setHealth] = useState<Health | null>();
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -87,7 +111,7 @@ export function Shell() {
     const stop = onRunUpdate((u) => {
       if (u.type === "Ended") {
         reloadProjects();
-        const name = projectsRef.current.find((p) => p.project.id === u.run.projectId)?.project.name ?? "A work order";
+        const name = projectsRef.current.find((p) => p.project.id === u.run.projectId)?.project.name ?? "A test run";
         toast(`${name}: ${u.run.summary || u.run.status}`, u.run.status === "completed" ? "pass" : "fail");
       }
     });
@@ -102,54 +126,49 @@ export function Shell() {
   const live = useLive(projects);
   const waiting = atAGlance(live.needs).length;
   const model = health?.checks.find((c) => c.name === "Model");
-  const value: AppContext = { projects, reloadProjects, health, reloadHealth, toast, openNewProject: () => setNewProject(true), live };
+  const [viewAs, setViewAs] = useViewAsState();
+  const value: AppContext = { projects, reloadProjects, health, reloadHealth, toast, openNewProject: () => setNewProject(true), live, viewAs, setViewAs };
 
   return (
     <Ctx.Provider value={value}>
       <div className="app">
-        <header className="titlebar">
-          <Logo />
-          <span className="brand">ntests</span>
+        <header className="titlebar pywebview-drag-region" onDoubleClick={(e) => e.target === e.currentTarget && windowBar.toggleMaximize()}>
+          <div className="titlebar-left pywebview-drag-region">
+            <Mascot size={24} title="ntests" />
+            <ViewSwitch value={viewAs} onChange={setViewAs} />
+          </div>
           <button className="search-trigger" onClick={() => setPaletteOpen(true)}>
-            <Search size={14} /> <span className="grow">Go to a client, screen or action</span> <kbd>Ctrl K</kbd>
+            <Search size={13} /> <span className="grow">Search projects, screens and actions</span> <kbd>Ctrl K</kbd>
           </button>
-          <div className="titlebar-right">
+          <div className="titlebar-right pywebview-drag-region">
+            <button className="icon-btn" onClick={() => setGuideOpen(true)} title="How ntests works" aria-label="How ntests works"><HelpCircle size={16} /></button>
             <NotificationBell unread={live.unread} />
             <ThemeButton choice={theme.choice} cycle={theme.cycle} />
+            <WindowButtons />
           </div>
         </header>
-        <nav className="sidebar" aria-label="Main">
-          <NavLink to="/" end className="nav-item"><Factory size={16} /> Floor</NavLink>
-          <NavLink to="/inbox" className="nav-item">
-            <InboxIcon size={16} /> <span className="grow">Inbox</span>
-            {waiting > 0 && <span className="nav-count" aria-label={`${waiting} waiting on you`}>{waiting}</span>}
-          </NavLink>
-          <NavLink to="/clients" className="nav-item"><LayoutGrid size={16} /> Clients</NavLink>
-          <NavLink to="/tickets" className="nav-item"><Bug size={16} /> Bug board</NavLink>
-          <NavLink to="/team" className="nav-item"><Users size={16} /> Team</NavLink>
-          <NavLink to="/lines" className="nav-item"><ListOrdered size={16} /> Lines</NavLink>
-          <NavLink to="/runs" className="nav-item"><ClipboardList size={16} /> Work orders</NavLink>
-          <div className="nav-section">
-            <span>Clients</span>
-            <button className="icon-btn" title="New client" aria-label="New client" onClick={() => setNewProject(true)}><FolderPlus size={15} /></button>
-          </div>
-          <div className="nav-projects">
-            {projects.length === 0 && <p className="nav-empty">No clients yet.</p>}
-            {projects.map((p) => {
-              const dot = projectDot(p);
-              return (
-                <NavLink key={p.project.id} to={`/p/${p.project.id}`} className="nav-item nav-project" title={dot.label}>
-                  {p.running ? <Activity size={13} className={`tone-${dot.tone} pulse`} /> : <Circle size={9} className={`dot tone-${dot.tone}`} fill="currentColor" />}
-                  <span className="truncate">{p.project.name}</span>
-                </NavLink>
-              );
-            })}
-          </div>
-          <div className="sidebar-foot">
-            <NavLink to="/settings" className="nav-item"><SettingsIcon size={16} /> Settings</NavLink>
-            <button className="health-line" onClick={() => navigate("/settings")} title={model?.detail}>
-              <Circle size={8} fill="currentColor" className={health === undefined ? "tone-muted" : health?.ready ? (model?.ok ? "tone-pass" : "tone-warn") : "tone-fail"} />
-              {health === undefined ? "Checking readiness" : !health ? "Backend not answering" : !health.ready ? "The team needs setting up" : model?.ok ? "Team ready, model answering" : "Team ready, model starts with a work order"}
+        <nav className="rail" aria-label="Main">
+          {MENU[viewAs].map((group, g) => (
+            <div key={g} className="rail-group">
+              {group.map((id) => {
+                const n = NAV[id];
+                const Icon = n.icon;
+                const count = n.count && waiting > 0 ? waiting : 0;
+                return (
+                  <NavLink key={id} to={n.to} end={n.end} className="rail-item" title={n.label} aria-label={count ? `${n.label}, ${count} waiting on you` : n.label}>
+                    <Icon size={24} />
+                    {count > 0 && <span className="rail-count" aria-hidden="true">{count}</span>}
+                    <span className="rail-tip" aria-hidden="true">{n.label}</span>
+                  </NavLink>
+                );
+              })}
+            </div>
+          ))}
+          <div className="rail-foot">
+            <NavLink to="/settings" className="rail-item" title="Settings" aria-label="Settings"><SettingsIcon size={24} /><span className="rail-tip" aria-hidden="true">Settings</span></NavLink>
+            <button className="rail-health" onClick={() => navigate("/settings")} title={health === undefined ? "Checking readiness" : !health ? "Backend not answering" : !health.ready ? "The team needs setting up" : model?.ok ? "Team ready, model answering" : "Team ready, model starts with a test run"}
+              aria-label="Team readiness">
+              <span className={`rail-health-dot ${health === undefined ? "tone-muted" : health?.ready ? (model?.ok ? "tone-pass" : "tone-warn") : "tone-fail"}`} />
             </button>
           </div>
         </nav>
@@ -170,6 +189,7 @@ export function Shell() {
       )}
       {paletteOpen && <Palette projects={projects} onClose={() => setPaletteOpen(false)} actions={{ newProject: () => setNewProject(true), toggleTheme: theme.cycle, shortcuts: () => setHelpOpen(true) }} />}
       {helpOpen && <ShortcutsHelp onClose={() => setHelpOpen(false)} />}
+      {guideOpen && <Guide viewAs={viewAs} onClose={() => { setGuideOpen(false); localStorage.setItem("ntests.guideSeen", "1"); }} />}
       <CloseGuard />
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className={`toast toast-${t.tone}`}>{t.text}</div>)}

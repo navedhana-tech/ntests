@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router";
-import { Trash2 } from "lucide-react";
+import { Trash2 } from "../../icons";
 import { PageHeader, useApp } from "../../components/Shell";
 import { Button, timeAgo } from "../../components/ui";
 import { NeedsList } from "../floor/Needs";
@@ -22,14 +22,14 @@ export function Inbox() {
       <PageHeader title="Inbox" subtitle="What waits on you first, then what happened lately." />
       <section aria-labelledby="waiting">
         <h2 className="section-title" id="waiting">Waiting on you</h2>
-        <NeedsList needs={live.needs} empty="Nothing waits on you. Approvals, regressions, new tickets and failed work orders show here." />
+        <NeedsList needs={live.needs} empty="Nothing waits on you. Approvals, regressions, new bugs and failed test runs show here." />
       </section>
       <section aria-labelledby="lately">
         <div className="card-title-row">
           <h2 className="section-title" id="lately">Lately</h2>
           {live.notifications.length > 0 && <Button small kind="ghost" onClick={live.clearNotifications}><Trash2 size={13} /> Clear</Button>}
         </div>
-        {live.notifications.length === 0 ? <p className="muted">Nothing yet. Work orders that end, lines and regressions show here.</p> : (
+        {live.notifications.length === 0 ? <p className="muted">Nothing yet. Test runs that end, pipelines and regressions show here.</p> : (
           <ul className="bell-list inbox-list">
             {live.notifications.map((n) => (
               <li key={n.id}>

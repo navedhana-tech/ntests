@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { FileCode, Play, Wrench } from "lucide-react";
+import { FileCode, Play, Wrench } from "../../icons";
 import type { Finding, ProjectSummary, Run, Understanding } from "../../api/types";
 import { RoleBadge } from "../../components/staff";
 import { Badge, Button, timeAgo } from "../../components/ui";
-import { OPEN_ROLES, roleOf } from "../../words";
+import { roleOf } from "../../words";
 
 type Level = "none" | "some" | "good" | "problems";
 const LEVEL: Record<Level, { label: string; tone: string }> = {
@@ -38,9 +38,34 @@ function Cell({ title, who, level, problems, children, empty, action }: {
   );
 }
 
-function Open({ title }: { title: string }) {
-  const role = OPEN_ROLES.find((r) => r.title === title);
-  return <span className="small muted">Done by the Site analyst's page checks · <span title={role?.would}>{title}: open role</span></span>;
+/** A specialist's cell: their work orders on this client, and the tickets they opened. */
+function Specialist({ id, title, runs, tickets, onStart, extra, empty }: {
+  id: string;
+  title: string;
+  runs: Run[];
+  tickets: Finding[];
+  onStart: (agent?: string) => void;
+  /** What the Site analyst's own page checks add, when they cover some of it */
+  extra?: ReactNode;
+  empty: string;
+}) {
+  const mine = runs.filter((r) => r.agentId === id);
+  const open = tickets.filter((t) => t.agent === id && t.status === "open");
+  const last = lastOf(mine);
+  const level: Level = !mine.length && !extra ? "none" : open.length ? "problems" : mine.length ? "good" : "some";
+  return (
+    <Cell title={title} who={<RoleBadge role={roleOf(id)} small />} level={level} problems={open.length} empty={empty}
+      action={<Button small onClick={() => onStart(id)}><Play size={13} /> {mine.length ? "Check again" : "Give a test run"}</Button>}>
+      {last && <p className="small">{last.summary || "Done"} <span className="muted">· {timeAgo(last.startedAt)}</span></p>}
+      {open.length > 0 && (
+        <ul className="list small">
+          {open.slice(0, 3).map((t) => <li key={t.id} className="selectable"><Badge tone={t.severity === "high" ? "fail" : t.severity === "medium" ? "warn" : "muted"}>{t.severity}</Badge> {t.title}</li>)}
+          {open.length > 3 && <li className="muted">and {open.length - 3} more in Bugs</li>}
+        </ul>
+      )}
+      {extra}
+    </Cell>
+  );
 }
 
 const lastOf = (runs: Run[]) => runs.reduce<Run | undefined>((a, b) => (!a || b.startedAt > a.startedAt ? b : a), undefined);
@@ -53,7 +78,7 @@ export function Coverage({ u, runs, tickets, onStart, onTests, testsBusy }: {
   u: Understanding | null | undefined;
   runs: Run[];
   tickets: Finding[];
-  onStart: () => void;
+  onStart: (agent?: string) => void;
   onTests: (repair: boolean) => void;
   testsBusy: string;
 }) {
@@ -66,27 +91,31 @@ export function Coverage({ u, runs, tickets, onStart, onTests, testsBusy }: {
   const failingA11y = quality.filter((q) => q.issues.length > 0);
   const slow = quality.filter((q) => q.slow.length > 0);
   const compared = quality.filter((q) => q.looksChanged !== null);
-  const flowProblems = (o?.flowsBroken ?? 0) + open("broken_flow") + open("regression");
+  const flowProblems = (o?.flowsBroken ?? 0) + open("broken_flow") + open("regression") + tickets.filter((t) => t.agent === "functional" && t.status === "open").length;
   const lastTest = lastOf(testerRuns);
   const lastAuto = lastOf(automation);
 
   return (
-    <div className="coverage-grid">
+    <div className="stack">
+      <h2 className="section-title">Does it work</h2>
+      <div className="coverage-grid">
       <Cell title="Discovery" who={<RoleBadge role={roleOf("learning")} small />}
         level={!o || (o.pages === 0 && o.visits === 0) ? "none" : o.flowsUntried === 0 && o.visits > 1 ? "good" : "some"}
-        empty="Nobody has mapped the site yet: give the Site analyst a work order."
-        action={!o?.pages && !o?.visits ? <Button small kind="primary" onClick={onStart}><Play size={13} /> New work order</Button> : undefined}>
+        empty="Nobody has mapped the site yet: give the Site analyst a test run."
+        action={!o?.pages && !o?.visits ? <Button small kind="primary" onClick={() => onStart()}><Play size={13} /> New test run</Button> : undefined}>
         {o && <>
           <p><strong>{o.pages}</strong> kinds of page mapped{o.visits > 0 && <> over <strong>{o.visits}</strong> visit{o.visits === 1 ? "" : "s"}</>}</p>
           <p className="small muted">{u?.flows.length ?? 0} flows found, {o.flowsUntried} not tried yet · {u?.journeys.length ?? 0} journeys · {o.rules.length} rules learned</p>
         </>}
       </Cell>
       <Cell title="Functional" who={<><RoleBadge role={roleOf("functional")} small /> <span className="small muted">and the Site analyst's tries</span></>}
-        level={tried.length === 0 ? "none" : flowProblems > 0 ? "problems" : testerRuns.length ? "good" : "some"} problems={flowProblems}
+        level={tried.length === 0 && !testerRuns.length ? "none" : flowProblems > 0 ? "problems" : testerRuns.length ? "good" : "some"} problems={flowProblems}
         empty="No flow tried yet. The Site analyst tries what each page offers; the Functional tester then runs what worked as test cases.">
-        <p><strong>{o?.flowsWorked ?? 0}</strong> of <strong>{tried.length}</strong> flows tried work{o?.flowsBroken ? <>, <span className="tone-fail">{o.flowsBroken} didn't</span></> : ""}{o?.flowsUnclear ? `, ${o.flowsUnclear} unclear` : ""}</p>
-        <p className="small muted">{lastTest ? `Functional tester: ${testerRuns.length} work order${testerRuns.length === 1 ? "" : "s"}, last ${timeAgo(lastTest.startedAt)}${lastTest.summary ? `: ${lastTest.summary}` : ""}` : "The Functional tester hasn't run them as test cases yet."}</p>
+        {tried.length > 0 && <p><strong>{o?.flowsWorked ?? 0}</strong> of <strong>{tried.length}</strong> flows tried work{o?.flowsBroken ? <>, <span className="tone-fail">{o.flowsBroken} didn't</span></> : ""}{o?.flowsUnclear ? `, ${o.flowsUnclear} unclear` : ""}</p>}
+        <p className="small muted">{lastTest ? `Functional tester: ${testerRuns.length} test run${testerRuns.length === 1 ? "" : "s"}, last ${timeAgo(lastTest.startedAt)}${lastTest.summary ? `: ${lastTest.summary}` : ""}` : "The Functional tester hasn't run them as test cases yet."}</p>
       </Cell>
+      <Specialist id="api" title="API" runs={runs} tickets={tickets} onStart={onStart}
+        empty="The server's API isn't tested yet. The API tester checks each endpoint's answers, sign-in, bad input and limits." />
       <Cell title="Automation" who={<RoleBadge role={roleOf("playwright")} small />}
         level={automation.length === 0 ? "none" : lastAuto?.status === "failed" ? "problems" : "good"}
         empty={<>No automation yet: ask the Automation engineer to write the flows that work as Playwright tests.</>}
@@ -96,25 +125,32 @@ export function Coverage({ u, runs, tickets, onStart, onTests, testsBusy }: {
             {automation.length > 0 && <Button small onClick={() => onTests(true)} busy={testsBusy === "repair"} disabled={!!testsBusy}><Wrench size={13} /> Repair tests</Button>}
           </span>
         ) : undefined}>
-        {lastAuto && <p className="small">{automation.length} work order{automation.length === 1 ? "" : "s"}, last {timeAgo(lastAuto.startedAt)}{lastAuto.summary ? `: ${lastAuto.summary}` : ""}</p>}
+        {lastAuto && <p className="small">{automation.length} test run{automation.length === 1 ? "" : "s"}, last {timeAgo(lastAuto.startedAt)}{lastAuto.summary ? `: ${lastAuto.summary}` : ""}</p>}
       </Cell>
-      <Cell title="Accessibility" who={<Open title="Accessibility auditor" />}
-        level={quality.length === 0 ? "none" : failingA11y.length || open("accessibility") ? "problems" : "good"} problems={failingA11y.length || open("accessibility")}
-        empty="No page checked yet. The Site analyst checks accessibility on each page they read.">
-        <p><strong>{quality.length}</strong> kinds of page checked, <strong>{failingA11y.length}</strong> with problems</p>
-        {failingA11y.length > 0 && <p className="small muted selectable">Most common: {topRule(failingA11y)}</p>}
-      </Cell>
-      <Cell title="Speed" who={<Open title="Performance analyst" />}
-        level={quality.length === 0 ? "none" : slow.length || open("slow_page") ? "problems" : "good"} problems={slow.length || open("slow_page")}
-        empty="No page timed yet. The Site analyst measures load speed on each page they read.">
-        <p><strong>{quality.length}</strong> kinds of page timed, <strong>{slow.length}</strong> slower than Google's "poor" line</p>
-        {slow.length > 0 && <p className="small muted selectable">{slow.slice(0, 3).map((q) => `${q.page}: ${q.slow.join(", ")}`).join(" · ")}</p>}
-      </Cell>
-      <Cell title="Visual" who={<Open title="Visual reviewer" />}
-        level={compared.length === 0 ? "none" : open("looks_different") ? "problems" : "good"} problems={open("looks_different")}
-        empty="No look compared yet. From the second visit, the Site analyst compares each page with how it looked before.">
-        <p><strong>{compared.length}</strong> kinds of page compared with the visit before{open("looks_different") ? <>, <span className="tone-fail">{open("looks_different")} look different</span></> : ""}</p>
-      </Cell>
+      </div>
+      <h2 className="section-title">Is it good to use</h2>
+      <div className="coverage-grid">
+        <Specialist id="accessibility" title="Accessibility" runs={runs} tickets={tickets} onStart={onStart}
+          empty="No screen audited yet. The Accessibility auditor checks every known screen against WCAG 2.2 A and AA."
+          extra={quality.length > 0 && <p className="small muted">Site analyst's page checks: {quality.length} kinds of page, {failingA11y.length} with problems{failingA11y.length ? ` (most common: ${topRule(failingA11y)})` : ""}</p>} />
+        <Specialist id="speed" title="Speed" runs={runs} tickets={tickets} onStart={onStart}
+          empty="No screen measured yet. The Performance analyst measures Core Web Vitals on each screen, and a light load on a test site."
+          extra={quality.length > 0 && <p className="small muted">Site analyst's page checks: {slow.length} of {quality.length} kinds of page past Google's "poor" line</p>} />
+        <Specialist id="visual" title="Visual" runs={runs} tickets={tickets} onStart={onStart}
+          empty="No picture compared yet. The Visual reviewer compares each screen at desktop and phone size with its approved picture."
+          extra={compared.length > 0 && <p className="small muted">Site analyst: {compared.length} kinds of page compared with the visit before</p>} />
+        <Specialist id="security" title="Security" runs={runs} tickets={tickets} onStart={onStart}
+          empty="Nothing read for security yet. The Security reviewer reads headers, cookies and what pages give away; probes only when you allow it." />
+      </div>
+      <h2 className="section-title">Does it work everywhere</h2>
+      <div className="coverage-grid">
+        <Specialist id="compatibility" title="Browsers" runs={runs} tickets={tickets} onStart={onStart}
+          empty="Only tried in Chrome so far. The Compatibility tester repeats what works in Edge, Firefox and Safari." />
+        <Specialist id="mobile" title="Phones and tablets" runs={runs} tickets={tickets} onStart={onStart}
+          empty="Not looked at on small screens yet. The Mobile web tester uses every screen at phone and tablet size." />
+        <Specialist id="localization" title="Languages" runs={runs} tickets={tickets} onStart={onStart}
+          empty="Only the first language read so far. The Localization tester compares German, Arabic and Japanese with it." />
+      </div>
     </div>
   );
 }
@@ -125,7 +161,7 @@ function topRule(pages: Understanding["quality"]): string {
   return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([rule, n]) => `${rule} (${n})`).join(", ");
 }
 
-/** A client's coverage in one line, for its card: discovery, functional, automation. */
+/** A client's coverage in one line, for its card: discovery, functional, automation, quality, everywhere. */
 export function CoverageStrip({ summary, runs }: { summary: ProjectSummary; runs: Run[] }) {
   const o = summary.overview;
   const mine = runs.filter((r) => r.projectId === summary.project.id);
@@ -134,7 +170,13 @@ export function CoverageStrip({ summary, runs }: { summary: ProjectSummary; runs
     { name: "Discovery", level: !o?.pages ? "none" : o.visits > 1 ? "good" : "some", says: o?.pages ? `${o.pages} pages mapped${o.visits ? ` over ${o.visits} visits` : ""}` : "Not mapped yet" },
     { name: "Functional", level: !tried ? "none" : o?.flowsBroken ? "problems" : mine.some((r) => r.agentId === "functional") ? "good" : "some", says: tried ? `${o?.flowsWorked} of ${tried} flows work` : "No flow tried yet" },
     { name: "Automation", level: mine.some((r) => r.agentId === "playwright") ? "good" : "none", says: mine.some((r) => r.agentId === "playwright") ? "Playwright tests written" : "No automation yet" },
+    group("Quality", ["accessibility", "speed", "visual", "security"], "accessibility, speed, look and security"),
+    group("Everywhere", ["compatibility", "mobile", "localization"], "other browsers, phones and languages"),
   ];
+  function group(name: string, ids: string[], what: string): { name: string; level: Level; says: string } {
+    const done = ids.filter((id) => mine.some((r) => r.agentId === id && r.status === "completed")).length;
+    return { name, level: done === 0 ? "none" : done === ids.length ? "good" : "some", says: `${done} of ${ids.length} checks done: ${what}` };
+  }
   return (
     <div className="coverage-strip" role="list" aria-label="Coverage">
       {parts.map((p) => (

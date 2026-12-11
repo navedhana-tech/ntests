@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "../icons";
 import { api } from "../api/client";
 import type { Environment, Project, ProjectInput } from "../api/types";
 import { Button, Field, Modal, Toggle } from "../components/ui";
+import { PLATFORMS } from "../words";
 
 const ENVIRONMENTS: { id: Environment; label: string; hint: string }[] = [
   { id: "local", label: "Local", hint: "Running on your machine, like http://localhost:3000" },
@@ -94,17 +95,30 @@ export function NewProjectModal({ onClose, onCreated }: { onClose: () => void; o
   };
   return (
     <Modal
-      title="New client"
+      title="New project"
       onClose={onClose}
       footer={
         <>
           {error && <span className="field-error grow">{error}</span>}
           <Button kind="ghost" onClick={onClose}>Cancel</Button>
-          <Button kind="primary" onClick={create} disabled={!ready} busy={busy}>Take on client</Button>
+          <Button kind="primary" onClick={create} disabled={!ready} busy={busy}>Create project</Button>
         </>
       }
     >
+      <div className="form">
+      <div className="field">
+        <span className="field-label">What to test</span>
+        <div className="choice-row choice-row-4">
+          {PLATFORMS.map((pl) => (
+            <button type="button" key={pl.id} className={`choice${pl.ready ? " selected" : ""}`} disabled={!pl.ready} aria-pressed={pl.ready} title={pl.hint}>
+              <strong>{pl.label}</strong>
+              <span>{pl.ready ? "Websites and web apps" : "Coming later"}</span>
+            </button>
+          ))}
+        </div>
+      </div>
       <ProjectForm value={input} onChange={setInput} />
+      </div>
     </Modal>
   );
 }

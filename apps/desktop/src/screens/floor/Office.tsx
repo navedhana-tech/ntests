@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
-import { X } from "lucide-react";
+import { X } from "../../icons";
 import { api } from "../../api/client";
 import type { Agent, Requirement, RunEvent, TestPlan } from "../../api/types";
 import { useApp } from "../../components/Shell";
@@ -101,7 +101,7 @@ function useJobs(plans: Live["plans"]): TestPlan[] {
 
 /** A staff member's sentence for a bubble, in the words the work order uses. */
 function spoken(e: RunEvent): string {
-  if (e.kind === "finding") return `I filed a ticket: ${e.text}`;
+  if (e.kind === "finding") return `I filed a bug: ${e.text}`;
   if (e.kind === "approval_needed") return "May I? I need your OK.";
   if (e.kind === "hint") return `${e.by ?? "You"}: ${e.text}`;
   if (["flow_started", "flow_result", "visit", "page_opened", "model", "journey", "experiment"].includes(e.kind)) return nowDoing(e);
@@ -158,7 +158,7 @@ export function Office({ live, now }: { live: Live; now: number }) {
   const [hidden, setHidden] = useState(typeof document !== "undefined" && document.hidden);
   const seen = useRef<Record<string, number>>({});
   const flown = useRef(new Set<string>()); // each event moves something once, however often its list is fetched again
-  const client = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed client";
+  const client = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed project";
   const managerBusy = live.plans.some((p) => p.running && p.name.startsWith("Test plan"));
 
   // Animations stop while the window is hidden: nobody is watching
@@ -224,11 +224,11 @@ export function Office({ live, now }: { live: Live; now: number }) {
       <svg className={`office${hidden ? " paused" : ""}`} viewBox={`0 0 ${W} ${H}`} role="group" aria-label="The office: one desk per staff member">
         <rect className="office-floor" x={0} y={0} width={W} height={H} rx={14} />
         {/* The wall: the bug board */}
-        <g className="office-board" role="button" tabIndex={0} aria-label={`Bug board: ${tickets} new ticket${tickets === 1 ? "" : "s"}`}
+        <g className="office-board" role="button" tabIndex={0} aria-label={`Bug board: ${tickets} new bug${tickets === 1 ? "" : "s"}`}
           onClick={() => navigate("/tickets")} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && navigate("/tickets")}>
           <rect x={BOARD.x} y={BOARD.y} width={BOARD.w} height={BOARD.h} rx={6} />
           <text x={BOARD.x + 12} y={BOARD.y + 22} className="office-label">Bug board</text>
-          <text x={BOARD.x + 12} y={BOARD.y + 44} className="office-small">{tickets} new ticket{tickets === 1 ? "" : "s"}</text>
+          <text x={BOARD.x + 12} y={BOARD.y + 44} className="office-small">{tickets} new bug{tickets === 1 ? "" : "s"}</text>
           {Array.from({ length: Math.min(tickets, 6) }, (_, n) => (
             <rect key={n} className="office-ticket" x={BOARD.x + 120 + (n % 3) * 28} y={BOARD.y + 10 + Math.floor(n / 3) * 24} width={22} height={18} rx={2} />
           ))}
@@ -255,7 +255,7 @@ export function Office({ live, now }: { live: Live; now: number }) {
           if (d.more) return <MoreDesk key={d.id} d={d} states={states} selected={selected === d.id} onOpen={() => setSelected(d.id)} onKey={onKey(d)} />;
           if (d.open) return <OpenDesk key={d.id} d={d} onOpen={() => open(d)} onKey={onKey(d)} />;
           if (d.id === MANAGER_ID) {
-            return <DeskView key={d.id} d={d} state={managerBusy ? "working" : "free"} label={`Project manager, ${managerBusy ? "following up a test plan" : "free: hand over requirements on a client's Requirements tab"}`}
+            return <DeskView key={d.id} d={d} state={managerBusy ? "working" : "free"} label={`Project manager, ${managerBusy ? "following up a test plan" : "free: hand over requirements on a project's Requirements tab"}`}
               selected={selected === d.id} onOpen={() => open(d)} onKey={onKey(d)} sub={managerBusy ? "Following up" : "Free"} />;
           }
           const s = states.get(d.id)!;

@@ -86,6 +86,27 @@ Status: **Built** works end to end now. **Next** is planned for the following it
 - Built: export a Markdown report of a project: understanding, findings, history.
 - Later: judged findings from a bug-finding agent, screenshots per step.
 
+### Release gate and the specialists (phases 4 and 5)
+- Built: a client's Release tab: each build the gate judged (`ntests gate`), Go, Go with risks or No-go, why it stops,
+  the risks it would ship with, what nobody checked, every requirement and ticket on the build. Each client card shows
+  its latest build's verdict.
+- Built: Coverage by question: does it work (discovery, functional, API, automation), is it good to use (accessibility,
+  speed, visual, security), does it work everywhere (browsers, phones and tablets, languages), each with its
+  specialist's last work order, open tickets and a button that opens the work order dialog with them picked.
+- Built: New client asks what to test: Web today; Android, iOS and Desktop app shown as coming later.
+- Next: ask the gate for a verdict from the app (needs a `judge_release` command in the backend).
+
+### One app for three kinds of user (redesign)
+- Built: "View as" Client, Project manager or Developer in the title bar, remembered. It changes what the app leads
+  with (menu order, Home, a client's tabs), never what anyone may do: every screen stays reachable.
+- Built: Home per view. Client: each site's release status, its three areas, open bugs by severity, the report.
+  Project manager: what waits on you, each test plan's progress, release readiness, the team now, what's scheduled.
+  Developer: bugs to fix across clients, work orders, the CI commands for `ntests run` and `ntests gate`.
+- Built: a client's Overview tab: the verdict, the three areas, what waits on you here, and the five steps to a release
+  with the next one as a button. Settings moved to its own tab. Tabs ordered per view.
+- Built: plainer names: Floor is the Live office (Home took its place), Lines are Pipelines, Bug board is Bugs.
+- Built: "How ntests works": the words and where each kind of user starts, on first open and from the ? button.
+
 ### CLI (same core)
 - Built: `ntests doctor`, `ntests project list|add|remove`, `ntests run <project>` (streams the same events),
   `ntests findings <project>`, `ntests report <project> [-o file]`.
@@ -124,6 +145,16 @@ notifications, save and open dialogs) wait for a Windows build to be tried, as S
 - Approvals for risky actions and pausing on a CAPTCHA.
 - Teams: shared projects, a server instead of localhost.
 
+## Words
+
+The app uses the words most testing tools use, so every kind of user reads it the same way:
+
+- **Project**: one website the team tests (was "client").
+- **Test run**: one job given to a tester (was "work order").
+- **Bug**: something a tester filed, New until you decide (was "bug ticket").
+- Pipeline, Live office, Release and Team keep their names.
+- "Client" stays only where it means the person whose site it is: the "View as: Client" switch and the client report.
+
 ## Safety rules the app keeps
 - Forms are off by default; production shows a warning and keeps forms off unless the user turns them on knowingly.
 - Secrets live only in the OS keychain and the agent's environment, never in app.db, profiles, logs or reports.
@@ -136,3 +167,7 @@ notifications, save and open dialogs) wait for a Windows build to be tried, as S
 3. Knowledge reader and the Understanding screens.
 4. Findings, triage, report export.
 5. Settings, keychain logins, polish, end-to-end check as a user on a real site.
+
+## Mascot and brand
+
+The logo is the ntests mascot, a test tube in goggles and a lab coat; each agent is the same character in its own colour, holding the tool of its trade (`src/components/Mascot.tsx`). The main mascot's teal is the app's one brand colour. The app, tray and window icons in `backend/ntests/assets` and `public/ntests.svg` are drawn from it: with `pnpm dev` running, `gallery.html?icon=256` shows one at a given size.

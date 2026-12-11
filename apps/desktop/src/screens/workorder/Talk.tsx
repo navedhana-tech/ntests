@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Monitor, Send } from "lucide-react";
+import { Monitor, Send } from "../../icons";
 import { api } from "../../api/client";
 import type { RunEvent } from "../../api/types";
 import { Button } from "../../components/ui";
@@ -39,7 +39,7 @@ export function Composer({ runId, title, onError, onSent }: { runId: string; tit
 }
 
 /** What the staff member sees: the latest page they saved a picture of. */
-export function AgentScreen({ runId, events, running }: { runId: string; events: RunEvent[]; running: boolean }) {
+export function AgentScreen({ runId, events, running, title }: { runId: string; events: RunEvent[]; running: boolean; title?: string }) {
   const shots = events.filter((e) => e.kind === "artifact" && e.artifact === "screenshot" && e.path);
   const latest = shots[shots.length - 1];
   const [src, setSrc] = useState<string>();
@@ -54,9 +54,15 @@ export function AgentScreen({ runId, events, running }: { runId: string; events:
   if (!latest) return null;
   return (
     <div className="card agent-screen">
-      <h3><Monitor size={15} /> {running ? "On their screen" : "Last on their screen"}</h3>
-      {src ? <img src={src} alt={`The page ${latest.text || ""} as the agent saw it`} /> : <div className="agent-screen-empty small muted">Loading the picture…</div>}
-      <span className="small muted mono truncate">{latest.text}</span>
+      <div className="agent-screen-head">
+        {running && <span className="live-dot" aria-hidden="true" />}
+        <h3><Monitor size={15} /> {title ?? (running ? "On their screen" : "Last on their screen")}</h3>
+        <span className="label faint">{running ? "Live" : "Saved"} · {shots.length} shot{shots.length === 1 ? "" : "s"}</span>
+      </div>
+      <div className="browser-frame">
+        <div className="browser-bar" aria-hidden="true"><i /><i /><span className="browser-url mono truncate">{latest.text || "the page"}</span></div>
+        {src ? <img src={src} alt={`The page ${latest.text || ""} as the agent saw it`} /> : <div className="agent-screen-empty small muted">Loading the picture…</div>}
+      </div>
     </div>
   );
 }

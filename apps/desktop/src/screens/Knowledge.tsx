@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
-import { ArrowRight, ChevronDown, ChevronRight, Lightbulb } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, Lightbulb } from "../icons";
 import { api } from "../api/client";
 import type { Flow, Project, Understanding } from "../api/types";
 import { Badge, Button, Empty, ErrorBox, Loading, VerdictBadge, useLoad } from "../components/ui";

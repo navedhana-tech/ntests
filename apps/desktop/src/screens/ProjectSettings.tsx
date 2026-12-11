@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { KeyRound, Lock, Mail, Plus, Trash2, X } from "lucide-react";
+import { KeyRound, Lock, Mail, Plus, Trash2, X } from "../icons";
+import { IssueTrackerCard, RolesCard } from "./clients/Roles";
 import { api } from "../api/client";
 import type { Project, ProjectInput, TestData } from "../api/types";
 import { useApp } from "../components/Shell";
@@ -123,6 +124,29 @@ function FieldValues({ value, onChange }: { value: Record<string, string>; onCha
   );
 }
 
+/** A project's test login, test inbox and fixed values, and the accounts the Site analyst met, as one tab. */
+export function TestDataTab({ project, testAccounts, onSaved }: { project: Project; testAccounts: [string, number][]; onSaved: () => void }) {
+  const { toast } = useApp();
+  const saveValues = async (fieldValues: Record<string, string>) => {
+    try {
+      await api.updateProject(project.id, { name: project.name, url: project.url, environment: project.environment, allowForms: project.allowForms, fieldValues, notes: project.notes });
+      onSaved();
+      toast("Saved", "pass");
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    }
+  };
+  return (
+    <div className="stack narrow">
+      <Logins project={project} onChanged={onSaved} />
+      <RolesCard project={project} met={testAccounts} />
+      <TestInbox project={project} />
+      <FieldValues value={project.fieldValues} onChange={saveValues} />
+      <IssueTrackerCard project={project} />
+    </div>
+  );
+}
+
 export function ProjectSettings({ project, onSaved }: { project: Project; onSaved: () => void }) {
   const { reloadProjects, toast } = useApp();
   const navigate = useNavigate();
@@ -158,19 +182,21 @@ export function ProjectSettings({ project, onSaved }: { project: Project; onSave
         <ProjectForm value={input} onChange={setInput} />
         <div className="card-foot"><span className="grow" /><Button kind="primary" onClick={() => save()} busy={busy} disabled={!input.name.trim() || !!urlProblem(input.url)}>Save changes</Button></div>
       </div>
-      <Logins project={project} onChanged={onSaved} />
-      <TestInbox project={project} />
-      <FieldValues value={input.fieldValues} onChange={(fieldValues) => { const next = { ...input, fieldValues }; setInput(next); save(next); }} />
+      <div className="card">
+        <h3><KeyRound size={15} /> Logins and test data</h3>
+        <p className="muted small">The test login, the test inbox and fixed values have their own tab now.</p>
+        <div className="card-foot"><span className="grow" /><Button onClick={() => navigate(`/p/${project.id}?tab=data`)}>Open Logins and data</Button></div>
+      </div>
       <div className="card card-danger">
-        <h3>Drop this client</h3>
-        <p className="muted small">Removes the client, its work orders, ticket decisions and saved logins.</p>
-        <div className="card-foot"><span className="grow" /><Button kind="danger" onClick={() => setDeleting(true)}><Trash2 size={14} /> Drop client</Button></div>
+        <h3>Remove this project</h3>
+        <p className="muted small">Removes the project, its test runs, bug decisions and saved logins.</p>
+        <div className="card-foot"><span className="grow" /><Button kind="danger" onClick={() => setDeleting(true)}><Trash2 size={14} /> Remove project</Button></div>
       </div>
       {deleting && (
         <Modal title={`Delete ${project.name}?`} onClose={() => setDeleting(false)} footer={<><Button kind="ghost" onClick={() => setDeleting(false)}>Cancel</Button><Button kind="danger" onClick={remove}>Delete</Button></>}>
           <div className="form">
             <p>This can't be undone.</p>
-            <Toggle checked={forgetSite} onChange={setForgetSite} label="Also forget what the team learned about this site" hint="Keep it if another client uses the same site, or you may take it on again." />
+            <Toggle checked={forgetSite} onChange={setForgetSite} label="Also forget what the team learned about this site" hint="Keep it if another project uses the same site, or you may add it again." />
           </div>
         </Modal>
       )}

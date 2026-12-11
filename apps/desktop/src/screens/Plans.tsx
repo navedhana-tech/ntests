@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { ArrowDown, ArrowUp, ListOrdered, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ListOrdered, Plus, X } from "../icons";
 import { api } from "../api/client";
-import type { Agent, FlakyCase, Plan, Project, RunOptions } from "../api/types";
+import type { Agent, Plan, Project, RunOptions } from "../api/types";
 import { useApp } from "../components/Shell";
-import { Badge, Button, Empty, ErrorBox, Field, Loading, Modal, Toggle, useLoad } from "../components/ui";
+import { Button, Empty, ErrorBox, Field, Loading, Modal, Toggle, useLoad } from "../components/ui";
 import { StepFields } from "./RunModal";
 import { roleOf } from "../words";
 import { LineCard } from "./lines/LineCard";
@@ -55,7 +55,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
     try {
       const schedule = kind === "" ? "" : kind === "hourly" ? "hourly" : `${kind} ${time}`;
       await api.savePlan({ id: plan?.id ?? "", projectId: project.id, name, steps, schedule, stopOnFailure, gate, lastStartedAt: null, createdAt: "" });
-      toast(`Saved line ${name}`, "pass");
+      toast(`Saved pipeline ${name}`, "pass");
       onSaved();
       onClose();
     } catch (e) {
@@ -68,13 +68,13 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
   return (
     <Modal
       wide
-      title={plan ? `Edit line ${plan.name}` : "New line"}
+      title={plan ? `Edit pipeline ${plan.name}` : "New pipeline"}
       onClose={onClose}
       footer={
         <>
           {error && <span className="field-error grow selectable">{error}</span>}
           <Button kind="ghost" onClick={onClose}>Cancel</Button>
-          <Button kind="primary" onClick={save} busy={busy} disabled={!name.trim() || !steps.length}>Save line</Button>
+          <Button kind="primary" onClick={save} busy={busy} disabled={!name.trim() || !steps.length}>Save pipeline</Button>
         </>
       }
     >
@@ -84,7 +84,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
         </Field>
         <div className="field">
           <span className="field-label">Stations, in order</span>
-          <span className="muted small">Each station starts when the one before is done, and the whole job shows on one work order page.</span>
+          <span className="muted small">Each station starts when the one before is done, and the whole job shows on one test run page.</span>
         </div>
         {steps.map((step, n) => (
           <div key={n} className="card plan-step">
@@ -106,7 +106,7 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
         )}
         <h3 className="form-section">When</h3>
         <div className="form-row">
-          <Field label="Schedule" hint="The line starts while ntests is open, in the tray too. For a server, call ntests plan run from cron or CI.">
+          <Field label="Schedule" hint="The pipeline starts while ntests is open, in the tray too. For a server, call ntests plan run from cron or CI.">
             <select className="input" value={kind} onChange={(e) => setKind(e.target.value)}>
               <option value="">By hand only</option>
               <option value="hourly">Every hour</option>
@@ -120,8 +120,8 @@ function PlanEditor({ project, plan, onClose, onSaved }: { project: Project; pla
             </Field>
           )}
         </div>
-        <Toggle checked={stopOnFailure} onChange={setStopOnFailure} label="Stop the line when a station fails" hint="Turned off, the next stations work anyway." />
-        <Toggle checked={gate} onChange={setGate} label="Judge the build when the line ends" hint="The release gate's Go, Go with risks or No-go on what the line ran, kept in the build history." />
+        <Toggle checked={stopOnFailure} onChange={setStopOnFailure} label="Stop the pipeline when a step fails" hint="Turned off, the next stations work anyway." />
+        <Toggle checked={gate} onChange={setGate} label="Judge the build when the pipeline ends" hint="The release gate's Go, Go with risks or No-go on what the pipeline ran, kept in the build history." />
       </div>
     </Modal>
   );
@@ -161,77 +161,16 @@ export function PlansTab({ project }: { project: Project }) {
   return (
     <div className="stack">
       <div className="toolbar">
-        <p className="muted grow">A line passes the job from one staff member to the next, like the Site analyst learning the site, then the Functional tester testing it. Start it by hand, on a schedule, or from CI with <code>ntests plan run</code>.</p>
-        <Button kind="primary" onClick={() => setEditing("new")}><Plus size={15} /> New line</Button>
+        <p className="muted grow">A pipeline passes the job from one staff member to the next, like the Site analyst learning the site, then the Functional tester testing it. Start it by hand, on a schedule, or from CI with <code>ntests plan run</code>.</p>
+        <Button kind="primary" onClick={() => setEditing("new")}><Plus size={15} /> New pipeline</Button>
       </div>
       {!data?.length ? (
-        <Empty icon={<ListOrdered size={28} />} title="No lines yet">Save the staff you put on a job together, in order, and start them with one click or every night.</Empty>
+        <Empty icon={<ListOrdered size={28} />} title="No pipelines yet">Save the staff you put on a job together, in order, and start them with one click or every night.</Empty>
       ) : data.map((plan) => (
         <LineCard key={plan.id} plan={plan} busy={busy === plan.id} confirmDelete={confirm === plan.id}
           onRun={() => run(plan)} onEdit={() => setEditing(plan)} onDelete={() => remove(plan)} />
       ))}
       {editing && <PlanEditor project={project} plan={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSaved={reload} />}
-      <Builds project={project} />
     </div>
-  );
-}
-
-const SAID: Record<string, [string, string]> = { go: ["Go", "pass"], go_with_risks: ["Go with risks", "warn"], no_go: ["No-go", "fail"] };
-
-/** The build history the gate keeps, and the flaky cases waiting for the owner's decision */
-function Builds({ project }: { project: Project }) {
-  const { toast } = useApp();
-  const builds = useLoad(() => api.releaseGates(project.id), [project.id]);
-  const flaky = useLoad(() => api.quarantine(project.id), [project.id]);
-  const decide = async (id: string, decision: FlakyCase["decision"]) => {
-    try {
-      await api.decideQuarantine(project.id, id, decision);
-      flaky.reload();
-    } catch (e) {
-      toast((e as Error).message, "fail");
-    }
-  };
-  const cases = Object.entries(flaky.data ?? {});
-  return (
-    <>
-      <h3 className="form-section">Builds</h3>
-      {!builds.data?.length ? <p className="muted">No build judged yet. Turn on "Judge the build when the line ends", or run <code>ntests gate</code>.</p> : (
-        <table className="table">
-          <thead><tr><th>Build</th><th>Verdict</th><th>Why</th><th>When</th></tr></thead>
-          <tbody>
-            {builds.data.slice(0, 20).map((v, n) => {
-              const [label, tone] = SAID[v.verdict] ?? [v.verdict, "muted"];
-              return (
-                <tr key={n}>
-                  <td className="selectable">{v.build}</td>
-                  <td><Badge tone={tone}>{label}</Badge></td>
-                  <td className="muted small">{[...v.reasons, ...v.risks].slice(0, 2).join("; ") || "Everything passed"}</td>
-                  <td className="muted small">{new Date(v.at).toLocaleString()}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-      <h3 className="form-section">Flaky cases</h3>
-      {!cases.length ? <p className="muted">None: a case that fails, then passes on its clean re-run, is listed here for you to decide on.</p> : (
-        <table className="table">
-          <thead><tr><th>Case</th><th>Your decision</th><th /></tr></thead>
-          <tbody>
-            {cases.map(([id, c]) => (
-              <tr key={id}>
-                <td className="selectable">{c.title}</td>
-                <td><Badge tone={c.decision === "quarantined" ? "warn" : c.decision === "kept" ? "pass" : "muted"}>
-                  {c.decision === "quarantined" ? "Quarantined: a risk only" : c.decision === "kept" ? "Kept: counts" : "Waiting for you"}</Badge></td>
-                <td className="row-actions">
-                  {c.decision !== "quarantined" && <Button small onClick={() => decide(id, "quarantined")}>Quarantine</Button>}
-                  {c.decision !== "kept" && <Button small onClick={() => decide(id, "kept")}>Keep counting it</Button>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </>
   );
 }

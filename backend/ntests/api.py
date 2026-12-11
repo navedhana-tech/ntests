@@ -13,7 +13,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
-from ntests import Error, agents, findings, gate, health, housekeeping, manager, paths, plans, report, runner, secrets
+from ntests import Error, agents, findings, gate, health, housekeeping, manager, outside, paths, plans, report, runner, secrets
 from ntests.events import parse_all
 from ntests.knowledge import Site
 from ntests.models import Plan, ProjectInput, RunOptions, Settings, TestData, TestPlan, from_wire, wire
@@ -292,6 +292,58 @@ def decide_quarantine(project_id='', item_id='', decision='', note='', **_):
         return gate.decide_quarantine(store, project_id, item_id, decision, note)
 
 
+def judge_build(project_id='', build='', run_id='', **_):
+    """The release gate's verdict on a build, from the runs tagged with it or the run named; kept in the build history."""
+    with _Open() as store:
+        return gate.judge(store, store.project(project_id), build, run_id=run_id)
+
+
+def baselines(project_id='', **_):
+    """The visual reviewer's changed screenshots waiting for a person's call (outside.py)."""
+    with _Open() as store:
+        return outside.baselines(store.project(project_id).id)
+
+
+def decide_baseline(project_id='', key='', allowed=False, note='', **_):
+    """Allowed, the new screenshot becomes the baseline; refused, the change stays a bug. `note` is who decided."""
+    with _Open() as store:
+        outside.decide_baseline(store.project(project_id).id, key, allowed, note)
+
+
+def issue_tracker(project_id='', **_):
+    with _Open() as store:
+        return outside.tracker(store.project(project_id).id)
+
+
+def save_issue_tracker(project_id='', kind='', repo='', site='', project_key='', email='', value=None, **_):
+    """Where the project's bugs go: a GitHub repository or a Jira project; `value` is the token, kept in the keychain."""
+    with _Open() as store:
+        return outside.save_tracker(store.project(project_id).id, kind, repo, site, project_key, email, value)
+
+
+def send_issue(project_id='', finding_id='', text='', note='', status='', **_):
+    """A person sends one bug to the tracker: `note` is its title, `text` its body, `status` its severity."""
+    with _Open() as store:
+        return outside.send_issue(store.project(project_id).id, finding_id, note, text, status)
+
+
+def roles(project_id='', **_):
+    """Each role's login fields and what its latest run signed in as it reached."""
+    with _Open() as store:
+        project = store.project(project_id)
+        return {'roles': outside.roles(project.id), 'results': outside.role_results(project.id, store.runs(project.id, 200))}
+
+
+def save_role_login(project_id='', role='', keyword='', value='', **_):
+    with _Open() as store:
+        return outside.save_role_login(store.project(project_id).id, role, keyword, value)
+
+
+def remove_role(project_id='', role='', **_):
+    with _Open() as store:
+        return outside.remove_role(store.project(project_id).id, role)
+
+
 def report_markdown(project_id='', **_):
     with _Open() as store:
         return report.markdown(store, store.project(project_id))
@@ -412,7 +464,10 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     'stop_run': stop_run,
     'resume_run': resume_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
     'list_findings': list_findings, 'triage_finding': triage_finding, 'pending_approvals': pending_approvals,
-    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'quarantine': quarantine,
+    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'judge_build': judge_build,
+    'baselines': baselines, 'decide_baseline': decide_baseline,
+    'issue_tracker': issue_tracker, 'save_issue_tracker': save_issue_tracker, 'send_issue': send_issue, 'roles': roles,
+    'save_role_login': save_role_login, 'remove_role': remove_role, 'quarantine': quarantine,
     'decide_quarantine': decide_quarantine, 'test_data': test_data, 'save_test_data': save_test_data,
     'export_report': export_report, 'data_folder': data_folder, 'notifications': notifications,
     'mark_notifications_read': mark_notifications_read, 'clear_notifications': clear_notifications, 'about': about,
@@ -422,7 +477,8 @@ COMMANDS: dict[str, Callable[..., Any]] = {
 }
 
 # The arguments a command may take, by their camelCase name, with the type each must have (None: any JSON)
-_TEXT = ('text', 'path', 'id', 'projectId', 'runId', 'findingId', 'keyword', 'value', 'status', 'note', 'imapHost', 'imapUser', 'imapPassword', 'totpSecret')
+_TEXT = ('text', 'path', 'id', 'projectId', 'runId', 'build', 'findingId', 'keyword', 'value', 'status', 'note', 'imapHost', 'imapUser', 'imapPassword', 'totpSecret',
+         'kind', 'repo', 'site', 'projectKey', 'email', 'role', 'key')
 _FLAGS = ('vision', 'forgetSite', 'enabled', 'allowed', 'quick')
 _COUNTS = ('days', 'limit', 'offset', 'imapPort')
 _SHAPES = {'input': ProjectInput, 'options': RunOptions, 'settings': Settings}

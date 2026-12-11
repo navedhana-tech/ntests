@@ -53,3 +53,43 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 46-office-job-board.jpg | The job board on the wall (phase 9): two jobs' requirements in To do, Passed and Not passed (² tried twice), and the Contractors room folding two open roles into "2 more" (fake agent) |
 | 47-office-laptop.jpg | The Office at 1024 px: the rooms on two rows and the job board on its own line, drawn at full size |
 | 48-office-stuck-off-cant-work.jpg | The Office's other states: the Site analyst stuck (quiet over a minute, red "!"), the Automation engineer off duty, a contractor that can't work ("Fix me") (fake agent) |
+| 49-clients-release-and-coverage.jpg | Clients after phases 4 and 5: the coverage strip adds Quality and Everywhere, and each card shows its latest build's verdict (demo data) |
+| 50-release-no-go.jpg | A client's Release tab: build 42 is No-go, why it stops, the risks, what nobody checked, each requirement on the build, and the builds beside it (demo data) |
+| 51-coverage-specialists.jpg | Coverage by question: does it work, is it good to use (accessibility, speed, visual, security), does it work everywhere (browsers, phones, languages), with each specialist's last work order and open tickets (demo data) |
+| 52-release-go-with-risks.jpg | An earlier build picked in the Release tab: Go with risks (demo data) |
+| 53-new-client-platforms.jpg | New client: Web, with Android, iOS and Desktop app shown as coming later |
+| 54-home-client.jpg | Redesign, Home as a client: each site led by whether it can be released, its three areas (works, good to use, everywhere), open bugs, report (demo data) |
+| 55-home-project-manager.jpg | Home as a project manager: what waits on you, each test plan's requirements as a bar, release readiness, the team now, coming up (demo data) |
+| 56-home-developer.jpg | Home as a developer: bugs to fix across clients, most severe first, the work orders, and the CI commands (demo data) |
+| 57-client-overview-light.jpg | A client's new Overview (light): release status, the three areas, what waits on you, the five steps to a release with the next one lit, open bugs (demo data) |
+| 58-client-overview-developer.jpg | The same Overview as a developer: bugs first, tabs ordered Bugs, Work orders, Site map (demo data) |
+| 59-how-ntests-works.jpg | "How ntests works": shown on first open and from the ? button, with where each kind of user starts and the words |
+| 60-projects-new-words.jpg | Projects (was Clients): each website is a project, with its new bugs and latest release verdict (demo data) |
+| 61-test-runs.jpg | Test runs (was Work orders): every job the team took on, newest first (demo data) |
+| 62-bugs-board.jpg | A project's Bugs board (was Bug tickets): New, Not a bug, Fixed (demo data) |
+| 63-restyle-home-dark.jpg | The calmer look: neutral greys, one blue accent, primary buttons in the text colour, no coloured bars (demo data) |
+| 64-restyle-overview-dark.jpg | A project's Overview in the calmer look: status dots in place of coloured top bars (demo data) |
+| 65-restyle-home-light.jpg | Home in the light theme (demo data) |
+| 66-restyle-bugs-light.jpg | The Bugs board in the light theme: severity shows on the badge only (demo data) |
+| 67-lab-home.jpg | The "Quality lab" look the person picked: deep navy, violet for the agent, teal for passing work, Sora and IBM Plex Mono, the icon rail (demo data) |
+| 68-lab-overview.jpg | A project's Overview in the Quality lab look: the No-go surface, status dots, mono labels (demo data) |
+| 69-lab-release.jpg | The Release tab: the gate's verdict large under a RELEASE GATE label (demo data) |
+| 70-lab-office-list.jpg | The Live office: the staff strip with status rings (violet working, amber needs you, teal done today), then each person (demo data) |
+| 71-lab-run.jpg | A test run: the conversation, and on the right the agent's screen in a browser frame, the brief and progress (demo data) |
+| 72-lab-home-light.jpg | Home in the light theme of the same look (demo data) |
+| 73-live-office-live-view.jpg | Live office while a test run is going: a small window onto the agent's screen, with who, what they're doing and where; it opens the test run (demo data, the fake agent's screen is a plain colour) |
+| 74-live-office-nothing-live.jpg | Live office with nothing running: "No runs live right now" (demo data) |
+| 75-vscode-home.jpg | The VS Code look the person asked for: Dark Modern greys, VS Code blue as the one accent, the activity bar with 24 px icons (demo data) |
+| 76-vscode-overview.jpg | A project's Overview in the VS Code look (demo data) |
+| 77-vscode-office-list.jpg | The Live office in the VS Code look (demo data) |
+| 78-vscode-run.jpg | A test run in the VS Code look (demo data) |
+| 79-vscode-home-light.jpg | Home in Light Modern (demo data) |
+| 80-vscode-bugs-light.jpg | The Bugs board in Light Modern (demo data) |
+| 81-titlebar-inbox.jpg | One VS Code-style title bar in place of the Windows bar and the app header: role menu, centred search, window buttons (demo data) |
+| 82-titlebar-home-light.jpg | The same title bar in Light Modern (demo data) |
+| 83-mascots.png | The ntests mascot (a test tube in goggles and a lab coat) and one per agent, each in its own colour with the tool of its trade; drawn by `apps/desktop/src/components/Mascot.tsx`, shown by `pnpm dev` at /gallery.html |
+| 84-mascot-office.jpg | The Live office with each agent's mascot (demo data) |
+| 85-mascot-team.jpg | The Team with each agent's mascot (demo data) |
+| 86-flat-office.jpg … 91-flat-office-light.jpg | Flat like VS Code (no glows or shadows), VS Code's fonts (Segoe UI, Cascadia Code or Consolas), pages using the full width at 1920 px: Live office, Overview, Team, Settings, Bugs, Live office in light (demo data) |
+| 92-judged.jpg … 97-requirements.jpg | New features: Judge a build on the Release tab, Builds and trends, the site map as coloured tiles, a bug's window with Retest and Copy as issue, Logins and data, and Word or PDF requirements (demo data) |
+| 98-look-changes.jpg … 100-send-to-github.jpg | Approve or reject changed screenshots, roles with their own logins and a GitHub or Jira tracker, and sending a bug after a confirm (demo data) |

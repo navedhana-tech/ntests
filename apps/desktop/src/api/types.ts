@@ -444,6 +444,41 @@ export interface DiskUse {
   sites: [string, number][];
 }
 
+/** The release gate's decision on one build (backend gate.py Verdict), newest first from release_gates */
+export type ReleaseCall = "go" | "go_with_risks" | "no_go";
+export interface GateItem {
+  id: string;
+  title: string;
+  status: "passed" | "failed" | "blocked" | "flaky" | "not_covered" | "inconclusive";
+  priority: string;
+  kind: string;
+  detail: string;
+  source: string;
+}
+export interface GateTicket {
+  id: string;
+  title: string;
+  severity: "critical" | "high" | "medium" | "low";
+  status: string;
+  kind: string;
+  detail: string;
+  priority: string;
+}
+export interface ReleaseVerdict {
+  projectId: string;
+  build: string;
+  verdict: ReleaseCall;
+  reasons: string[];
+  risks: string[];
+  notCovered: string[];
+  items: GateItem[];
+  tickets: GateTicket[];
+  flakyRate: number;
+  comparedWith: string;
+  sources: string[];
+  at: string;
+}
+
 /** The release gate's word on one build (backend/ntests/gate.py) */
 export interface BuildVerdict {
   projectId: string;
@@ -463,3 +498,16 @@ export interface FlakyCase {
   note: string;
   at: string;
 }
+
+/** A screenshot the visual reviewer found changed, waiting for a person's call (outside.py). Pictures are data URLs. */
+export interface BaselineChange { key: string; viewport: string; page: string; change: number; build: string; at: string; approved: string | null; candidate: string | null; }
+
+export interface SentIssue { url: string; key: string; at: string; }
+
+/** Where a project's bugs go; the token stays in the keychain. */
+export interface IssueTracker { kind: "" | "github" | "jira"; repo: string; site: string; projectKey: string; email: string; hasToken: boolean; sent: Record<string, SentIssue>; }
+
+export interface RoleResult { role: string; runId: string; status?: string; at?: string; pages: string[]; worked: number; broke: number; bugs: number; }
+
+/** Each role's login fields, and what its latest run signed in as it reached. */
+export interface Roles { roles: Record<string, string[]>; results: RoleResult[]; }

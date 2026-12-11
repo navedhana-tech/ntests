@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api/client";
+import { Mascot } from "./Mascot";
 import { roleOf, STAFF_STATES, type Role, type StaffState } from "../words";
 
 /** The light that says what a staff member is doing: a colour, and always the word too. */
@@ -15,10 +16,9 @@ export function StatusLight({ state, label }: { state: StaffState; label?: strin
 
 /** A staff member's role: its desk's icon and job title, and that it is an AI agent. */
 export function RoleBadge({ role, small }: { role: Role; small?: boolean }) {
-  const Icon = role.icon;
   return (
     <span className={`role-badge${small ? " role-badge-small" : ""}`} title={`${role.title}, ${role.desk} (AI agent)`}>
-      <span className="role-icon" aria-hidden="true"><Icon size={small ? 12 : 16} /></span>
+      <Mascot who={role.title} size={small ? 20 : 44} face={small} />
       <span className="role-title">{role.title}</span>
     </span>
   );

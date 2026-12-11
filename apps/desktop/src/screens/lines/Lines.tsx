@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { ListOrdered } from "lucide-react";
+import { ListOrdered } from "../../icons";
 import { api } from "../../api/client";
 import type { Plan } from "../../api/types";
 import { PageHeader, useApp } from "../../components/Shell";
@@ -12,7 +12,7 @@ export function Lines() {
   const { live, projects, toast, reloadProjects } = useApp();
   const navigate = useNavigate();
   const [busy, setBusy] = useState("");
-  const client = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed client";
+  const client = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed project";
   const run = async (plan: Plan) => {
     setBusy(plan.id);
     try {
@@ -27,9 +27,9 @@ export function Lines() {
   const plans = [...live.plans].sort((a, b) => client(a.projectId).localeCompare(client(b.projectId)) || a.name.localeCompare(b.name));
   return (
     <div className="page">
-      <PageHeader title="Lines" subtitle="Staff in order, passing a job along: each station starts when the one before is done. Make or change a line on its client's Lines tab." />
+      <PageHeader title="Pipelines" subtitle="Testers in order, passing a job along: each step starts when the one before is done. Make or change one on its project's Pipelines tab." />
       {plans.length === 0 ? (
-        <Empty icon={<ListOrdered size={28} />} title="No lines yet">A client's Lines tab saves the staff you put on a job together, in order, to start with one click or on a schedule.</Empty>
+        <Empty icon={<ListOrdered size={28} />} title="No pipelines yet">A project's Pipelines tab saves the staff you put on a job together, in order, to start with one click or on a schedule.</Empty>
       ) : (
         <div className="stack">
           {plans.map((plan) => (

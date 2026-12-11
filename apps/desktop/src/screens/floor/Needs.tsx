@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { Bug, CheckCheck, ShieldAlert, Wrench, XCircle } from "lucide-react";
+import { Bug, CheckCheck, ShieldAlert, Wrench, XCircle } from "../../icons";
 import { useApp } from "../../components/Shell";
 import { useRole } from "../../components/staff";
 import { Button } from "../../components/ui";
@@ -13,7 +13,7 @@ function AskRow({ need }: { need: Extract<Need, { kind: "ask" }> }) {
   const navigate = useNavigate();
   const role = useRole();
   const [busy, setBusy] = useState(false);
-  const client = projects.find((p) => p.project.id === need.run.projectId)?.project.name ?? "a client";
+  const client = projects.find((p) => p.project.id === need.run.projectId)?.project.name ?? "a project";
   const answer = async (allowed: boolean) => {
     setBusy(true);
     try {
@@ -44,7 +44,7 @@ export function NeedRow({ need }: { need: Need }) {
   const { projects } = useApp();
   const navigate = useNavigate();
   const role = useRole();
-  const client = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed client";
+  const client = (id: string) => projects.find((p) => p.project.id === id)?.project.name ?? "a removed project";
   const row = (icon: ReactNode, text: ReactNode, action: string, to: string, tone = "") => (
     <li className={`need${tone ? ` need-${tone}` : ""}`}>
       {icon}
@@ -56,14 +56,14 @@ export function NeedRow({ need }: { need: Need }) {
     case "ask": return <AskRow need={need} />;
     case "regression": return row(<XCircle size={16} className="tone-fail" />,
       <>Regression on <strong>{client(need.projectId)}</strong>: <span className="selectable">"{need.finding.title.replace(/^Worked before, broken now:\s*/i, "")}"</span> broke{need.finding.agent && <span className="muted"> · found by the {role(need.finding.agent).title}</span>}</>,
-      "Open ticket", `/p/${need.projectId}?tab=tickets`, "fail");
+      "Open bug", `/p/${need.projectId}?tab=tickets`, "fail");
     case "tickets": return row(<Bug size={16} className="tone-info" />,
-      <>{need.count} new bug ticket{need.count === 1 ? "" : "s"} on <strong>{client(need.projectId)}</strong></>,
+      <>{need.count} new bug{need.count === 1 ? "" : "s"} on <strong>{client(need.projectId)}</strong></>,
       "Review", `/p/${need.projectId}?tab=tickets`);
     case "all_tickets": return row(<Bug size={16} className="tone-info" />,
-      <>{need.count} new bug ticket{need.count === 1 ? "" : "s"} on {need.clients} clients</>, "See which", "/inbox");
+      <>{need.count} new bug{need.count === 1 ? "" : "s"} on {need.clients} projects</>, "See which", "/inbox");
     case "failed": return row(<XCircle size={16} className="tone-fail" />,
-      <>The {role(need.run.agentId).title}'s work order on <strong>{client(need.run.projectId)}</strong> failed{need.run.summary && <>: <span className="selectable">{need.run.summary}</span></>}</>,
+      <>The {role(need.run.agentId).title}'s test run on <strong>{client(need.run.projectId)}</strong> failed{need.run.summary && <>: <span className="selectable">{need.run.summary}</span></>}</>,
       "Open", `/runs/${need.run.id}`, "fail");
     case "cant_work": {
       const check = need.agent.checks.find((c) => !c.ok);

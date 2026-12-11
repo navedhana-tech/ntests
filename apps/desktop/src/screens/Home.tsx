@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../api/client";
-import { ArrowRight, CheckCircle2, Globe, Play, Plus, Settings2, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, Globe, Play, Plus, Settings2, XCircle } from "../icons";
 import { PageHeader, useApp } from "../components/Shell";
 import { Badge, Button, RunStatusBadge, timeAgo } from "../components/ui";
 import type { ProjectSummary } from "../api/types";
 import { CoverageStrip } from "./clients/Coverage";
+import { LatestRelease } from "./clients/Release";
 
 export function SetupCard() {
   const { health } = useApp();
@@ -17,7 +18,7 @@ export function SetupCard() {
       <div className="card-row">
         <Settings2 size={18} />
         <div className="grow">
-          <h3>Finish setting up before the first work order</h3>
+          <h3>Finish setting up before the first test run</h3>
           <p className="muted">Your team works from the agents folder, with its Python.</p>
           <ul className="check-list">
             {(health ? problems : [{ name: "Backend", detail: "Not answering", fix: "" }]).map((c) => (
@@ -31,8 +32,8 @@ export function SetupCard() {
   );
 }
 
-/** The first-run wizard: each thing the team needs, checked live, with what to do; then the first client */
-function Welcome() {
+/** The first-run wizard: each thing the team needs, checked live, with what to do; then the first project */
+export function Welcome() {
   const { openNewProject, health, reloadHealth, toast } = useApp();
   const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
@@ -52,7 +53,7 @@ function Welcome() {
   return (
     <div className="welcome">
       <h2>Your own testing company, staffed by AI agents</h2>
-      <p className="muted">Each site you test is a client. Your team explores it like senior QA engineers: they work out what each page is for, try its features properly and on purpose wrongly, file what breaks, and keep what they learn for next time.</p>
+      <p className="muted">Each site you test is a project. Your team explores it like senior QA engineers: they work out what each page is for, try its features properly and on purpose wrongly, file what breaks, and keep what they learn for next time.</p>
       <ol className="steps">
         <li className={health?.ready ? "done" : ""}>
           <span className="step-num">{health?.ready ? <CheckCircle2 size={16} /> : 1}</span>
@@ -77,7 +78,7 @@ function Welcome() {
         </li>
         <li>
           <span className="step-num">2</span>
-          <div><strong>Take on a client</strong><p className="muted">Give the address of a local, staging or live site you build.</p></div>
+          <div><strong>Add a project</strong><p className="muted">Give the address of a local, staging or live site you build.</p></div>
         </li>
         <li>
           <span className="step-num">3</span>
@@ -85,10 +86,10 @@ function Welcome() {
         </li>
         <li>
           <span className="step-num">4</span>
-          <div><strong>Decide on their bug tickets</strong><p className="muted">Review flows that broke, decide which tickets are bugs, and hand over a client report.</p></div>
+          <div><strong>Decide on their bugs</strong><p className="muted">Review flows that broke, decide which are real bugs, and hand over a client report.</p></div>
         </li>
       </ol>
-      <Button kind="primary" onClick={openNewProject} disabled={!health?.ready}><Plus size={15} /> Take on your first client</Button>
+      <Button kind="primary" onClick={openNewProject} disabled={!health?.ready}><Plus size={15} /> Create your first project</Button>
     </div>
   );
 }
@@ -112,15 +113,16 @@ function ProjectCard({ summary }: { summary: ProjectSummary }) {
           <span><strong>{overview.pages}</strong> pages</span>
           <span className="tone-pass"><strong>{overview.flowsWorked}</strong> work</span>
           <span className={overview.flowsBroken ? "tone-fail" : ""}><strong>{overview.flowsBroken}</strong> did not</span>
-          <span className={openFindings ? "tone-fail" : ""}><strong>{openFindings}</strong> new tickets</span>
+          <span className={openFindings ? "tone-fail" : ""}><strong>{openFindings}</strong> new bugs</span>
         </div>
       ) : (
-        <p className="muted small">Nobody has visited yet. Give the team a work order to learn it.</p>
+        <p className="muted small">Nobody has visited yet. Give the team a test run to learn it.</p>
       )}
       <CoverageStrip summary={summary} runs={live.runs ?? []} />
       <div className="card-foot">
-        {running ? <RunStatusBadge status="running" /> : lastRun ? <><RunStatusBadge status={lastRun.status} /><span className="muted small">{timeAgo(lastRun.endedAt ?? lastRun.startedAt)}</span></> : <span className="muted small">No work orders yet</span>}
+        {running ? <RunStatusBadge status="running" /> : lastRun ? <><RunStatusBadge status={lastRun.status} /><span className="muted small">{timeAgo(lastRun.endedAt ?? lastRun.startedAt)}</span></> : <span className="muted small">No test runs yet</span>}
         <span className="grow" />
+        <LatestRelease projectId={project.id} />
         <ArrowRight size={15} className="muted" />
       </div>
     </button>
@@ -128,14 +130,15 @@ function ProjectCard({ summary }: { summary: ProjectSummary }) {
 }
 
 export function Home() {
-  const { projects, openNewProject } = useApp();
+  const { projects, openNewProject, viewAs } = useApp();
+  const client = viewAs === "client";
   const running = projects.filter((p) => p.running);
   return (
     <div className="page">
       <PageHeader
-        title="Clients"
-        subtitle="Each client is one website your team learns and tests."
-        actions={projects.length > 0 && <Button kind="primary" onClick={openNewProject}><Plus size={15} /> New client</Button>}
+        title={client ? "Your projects" : "Projects"}
+        subtitle={client ? "Each website the testing team works on for you." : "Each project is one website your team learns and tests."}
+        actions={projects.length > 0 && !client && <Button kind="primary" onClick={openNewProject}><Plus size={15} /> New project</Button>}
       />
       <SetupCard />
       {running.length > 0 && (
