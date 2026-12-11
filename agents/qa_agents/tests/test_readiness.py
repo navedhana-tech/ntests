@@ -16,6 +16,10 @@ def test_a_kind_passes_only_on_its_last_three_rounds_at_the_bar_without_false_al
     assert readiness.rounds('Visual', [false, *good], score, 2, 'w')[1]
     # a round that scored another kind only is not this kind's round
     assert not readiness.rounds('Visual', [*good[:2], {'scores': {'speed': {}}}], score, 2, 'w')[1]
+    # a label run twice is one round, held to its worse run
+    again = {'label': 'r2', 'scores': {'visual': {'found': 1, 'planted': 2, 'false_alarms': 0}}}
+    assert not readiness.rounds('Visual', [*good, again], score, 2, 'w')[1]
+    assert readiness.rounds('Visual', [*good, good[2]], score, 2, 'w')[1]
 
 
 def test_functional_rounds_are_told_apart_by_site_and_first_visit():

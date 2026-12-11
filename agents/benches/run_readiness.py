@@ -41,7 +41,14 @@ def history(name: str) -> list[dict]:
 
 def rounds(what: str, records: list[dict], score: Callable[[dict], tuple[int, int, int] | None], bar: int, where: str) -> Line:
     """The latest ROUNDS records that score this kind: each found >= bar with 0 false alarms."""
-    scored = [(r.get('label') or r.get('at', '')[:16], s) for r in records if (s := score(r)) is not None][-ROUNDS:]
+    # A label run twice is one round, held to its worse run
+    by_label: dict[str, tuple[int, int, int]] = {}
+    for i, r in enumerate(records):
+        if (s := score(r)) is not None:
+            label = r.get('label') or r.get('at') or f'#{i + 1}'
+            old = by_label.pop(label, s)
+            by_label[label] = (min(old[0], s[0]), s[1], max(old[2], s[2]))
+    scored = list(by_label.items())[-ROUNDS:]
     shown = '; '.join(f'{label}: {found}/{planted}, {false} false' for label, (found, planted, false) in scored)
     if len(scored) < ROUNDS:
         return what, False, f'{len(scored)} of {ROUNDS} rounds run ({shown or "none"}) in {where}'
