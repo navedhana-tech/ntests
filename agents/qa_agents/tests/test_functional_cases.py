@@ -111,3 +111,40 @@ def test_the_cases_are_drafted_as_a_specification_and_results_fill_it_in(tmp_pat
     )
     report = write_report(cases, package, tmp_path / 'report.html', 'http://x/', [failed]).read_text(encoding='utf-8')
     assert 'Test report' in report and 'Severity: <b>Critical</b>' in report and 'HTTP 500 http://x/api/bookings' in report
+
+
+def test_a_page_whose_address_carries_what_a_form_was_given_runs_that_form_first():
+    """A confirm page at ?email=the address just signed up with: the old address leads to an account already confirmed."""
+    from typing import ClassVar
+
+    from qa_agents.functional.cases import _Knowledge
+
+    flows = [
+        {'id': 'signup', 'page': '/signup', 'intent': 'normal', 'steps': [{'component': 'email@create'}, {'component': 'create'}]},
+        {'id': 'confirm', 'page': '/signup/confirm', 'intent': 'normal', 'steps': [{'component': 'confirm'}]},
+        {'id': 'search', 'page': '/results', 'intent': 'normal', 'steps': [{'component': 'go'}]},
+    ]
+    files = {
+        'behaviour/flows.json': flows, 'behaviour/workflows.json': [], 'behaviour/operations.json': [],
+        'evidence/observations.json': [{'flow': 'signup', 'verdict': 'worked', 'reply': [], 'typed': {}}],
+        'structure/routes.json': [{'route': '/signup/confirm', 'url': 'http://x/signup/confirm?email=a%40example.com'},
+                                  {'route': '/results', 'url': 'http://x/results'}],
+        'application_data/data_flow.json': [{'field': 'email@create', 'from_page': '/signup', 'to_page': '/signup/confirm', 'seen': 3},
+                                            {'field': 'email@create', 'from_page': '/signup', 'to_page': '/results', 'seen': 1}],
+    }
+
+    class Package:
+        manifest: ClassVar = {'files': list(files)}
+
+        def read(self, name):
+            return files[name]
+
+        def claims(self):
+            return []
+
+        def pages(self):
+            return []
+
+    k = _Knowledge(Package())
+    assert k.setup_for('confirm') == ['signup']
+    assert k.setup_for('search') == [], 'an address with no query carries nothing a form was given'
