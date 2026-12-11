@@ -147,8 +147,6 @@ def test_a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process(tmp_pat
     updates = queue.Queue()
     run = runner.start(store, db, project, options, updates.put)
     assert run.status == 'running'
-    with pytest.raises(Error):
-        runner.start(store, db, project, options, lambda u: None)  # one run per site at a time
     visits, ended = 0, None
     while ended is None:
         update = updates.get(timeout=60)
@@ -190,6 +188,9 @@ def test_a_run_is_followed_to_its_end_and_a_stopped_run_ends_its_process(tmp_pat
 
     monkeypatch.setenv('NTESTS_FAKE_DELAY', '1')
     slow = runner.start(store, db, project, options, lambda u: None)
+    # One run per site at a time: asked of this slow one, as a fast run may already have ended
+    with pytest.raises(Error):
+        runner.start(store, db, project, options, lambda u: None)
     time.sleep(0.8)
     assert runner.stop(store, slow.id).status == 'stopped'
     time.sleep(1.5)
