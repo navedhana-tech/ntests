@@ -206,7 +206,7 @@ class HeartbeatIn(BaseModel):
     app_version: str = Field(max_length=40, pattern=r'^[0-9A-Za-z.+-]+$')
     engine_version: str = Field(max_length=40, pattern=r'^[0-9A-Za-z.+-]+$')
     agents_version: str = Field(max_length=40, pattern=r'^[0-9A-Za-z.+-]+$')
-    os: str = Field(max_length=100)
+    os: str = Field(max_length=100, pattern=r'^[\w .()+,-]+$')
     model_up: bool
     disk_free_gb: float = Field(ge=0, le=1_000_000)
     runs_24h: int = Field(ge=0, le=1_000_000)

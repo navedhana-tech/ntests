@@ -49,6 +49,7 @@ def test_heartbeat_takes_only_allow_listed_fields(world):
     leaked = pc.heartbeat(last_url='https://intranet.acme.io/payroll')
     assert leaked.status_code == 422
     assert pc.heartbeat(app_version='1.0 /home/user/secret').status_code == 422
+    assert pc.heartbeat(os='Windows https://intranet.acme.io/x').status_code == 422
     device = world['acme_admin'].http.get('/api/admin/devices').json()[0]
     assert device['online'] and device['app_version'] == '1.0.0-rc.1' and device['runs_24h'] == 4
 
