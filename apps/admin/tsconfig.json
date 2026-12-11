@@ -13,7 +13,11 @@
     "noEmit": true,
     "isolatedModules": true,
     "types": ["vite/client"],
-    "paths": { "@ntests/contracts": ["../../packages/contracts/api.ts"] }
+    "paths": {
+      "@ntests/contracts": ["../../packages/contracts/api.ts"],
+      "@ntests/ui": ["../../packages/ui/src/index.ts"],
+      "*": ["./node_modules/@types/*", "./node_modules/*"]
+    }
   },
-  "include": ["src", "../../packages/contracts/api.ts"]
+  "include": ["src", "../../packages/contracts/api.ts", "../../packages/ui/src"]
 }

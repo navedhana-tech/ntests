@@ -2,7 +2,7 @@ import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../api";
-import { Mascot } from "../components/Mascot";
+import { Mascot } from "@ntests/ui";
 import { ErrorBanner, errorText } from "../components/ui";
 import { useSession } from "../session";
 

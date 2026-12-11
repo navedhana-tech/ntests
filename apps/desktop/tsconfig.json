@@ -18,8 +18,14 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+
+    /* The shared brand (packages/ui) is compiled from source; its imports of react resolve to this app's copy */
+    "paths": {
+      "@ntests/ui": ["../../packages/ui/src/index.ts"],
+      "*": ["./node_modules/@types/*", "./node_modules/*"]
+    }
   },
-  "include": ["src"],
+  "include": ["src", "../../packages/ui/src"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

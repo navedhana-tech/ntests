@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { api, ApiError } from "../api";
-import { Mascot } from "../components/Mascot";
+import { Mascot } from "@ntests/ui";
 import { ErrorBanner, errorText } from "../components/ui";
 import { useSession } from "../session";
 
