@@ -1,4 +1,8 @@
-from ntests.desktop import on_screen
+import pytest
+
+pytest.importorskip("webview")  # the desktop window's package, not installed where only the backend is tested
+
+from ntests.desktop import on_screen  # noqa: E402
 
 AREA = (0, 0, 1920, 1080)
 
