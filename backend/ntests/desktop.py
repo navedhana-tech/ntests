@@ -23,7 +23,7 @@ from typing import Any
 
 import webview
 
-from ntests import account, paths, runner
+from ntests import paths, runner
 from ntests.runner import Ended
 from ntests.server import Backend
 from ntests.store import Store
@@ -214,7 +214,6 @@ class App:
         finally:
             store.close()
         self.backend.start()  # scheduled plans start while the app is open, in the tray too
-        account.start_background()  # heartbeat and licence check, only once signed in to an ntests server
         _lock_file().write_text(json.dumps({'pid': os.getpid(), 'port': self.backend.port, 'token': self.backend.token}), encoding='utf-8')
         self.open()
         self.start_tray()

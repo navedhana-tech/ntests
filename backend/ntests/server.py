@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from ntests import Error, api, paths, plans
+from ntests import Error, account, api, paths, plans
 from ntests.runner import Update, update_wire
 
 # Windows can map these from its registry to the wrong types, which a browser then refuses to run
@@ -77,6 +77,7 @@ class Backend:
         """Serves in the background; scheduled plans start while it runs."""
         if scheduler:
             plans.run_scheduler(paths.app_db(), self.publish)
+            account.start_background()  # heartbeat and licence check, only once signed in to an ntests server
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def stop(self) -> None:

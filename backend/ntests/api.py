@@ -470,6 +470,10 @@ def account_finish_sign_in(**_):
     return account.finish_sign_in()
 
 
+def account_cancel_sign_in(**_):
+    account.cancel_sign_in()
+
+
 def account_sync(**_):
     with _Open() as store:
         return account.sync_now(store)
@@ -482,7 +486,7 @@ def account_sign_out(**_):
 
 COMMANDS: dict[str, Callable[..., Any]] = {
     'account_status': account_status, 'account_start_sign_in': account_start_sign_in, 'account_finish_sign_in': account_finish_sign_in,
-    'account_sync': account_sync, 'account_sign_out': account_sign_out,
+    'account_cancel_sign_in': account_cancel_sign_in, 'account_sync': account_sync, 'account_sign_out': account_sign_out,
     'health': health_check, 'start_model': start_model, 'get_settings': get_settings, 'save_settings': save_settings,
     'list_projects': list_projects, 'get_project': get_project, 'create_project': create_project, 'update_project': update_project,
     'delete_project': delete_project, 'save_login': save_login, 'remove_login': remove_login, 'start_run': start_run,

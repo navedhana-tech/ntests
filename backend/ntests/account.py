@@ -6,8 +6,9 @@ data, a login or a file path. What comes down is a licence signed by the server,
 key, which is pinned at sign-in so a server swapped in later can't hand out its own.
 
 Where things are kept:
-- `<data>/account.json`: the server address, this PC's device and org ids, the pinned key, the last licence and config.
-- The OS keychain (secrets.py): the device's private key and the refresh token. Never written to a file.
+- `<data>/account.json`: the server address, this PC's device and org ids, the last licence and config.
+- The OS keychain (secrets.py): the device's private key, the refresh token, and the server key pinned at sign-in (kept
+  out of the editable file, so a licence can't be faked by swapping in another key). Never written to a file.
 - Memory only: the access token (an hour) and a sign-in's device code (ten minutes).
 
 Sign-in is the OAuth device flow: `start_sign_in` gives a code the person approves on the website, and the screens call
@@ -26,7 +27,9 @@ import shutil
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -38,7 +41,7 @@ HEARTBEAT_SECONDS = 900
 TIMEOUT = 15
 # The keychain entries, kept like a project's logins under an id no project has
 _KEYCHAIN = '~account'
-_DEVICE_KEY, _REFRESH = 'device key', 'refresh token'
+_DEVICE_KEY, _REFRESH, _SERVER_KEY = 'device key', 'refresh token', 'server key'
 
 _lock = threading.RLock()
 _pending: dict[str, Any] = {}  # the sign-in being approved: device_code, user_code, server, expires_at, interval
@@ -61,10 +64,19 @@ def _state() -> dict[str, Any]:
 
 def _save(state: dict[str, Any]) -> None:
     f = _state_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_suffix('.tmp')
-    tmp.write_text(json.dumps(state, indent=2), encoding='utf-8')
-    os.replace(tmp, f)
+    with _lock:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name(f'account.{uuid.uuid4().hex}.tmp')
+        tmp.write_text(json.dumps(state, indent=2), encoding='utf-8')
+        os.replace(tmp, f)
+
+
+def _note(device_id: str | None, **fields: Any) -> None:
+    """Adds fields to account.json, unless the PC signed out (or in as another device) meanwhile."""
+    with _lock:
+        state = _state()
+        if state.get('device_id') and state.get('device_id') == device_id:
+            _save({**state, **fields})
 
 
 def _b64(raw: bytes) -> str:
@@ -101,7 +113,8 @@ def check_server(url: str) -> str:
     """The server address, cleaned; https only, except on this PC for development."""
     url = url.strip().rstrip('/')
     host = paths.host_of(url)
-    if not host or not url.startswith(('https://', 'http://')):
+    parts = urllib.parse.urlsplit(url)
+    if not host or not url.startswith(('https://', 'http://')) or parts.query or parts.fragment or '#' in url:
         raise Error('invalid', 'Enter the server address, like https://ntests.example.com')
     if url.startswith('http://') and host not in ('localhost', '127.0.0.1', '::1'):
         raise Error('invalid', 'The server address must start with https:// (plain http only works for a server on this PC)')
@@ -163,8 +176,20 @@ def start_sign_in(server: str, name: str | None = None) -> dict[str, Any]:
         _pending.clear()
         _pending.update(server=server, device_code=got['device_code'], user_code=got['user_code'], interval=got.get('interval', 5),
                         expires_at=time.monotonic() + got['expires_in'], server_key=keys['public_key'])
-    return {'userCode': got['user_code'], 'verificationUri': f"{got['verification_uri']}?code={got['user_code']}", 'expiresIn': got['expires_in'],
+        _pending['verification_uri'] = _with_code(got['verification_uri'], got['user_code'])
+    return {'userCode': got['user_code'], 'verificationUri': _pending['verification_uri'], 'expiresIn': got['expires_in'],
             'interval': got.get('interval', 5)}
+
+
+def _with_code(uri: str, code: str) -> str:
+    parts = urllib.parse.urlsplit(uri)
+    query = [*urllib.parse.parse_qsl(parts.query), ('code', code)]
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+
+
+def cancel_sign_in() -> None:
+    with _lock:
+        _pending.clear()
 
 
 def finish_sign_in() -> dict[str, Any]:
@@ -178,19 +203,25 @@ def finish_sign_in() -> dict[str, Any]:
         pending = dict(_pending)
     try:
         _, tokens, _ = _call(pending['server'], 'POST', '/v1/device/token', {'device_code': pending['device_code']})
+    except Error as e:
+        if e.code == 'not_ready':  # a network blip: keep the code and ask again next time
+            return {'status': 'pending'}
+        raise
     except _Http as e:
         error = e.body.get('detail', {}).get('error') if isinstance(e.body, dict) and isinstance(e.body.get('detail'), dict) else None
-        if error == 'authorization_pending':
+        if error in ('authorization_pending', 'slow_down') or e.status == 429 or e.status >= 500:
             return {'status': 'pending'}
         with _lock:
             _pending.clear()
         return {'status': 'denied' if error == 'access_denied' else 'expired'}
     with _lock:
+        if _pending.get('device_code') != pending['device_code']:
+            return {'status': 'none'}  # cancelled while this poll was out
         _pending.clear()
         secrets.save(_KEYCHAIN, _REFRESH, tokens['refresh_token'])
+        secrets.save(_KEYCHAIN, _SERVER_KEY, pending['server_key'])
         _access.update(token=tokens['access_token'], expires_at=time.monotonic() + tokens['expires_in'] - 60)
-        _save({'server': pending['server'], 'device_id': tokens['device_id'], 'org_id': tokens['org_id'],
-               'server_key': pending['server_key'], 'signed_in_at': _now()})
+        _save({'server': pending['server'], 'device_id': tokens['device_id'], 'org_id': tokens['org_id'], 'signed_in_at': _now()})
     with contextlib.suppress(Error):
         sync_now()
     return {'status': 'signed_in'}
@@ -215,6 +246,8 @@ def _forget(message: str | None = None) -> None:
             secrets.delete(_KEYCHAIN, _REFRESH)
         with contextlib.suppress(Error):
             secrets.delete(_KEYCHAIN, _DEVICE_KEY)  # a new sign-in is a new device, with a new key
+        with contextlib.suppress(Error):
+            secrets.delete(_KEYCHAIN, _SERVER_KEY)
         state = _state()
         if message:
             _save({'server': state.get('server', ''), 'signed_out': message})
@@ -286,10 +319,19 @@ def verify_licence(token: str, server_key: str) -> dict[str, Any] | None:
         return None
 
 
+def _server_key() -> str:
+    with contextlib.suppress(Error):
+        return secrets.read(_KEYCHAIN, _SERVER_KEY) or ''
+    return ''
+
+
 def licence_state(state: dict[str, Any], at: float | None = None) -> dict[str, Any]:
-    """What the licence allows now: active until it expires, then the offline grace, then nothing."""
+    """What the licence allows now: active until it expires, then the offline grace, then nothing. Only a licence the
+    pinned server key signed for this PC and its org counts, so one copied from another PC's file does not."""
     at = time.time() if at is None else at
-    claims = verify_licence(state.get('licence', ''), state.get('server_key', '')) if state.get('licence') else None
+    claims = verify_licence(state.get('licence', ''), _server_key()) if state.get('licence') and state.get('device_id') else None
+    if claims and (claims.get('dev') != state.get('device_id') or claims.get('org') != state.get('org_id')):
+        claims = None
     if not claims or not claims.get('plan'):
         return {'state': 'none', 'plan': None, 'features': [], 'until': None}
     grace_end = claims['exp'] + claims.get('grace_days', 0) * 86400
@@ -300,9 +342,10 @@ def licence_state(state: dict[str, Any], at: float | None = None) -> dict[str, A
 
 def sync_now(store: Store | None = None) -> dict[str, Any]:
     """One heartbeat and one config check. Raises Error('not_ready') when the server can't be reached; the licence kept
-    from last time still counts, within its grace."""
+    from last time still counts, within its grace. Every failure is kept for Settings to show."""
     state = _state()
-    if not state.get('device_id'):
+    device = state.get('device_id')
+    if not device:
         return status()
     own = store is None
     store = store or Store.open_default()
@@ -317,21 +360,17 @@ def sync_now(store: Store | None = None) -> dict[str, Any]:
         except _Http as e:
             if e.status == 401:
                 _access.clear()
-            _save({**_state(), 'last_error': _detail(e), 'last_try': _now()})
             raise Error('invalid', _detail(e)) from e
-        state = _state()
+        fields: dict[str, Any] = {}
         if code == 200 and config:
-            if verify_licence(config['licence'], state['server_key']) is None:
-                _save({**state, 'last_error': 'The licence from the server is not signed by the key pinned at sign-in', 'last_try': _now()})
+            if verify_licence(config['licence'], _server_key()) is None:
                 raise Error('invalid', 'The licence from the server is not signed by the key pinned at sign-in')
-            state.update(licence=config['licence'], flags=config.get('flags', {}), results_sync=config.get('results_sync', False),
-                         update_channel=config.get('update_channel', 'stable'), etag=headers.get('ETag') or headers.get('etag'))
-        state.update(last_sync=_now(), last_error=None, last_try=_now())
-        _save(state)
+            fields.update(licence=config['licence'], flags=config.get('flags', {}), results_sync=config.get('results_sync', False),
+                          update_channel=config.get('update_channel', 'stable'), etag=headers.get('ETag') or headers.get('etag'))
+        _note(device, **fields, last_sync=_now(), last_error=None, last_try=_now())
         return status()
     except Error as e:
-        if e.code == 'not_ready':
-            _save({**_state(), 'last_error': 'The server could not be reached', 'last_try': _now()})
+        _note(device, last_error='The server could not be reached' if e.code == 'not_ready' else e.message, last_try=_now())
         raise
     finally:
         if own:
@@ -341,7 +380,8 @@ def sync_now(store: Store | None = None) -> dict[str, Any]:
 def status() -> dict[str, Any]:
     state = _state()
     with _lock:
-        pending = {'userCode': _pending['user_code']} if _pending else None
+        pending = ({'userCode': _pending['user_code'], 'verificationUri': _pending.get('verification_uri', ''), 'interval': _pending['interval']}
+                   if _pending else None)
     return {
         'server': state.get('server', os.environ.get('NTESTS_SERVER_URL', '')),
         'signedIn': bool(state.get('device_id')),

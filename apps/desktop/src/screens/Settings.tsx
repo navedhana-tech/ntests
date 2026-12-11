@@ -140,6 +140,9 @@ function AccountCard() {
 
   useEffect(() => {
     if (status.data && !server) setServer(status.data.server);
+    // A sign-in started before leaving Settings goes on: show its code again and keep asking.
+    const p = status.data?.pending;
+    if (p && !start) setStart({ userCode: p.userCode, verificationUri: p.verificationUri, interval: p.interval, expiresIn: 0 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status.data]);
 
@@ -154,6 +157,11 @@ function AccountCard() {
         if (stopped) return;
         if (s === "pending") {
           timer = setTimeout(poll, Math.max(2, start.interval) * 1000);
+          return;
+        }
+        if (s === "none") {
+          setStart(null);
+          status.reload();
           return;
         }
         setStart(null);
@@ -220,7 +228,7 @@ function AccountCard() {
             <span className="mono selectable" style={{ fontSize: 22, letterSpacing: 2 }}>{start.userCode}</span>
             <Button small kind="ghost" onClick={() => copyCode(start.userCode)}><Copy size={13} /> Copy</Button>
             <Button small kind="ghost" onClick={() => desktop.openUrl(start.verificationUri)}>Open the page again</Button>
-            <Button small kind="ghost" onClick={() => setStart(null)}>Cancel</Button>
+            <Button small kind="ghost" onClick={() => { setStart(null); void api.accountCancelSignIn().catch(() => undefined); }}>Cancel</Button>
           </div>
         </>
       ) : a.signedIn ? (

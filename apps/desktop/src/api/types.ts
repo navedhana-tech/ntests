@@ -524,7 +524,7 @@ export interface AccountStatus {
   lastSync: string | null;
   lastError: string | null;
   signedOut: string | null;
-  pending: { userCode: string } | null;
+  pending: { userCode: string; verificationUri: string; interval: number } | null;
 }
 
 export interface SignInStart { userCode: string; verificationUri: string; expiresIn: number; interval: number }

@@ -93,6 +93,7 @@ export const api = {
   accountStatus: () => call<AccountStatus>("account_status"),
   accountStartSignIn: (server: string) => call<SignInStart>("account_start_sign_in", { server }),
   accountFinishSignIn: () => call<{ status: "pending" | "signed_in" | "denied" | "expired" | "none" }>("account_finish_sign_in"),
+  accountCancelSignIn: () => call<void>("account_cancel_sign_in"),
   accountSync: () => call<AccountStatus>("account_sync"),
   accountSignOut: () => call<AccountStatus>("account_sign_out"),
   health: () => call<Health>("health"),

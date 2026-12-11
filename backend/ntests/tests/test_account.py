@@ -40,6 +40,7 @@ class FakeServer:
         self.refreshes: list[dict] = []
         self.signed_out = False
         self.revoked = False
+        self.token_fails = 0
         self.device_public = ''
         self.licence_exp = time.time() + 30 * 86400
         self.sign_with: Ed25519PrivateKey | None = None
@@ -74,7 +75,7 @@ class FakeServer:
                 if self.path == '/v1/config' and self.authed():
                     if self.headers.get('If-None-Match') == '"e1"':
                         return self.reply(304, None, [('ETag', '"e1"')])
-                    claims = {'iss': 'ntests', 'typ': 'licence', 'plan': 'team', 'seats': 5, 'features': ['web_testing', 'results_sync'],
+                    claims = {'iss': 'ntests', 'typ': 'licence', 'org': 'org-1', 'dev': 'dev-1', 'plan': 'team', 'seats': 5, 'features': ['web_testing', 'results_sync'],
                               'grace_days': 14, 'exp': fake.licence_exp, 'iat': time.time()}
                     return self.reply(200, {'licence': jwt(fake.sign_with or fake.key, claims), 'flags': {'beta_ui': True}, 'results_sync': True,
                                             'update_channel': 'stable', 'heartbeat_seconds': 900, 'contract': 1}, [('ETag', '"e1"')])
@@ -87,6 +88,9 @@ class FakeServer:
                     return self.reply(200, {'device_code': 'secret-code', 'user_code': 'ABCD-EFGH', 'verification_uri': 'https://srv.test/device',
                                             'expires_in': 600, 'interval': 5})
                 if self.path == '/v1/device/token':
+                    if fake.token_fails:
+                        fake.token_fails -= 1
+                        return self.reply(502, None)
                     if not fake.approved:
                         return self.reply(400, {'detail': {'error': 'authorization_pending', 'interval': 5}})
                     return self.reply(200, {'device_id': 'dev-1', 'org_id': 'org-1', 'access_token': 'access-1', 'refresh_token': 'refresh-1',
@@ -158,7 +162,8 @@ def test_sign_in_flow_keeps_secrets_in_the_keychain_only(home, server):
     assert s['signedIn'] and s['licence']['state'] == 'active' and s['licence']['plan'] == 'team' and s['resultsSync'] is True
     saved = (tmp / 'account.json').read_text()
     assert 'refresh-1' not in saved and 'access-1' not in saved and 'secret-code' not in saved
-    assert set(keychain) == {'~account:device key', '~account:refresh token'}
+    assert set(keychain) == {'~account:device key', '~account:refresh token', '~account:server key'}
+    assert 'server_key' not in saved, 'the pinned key is kept where a user cannot swap it'
     assert server.heartbeats, 'signing in syncs at once'
 
 
@@ -255,6 +260,47 @@ def test_plain_http_only_to_this_pc(home):
         account.check_server('http://ntests.example.com')
     assert account.check_server(' https://ntests.example.com/ ') == 'https://ntests.example.com'
     assert account.check_server('http://localhost:8090') == 'http://localhost:8090'
+    with pytest.raises(Error):
+        account.check_server('https://ntests.example.com/?x=1')
+
+
+def test_a_server_blip_while_waiting_keeps_the_code(home, server):
+    account.start_sign_in(server.url)
+    server.approved, server.token_fails = True, 1
+    assert account.finish_sign_in() == {'status': 'pending'}
+    assert account.status()['pending']['verificationUri'] == 'https://srv.test/device?code=ABCD-EFGH'
+    assert account.finish_sign_in() == {'status': 'signed_in'}
+
+
+def test_cancel_drops_the_code(home, server):
+    account.start_sign_in(server.url)
+    account.cancel_sign_in()
+    server.approved = True
+    assert account.finish_sign_in() == {'status': 'none'} and account.status()['pending'] is None
+
+
+def test_a_licence_copied_from_another_pc_does_not_count(home, server):
+    signed_in(server)
+    account._save({**account._state(), 'device_id': 'dev-2'})
+    assert account.status()['licence']['state'] == 'none'
+
+
+def test_a_refused_sync_is_shown(home, server):
+    signed_in(server)
+    server.sign_with = Ed25519PrivateKey.generate()
+    account._save({**account._state(), 'etag': None})
+    with pytest.raises(Error):
+        account.sync_now()
+    assert 'not signed' in account.status()['lastError']
+
+
+def test_a_sync_after_sign_out_leaves_no_file(home, server):
+    tmp, _ = home
+    signed_in(server)
+    device = account._state()['device_id']
+    account.sign_out()
+    account._note(device, last_sync='now')
+    assert not (tmp / 'account.json').exists()
 
 
 def test_commands_are_offered_to_the_screens(home):
