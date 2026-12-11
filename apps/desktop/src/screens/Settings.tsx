@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Copy, Cpu, Download, FileDown, FolderOpen, HardDrive, Info, RefreshCw, Terminal, Trash2, Upload, Users, XCircle } from "../icons";
+import { CheckCircle2, Cloud, Copy, Cpu, Download, FileDown, FolderOpen, HardDrive, Info, RefreshCw, Terminal, Trash2, Upload, Users, SignIn, SignOut, XCircle } from "../icons";
 import { api, desktop, inDesktop } from "../api/client";
-import type { Settings as SettingsT } from "../api/types";
+import type { AccountStatus, Settings as SettingsT, SignInStart } from "../api/types";
 import { PageHeader, useApp } from "../components/Shell";
 import { Button, ErrorBox, Field, Loading, Toggle, useLoad } from "../components/ui";
 
@@ -100,6 +100,7 @@ ntests run Shop --json                 # one JSON object per line, for CI tools
 ntests findings Shop
 ntests report Shop -o report.md`}</pre>
         </div>
+        <AccountCard />
         <TeamCard />
         <DataCard />
         <AboutCard />
@@ -113,6 +114,143 @@ function formatBytes(n: number): string {
   if (n < 1024 ** 2) return `${(n / 1024).toFixed(0)} KB`;
   if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
   return `${(n / 1024 ** 3).toFixed(2)} GB`;
+}
+
+const LICENCE_TEXT: Record<AccountStatus["licence"]["state"], string> = {
+  none: "No licence yet",
+  active: "Active",
+  grace: "Offline grace: the server has not been reached lately",
+  expired: "Expired",
+};
+
+function when(iso: string | null): string {
+  return iso ? new Date(iso).toLocaleString() : "never";
+}
+
+/**
+ * The ntests server account: sign this PC in with a code approved on the admin site, see the licence, sync or sign out.
+ * Only the app version, OS, run counts and health go to the server; logins and evidence stay on this PC.
+ */
+function AccountCard() {
+  const { toast } = useApp();
+  const status = useLoad(() => api.accountStatus(), []);
+  const [server, setServer] = useState("");
+  const [start, setStart] = useState<SignInStart | null>(null);
+  const [busy, setBusy] = useState<"" | "start" | "sync" | "out">("");
+
+  useEffect(() => {
+    if (status.data && !server) setServer(status.data.server);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status.data]);
+
+  // While a code is shown, ask the server at the pace it set whether the code was approved.
+  useEffect(() => {
+    if (!start) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const { status: s } = await api.accountFinishSignIn();
+        if (stopped) return;
+        if (s === "pending") {
+          timer = setTimeout(poll, Math.max(2, start.interval) * 1000);
+          return;
+        }
+        setStart(null);
+        if (s === "signed_in") toast("This PC is signed in", "pass");
+        else if (s === "denied") toast("The sign-in was refused on the admin site", "fail");
+        else toast("The code expired. Start again to get a new one.", "info");
+        status.reload();
+      } catch (e) {
+        if (stopped) return;
+        setStart(null);
+        toast((e as Error).message, "fail");
+        status.reload();
+      }
+    };
+    timer = setTimeout(poll, Math.max(2, start.interval) * 1000);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [start]);
+
+  const signIn = async () => {
+    setBusy("start");
+    try {
+      const s = await api.accountStartSignIn(server.trim());
+      setStart(s);
+      await desktop.openUrl(s.verificationUri);
+    } catch (e) {
+      toast((e as Error).message, "fail");
+    } finally {
+      setBusy("");
+    }
+  };
+  const run = async (what: "sync" | "out") => {
+    setBusy(what);
+    try {
+      status.setData(what === "sync" ? await api.accountSync() : await api.accountSignOut());
+      toast(what === "sync" ? "Synced with the server" : "This PC is signed out", "pass");
+    } catch (e) {
+      toast((e as Error).message, "fail");
+      status.reload();
+    } finally {
+      setBusy("");
+    }
+  };
+  const copyCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast("Code copied", "pass");
+    } catch {
+      toast("Could not copy the code", "fail");
+    }
+  };
+
+  const a = status.data;
+  return (
+    <div className="card">
+      <h3><Cloud size={15} /> Account</h3>
+      {status.error ? <ErrorBox message={status.error} onRetry={status.reload} /> : !a ? <Loading /> : start ? (
+        <>
+          <p className="muted small">Your browser opened <span className="mono selectable">{start.verificationUri}</span>. Sign in there and enter this code to let this PC in. This page updates by itself.</p>
+          <div className="card-foot">
+            <span className="mono selectable" style={{ fontSize: 22, letterSpacing: 2 }}>{start.userCode}</span>
+            <Button small kind="ghost" onClick={() => copyCode(start.userCode)}><Copy size={13} /> Copy</Button>
+            <Button small kind="ghost" onClick={() => desktop.openUrl(start.verificationUri)}>Open the page again</Button>
+            <Button small kind="ghost" onClick={() => setStart(null)}>Cancel</Button>
+          </div>
+        </>
+      ) : a.signedIn ? (
+        <>
+          <ul className="list small">
+            <li>Server: <span className="mono selectable">{a.server}</span></li>
+            <li>Licence: {LICENCE_TEXT[a.licence.state]}{a.licence.plan ? `, ${a.licence.plan} plan` : ""}{a.licence.until ? `, until ${new Date(a.licence.until).toLocaleDateString()}` : ""}</li>
+            <li>Last sync: {when(a.lastSync)}</li>
+            {a.lastError && <li style={{ color: "var(--fail-text)" }}>Last error: {a.lastError}</li>}
+          </ul>
+          <p className="muted small">The server gets the app version, the OS, run counts and health. Test logins and evidence stay on this PC.</p>
+          <div className="card-foot">
+            <Button small onClick={() => run("sync")} busy={busy === "sync"}><RefreshCw size={13} /> Sync now</Button>
+            <Button small kind="ghost" onClick={() => run("out")} busy={busy === "out"}><SignOut size={13} /> Sign out</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          {a.signedOut && <p className="small" style={{ color: "var(--fail-text)" }}>{a.signedOut}</p>}
+          <p className="muted small">Sign this PC in to your organisation's ntests server to use its licence and let its admins see this PC's health. Test logins and evidence never leave this PC.</p>
+          <Field label="Server address" hint="An https address from your admin.">
+            <input className="input" value={server} onChange={(e) => setServer(e.target.value)} placeholder="https://ntests.example.com" spellCheck={false} />
+          </Field>
+          <div className="card-foot">
+            <Button kind="primary" onClick={signIn} busy={busy === "start"} disabled={!server.trim()}><SignIn size={14} /> Sign in</Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** Projects as a file for a teammate: settings only, as logins stay in each person's keychain. */

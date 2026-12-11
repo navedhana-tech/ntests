@@ -70,11 +70,11 @@ python -m ntests_server.cli make-signing-key signing-key.pem   # once; keep it s
 set NTESTS_SIGNING_KEY_PATH=signing-key.pem
 alembic upgrade head
 python dev/seed.py                     # demo orgs, PCs and a staff login; refuses unless the database ends in _dev
-uvicorn ntests_server.main:app --port 8080
+uvicorn ntests_server.main:app --port 8090
 ```
 
 For the admin site, either build it once (`cd apps/admin && pnpm install && pnpm build`, then the server serves it
-at http://localhost:8080) or run `pnpm dev` there for live reload at http://localhost:5174.
+at http://localhost:8090) or run `pnpm dev` there for live reload at http://localhost:5174.
 
 Tests: `NTESTS_TEST_DATABASE_URL=... python -m pytest -q` from `server/`. They need a real PostgreSQL.
 
@@ -88,12 +88,19 @@ cd ../../server && alembic revision --autogenerate -m "what changed"    # when a
 
 CI (`.github/workflows/server.yml`) fails if the contract, the generated types or the migrations are behind.
 
+## The desktop side
+
+`backend/ntests/account.py` is the client. In the app, Settings > Account takes the server address, starts the device
+sign-in (the browser opens the approve page with a code), then keeps the PC's key and refresh token in the OS keychain.
+While the app is open it sends an allow-listed heartbeat every 15 minutes and fetches the config and licence. Sign out
+tells the server (`POST /v1/device/sign-out`) and forgets the tokens. Theme tokens and the mascot are shared by both apps
+in `packages/ui`.
+
 ## Not built yet
 
-- The desktop's sync client. It lives in the engine (`backend/`), which the 1.0.0-rc.1 release is still changing, so
-  it waits for the rc.1 tag. Until then nothing on a PC calls the server.
-- `packages/ui`: the admin site has a copy of the desktop's theme tokens and mascot. They move into one shared package
-  in phase S0, with the `backend/` to `engine/` rename.
+- Licence enforcement in the desktop. The app signs in, checks the signed licence and shows its state in Settings,
+  but does not limit anything yet; that is turned on once the server is hosted.
+- The `backend/` to `engine/` rename, done last so it does not clash with other open branches.
 - Email. Invite and reset links are shown once to the admin, who sends them.
 - PostgreSQL row-level security. Org scoping is enforced in one place in the app and tested on every route; row-level
   security is a second lock to add before the first paying customer.

@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-// In development the server runs on 8080 (uvicorn ntests_server.main:app --port 8080) and this proxies to it, so the
+// In development the server runs on 8090 (uvicorn ntests_server.main:app --port 8090) and this proxies to it, so the
 // session cookie stays same-origin exactly as in production, where the server serves the built site itself.
 export default defineConfig({
   plugins: [react()],
@@ -14,6 +14,6 @@ export default defineConfig({
     ],
     dedupe: ["react", "react-dom"],
   },
-  server: { port: 5174, proxy: { "/api": "http://localhost:8080", "/v1": "http://localhost:8080" } },
+  server: { port: 5174, proxy: { "/api": "http://localhost:8090", "/v1": "http://localhost:8090" } },
   build: { outDir: "dist", sourcemap: false },
 });

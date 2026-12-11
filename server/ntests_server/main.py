@@ -1,6 +1,6 @@
 """The app: the API routes, plus the built admin site at / when apps/admin/dist exists.
 
-Run locally: uvicorn ntests_server.main:app --port 8080   (after `alembic upgrade head`)
+Run locally: uvicorn ntests_server.main:app --port 8090   (after `alembic upgrade head`)
 """
 
 from fastapi import FastAPI, Request
