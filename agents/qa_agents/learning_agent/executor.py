@@ -12,11 +12,11 @@ import re
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from qa_agents.drivers.base import AUTOMATION_FAILED, CONTROL_COVERED, CONTROL_NOT_READY, NOT_BY_KEYBOARD, REQUIRED_FIELDS_EMPTY, ActionResult, PageView
 from qa_agents.events import say
-from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
+from qa_agents.knowledge.memory_graph import CONTAINS, LINKS_TO, component_id, component_name, page_type_of
 from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_search, opens_menu_on_right_click, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, LearnedFlow, sign_in_flow
@@ -86,6 +86,8 @@ class Executor:
                 return
 
         first = next((str(step['component']) for step in flow.steps if step.get('component')), '')
+        if opened and first and '{' in flow.page and first not in {str(component_id(c)) for c in page.controls}:
+            page = await self._open_another_record(flow) or page
         # The same address showing something else, like a form's answer page after it was sent: the form is back on a fresh load
         gone = bool(first) and not opened and first not in {str(component_id(c)) for c in page.controls}
         if gone or self._still_shows_a_reply(page) or (self.typed_this_flow and not opened):
@@ -193,6 +195,23 @@ class Executor:
     def _before_normal_flow(self, flow: LearnedFlow) -> bool:
         last = flow.steps[-1].get('component')
         return not any(f.steps and f.steps[-1].get('component') == last and f.intent == 'normal' and f.times_done for f in self.memory.flows())
+
+    async def _open_another_record(self, flow: LearnedFlow) -> PageView | None:
+        """The learned address names one record, like /product/01M9..., and it no longer shows what the flow uses: the site
+        deleted that record, as demo sites reset theirs. A link to the same kind of page, on a page known to have one, opens a
+        record that is there now."""
+        holders = [str((self.memory.node(holder['src']) or {}).get('props', {}).get('url') or '')
+                   for link in self.memory.edges_to(f'page:{flow.page}', LINKS_TO) for holder in self.memory.edges_to(link['src'], CONTAINS)]
+        for url in list(dict.fromkeys([u for u in holders if u and '{' not in page_type_of(u)] + [self.start_url]))[:3]:
+            await self._open(url)
+            here = await self._read_and_record_page()
+            hrefs = [str((c.get('attributes') or {}).get('href') or '') for c in here.controls]
+            record = next((urljoin(here.url, h) for h in hrefs if h and page_type_of(urljoin(here.url, h)) == flow.page), None)
+            if record is not None:
+                say('flow_result', f'    The learned {flow.page} is gone; using another one')
+                await self._open(record)
+                return await self._read_and_record_page()
+        return None
 
     def _links_to_page_already_open(self, flow: LearnedFlow, start: PageView) -> bool:
         component = flow.steps[-1].get('component')
