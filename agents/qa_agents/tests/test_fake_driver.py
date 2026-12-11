@@ -215,3 +215,20 @@ def test_the_tester_drafts_and_runs_cases_on_it_and_finds_what_is_not_kept(tmp_p
     kept = [r for r in results if r.title.startswith('Saved and shown') and 'Add staff member' in r.title]
     assert kept and kept[0].status == FAILED, [(r.title, r.status, r.actual) for r in results]
     test_memory.close()
+
+
+def test_every_page_a_visit_reaches_is_told_once_known_or_new(tmp_path, monkeypatch, capsys):
+    """page_visited: once per page per visit, by its kind, with whether an earlier visit had seen it."""
+    import json
+
+    monkeypatch.setenv('QA_JSON_EVENTS', '1')
+    visits = []
+    for _ in range(2):
+        _learn(tmp_path, OfficeApp(), actions=15).close()
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{')]
+        visits.append([e['data'] for e in events if e['type'] == 'page_visited'])
+    first, second = visits
+    assert first and all(not v['known'] for v in first[:1]), 'the first page of the first visit is new'
+    assert len({v['page'] for v in first}) == len(first), 'once per page per visit'
+    assert second and second[0]['page'] == first[0]['page'] and second[0]['known'], 'a known page is told again on the next visit'
+    assert all('://' not in v['page'] for v in first + second), 'never a full address'

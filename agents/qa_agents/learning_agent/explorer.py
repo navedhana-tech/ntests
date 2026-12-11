@@ -252,6 +252,10 @@ class Explorer:
         route = page_type_of(await self.driver.current_url())
         if route not in self.pages_loaded_this_run:
             self.pages_loaded_this_run.add(route)
+            if json_events_on():
+                # Every page this visit reached, known or new, once: what one role reaches set against another's. The page's
+                # kind only, as an address may hold a token or an email
+                emit('page_visited', route, page=route, known=self.memory.node(f'page:{route}') is not None)
             await self.driver.show_status(f'Reading the page {route}')
             await self.driver.load_whole_page()
             await self.memory.quality.check(self.driver, await self.driver.current_url())

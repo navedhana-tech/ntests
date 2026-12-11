@@ -47,6 +47,9 @@ Unknown fields are ignored, so an agent can print more for its own use.
 
 - `visit`: a new pass over the site starts.
 - `page_opened`, `page_understood`: a page was opened, or read and understood.
+- `page_visited`: a page this visit reached, once per page per visit, whether it was known before or not. `text` and `page`
+  are the page's kind, like `/orders/{id}` (never its full address); `known` says whether an earlier visit had seen it.
+  The pages one role reaches can be set against another's from these.
 - `flow_started`, `flow_result`: something is tried, and how it went. A result belongs to the flow started before it.
 - `understood`, `refused`, `surprise`, `experiment`, `journey`, `overview`: what the site learner reports; other
   agents may use them too.
