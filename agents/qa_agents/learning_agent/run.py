@@ -47,11 +47,10 @@ from qa_agents.events import say
 from qa_agents.llm.inference import local_llm
 from qa_agents.paths import DATA_HOME
 from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready
-from browser_use.browser import BrowserProfile, BrowserSession
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.knowledge import export as export_knowledge
 from qa_agents.exploration.views import SiteProfile
-from qa_agents.learning_agent.browser_actions import BrowserActions
+from qa_agents.drivers.web import start_web_driver
 from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.learning_agent import LearningAgent
 from qa_agents.learning_agent.learning_memory import LearningMemory
@@ -82,37 +81,29 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
         say('note', f'  Replaying first {len(memory.repair_first)} flow(s) whose exported tests broke')
     if args.allow_forms:
         memory.reopen_blocked_flows()
+    llm = local_llm(max_tokens=2048)
+    has_profile_login = bool(profile and profile.credentials)
     for tries_left in (1, 0):  # Chrome sometimes fails to connect at start; a second browser usually does
-        session = BrowserSession(browser_profile=BrowserProfile(
-            headless=args.headless, keep_alive=False, allowed_domains=[host], minimum_wait_page_load_time=0.3, wait_for_network_idle_page_load_time=0.7,
-            storage_state=session_file(site_dir) if getattr(args, 'keep_session', False) else None,
-            downloads_path=Path(site_dir) / 'agent_files' / 'downloads',  # what a download button gives, kept with the project
-        ))
         try:
-            await asyncio.wait_for(session.start(), timeout=BROWSER_START_SECONDS)
+            browser = await asyncio.wait_for(start_web_driver(
+                args.url, build_safety_gate(args.url, profile, args.allow_forms, args.allow_test_passwords), headless=args.headless,
+                files_dir=site_dir / 'agent_files', downloads_path=Path(site_dir) / 'agent_files' / 'downloads',  # what a download button gives, kept with the project
+                storage_state=session_file(site_dir) if getattr(args, 'keep_session', False) else None, allow_forms=args.allow_forms,
+                allow_scripts=args.allow_scripts, upload_files=args.upload_file, extraction_llm=llm,
+                approvals=Approvals(site_dir, wait_seconds=args.ask_before_risky) if getattr(args, 'ask_before_risky', 0) else None,
+            ), timeout=BROWSER_START_SECONDS)
             break
         except Exception as e:
-            await session.kill()
             if not tries_left:
                 raise
             say('note', f'  The browser did not start ({type(e).__name__}), trying once more')
     try:
-        llm = local_llm(max_tokens=2048)
-        has_profile_login = bool(profile and profile.credentials)
-        browser = BrowserActions(
-            session, build_safety_gate(args.url, profile, args.allow_forms, args.allow_test_passwords), allow_forms=args.allow_forms, allow_scripts=args.allow_scripts,
-            upload_files=args.upload_file, files_dir=site_dir / 'agent_files', extraction_llm=llm, show_status=not args.headless,
-        )
-        if getattr(args, 'ask_before_risky', 0):
-            browser.approvals = Approvals(site_dir, wait_seconds=args.ask_before_risky)
-        await browser.guard_page_loads()
-        await browser.capture_calls_and_errors()
-        agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities(), can_see_images=args.vision, has_login=has_profile_login or args.allow_test_passwords, given_login=has_profile_login, library=[] if args.no_prompt_library else load_library()), args.url, profile, test_password=made_up_password_for(site_dir) if args.allow_test_passwords else '')
+        agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities().actions, can_see_images=args.vision, has_login=has_profile_login or args.allow_test_passwords, given_login=has_profile_login, library=[] if args.no_prompt_library else load_library()), args.url, profile, test_password=made_up_password_for(site_dir) if args.allow_test_passwords else '')
         agent.screens_dir = Path(site_dir) / 'screens'
         await agent.run(args.actions)
     finally:
         memory.finish_run()  # what was learned so far is kept, even if the run stopped early
-        await session.kill()
+        await browser.close()
     return memory
 
 

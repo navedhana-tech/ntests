@@ -14,7 +14,10 @@ opening a browser, so no result is ever measured against a dead model.
 
 ```
 run_learning_agent.py        Command line: sets up the LLM, browser and safety rules, repeats runs
-  learning_agent.py          The loop: read page, decide, run a flow, save what happened
+  learning_agent.py          The loop: read the screen, decide, run a flow, save what happened, through any Driver
+    explorer.py              What to do next: read and record the screen, ask the LLM about what is new, pick a flow
+    executor.py              Doing a flow through the driver: find each step's control, the value to type, use it
+    judge.py                 Verdicts: what a flow did, from the screen and the driver's signals, and what it teaches
     task_groups.py           Which fields each submit-type button acts on
     flow_verdict.py          Judges from evidence whether a flow did what was expected
     page_features.py         What kinds of things a page has, read from HTML
@@ -24,7 +27,7 @@ run_learning_agent.py        Command line: sets up the LLM, browser and safety r
     llm_advisor.py           Asks the LLM, counts each call, and checks each answer
       context_builder.py     Builds what the LLM is told for each kind of question
       knowledge.py           The website knowledge package other agents read: claims with status and evidence, exported after every visit
-    browser_actions.py       Reads the page and acts on it, always through the safety gate
+    ../drivers/web.py        Reads the page and acts on it, always through the safety gate (drivers/base.py)
     control_locators.py      Finds a saved control again after the page changes
     learning_memory.py       Stores page meanings, flows, locators and LLM usage
       understanding/         What the agent understands beyond pages, one file per kind, each with its own tables:
@@ -86,8 +89,8 @@ Everything here is learned per site from evidence and web standards, and shown i
 
 ## What it can do
 
-All 24 browser-use actions, read from its tools registry by `BrowserActions.capabilities()`. Every one
-goes through `action_refusal` in `browser_actions.py`, which refuses anything it doesn't list.
+All 24 browser-use actions, read from its tools registry by `WebDriver.capabilities()`. Every one
+goes through `action_refusal` in `drivers/base.py`, which refuses anything it doesn't list.
 
 | Actions | Rule |
 | :--- | :--- |
@@ -220,7 +223,7 @@ The LLM is never given the value, and any password it suggests is ignored. It's 
 
 ## Preconditions
 
-Every use of a control passes `_precondition_refusal` in `browser_actions.py`, whoever planned it. It reads real values from the page:
+Every use of a control passes `_precondition_refusal` in `drivers/web.py`, whoever planned it. It reads real values from the page:
 
 | Situation | What happens |
 | :--- | :--- |

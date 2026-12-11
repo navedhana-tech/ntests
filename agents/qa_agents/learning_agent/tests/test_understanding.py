@@ -226,7 +226,7 @@ def test_an_account_making_form_gets_a_fresh_email_and_signing_in_uses_the_accou
     assert fresh != 'learning.agent+r1n0c1@example.com' and '+' in fresh, 'a form that makes accounts never reuses an email'
     assert agent._value_for({'name': 'Email', 'value': 'user@example.com'}, login_email) == 'learning.agent+r1n0c1@example.com'
     reset_email = placed(field('Email', 'email', index=7), 3)
-    agent.browser.controls.append(reset_email)
+    agent.driver.controls.append(reset_email)
     assert agent._account_email('test@example.com', {'type': 'email'}, [], 'component:button:reset', False) == 'learning.agent+r1n0c1@example.com',         'a form about an account, like forgot password, uses the account made'
     memory.close()
 
@@ -779,7 +779,7 @@ def test_every_form_gets_the_standard_checks_from_its_html_alone():
     checks = form_checks(button, [email, password, nickname], lambda f: [], can_sign_in=True)
     goals = [c.goal for c in checks]
     assert goals == ['Leave Email empty and use Enter', 'Leave Password empty and use Enter',
-                     'Enter a Email of the wrong kind and use Enter', 'Use Enter with a wrong password']
+                     "Enter 'not-an-email' in Email and use Enter", 'Use Enter with a wrong password']
     assert all(c.intent == 'negative' and c.outcome == 'error' for c in checks)
     assert [s['name'] for s in checks[0].steps] == ['Password', 'Nickname', 'Enter'], 'only the field under test is left out'
     assert checks[2].steps[0]['value'] == 'not-an-email' and checks[3].steps[1]['value'] == WRONG_PASSWORD

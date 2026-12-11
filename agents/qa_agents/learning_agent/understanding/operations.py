@@ -43,6 +43,7 @@ def operations(memory: Any) -> list[dict[str, Any]]:
         fields = _fields(memory, button, flows)
         if not fields:
             continue
+        _required_when_refused(fields, flows, runs_of)
         normal = [f for f in flows if f.intent == 'normal']
         worked = [o for f in normal for o in runs_of.get(f.id, []) if o['verdict'] == 'worked']
         writes = Counter(c.rsplit(' ', 1)[0] for o in worked for c in o['calls'] if _ok(c))
@@ -80,7 +81,37 @@ def operations(memory: Any) -> list[dict[str, Any]]:
             'flows': {'normal': [f.id for f in normal], 'checks': [f.id for f in flows if f.intent == 'negative']},
             'times_worked': len(worked),
         })
+    _credentials_required(found)
     return found
+
+
+REFUSED_AS_INVALID = ('400', '422')  # a conflict (409) is about another record, not about what was left out
+
+
+def _required_when_refused(fields: list[dict[str, Any]], flows: list[Any], runs_of: dict[str, list[dict[str, Any]]]) -> None:
+    """A field the server refused the form without: a check that left out only this field, every other one filled, was answered
+    400 or 422. The site's own word that it is required, even where its HTML never says so."""
+    for flow in flows:
+        if flow.intent != 'negative':
+            continue
+        filled = {step.get('component') for step in flow.steps[:-1]}
+        left_out = [f for f in fields if f['component'] not in filled]
+        refused = any(c.rsplit(' ', 1)[-1] in REFUSED_AS_INVALID for o in runs_of.get(flow.id, []) for c in o['calls'])
+        # ponytail: a 422 for another field's value (a short password typed by the same check) still counts; the reply's words could tell them apart
+        if len(left_out) == 1 and refused:
+            left_out[0]['required'] = True
+            left_out[0]['from'] = {**left_out[0]['from'], 'refused': ['required']}
+
+
+def _credentials_required(found: list[dict[str, Any]]) -> None:
+    """What the sign-in form asks for, a form making accounts must be given: an account with no email can never sign in. Matched
+    by the field's name, as a person reads both forms."""
+    asked = {f['name'].strip().lower() for op in found if op['kind'] == SIGN_IN for f in op['fields']}
+    for op in found:
+        for field in op['fields'] if op['kind'] == CREATE else []:
+            if field['name'].strip().lower() in asked:
+                field['required'] = True
+                field['from'] = {**field['from'], 'sign_in': ['required']}
 
 
 def _fields(memory: Any, button: str, flows: list[Any]) -> list[dict[str, Any]]:

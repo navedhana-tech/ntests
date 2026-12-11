@@ -9,21 +9,23 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import re
+import secrets
 import shutil
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from pydantic import BaseModel, Field
 
 from qa_agents.functional.bugs import _classify_browser_error
-from qa_agents.functional.cases import REVIEW, TYPED, TestCase
+from qa_agents.functional.cases import REVIEW, TYPED, TestCase, key_paths, missing_paths
 from qa_agents.knowledge.memory_graph import component_id, page_type_of
 from qa_agents.learning_agent.learning_memory import flow_id_of, sign_in_flow
 from qa_agents.learning_agent.understanding.data_checks import in_order
-from qa_agents.learning_agent.understanding.site_state import facts_from_storage
+from qa_agents.learning_agent.understanding.site_state import SIGNED_IN, facts_from_storage
 
 # passed: the expected behaviour was seen. failed: what happened contradicts an expectation that can be relied on.
 # blocked: setup, sign-in or the environment (a browser that won't start) failed, so the feature wasn't reached.
@@ -100,10 +102,59 @@ def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, e
 def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, Any], before: Any, after: Any, extra: dict[str, Any]) -> tuple[str, str]:
     said = '; '.join(last['reply'][:2]) or 'nothing'
     oracle = case.oracle
+    if 'resend_without' in oracle:
+        if last['verdict'] != 'worked':
+            return BLOCKED, f'the form itself did not work, so it sent no request to send again: {said}'
+        resent = extra.get('resent') or {}
+        status, request = resent.get('status'), oracle['resend_without']['request']
+        if status is None:
+            return INCONCLUSIVE, resent.get('why') or f'{request} was sent again but not answered'
+        if status == 0:
+            return INCONCLUSIVE, f'{request} answered with a redirect, which could be to a success page or to the form again'
+        key = resent['key']
+        if status == 409:
+            # "Already taken" about the very field left empty: a record with it empty exists, so the server took one before.
+            # About another field, it says nothing of this one
+            if re.search(rf'\b{re.escape(key)}', resent.get('answer') or '', re.IGNORECASE):
+                return FAILED, f"the server took {key} empty before: 409 to {request} with {key} empty says one exists ({(resent.get('answer') or '')[:80]})"
+            return INCONCLUSIVE, f'409 to {request} with {key} empty: refused as a duplicate of something else, not for the empty field'
+        if 400 <= status < 500:
+            return PASSED, f"refused: {status} to {request} with {key} empty"
+        return FAILED, f"the server {'broke' if status >= 500 else 'accepted it'}: {status} to {request} with {key} empty"
+    if 'resend_signed_out' in oracle:
+        if last['verdict'] != 'worked':
+            return BLOCKED, f'the form itself did not work, so it sent no request to send again: {said}'
+        resent = extra.get('resent') or {}
+        status, request = resent.get('status'), oracle['resend_signed_out']['request']
+        if status is None:
+            return INCONCLUSIVE, resent.get('why') or f'{request} was sent again but not answered'
+        if status == 0:
+            return PASSED, f'refused: {request} with no session answered with a redirect, as to sign in'
+        if 400 <= status < 500:
+            return PASSED, f'refused: {status} to {request} with no session'
+        return FAILED, f"the server {'broke' if status >= 500 else 'accepted it'}: {status} to {request} with no session, as from a visitor who never signed in"
+    if 'counts' in oracle:
+        if last['verdict'] != 'worked':
+            return BLOCKED, f'the form did not add a record, so there is nothing to count: {said}'
+        before, after = extra.get('count_before'), extra.get('count_after')
+        what = f"the {oracle['counts']['total']} at {oracle['counts']['endpoint']}" if oracle['counts']['total'] else f"the records at {oracle['counts']['endpoint']}"
+        if before is None or after is None:
+            return INCONCLUSIVE, f'{what} could not be read before and after'
+        if after == before + 1:
+            return PASSED, f'{what} went from {before} to {after}'
+        return FAILED, f'it said it added one ({said}), but {what} went from {before} to {after}'
+    if oracle.get('answers'):
+        answered = [c.rsplit(' ', 1) for c in last['calls']]
+        broke = [f'{call} {status}' for call, status in answered if status.startswith('5')]
+        if broke:
+            return FAILED, f"a server error: {'; '.join(broke[:2])} ({said})"
+        return (PASSED, f"answered {', '.join(s for _, s in answered)}: {said}") if answered else (INCONCLUSIVE, f'nothing was sent: {said}')
     if oracle.get('reads_back'):
         if last['verdict'] != 'worked':
             return FAILED, f"{last['verdict'].replace('_', ' ')}: {said}"
         values = [str(v) for v in last['typed'].values() if len(str(v)) >= MIN_SHOWN and v != HIDDEN]
+        # A value typed before, like a name planned the same each time, may show for a record made then: only a new one proves this
+        values = [v for v in values if v not in extra.get('typed_before', set())] or values
         if not values:
             return INCONCLUSIVE, 'it worked, but nothing distinctive was typed to look for'
         for url, text in (extra.get('read_back') or {}).items():
@@ -140,7 +191,7 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         if status is None:
             return INCONCLUSIVE, f"{oracle['endpoint']} was called but its answer never arrived"
         # Fields are compared only on a success: an error's answer is about the error, as when the shape was learned
-        missing = [k for k in oracle['keys'] if keys is not None and k not in keys] if str(status).startswith('2') else []
+        missing = missing_paths(oracle['keys'], keys) if keys is not None and str(status).startswith('2') else []
         if str(status) not in oracle['statuses']:
             return FAILED, f'answered {status}, where it answered {", ".join(oracle["statuses"])} before'
         return (FAILED, f"answered {status} without {', '.join(missing)}") if missing else (PASSED, f'answered {status} with the same fields')
@@ -192,6 +243,24 @@ def _ordered_column(items: list[str]) -> str:
         if len(set(column)) > 1 and in_order(column):
             return 'the last number of each item' if position == 1 else f'number {position} from the end of each item'
     return 'their text' if in_order([item.lower() for item in items]) else ''
+
+
+def emptied(body: str, sent_as: str, value: str, fresh: str) -> tuple[str, str] | None:
+    """(the request body with the field that held value emptied, that field's name), or None when no field held it. Every
+    other email is made new, user+fresh@host, so a site refusing it as already taken can't pass for one refusing the empty field.
+    A JSON body or a form's, as the content type says."""
+    # ponytail: other unique values (a username) still repeat, so such a site refuses as a duplicate and the case passes unearned
+    renew = lambda v: re.sub(r'^([^@\s+]+)(\+[^@]*)?@', rf'\1+{fresh}@', v) if isinstance(v, str) and re.fullmatch(r'[^@\s]+@[^@\s]+', v) else v
+    if 'json' in sent_as.lower():
+        try:
+            fields = json.loads(body)
+        except ValueError:
+            return None
+        key = next((k for k, v in fields.items() if str(v) == value), None) if isinstance(fields, dict) else None
+        return (json.dumps({k: '' if k == key else renew(v) for k, v in fields.items()}), key) if key is not None else None
+    pairs = parse_qsl(body, keep_blank_values=True)
+    key = next((k for k, v in pairs if v == value), None)
+    return (urlencode([(k, '' if k == key else renew(v)) for k, v in pairs]), key) if key is not None else None
 
 
 def _waits_for_typed(plan: dict[str, Any]) -> bool:
@@ -257,6 +326,40 @@ async def _signed_in_for(url: str, agent: Any, browser: Any, memory: Any) -> str
     return landed
 
 
+def count_of(answer: Any, wanted: dict[str, str]) -> int | None:
+    """The count a GET answer states, or the records it lists: wanted holds the keys ('' for a bare list)."""
+    if wanted['total']:
+        value = answer.get(wanted['total']) if isinstance(answer, dict) else None
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+    items = answer.get(wanted['items']) if wanted['items'] and isinstance(answer, dict) else answer
+    return len(items) if isinstance(items, list) else None
+
+
+def _sign_in_first(case: TestCase, memory: Any) -> str:
+    """The sign-in to run before a case one of whose flows the site refused for want of a session (401, 403), where the page
+    itself never asks: an app that only answers its API to a signed-in user. Not for a case meant to start signed out, nor one
+    that signs in itself. A form that makes accounts is never taken for signing in."""
+    if case.fresh_session:
+        return ''
+    flows = memory.flows()
+    ways = [f for page in dict.fromkeys(f.page for f in flows) if (f := sign_in_flow(memory, page)) is not None
+            and not memory.test_data.creates_accounts(str(f.steps[-1].get('component') or ''))]
+    page_of = {f.id: f.page for f in flows}
+    if not ways or any(page_of.get(f) in {w.page for w in ways} for f in case.flows):
+        return ''
+    # The learned need, or the refusal itself: test runs revise what a flow needs, so a run that failed for another reason may
+    # have dropped it, but a 401 seen stays seen
+    # A designed check never ran while learning: the flows that use the same button speak for it
+    button = {f.id: str(f.steps[-1].get('component') or '') for f in flows if f.steps}
+    related = {f for f in button if button[f] and button[f] in {button.get(c) for c in case.flows}} | set(case.flows)
+    runs = [o for f in related for o in memory.observations._rows('AND flow = ?', (f,))]
+    refused = any(c.endswith((' 401', ' 403')) for o in runs for c in o['calls'])
+    # Or it was only ever done signed in, as when the agent signed in before it first tried: run as it was seen to work
+    worked = [o for o in runs if o['verdict'] == 'worked']
+    only_signed_in = bool(worked) and all(SIGNED_IN in o['facts_before'] for o in worked)
+    return ways[0].id if refused or only_signed_in or any(SIGNED_IN in memory.state.of(f).requires for f in related) else ''
+
+
 async def _check_page(case: TestCase, agent: Any, browser: Any, close: Any, memory: Any, site: str, out_dir: Path | None, result: Any) -> CaseResult:
     """A page case: open the page, signing in first if it needs it, and read what went wrong loading it."""
     shot = ''
@@ -294,6 +397,8 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         first = next((f for f in memory.flows() if f.id == flows[0]), None)
         if first is not None:
             await _signed_in_for(first.url, agent, browser, memory)  # a case behind a login starts signed in
+        if way := _sign_in_first(case, memory):
+            flows.insert(0, way)
         await agent.run_flows(flows[:-1])  # opens the start page, then runs what the case depends on
         pending = next((p for p in case.plans if p['id'] == flows[-1] and _waits_for_typed(p)), None)
         if pending is not None:
@@ -313,14 +418,19 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         if clicked and any(str(w.get('current') or '').strip().lower() == clicked for w in before.widgets if w.get('kind') in ('tabs', 'pagination')):
             extra['already_shown'] = last.steps[0].get('name')
         # A control switched off now, like "Previous" on the first page, rightly changes nothing
-        target = next((c for c in browser.controls if clicked and component_id(c) == last.steps[0].get('component')), None)
-        state = await browser._live_state(target) if target is not None else None
+        target = next((c for c in before.controls if clicked and component_id(c) == last.steps[0].get('component')), None)
+        state = await browser.control_state(target) if target is not None else None
         if state and not state['enabled']:
             extra['switched_off'] = last.steps[0].get('name')
-        seen_calls = {c.get('id') for c in browser.calls}  # by id: the browser keeps only its last 100 calls, so positions shift
+        if 'counts' in case.oracle:
+            extra['count_before'] = count_of(await browser.read_json(case.oracle['counts']['endpoint'].split(' ', 1)[1]), case.oracle['counts'])
+        seen_calls = {c.get('id') for c in browser.signals()['network']}  # by id: the browser keeps only its last 100 calls, so positions shift
         await agent.run_flows(flows[-1:], open_start=False)
         after = await browser.read_page()
+        if 'counts' in case.oracle:
+            extra['count_after'] = count_of(await browser.read_json(case.oracle['counts']['endpoint'].split(' ', 1)[1]), case.oracle['counts'])
         if case.oracle.get('reads_back'):
+            extra['typed_before'] = {str(v) for o in memory.observations._rows('AND id <= ?', (start,)) for v in o['typed'].values()}
             extra['read_back'] = {}
             for url in case.oracle['reads_back']:  # where the result should show, read in the same session
                 await browser.open_url(url)
@@ -336,7 +446,7 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
                 after = await browser.read_page()
         if 'endpoint' in case.oracle:
             method, route = case.oracle['endpoint'].split(' ', 1)
-            matching = [c for c in browser.calls if c.get('id') not in seen_calls and c.get('method') == method
+            matching = [c for c in browser.signals()['network'] if c.get('id') not in seen_calls and c.get('method') == method
                         and page_type_of(urlsplit(str(c.get('url'))).path) == route]
             for _ in range(25):  # an answer may still be on its way: up to 5 seconds
                 if all(c.get('status') is not None for c in matching):
@@ -345,7 +455,18 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
             extra['endpoint_calls'] = []
             for call in matching:
                 body = await browser.response_body(call)
-                extra['endpoint_calls'].append((call.get('status'), sorted(body) if isinstance(body, dict) else None))
+                extra['endpoint_calls'].append((call.get('status'), key_paths(body) if isinstance(body, dict) else None))
+        if 'resend_without' in case.oracle:
+            extra['resent'] = await _resend_without(case.oracle['resend_without'], browser, seen_calls,
+                                                    memory.observations._rows('AND id > ?', (start,)))
+        if 'resend_signed_out' in case.oracle:
+            request = case.oracle['resend_signed_out']['request']
+            call = _sent(request, browser, seen_calls)
+            if call is None:
+                extra['resent'] = {'why': f'the form did not send {request} with a body'}
+            else:
+                status, answer = await browser.send_again(call, call['body'], signed_out=True)
+                extra['resent'] = {'status': status, 'answer': answer}
         if case.oracle.get('reload_keeps'):
             kept = {f for f in facts_from_storage(await browser.storage_state() or {}) if f.startswith(('cookie:', 'local:', 'session:'))}
             await browser.open_url(after.url)
@@ -366,6 +487,26 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
     done.steps, done.observations = _steps(memory, runs), [o['id'] for o in runs]
     done.network, done.console, done.screenshot = [c for o in runs for c in o['calls']][:10], after.errors[:10], shot
     return done
+
+
+def _sent(request: str, browser: Any, seen_calls: set[Any]) -> dict[str, Any] | None:
+    """The newest call with a body the last flow made to this request ("POST /api/x")."""
+    method, route = request.split(' ', 1)
+    return next((c for c in reversed(browser.signals()['network']) if c.get('id') not in seen_calls and c.get('method') == method and c.get('body')
+                 and page_type_of(urlsplit(str(c.get('url'))).path) == route), None)
+
+
+async def _resend_without(wanted: dict[str, str], browser: Any, seen_calls: set[Any], runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """The last flow's request, sent again with one field empty: {'status', 'key'} or {'why'} it could not be."""
+    call = _sent(wanted['request'], browser, seen_calls)
+    value = str((runs[-1]['typed'] if runs else {}).get(wanted['field'], ''))
+    if call is None:
+        return {'why': f"the form did not send {wanted['request']} with a body"}
+    changed = emptied(call['body'], call.get('sent_as') or '', value, secrets.token_hex(4)) if value else None
+    if changed is None:
+        return {'why': 'the value typed in the field was not found in the request'}
+    status, answer = await browser.send_again(call, changed[0])
+    return {'status': status, 'key': changed[1], 'answer': answer}
 
 
 async def _screenshot(browser: Any, path: Path) -> str:
@@ -395,9 +536,9 @@ def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headle
     """What run_case() calls for each case: a browser of its own, with the learning agent's safety gate and runner on the test
     run's memory. Forms only where the caller allows them, as for the learning agent."""
     from qa_agents.llm.inference import local_llm
-    from browser_use.browser import BrowserProfile, BrowserSession
     from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
-    from qa_agents.learning_agent.browser_actions import BrowserActions
+    from qa_agents.drivers.web import start_web_driver
+    from qa_agents.learning_agent.approvals import Approvals
     from qa_agents.learning_agent.learning_agent import LearningAgent
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
     from qa_agents.learning_agent.made_up_password import made_up_password_for
@@ -407,25 +548,12 @@ def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headle
     llm = local_llm(max_tokens=2048)
 
     async def start() -> tuple[Any, Any, Any]:
-        session = BrowserSession(browser_profile=BrowserProfile(headless=headless, keep_alive=False, allowed_domains=[parts.hostname],
-                                                                minimum_wait_page_load_time=0.3, wait_for_network_idle_page_load_time=0.7,
-                                                                storage_state=session_file(site_dir) if keep_session else None,
-                                                                downloads_path=run_dir / 'agent_files' / 'downloads'))
-        try:
-            await session.start()
-            gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None,
-                                                            defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
-            browser = BrowserActions(session, gate, allow_forms=allow_forms, files_dir=run_dir / 'agent_files', show_status=not headless)
-            if ask_before_risky:
-                from qa_agents.learning_agent.approvals import Approvals
-
-                browser.approvals = Approvals(site_dir, wait_seconds=ask_before_risky)
-            await browser.guard_page_loads()
-            await browser.capture_calls_and_errors()
-        except BaseException:
-            await session.kill()
-            raise
-        agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities(), has_login=True), url, profile,
+        gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None,
+                                                        defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
+        browser = await start_web_driver(url, gate, headless=headless, files_dir=run_dir / 'agent_files', downloads_path=run_dir / 'agent_files' / 'downloads',
+                                         storage_state=session_file(site_dir) if keep_session else None, allow_forms=allow_forms,
+                                         approvals=Approvals(site_dir, wait_seconds=ask_before_risky) if ask_before_risky else None)
+        agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities().actions, has_login=True), url, profile,
                               test_password=made_up_password_for(site_dir))
-        return agent, browser, session.kill
+        return agent, browser, browser.close
     return start

@@ -53,7 +53,7 @@ def form_checks(button: dict[str, Any], fields: list[dict[str, Any]], rules_of: 
                                    [*[step(f) for f in fillable if f is not field], step(button)], SHOWS_MESSAGE, 'negative', outcome=ERROR))
     wrong_kind = [(f, _wrong_value(f, rules_of(f))) for f in inputs if f in fillable and f not in passwords]
     for field, wrong in [(f, w) for f, w in wrong_kind if w][:MAX_WRONG_KIND_CHECKS]:
-        checks.append(ProposedFlow(f'Enter a {component_name(field)} of the wrong kind and use {send}', CHECK_IMPORTANCE,
+        checks.append(ProposedFlow(f'Enter {wrong!r} in {component_name(field)} and use {send}', CHECK_IMPORTANCE,
                                    [*[step(f, wrong if f is field else '') for f in fillable], step(button)], SHOWS_MESSAGE, 'negative', outcome=ERROR))
     # One password among a few fields is how a sign-in form looks in any language; a form that makes accounts usually asks twice
     if can_sign_in and len(passwords) == 1 and len(inputs) <= 3:

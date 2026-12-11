@@ -60,6 +60,10 @@ ORACLES = {
     'repeat_answers': 'doing it twice gives the same second answer as before',
     'page_ok': 'the page loads without an error status, a server error or a JavaScript error',
     'reads_back': 'the flow worked, and a page where its result shows holds the values it sent',
+    'resend_without': "the form's own request, sent again with one field empty, is refused (4xx)",
+    'resend_signed_out': "the form's own request, sent again with no session, is refused (4xx or a redirect)",
+    'counts': 'a list of the records counts one more after the form added one',
+    'answers': 'the form was sent and answered without a server error',
 }
 TYPED = '{typed}'  # in a plan's step: the longest value the flow before it typed, known only once that flow has run
 
@@ -85,6 +89,8 @@ class _Knowledge:
         self.urls = {r['route']: r['url'] for r in package.read('structure/routes.json') if r.get('url')}
         # A package exported before operations were modelled has none: its cases are the replayed ones only
         self.operations = package.read('behaviour/operations.json') if 'behaviour/operations.json' in package.manifest.get('files', []) else []
+        # A form that worked once and then met what it made before (409 for the same email) still works: its last verdict says less
+        self.worked = {o['flow'] for o in package.read('evidence/observations.json') if o['verdict'] == 'worked'}
 
     def setup_for(self, flow_id: str) -> list[str]:
         """What a flow needs run before it: the steps before it in the shortest journey holding it."""
@@ -137,6 +143,8 @@ def _validation(k: _Knowledge) -> list[TestCase]:
     for flow in k.flows.values():
         if flow['intent'] != 'negative' or (flow['verdict'] != 'worked' and flow['id'] not in accepted):
             continue
+        if str((flow['steps'] or [{}])[-1].get('component') or '').startswith('component:a:'):
+            continue  # following a link sends nothing to refuse: "Attempt to log in" that only opened the sign-in page
         cases.append(TestCase(kind=VALIDATION, title=f"Refuses: {flow['goal']}", flows=[*k.setup_for(flow['id']), flow['id']],
                               oracle={'refused': True, 'refused_before': flow['id'] not in accepted},
                               expected=f"The site refuses it: {flow['goal']}", evidence=[f"flow:{flow['id']}"],
@@ -169,6 +177,43 @@ def _access(k: _Knowledge) -> list[TestCase]:
     return cases
 
 
+PAGING = re.compile(r'(^|[._])(page|pages|next|cursor|offset|limit|has_more|per_page|page_size|total_pages)$', re.IGNORECASE)
+TOTAL = re.compile(r'^(total|count|total_count|totalcount|total_items|total_results)$', re.IGNORECASE)
+OWNER = re.compile(r'(^|[._\]])(user|owner|account|customer|member|author|(created|updated|modified)_by)(_?id)?$', re.IGNORECASE)
+
+
+def _signed_out(k: _Knowledge, drafted: list[TestCase]) -> list[TestCase]:
+    """A write a site with sign-in has only seen done signed in, or whose records name their owner (user_id), sent again
+    with no session, as by a visitor who never signed in: it must be refused. The form is filled signed in, so a page that
+    hides it from visitors still yields the request, and only the server's own answer is judged. An owner's field is the site's own word that such a
+    record belongs to someone; seen only signed in is a guess, so that alone asks for review. A form with a password field
+    makes accounts, which visitors do, so it gets none."""
+    # ponytail: a site that lets guests check out and still names an owner field would be called wrong here; a requirement can say so
+    if not any(op['kind'] == 'sign-in' for op in k.operations):
+        return []
+    answers = {f"{e['method']} {e['route']}": e['response'] for e in k.package.read('application_data/api_catalog.json')}
+    runs_of: dict[str, list[dict[str, Any]]] = {}
+    for observation in k.package.read('evidence/observations.json'):
+        runs_of.setdefault(observation['flow'], []).append(observation)
+    tried = {c.flows[-1] for c in drafted if c.kind == ACCESS}
+    cases = []
+    for op in k.operations:
+        flow = _best_normal(k, op)
+        request = op['submit']['request']
+        if op['kind'] not in WRITES or not request or not flow or flow in tried or any(f['type'] == 'password' for f in op['fields']):
+            continue
+        worked = [o for f in op['flows']['normal'] for o in runs_of.get(f, []) if o['verdict'] == 'worked']
+        only_signed_in = bool(worked) and all(any(fact.startswith(SESSION_FACTS) for fact in o['facts_before']) for o in worked)
+        owner = next((p for p in key_paths(answers.get(request)) if OWNER.search(p)), '')
+        if owner or only_signed_in:
+            why = f'its records name their owner ({owner})' if owner else 'it was only ever done signed in'
+            cases.append(TestCase(kind=ACCESS, title=f"Signed out: {op['name']} without signing in", flows=[*k.setup_for(flow), flow],
+                                  oracle={'resend_signed_out': {'request': request}},
+                                  expected=f'{request} sent with no session, as by a visitor who never signed in, is refused: {why}',
+                                  evidence=[f"operation:{op['id']}", f'api:{request}'], weight=CONFIRMABLE if owner else REVIEW, pages=[op['page']]))
+    return cases
+
+
 def _data(k: _Knowledge) -> list[TestCase]:
     """A page found to show what another flow sent, run after that flow: it must show it again. A link learned from values
     typed in both is a workflow already; only shown-back links, with no field map, are about what a page displays."""
@@ -186,9 +231,31 @@ def _data(k: _Knowledge) -> list[TestCase]:
     return cases
 
 
-def _api(k: _Knowledge) -> list[TestCase]:
+def key_paths(value: Any, prefix: str = '') -> list[str]:
+    """Every field of a JSON answer, nested ones by their path (user.id, bookings[].note), so an object missing from inside
+    the answer shows. A list that came empty is marked by its path and [], as nothing inside it can be read."""
+    paths: list[str] = []
+    for key, inner in (value.items() if isinstance(value, dict) else []):
+        path = f'{prefix}{key}'
+        paths.append(path)
+        if isinstance(inner, dict):
+            paths += key_paths(inner, path + '.')
+        elif isinstance(inner, list):
+            paths += [path + '[]'] if not inner else [p for item in inner for p in key_paths(item, path + '[].')]
+    return sorted(set(paths))
+
+
+def missing_paths(expected: list[str], answered: list[str]) -> list[str]:
+    """What the answer lacks of what was seen before: nothing inside a list that came empty, and no "was empty" marker."""
+    empty = [p for p in answered if p.endswith('[]')]
+    return [p for p in expected if p not in answered and not p.endswith('[]') and not any(p.startswith(e + '.') for e in empty)]
+
+
+def _api(k: _Knowledge, stated: dict[str, Any] | None = None) -> list[TestCase]:
     """Each endpoint seen more than once, through a normal flow whose own runs called it and were answered with success: a
-    refusal check may never reach it, and a flow merely ending on the same button may never send the request."""
+    refusal check may never reach it, and a flow merely ending on the same button may never send the request. stated: what
+    a person says an answer must hold, by endpoint ({"POST /api/login": {"has": ["user.id"]}}), checked with what was seen, so a
+    field the site never sent, even from the first visit, fails."""
     called: dict[str, list[str]] = {}
     for observation in k.package.read('evidence/observations.json'):
         flow = k.flows.get(observation['flow']) or {}
@@ -206,10 +273,12 @@ def _api(k: _Knowledge) -> list[TestCase]:
         background = len(endpoint['called_by']) > MAX_CALLERS_OF_A_FEATURE and not endpoint['response']
         if through is None or endpoint['seen'] < 2 or background:
             continue
-        keys = sorted(endpoint['response']) if isinstance(endpoint['response'], dict) else []
+        must = [str(p) for p in ((stated or {}).get(name) or {}).get('has', [])]
+        keys = sorted(set(key_paths(endpoint['response'])) | set(must))
         cases.append(TestCase(kind=API, title=f'API answers as before: {name}', flows=[*k.setup_for(through), through],
                               oracle={'endpoint': name, 'statuses': sorted(endpoint['statuses']), 'keys': keys},
-                              expected=f"{name} answers {', '.join(sorted(endpoint['statuses']))}" + (f" with {', '.join(keys)}" if keys else ''),
+                              expected=f"{name} answers {', '.join(sorted(endpoint['statuses']))}" + (f" with {', '.join(keys)}" if keys else '')
+                              + (f" ({', '.join(must)} by the requirements)" if must else ''),
                               evidence=[f'api:{name}'], weight=CONFIRMABLE, pages=[k.page(through)]))
     return cases
 
@@ -271,10 +340,12 @@ def apply_requirements(operations: list[dict[str, Any]], requirements: dict[str,
     from the site alone, like a limit it never declares. Shape, by operation name and field name (any case, part of the name):
 
         {"Add Employee": {"First Name": {"required": true, "maxlength": 30}, "Age": {"min": 18, "max": 99}}}
+
+    Under "api", what an endpoint's answer must hold, checked by its API case: {"api": {"POST /api/login": {"has": ["user.id"]}}}
     """
     for op in operations:
         for op_name, fields in requirements.items():
-            if op_name.lower() not in f"{op['name']} {op['id']}".lower():
+            if op_name == 'api' or op_name.lower() not in f"{op['name']} {op['id']}".lower():
                 continue
             for field in op['fields']:
                 for field_name, wanted in fields.items():
@@ -291,6 +362,10 @@ def _source(field: dict[str, Any], constraint: str) -> str:
         return 'the requirements'
     if constraint in origin.get('html', []) or constraint == 'type':
         return "the field's HTML"
+    if constraint in origin.get('refused', []):
+        return 'the server refusing the form without it before'
+    if constraint in origin.get('sign_in', []):
+        return 'the sign-in form, which asks for it'
     return 'what the site said before'
 
 
@@ -319,11 +394,20 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
                                   evidence=[f"operation:{op['id']}", f"field:{field['component']}"], weight=weight, pages=[op['page']], plans=[designed]))
 
         others = lambda field: [step(f) for f in fields if f is not field]
+        sent = _best_normal(k, op)
         for field in fields:
             name = field['name']
             if field['required']:
                 check('required', f'Leave {name} empty and use {op["name"]}', others(field),
                       f'Refused: {name} is required, by {_source(field, "required")}', field)
+            if field['required'] and op['submit']['request'] and sent in k.worked:
+                # The same request the form sends, sent again with this field empty: the browser's own checks, like a required
+                # attribute, can stop the form, but never a request, so only this shows whether the server checks it too
+                request = op['submit']['request']
+                cases.append(TestCase(kind=VALIDATION, technique='server', title=f"Required on the server: {op['name']} sent with {name} empty",
+                                      flows=[*k.setup_for(sent), sent], oracle={'resend_without': {'request': request, 'field': field['component']}},
+                                      expected=f'The server refuses {request} with {name} empty (4xx), by {_source(field, "required")}',
+                                      evidence=[f"operation:{op['id']}", f"field:{field['component']}", f'api:{request}'], pages=[op['page']]))
             attrs = {'type': field['type'], 'pattern': field.get('pattern'), 'minlength': field.get('minlength')}
             wrong = _wrong_value({'attributes': {k: v for k, v in attrs.items() if v}}, [tuple(r) for r in field['rules']])
             if wrong and field['type'] != 'password':
@@ -352,13 +436,60 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
                     value = str(int(field[edge]) + bad)
                     check('boundary', f'Enter {value} in {name} ({edge} {field[edge]}) and use {op["name"]}', [*others(field), step(field, value)],
                           f'Refused: {name} must be {"at least" if edge == "min" else "at most"} {field[edge]}, by {_source(field, edge)}', field)
-        cases += _positive(k, op)
+        cases += _positive(k, op) + _counted(k, op) + _answers(k, op)
     return cases
+
+
+def listing(answer: Any) -> tuple[str, str] | None:
+    """(the key of the one list of records in a GET answer, '' for a bare list; a count stated next to it, or ''). None for an
+    answer that lists no records, or pages them with no count stated: what it shows of a list then says nothing of its size."""
+    if isinstance(answer, list):
+        return ('', '') if answer and isinstance(answer[0], dict) else None
+    if not isinstance(answer, dict):
+        return None
+    lists = [key for key, value in answer.items() if isinstance(value, list) and value and isinstance(value[0], dict)]
+    total = next((key for key, value in answer.items() if TOTAL.match(key) and value == 'number'), '')
+    if len(lists) != 1 or (any(PAGING.search(key) for key in answer) and not total):
+        return None
+    return lists[0], total
+
+
+def _counted(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
+    """What adds a record adds one to where such records are listed: the count stated next to the list, or the records the
+    list holds when it isn't paged, read before and after. Nothing is checked where neither can be read."""
+    flow = _best_normal(k, op)
+    if op['kind'] != 'create' or not flow or flow not in k.worked:
+        return []
+    answers = {f"{e['method']} {e['route']}": e['response'] for e in k.package.read('application_data/api_catalog.json')}
+    cases = []
+    for endpoint in dict.fromkeys(place['endpoint'] for place in op['shows_in'] if place['endpoint'] and '{' not in place['endpoint']):
+        found = listing(answers.get(endpoint))
+        if found is None:
+            continue
+        items, total = found
+        what = f'the {total} it states' if total else 'the records it lists'
+        cases.append(TestCase(kind=FEATURE, technique='positive', title=f"Counted: {op['name']} adds one to {what} at {endpoint}",
+                              flows=[*k.setup_for(flow), flow], oracle={'counts': {'endpoint': endpoint, 'items': items, 'total': total}},
+                              expected=f"{endpoint} counts one more after {op['name']}: {what}", evidence=[f"operation:{op['id']}", f'api:{endpoint}'],
+                              pages=[op['page']]))
+    return cases
+
+
+def _answers(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
+    """A form none of whose normal runs worked still has a case: sent with values that fit, as its best run typed them, the
+    server must answer it without a server error. "Worked" may rest on what can't be had (an account to reset), but no form
+    may break the server, so this holds on any site, from the first visit. A form whose run worked has its "Works:" case."""
+    flow = _best_normal(k, op)
+    if not flow or flow in k.worked:
+        return []
+    return [TestCase(kind=FEATURE, technique='positive', title=f"Answers: {op['name']} with values that fit", flows=[*k.setup_for(flow), flow],
+                     oracle={'answers': True}, expected=f"The server answers {op['submit']['request'] or op['name']} without a server error (5xx)",
+                     evidence=[f"operation:{op['id']}"], pages=[op['page']])]
 
 
 def _best_normal(k: _Knowledge, op: dict[str, Any]) -> str:
     normal = [k.flows[f] for f in op['flows']['normal'] if f in k.flows]
-    best = max(normal, key=lambda f: (f['verdict'] == 'worked', f['times_done']), default=None)
+    best = max(normal, key=lambda f: (f['id'] in k.worked, f['verdict'] == 'worked', f['times_done']), default=None)
     return best['id'] if best else ''
 
 
@@ -369,16 +500,29 @@ def _positive(k: _Knowledge, op: dict[str, Any]) -> list[TestCase]:
     if op['kind'] not in WRITES or not flow:
         return []
     cases = []
-    seen_shown = [p for place in op['shows_in'] if not place['endpoint'] for p in place['pages']]  # seen holding typed values before
+    # Where records are listed, not where a value merely turned up: a sign-in page shows the email typed into it, and the page
+    # the form went to may only echo it ("Account created for ..."). Neither is a place the record is kept
+    echoes = {o['page'] for o in k.operations if o['kind'] == 'sign-in'} | {op['success']['went_to']}
+    # A page that showed them only in reply to one of its controls ("Show my bookings") shows nothing on load: a data case runs
+    # that control after the form instead
+    observations = k.package.read('evidence/observations.json')
+    sent = {str(v) for o in observations if o['flow'] in op['flows']['normal'] for v in o['typed'].values() if len(str(v)) >= 6}
+    on_demand = {k.flows[o['flow']]['page'] for o in observations if o['flow'] in k.flows and any(v in ' '.join(o['reply']) for v in sent)}
+    seen_shown = [p for place in op['shows_in'] if not place['endpoint'] for p in place['pages'] if p not in echoes | on_demand]  # seen holding typed values before
+    answers = {f"{e['method']} {e['route']}": e['response'] for e in k.package.read('application_data/api_catalog.json')}
+    # A page that loads these records from an answer that pages them may not list a new one; an answer with no paging gives them all
+    whole = [p for place in op['shows_in'] if place['endpoint'] and not any(PAGING.search(q) for q in key_paths(answers.get(place['endpoint'])))
+             for p in place['pages']]
     by_api = [p for place in op['shows_in'] if place['endpoint'] for p in place['pages']]
-    pages = [p for p in dict.fromkeys(seen_shown + by_api) if p in k.urls and p != op['page']]
+    pages = [p for p in dict.fromkeys(seen_shown + whole + by_api) if p in k.urls and p != op['page']]
     if pages:
-        # A page that loads these records may still not list a new one first (paging, sorting), so only one seen showing typed
-        # values before can confirm a bug
+        # Only a page seen showing typed values before, or one that loads all such records, can confirm a bug
+        # ponytail: a page that shows only part of a whole answer (the newest 10) would be called wrong; seen_shown covers most sites
+        sure = {*seen_shown, *whole}
         cases.append(TestCase(kind=FEATURE, technique='positive', title=f"Saved and shown: {op['name']} reads back on {pages[0]}",
                               flows=[*k.setup_for(flow), flow], oracle={'reads_back': [k.urls[p] for p in pages[:2]]},
                               expected=f"{op['name']} is accepted and what it sent shows on {pages[0]}", evidence=[f"operation:{op['id']}"],
-                              weight=CONFIRMABLE if seen_shown else REVIEW, pages=[op['page'], *pages[:2]]))
+                              weight=CONFIRMABLE if pages[0] in sure else REVIEW, pages=[op['page'], *pages[:2]]))
     for search in k.operations:
         if search['kind'] != 'search' or search['page'] not in pages or not search['fields']:
             continue
@@ -417,7 +561,8 @@ def build_cases(package: KnowledgePackage, feature: str | None = None, requireme
     apply_requirements(k.operations, requirements or {})
     validation = _validation(k)
     covered = {c.flows[-1] for c in validation}
-    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *_access(k), *_data(k), *_api(k), *_components(k), *_behaviour(k), *_pages(k)]
+    access = _access(k)
+    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *access, *_signed_out(k, access), *_data(k), *_api(k, (requirements or {}).get('api')), *_components(k), *_behaviour(k), *_pages(k)]
     words = [w for w in re.findall(r'\w+', (feature or '').lower()) if len(w) > 2]
     if words:
         cases = [c for c in cases if _mentions(c, k, words)]

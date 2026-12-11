@@ -52,6 +52,7 @@ class Project:
     logins: list[str]  # field keywords with a value kept in the OS keychain, like "password"
     notes: str
     created_at: str
+    platform: str = 'web'  # what the app under test runs on: web, android. The manager staffs it with agents for it
 
 
 @dataclass
@@ -62,6 +63,7 @@ class ProjectInput:
     allow_forms: bool = False
     field_values: dict[str, str] = field(default_factory=dict)
     notes: str = ''
+    platform: str = 'web'
 
 
 @dataclass

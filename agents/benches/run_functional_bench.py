@@ -1,12 +1,13 @@
 #!/usr/bin/env python
 """
-Scores the functional tester on bugs it should find. The learning agent learns the local chain site while it works; then
+Scores the functional tester on bugs it should find. The learning agent learns a local site (chain, or admin) while it works; then
 bugs are planted and the tester runs every case it built from what was learned. Each planted bug is found when a case
 failed for it; a failure no planted bug explains is a false alarm. Both numbers matter: a tester that cries wolf is no use.
 
     python benches/run_functional_bench.py --runs 2
     python benches/run_functional_bench.py --runs 2 --bugs reset_server_error help_missing --label after-change
     python benches/run_functional_bench.py --first-visit --bugs register_takes_no_email --requirements reqs.json   # there from the start
+    python benches/run_functional_bench.py --site admin --first-visit
 """
 
 from __future__ import annotations
@@ -31,11 +32,11 @@ from qa_agents.functional.runner import FAILED, browser_factory, copy_memory, ru
 from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready
 from qa_agents.learning_agent.knowledge import KnowledgePackage, export
 from qa_agents.learning_agent.learning_memory import LearningMemory
-from qa_agents.learning_agent.tests.sector_sites import ChainSite, RunningSite
+from qa_agents.learning_agent.tests.sector_sites import AdminSite, ChainSite, RunningSite
 
 HOST = '127.0.0.1'
 # Which failed result shows each planted bug: by the kind of case and what it names, so a failure for another reason doesn't count
-CAUGHT_BY = {
+CHAIN_CAUGHT_BY = {
     # A check the site refused while signed out, now accepted: booking with no sign-in, whatever note the check sent
     'booking_without_sign_in': lambda r: r.kind in ('access', 'validation') and 'book' in r.title.lower() and 'accepted' in r.actual,
     'register_takes_no_email': lambda r: r.kind == 'validation' and 'email' in r.title.lower() and ('creat' in r.title.lower() or 'regist' in r.title.lower()),
@@ -46,7 +47,7 @@ CAUGHT_BY = {
     'help_missing': lambda r: r.kind == 'page' and '/help' in r.title,
 }
 # Whether any case could show each bug at all: when none could, the learning agent never learned what it breaks
-TESTED_BY = {
+CHAIN_TESTED_BY = {
     'booking_without_sign_in': lambda c: c.kind in ('access', 'validation') and 'book' in c.title.lower(),
     'register_takes_no_email': lambda c: c.kind == 'validation' and 'email' in c.title.lower() and ('creat' in c.title.lower() or 'regist' in c.title.lower()),
     'login_drops_user': lambda c: c.kind == 'api' and '/api/login' in c.title,
@@ -57,16 +58,40 @@ TESTED_BY = {
 }
 
 
+# The admin site: staff added and edited behind a sign-in, listed from the API with a total
+ADMIN_CAUGHT_BY = {
+    'email_not_required_on_server': lambda r: r.kind == 'validation' and 'email' in r.title.lower() and 'empty' in r.title.lower() and 'add' in r.title.lower(),
+    'add_not_kept': lambda r: r.title.startswith('Saved and shown: Add') and 'none of' in r.actual,
+    'name_limit_30': lambda r: r.kind == 'validation' and 'name' in r.title.lower() and '40' in r.title,
+    # An access case on the edit, whatever the LLM called its flow ("Select 'Viewer' as the role..."): its request names it
+    'edit_signed_out': lambda r: r.kind == 'access' and 'accepted' in r.actual and ('save' in r.title.lower() or 'PATCH /api/staff' in r.actual),
+    'total_not_updated': lambda r: 'total' in (r.title + r.actual).lower(),
+}
+ADMIN_TESTED_BY = {
+    'email_not_required_on_server': lambda c: c.kind == 'validation' and 'email' in c.title.lower() and 'empty' in c.title.lower() and 'add' in c.title.lower(),
+    'add_not_kept': lambda c: c.title.startswith('Saved and shown: Add'),
+    'name_limit_30': lambda c: c.kind == 'validation' and 'name' in c.title.lower() and '40' in c.title,
+    'edit_signed_out': lambda c: c.kind == 'access' and ('save' in c.title.lower() or any('/edit' in p for p in c.pages)),
+    'total_not_updated': lambda c: 'total' in (c.title + c.expected).lower(),
+}
+SITES = {'chain': (ChainSite, CHAIN_CAUGHT_BY, CHAIN_TESTED_BY), 'admin': (AdminSite, ADMIN_CAUGHT_BY, ADMIN_TESTED_BY)}
+
+
 async def main() -> int:
     parser = argparse.ArgumentParser(description='Score the functional tester on bugs planted after the site was learned.')
     parser.add_argument('--runs', type=int, default=2, help='Learning visits before testing')
     parser.add_argument('--actions', type=int, default=40)
-    parser.add_argument('--bugs', nargs='*', default=list(ChainSite.BUGS), choices=list(ChainSite.BUGS))
+    parser.add_argument('--site', default='chain', choices=list(SITES))
+    parser.add_argument('--bugs', nargs='*', help="Which of the site's bugs to plant; all by default")
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--label', default='')
     parser.add_argument('--first-visit', action='store_true', help='Plant the bugs before learning, so the site never showed them working')
     parser.add_argument('--requirements', help='A JSON file of what fields must hold, as for qa test --requirements')
     args = parser.parse_args()
+    site_class, CAUGHT_BY, TESTED_BY = SITES[args.site]
+    args.bugs = args.bugs or list(site_class.BUGS)
+    if unknown := set(args.bugs) - set(site_class.BUGS):
+        parser.error(f"not bugs of the {args.site} site: {', '.join(sorted(unknown))}")
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     try:
@@ -75,12 +100,12 @@ async def main() -> int:
         print(f'Stopped before the site: {e}', flush=True)
         return 1
 
-    chain = ChainSite()
-    site = RunningSite(chain)
+    planted = site_class()
+    site = RunningSite(planted)
     url = site.start()
     site_dir = Path(tempfile.mkdtemp(prefix='functional_bench_'))
     if args.first_visit:
-        chain.bugs = set(args.bugs)
+        planted.bugs = set(args.bugs)
     options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=True, allow_scripts=False, upload_file=[],
                                  vision=False, no_prompt_library=False, allow_test_passwords=True)
     try:
@@ -91,8 +116,8 @@ async def main() -> int:
         memory.close()
         cases = build_cases(package, requirements=json.loads(Path(args.requirements).read_text(encoding='utf-8')) if args.requirements else None)
         print(f"Test cases drafted: {write_report(cases, package, site_dir / 'test_run' / 'test_cases.html', url)}", flush=True)
-        chain.bugs = set(args.bugs)
-        print(f'\n=== {len(cases)} cases; planted: {", ".join(sorted(chain.bugs))} ===', flush=True)
+        planted.bugs = set(args.bugs)
+        print(f'\n=== {len(cases)} cases; planted: {", ".join(sorted(planted.bugs))} ===', flush=True)
         run_dir = site_dir / 'test_run'
         test_memory = LearningMemory(copy_memory(site_dir, run_dir), HOST)
         factory = browser_factory(url, test_memory, site_dir, run_dir, headless=args.headless)
@@ -128,7 +153,7 @@ async def main() -> int:
         print(f'  false alarm: {alarm.title[:70]}: {alarm.actual[:90]}')
     history = DATA_HOME / 'functional_bench_results.jsonl'
     with open(history, 'a', encoding='utf-8') as output:
-        output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'runs': args.runs, 'bugs': args.bugs, 'found': found,
+        output.write(json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'label': args.label, 'site': args.site, 'runs': args.runs, 'bugs': args.bugs, 'found': found,
                                  'first_visit': args.first_visit, 'requirements': bool(args.requirements),
                                  'false_alarms': len(false_alarms), 'counts': counts, 'results': [r.model_dump() for r in results]}) + '\n')
     print(f'Saved to {history}; report: {report}')

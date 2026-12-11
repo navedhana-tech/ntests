@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS notifications (
 """
 # Columns added after the first release; an app.db made before gets them when opened
 ADDED = [('runs', "agent_id TEXT NOT NULL DEFAULT 'learning'"), ('runs', "group_id TEXT NOT NULL DEFAULT ''"),
-         ('runs', "plan_id TEXT NOT NULL DEFAULT ''"), ('triage', 'visit INTEGER NOT NULL DEFAULT 0')]
+         ('runs', "plan_id TEXT NOT NULL DEFAULT ''"), ('triage', 'visit INTEGER NOT NULL DEFAULT 0'),
+         ('projects', "platform TEXT NOT NULL DEFAULT 'web'")]
+PLATFORMS = ('web', 'android')
 
 _counter = itertools.count()
 
@@ -57,7 +59,7 @@ def new_id(prefix: str) -> str:
 def _project(row: sqlite3.Row) -> Project:
     return Project(id=row['id'], name=row['name'], url=row['url'], environment=row['environment'], allow_forms=bool(row['allow_forms']),
                    field_values=_json(row['field_values'], {}), logins=_json(row['logins'], []), notes=row['notes'],
-                   created_at=row['created_at'])
+                   created_at=row['created_at'], platform=row['platform'])
 
 
 def _run(row: sqlite3.Row) -> Run:
@@ -91,6 +93,8 @@ def _check(given: ProjectInput) -> None:
         raise Error('invalid', 'The URL must be absolute, like https://staging.example.com/')
     if given.environment not in ('local', 'staging', 'production'):
         raise Error('invalid', 'Environment must be local, staging or production.')
+    if given.platform not in PLATFORMS:
+        raise Error('invalid', f"Platform must be {' or '.join(PLATFORMS)}.")
 
 
 class Store:
@@ -143,18 +147,19 @@ class Store:
         _check(given)
         project = Project(id=new_id('p'), name=given.name.strip(), url=given.url.strip(), environment=given.environment,
                           allow_forms=given.allow_forms, field_values=dict(given.field_values), logins=[], notes=given.notes,
-                          created_at=now())
-        self.db.execute("INSERT INTO projects VALUES (?, ?, ?, ?, ?, ?, '[]', ?, ?)",
+                          created_at=now(), platform=given.platform)
+        self.db.execute('INSERT INTO projects (id, name, url, environment, allow_forms, field_values, logins, notes, created_at, platform) '
+                        "VALUES (?, ?, ?, ?, ?, ?, '[]', ?, ?, ?)",
                         (project.id, project.name, project.url, project.environment, int(project.allow_forms),
-                         _dumps(project.field_values), project.notes, project.created_at))
+                         _dumps(project.field_values), project.notes, project.created_at, project.platform))
         return project
 
     def update_project(self, id: str, given: ProjectInput) -> Project:
         _check(given)
         changed = self.db.execute(
-            'UPDATE projects SET name = ?, url = ?, environment = ?, allow_forms = ?, field_values = ?, notes = ? WHERE id = ?',
+            'UPDATE projects SET name = ?, url = ?, environment = ?, allow_forms = ?, field_values = ?, notes = ?, platform = ? WHERE id = ?',
             (given.name.strip(), given.url.strip(), given.environment, int(given.allow_forms),
-             _dumps(given.field_values), given.notes, id)).rowcount
+             _dumps(given.field_values), given.notes, given.platform, id)).rowcount
         if not changed:
             raise Error('not_found', f'No project {id}')
         return self.project(id)

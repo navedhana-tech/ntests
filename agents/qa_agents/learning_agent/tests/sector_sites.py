@@ -286,12 +286,12 @@ class ShopSite(_Site):
 
 
 # Each form sends to the site's API with fetch and shows the reply under its button, as a single-page app does
-_SEND = ('<script>async function send(form,api){const r=await fetch(api,{method:"POST",body:new URLSearchParams(new FormData(form))});'
+_SEND = ('<script>async function send(form,api,method){const r=await fetch(api,{method:method||"POST",body:new URLSearchParams(new FormData(form))});'
          'form.querySelector("[role=status]").textContent=(await r.json()).message;}</script>')
 
 
-def _api_form(api: str, fields: str, button: str) -> str:
-    return f'{_SEND}<form onsubmit="send(this,\'{api}\');return false">{fields}<button type="submit">{button}</button><p role="status"></p></form>'
+def _api_form(api: str, fields: str, button: str, method: str = 'POST') -> str:
+    return f'{_SEND}<form onsubmit="send(this,\'{api}\',\'{method}\');return false">{fields}<button type="submit">{button}</button><p role="status"></p></form>'
 
 
 class ChainSite(_Site):
@@ -440,6 +440,119 @@ class ChainSite(_Site):
         return 404, 'Not found', None
 
 
+class AdminSite(_Site):
+    """An office admin: staff listed from the API, added and edited by a signed-in admin, each record naming who made or last
+    changed it. A demo login is shown on the sign-in page. Roles are what each person may do, picked when they are added."""
+    nav = ('<a href="/">Home</a> <a href="/staff">Staff</a> <a href="/staff/new">Add staff</a> <a href="/roles">Roles</a> <a href="/signin">Sign in</a>')
+    key = AnswerKey(
+        pages=['/', '/staff', '/staff/new', '/roles', '/signin'],
+        messages=['Email is required', 'Staff member added', 'Changes saved', 'Please sign in first', 'Wrong email or password'],
+        relationships=[('Staff', 'LEADS_TO', '/staff'), ('Add staff', 'LEADS_TO', '/staff/new'), ('Sign in', 'LEADS_TO', '/signin')],
+        outcomes={'Sign in now': True, 'Add staff member': True, 'Save changes': True},
+        purposes={'/staff': ['staff', 'employee', 'team', 'people', 'member'], '/staff/new': ['add', 'new', 'creat', 'staff'], '/signin': ['sign', 'log']},
+        dependencies=[('Add staff member', 'Sign in now'), ('Save changes', 'Sign in now')],
+        endpoints=[('POST', '/api/login'), ('GET', '/api/staff'), ('POST', '/api/staff'), ('PATCH', '/api/staff/{id}')],
+        entities={'staff': ['id', 'name', 'email', 'role']},
+    )
+    DEMO = ('admin@office.test', 'Admin-pass-1')
+    LONGEST = 40  # what the forms allow, and so what the server must take
+    BUGS = {
+        'email_not_required_on_server': 'the server adds a person with no email',
+        'add_not_kept': 'adding says it worked, but the person is not kept',
+        'name_limit_30': 'the server refuses names over 30 characters, while the forms allow 40',
+        'edit_signed_out': 'a record can be changed with no sign-in',
+        'total_not_updated': 'the total on the staff list stays as it was after someone is added',
+    }
+
+    def __init__(self) -> None:
+        self.bugs: set[str] = set()
+        self.accounts = {self.DEMO[0]: self.DEMO[1]}
+        self.sessions: dict[str, str] = {}
+        self.staff = [{'id': n + 1, 'name': name, 'email': email, 'role': role, 'created_by': 1}
+                      for n, (name, email, role) in enumerate([('Asha Rao', 'asha@office.test', 'Admin'), ('Ben Okafor', 'ben@office.test', 'Editor'),
+                                                                ('Chen Wu', 'chen@office.test', 'Viewer')])]
+        self.counted = len(self.staff)
+
+    def _fields(self, record: dict[str, Any] | None = None) -> str:
+        record = record or {}
+        name = f'<label>Full name <input name="name" required maxlength="{self.LONGEST}" value="{record.get("name", "")}"></label>'
+        roles = ''.join(f'<option{" selected" if record.get("role") == r else ""}>{r}</option>' for r in ('Admin', 'Editor', 'Viewer'))
+        return name + f'<label>Role <select name="role">{roles}</select></label>'
+
+    def get(self, path: str) -> str | None:
+        if path == '/':
+            return _page('Office admin', self.nav, '<p>Keep the staff list up to date. Sign in to add or change people.</p>')
+        if path == '/signin':
+            note = f'<p>Trying it out? Demo login: {self.DEMO[0]} with password {self.DEMO[1]}</p>'
+            fields = '<label>Email <input name="email" type="email"></label><label>Password <input name="password" type="password"></label>'
+            return _page('Sign in', self.nav, note + _api_form('/api/login', fields, 'Sign in now'))
+        if path == '/staff':
+            show = ('<p id="total"></p><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead><tbody id="rows"></tbody></table>'
+                    '<script>fetch("/api/staff").then(r=>r.json()).then(j=>{document.getElementById("total").textContent="Total: "+j.total+" people";'
+                    'document.getElementById("rows").innerHTML=j.staff.map(s=>`<tr><td>${s.name}</td><td>${s.email}</td><td>${s.role}</td>'
+                    '<td><a href="/staff/${s.id}/edit">Edit</a></td></tr>`).join("")})</script>')
+            return _page('Staff', self.nav, show)
+        if path == '/staff/new':
+            email = '<label>Email <input name="email" type="email" required></label>'
+            return _page('Add a staff member', self.nav, _api_form('/api/staff', self._fields() + email, 'Add staff member'))
+        parts = path.strip('/').split('/')
+        if len(parts) == 3 and parts[0] == 'staff' and parts[2] == 'edit' and parts[1].isdigit():
+            record = next((s for s in self.staff if s['id'] == int(parts[1])), None)
+            if record is not None:
+                return _page(f"Edit {record['name']}", self.nav, _api_form(f"/api/staff/{record['id']}", self._fields(record), 'Save changes', 'PATCH'))
+        if path == '/roles':
+            rows = ''.join(f'<tr><td>{r}</td><td>{d}</td></tr>' for r, d in (('Admin', 'Adds and changes anyone'), ('Editor', 'Changes people'), ('Viewer', 'Reads the list')))
+            return _page('Roles', self.nav, f'<table><thead><tr><th>Role</th><th>May</th></tr></thead><tbody>{rows}</tbody></table>')
+        return None
+
+    def post(self, path: str, fields: dict[str, str]) -> tuple[str, str | None]:
+        return _page('Done', self.nav, ''), None
+
+    def _refused_name(self, name: str) -> str:
+        longest = 30 if 'name_limit_30' in self.bugs else self.LONGEST
+        if not name:
+            return 'Name is required'
+        return f'Name is too long ({longest} characters at most)' if len(name) > longest else ''
+
+    def api(self, method: str, path: str, fields: dict[str, str], cookie: str) -> tuple[int, dict[str, Any], str | None]:
+        user = self.sessions.get(cookie)
+        me = list(self.accounts).index(user) + 1 if user else 0
+        name, email = fields.get('name', '').strip(), fields.get('email', '').strip().lower()
+        if path == '/api/login':
+            if self.accounts.get(email) != fields.get('password', ''):
+                return 401, {'message': 'Wrong email or password'}, None
+            token = secrets.token_hex(8)
+            self.sessions[token] = email
+            return 200, {'message': f'Signed in as {email}', 'user': {'id': list(self.accounts).index(email) + 1, 'email': email, 'role': 'Admin'}}, token
+        if path == '/api/staff' and method == 'GET':
+            total = self.counted if 'total_not_updated' in self.bugs else len(self.staff)
+            return 200, {'total': total, 'staff': self.staff}, None
+        if path == '/api/staff':
+            if not user:
+                return 401, {'message': 'Please sign in first'}, None
+            refused = self._refused_name(name) or ('' if email or 'email_not_required_on_server' in self.bugs else 'Email is required')
+            if refused:
+                return 422, {'message': refused}, None
+            if email and any(s['email'] == email for s in self.staff):
+                return 409, {'message': 'Someone with that email is already on the staff list'}, None
+            record = {'id': len(self.staff) + 1, 'name': name, 'email': email, 'role': fields.get('role', 'Viewer'), 'created_by': me}
+            if 'add_not_kept' not in self.bugs:
+                self.staff.append(record)
+            return 201, {'message': 'Staff member added', 'staff': record}, None
+        parts = path.strip('/').split('/')
+        if method == 'PATCH' and len(parts) == 3 and parts[:2] == ['api', 'staff'] and parts[2].isdigit():
+            record = next((s for s in self.staff if s['id'] == int(parts[2])), None)
+            if record is None:
+                return 404, {'message': 'No such person'}, None
+            if not user and 'edit_signed_out' not in self.bugs:
+                return 401, {'message': 'Please sign in first'}, None
+            if refused := self._refused_name(name):
+                return 422, {'message': refused}, None
+            record.update(name=name, role=fields.get('role', record['role']), updated_by=me)
+            return 200, {'message': 'Changes saved', 'staff': record}, None
+        return 404, {'message': 'Not found'}, None
+
+
 class RunningSite:
     def __init__(self, site: _Site):
         requested: set[str] = set()
@@ -472,15 +585,18 @@ class RunningSite:
                 body = site.get(path)
                 self._send(body if body is not None else _page('Not found', site.nav, ''), 200 if body is not None else 404)
 
-            def do_POST(self) -> None:
+            def do_POST(self, method: str = 'POST') -> None:
                 path = urlparse(self.path).path
                 requested.add(path)
                 fields = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers.get('Content-Length') or 0)).decode(), keep_blank_values=True).items()}
                 posted.append(fields)
                 if path.startswith('/api/') and hasattr(site, 'api'):
-                    return self._api('POST', path, fields)
+                    return self._api(method, path, fields)
                 body, redirect = site.post(path, fields)
                 self._send(body, 303, redirect) if redirect else self._send(body)
+
+            def do_PATCH(self) -> None:
+                self.do_POST('PATCH')
 
             def log_message(self, *args: object) -> None:
                 pass
@@ -500,4 +616,4 @@ class RunningSite:
         self._server.server_close()
 
 
-SECTOR_SITES = {'clinic': ClinicSite, 'bank': BankSite, 'blog': BlogSite, 'news': NewsSite, 'portal': PortalSite, 'shop': ShopSite, 'chain': ChainSite}
+SECTOR_SITES = {'clinic': ClinicSite, 'bank': BankSite, 'blog': BlogSite, 'news': NewsSite, 'portal': PortalSite, 'shop': ShopSite, 'chain': ChainSite, 'admin': AdminSite}

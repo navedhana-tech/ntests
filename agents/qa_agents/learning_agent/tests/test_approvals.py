@@ -8,7 +8,7 @@ import json
 from browser_use.browser import BrowserProfile, BrowserSession
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.approvals import Approvals
-from qa_agents.learning_agent.browser_actions import BrowserActions
+from qa_agents.drivers.web import WebDriver
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 
 NOTE = "document.body.dataset.done = (document.body.dataset.done || '') + "
@@ -42,7 +42,7 @@ def test_a_risky_action_waits_for_a_person(tmp_path):
         session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         await session.start()
         try:
-            actions = BrowserActions(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             page = await actions.read_page()
             named = lambda name: next(c for c in page.controls if c.get('ax_name') == name)

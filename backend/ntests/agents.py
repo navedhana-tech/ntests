@@ -55,6 +55,8 @@ class Agent:
     ready: bool = False
     role: str = ''  # the job title it works under in the app, like `Accessibility auditor`; its name when empty
     desk: str = ''  # the kind of work it does, which groups the roster
+    platforms: list[str] = field(default_factory=lambda: ['web'])  # what it can test: web, android
+    kinds: list[str] = field(default_factory=list)  # the kinds of testing it covers (manager.KINDS); the manager staffs by these
 
 
 def _option(name, label, kind, default, help='', needs_consent=False) -> AgentOption:
@@ -65,10 +67,11 @@ FORMS = _option('allowForms', 'Submit forms', 'bool', False, 'Only for a site yo
 HIDE = _option('headless', 'Hide the browser', 'bool', True)
 
 
-def _builtin(id, name, description, command, options) -> Agent:
+def _builtin(id, name, description, command, options, kinds) -> Agent:
     # Shown on the Agents page; the runner builds the real command line (runner.builtin_command)
     return Agent(id, name, ['{python}', '-m', 'qa_agents.cli', command, '{project}', '--url', '{url}', '--json'], description,
-                 options=options, needs=['python', 'llm', 'browser'], protocol=replace(PROTOCOL), builtin=True, enabled=True)
+                 options=options, needs=['python', 'llm', 'browser'], protocol=replace(PROTOCOL), builtin=True, enabled=True,
+                 platforms=['web'], kinds=kinds)
 
 
 def _builtins() -> list[Agent]:
@@ -78,19 +81,21 @@ def _builtins() -> list[Agent]:
                  'what broke since the last visit.', 'learn', [
                      _option('visits', 'Visits', 'int', 2, 'Visits in a row; each one learns from the ones before'),
                      _option('actions', 'Actions per visit', 'int', 40, 'Most actions in each visit'),
-                     replace(HIDE, default=False), replace(FORMS)]),
+                     replace(HIDE, default=False), replace(FORMS)],
+                 # The last three only by the checks it runs on each page it reads: a contractor in the role goes deeper
+                 ['journey', 'discovery', 'accessibility', 'speed', 'visual']),
         # The tester's options arrive in RunOptions' values, like an added agent's
         _builtin(TESTER, 'Functional tester', 'Designs test cases from what the learner knows, runs them in a real browser, and re-runs '
                  'each failure in a clean one to confirm the bug.', 'test', [
                      _option('feature', 'Feature', 'text', '', 'Only this feature, in your words: "sign in", "checkout". Empty tests everything known'),
                      _option('learnFirst', 'Learn first', 'bool', False, 'Learn the site before testing it'),
                      _option('confirm', 'Confirm bugs', 'bool', True, 'Re-run each failure in a clean browser before calling it a bug'),
-                     replace(HIDE), replace(FORMS)]),
+                     replace(HIDE), replace(FORMS)], ['functional']),
         _builtin(PLAYWRIGHT, 'Playwright tests', 'Writes the flows that worked as Playwright tests that run without a model, and repairs '
                  'them: a test whose control moved is replayed by the learner, a changed result is reported as a likely bug.', 'repair-tests', [
                      _option('repair', 'Run and repair', 'bool', True, 'Run the tests and repair those whose controls moved. Off only writes them'),
                      _option('actions', 'Actions for the repair visit', 'int', 40, 'Most actions while the learner replays the broken flows'),
-                     replace(HIDE), replace(FORMS)]),
+                     replace(HIDE), replace(FORMS)], ['automation']),
     ]
 
 
@@ -115,8 +120,9 @@ def _read_manifest(folder: Path) -> Agent:
     for key in ('role', 'desk'):
         if len(data.get(key, '')) > 40:
             raise ValueError(f'{key} must be at most 40 characters')
-    if not texts(data.get('needs', [])):
-        raise ValueError('needs must be a list of words')
+    for key in ('needs', 'platforms', 'kinds'):
+        if not texts(data.get(key, [])):
+            raise ValueError(f'{key} must be a list of words')
     options = []
     for o in data.get('options', []) if isinstance(data.get('options', []), list) else [None]:
         if not isinstance(o, dict) or not all(isinstance(o.get(k), str) for k in ('name', 'label', 'kind')):
@@ -127,7 +133,8 @@ def _read_manifest(folder: Path) -> Agent:
         raise ValueError('protocol needs a min and a max version')
     agent = Agent(data['id'], data['name'], data['command'], data.get('description', ''), data.get('version', ''), options,
                   data.get('needs', []), Protocol(protocol['min'], protocol['max']),
-                  role=data.get('role', '').strip(), desk=data.get('desk', '').strip())
+                  role=data.get('role', '').strip(), desk=data.get('desk', '').strip(), platforms=data.get('platforms') or ['web'],
+                  kinds=data.get('kinds', []))
     if not re.fullmatch(r'[A-Za-z0-9_-]+', agent.id):
         raise ValueError('id must be letters, digits, - or _')
     if not agent.name.strip() or not agent.command:

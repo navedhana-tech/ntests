@@ -175,6 +175,10 @@ agent → done       {summary} | fatal {reason}
   (jpg, png, webp, at most 4 MB) inside the client's folder that the run named in an `artifact` event.
 - **`role` and `desk`** in `agent.json` (text, at most 40 characters each): the job title a contractor works under, and
   the kind of work. A contractor whose `role` is an open role's title, like `Accessibility auditor`, fills that role.
+- **`platforms` and `kinds`** in `agent.json` (lists of words): what the agent can test, like `["web"]` or `["android"]`
+  (`["web"]` when left out), and the kinds of testing it covers (`functional`, `journey`, `discovery`, `automation`,
+  `accessibility`, `speed`, `visual`, `security`). The Project manager gives a requirement to an agent that declares its
+  kind for the project's `platform` (a project's is `web` unless set): an added agent first, then a built-in one.
 - **The Project manager's assignment** (docs/desktop/MANAGER-AND-OFFICE.md, phase 7): a work order from a signed-off
   test plan leaves `brief.md` (the whole plan) and `assignment.md` (this staff member's requirements, each with what
   passing means) in the inbox. `assignment.md` has a `Focus: …` line: the built-in Functional tester runs the cases it

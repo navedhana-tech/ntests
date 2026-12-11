@@ -17,7 +17,7 @@ SEARCH = {'tag_name': 'button', 'ax_name': 'Search', 'attributes': {'id': 'searc
 ID = {c['ax_name']: f"component:{c['tag_name']}:#{c['attributes']['id']}" + (f"@{c['scope']}" if c.get('scope') else '') for c in (NAME, CODE, AGE, SAVE, QUERY, SEARCH)}
 
 
-def _site(tmp_path, read_back_seen=True):
+def _site(tmp_path, read_back_seen=True, answer=None):
     """An admin site: add an employee on /employees/add, the list on /employees shows them and has a search."""
     memory = LearningMemory(tmp_path, 'site')
     memory.see_page('http://x/employees/add', 'Add', [NAME, CODE, AGE, SAVE])
@@ -32,7 +32,7 @@ def _site(tmp_path, read_back_seen=True):
         memory.finish_flow(flow, 'done', 'ok', verdict='worked')
         for _ in range(2):
             memory.observations.record(flow, {ID['Name']: 'Asha Rao 7'} if flow is add else {}, set(), set(), flow.page, ['Saved'], 'success', calls, 'worked', None)
-    memory.api.record('GET', '/api/employees', None, [{'id': 1, 'name': 'Asha Rao 7'}], 200, 'page load: /employees')
+    memory.api.record('GET', '/api/employees', None, answer or [{'id': 1, 'name': 'Asha Rao 7'}], 200, 'page load: /employees')
     memory.field_rules.learn(ID['Code'], ID['Save'], [('max_length', '8')], 'message')
     if read_back_seen:
         memory.observations.follow_values('/employees', 'Asha Rao 7 | Sales')
@@ -76,10 +76,13 @@ def test_cases_are_designed_by_technique_with_expectations_from_what_the_site_de
     assert found.flows[:-1] == [add.id] and found.plans[0]['steps'][0]['value'] == TYPED and found.oracle == {'shows_values_of': add.id}
 
 
-def test_a_result_only_the_api_suggests_shows_somewhere_asks_for_review(tmp_path):
-    package, _, _ = _site(tmp_path, read_back_seen=False)
+def test_a_result_only_a_paged_answer_suggests_shows_somewhere_asks_for_review(tmp_path):
+    package, _, _ = _site(tmp_path / 'paged', read_back_seen=False, answer={'page': 1, 'next': '/api/employees?page=2', 'items': [{'id': 1, 'name': 'A'}]})
     saved = next(c for c in build_cases(package) if c.technique == 'positive')
-    assert saved.weight == REVIEW, 'a list loading these records may not show a new one first'
+    assert saved.weight == REVIEW, 'a paged list may not show a new one first'
+    package, _, _ = _site(tmp_path / 'whole', read_back_seen=False)
+    saved = next(c for c in build_cases(package) if c.technique == 'positive')
+    assert saved.weight == CONFIRMABLE, 'a page loading every such record must show the new one, from the first visit'
 
 
 def test_requirements_add_what_the_site_never_declares(tmp_path):
@@ -119,7 +122,10 @@ def test_a_designed_flow_joins_the_test_runs_memory_and_types_what_the_flow_befo
                 memory.observations.record(flow, typed, set(), set(), flow.page, [], 'success', [], 'worked', None)
 
     class Browser:
-        controls, calls, url = [], [], 'http://x/employees'
+        url = 'http://x/employees'
+
+        def signals(self):
+            return {'network': []}
 
         async def open_url(self, url):
             self.url = url
@@ -131,7 +137,7 @@ def test_a_designed_flow_joins_the_test_runs_memory_and_types_what_the_flow_befo
             pass
 
         async def read_page(self):
-            return SimpleNamespace(url=self.url, text='Asha Rao 7 | Sales' if len(ran) > 1 else '', items=[], widgets=[], errors=[])
+            return SimpleNamespace(url=self.url, text='Asha Rao 7 | Sales' if len(ran) > 1 else '', items=[], widgets=[], errors=[], controls=[])
 
     async def start():
         async def close():
@@ -143,3 +149,30 @@ def test_a_designed_flow_joins_the_test_runs_memory_and_types_what_the_flow_befo
     assert ran[-1].steps[0]['value'] == 'Asha Rao 7', 'the search typed what the record was made with'
     assert done.status == PASSED, done.actual
     memory.close()
+
+
+def test_a_value_typed_before_proves_nothing_when_a_new_one_is_missing():
+    """The name is planned the same each time, so it shows for a record made earlier; the fresh email is this record's own."""
+    case = build_cases.__globals__['TestCase'](kind='feature', title='t', flows=['a'], oracle={'reads_back': ['http://x/list']}, expected='')
+    last = {'flow': 'a', 'verdict': 'worked', 'reply': [], 'tone': 'success', 'typed': {'name': 'Alice Johnson', 'email': 'alice+r3@example.com'},
+            'calls': [], 'went_to': '', 'page': ''}
+    judged = lambda before: _against_oracle(case, [last], last, None, None, {'read_back': {'http://x/list': 'Alice Johnson alice@example.com'}, 'typed_before': before})[0]
+    assert judged({'Alice Johnson'}) == FAILED and judged(set()) == PASSED
+
+
+def test_an_add_is_counted_where_the_list_is_whole_or_states_its_total(tmp_path):
+    from qa_agents.functional.cases import listing
+    from qa_agents.functional.runner import count_of
+    assert listing([{'id': 'number'}]) == ('', '')
+    assert listing({'total': 'number', 'staff': [{'id': 'number'}]}) == ('staff', 'total')
+    assert listing({'page': 'number', 'items': [{'id': 'number'}]}) is None, 'paged with no count: its size is not shown'
+    assert listing({'page': 'number', 'count': 'number', 'items': [{'id': 'number'}]}) == ('items', 'count')
+    assert count_of({'total': 3, 'staff': [{}, {}, {}, {}]}, {'items': 'staff', 'total': 'total'}) == 3
+    assert count_of([{}, {}], {'items': '', 'total': ''}) == 2
+    package, add, _ = _site(tmp_path)
+    counted = next(c for c in build_cases(package) if c.title.startswith('Counted:'))
+    assert counted.oracle == {'counts': {'endpoint': 'GET /api/employees', 'items': '', 'total': ''}} and counted.flows == [add.id]
+    last = {'flow': 'a', 'verdict': 'worked', 'reply': ['Saved'], 'tone': 'success', 'typed': {}, 'calls': [], 'went_to': '', 'page': ''}
+    judged = lambda before, after: _against_oracle(counted, [last], last, None, None, {'count_before': before, 'count_after': after})
+    assert judged(3, 4)[0] == PASSED and judged(3, 3)[0] == FAILED and judged(None, 4)[0] == INCONCLUSIVE
+    assert 'went from 3 to 3' in judged(3, 3)[1]

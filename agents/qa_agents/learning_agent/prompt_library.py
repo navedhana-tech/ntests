@@ -1,7 +1,7 @@
 """
 Pre-written guidance for kinds of pages and questions, kept as small files in prompt_library/ so people can
 review and version them. Each says which page features it applies to, and the fitting ones are attached to the
-LLM's context. Guidance helps the LLM plan. The rules that must hold are enforced in code, in browser_actions.py.
+LLM's context. Guidance helps the LLM plan. The rules that must hold are enforced in code, in drivers/base.py (the gate) and drivers/web.py.
 """
 
 from __future__ import annotations

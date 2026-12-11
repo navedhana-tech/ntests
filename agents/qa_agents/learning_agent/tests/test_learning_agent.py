@@ -15,7 +15,8 @@ from qa_agents.knowledge.memory_graph import component_id, component_name
 from qa_agents.learning_agent.accuracy_score import score_learning
 from qa_agents.learning_agent.flow_verdict import judge_flow, what_happened
 from qa_agents.learning_agent.tests.sector_sites import SECTOR_SITES, AnswerKey, RunningSite
-from qa_agents.learning_agent.browser_actions import ActionResult, BrowserActions, PageView
+from qa_agents.drivers.base import ActionResult, PageView
+from qa_agents.drivers.web import WebDriver
 from qa_agents.exploration.views import SiteProfile
 from qa_agents.learning_agent.next_step_decider import decide_next_step
 from qa_agents.learning_agent.browser_actions_kinds import value_that_fits
@@ -212,7 +213,7 @@ def test_a_dangerous_page_is_refused_when_opened_directly_by_url(path):
         event_bus = None  # dispatching anything would raise, and that would show as an error rather than a refusal
 
     gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['x']))
-    result = asyncio.run(BrowserActions(NoBrowser(), gate).open_url(f'http://x{path}'))
+    result = asyncio.run(WebDriver(NoBrowser(), gate).open_url(f'http://x{path}'))
     assert result.refused and not result.error
 
 
@@ -220,11 +221,11 @@ def real_actions(**options):
     class NoBrowser:
         pass
 
-    return BrowserActions(NoBrowser(), ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['x'])), **options)
+    return WebDriver(NoBrowser(), ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['x'])), **options)
 
 
 def test_every_browser_use_action_is_available():
-    capabilities = real_actions().capabilities()
+    capabilities = real_actions().capabilities().actions
     assert len(capabilities) >= 24
     assert capabilities['click']['needs_control'] and not capabilities['scroll']['needs_control']
 
@@ -270,7 +271,7 @@ def test_the_llm_can_use_a_page_action_and_cannot_invent_one(tmp_path):
 
     browser, llm = FakeBrowser([button('Help', 'help')]), ScrollingLlm()
     memory = LearningMemory(tmp_path, 'site')
-    asyncio.run(LearningAgent(browser, memory, LlmAdvisor(llm, memory, real_actions().capabilities()), 'http://x/').run(10))
+    asyncio.run(LearningAgent(browser, memory, LlmAdvisor(llm, memory, real_actions().capabilities().actions), 'http://x/').run(10))
     assert browser.used[0] == 'scroll' and 'made_up' not in browser.used and 'dropdown_options' not in browser.used
     assert 'send_keys' in llm.calls[0] and memory.known_effects({'tag_name': 'page', 'ax_name': 'scroll'})['tried'] == 1
     memory.close()
@@ -1951,9 +1952,9 @@ def test_a_page_read_empty_is_waited_for_and_reloaded_before_it_is_believed(tmp_
 
 
 def test_typing_that_leaves_the_field_empty_is_a_miss_of_the_tool_not_an_answer_from_the_site():
-    from qa_agents.learning_agent.browser_actions import VALUE_DID_NOT_LAND, BrowserActions
+    from qa_agents.drivers.web import VALUE_DID_NOT_LAND, WebDriver
 
-    actions = BrowserActions(None, None)
+    actions = WebDriver(None, None)
     box = {'tag_name': 'input', 'ax_name': 'Name', 'attributes': {'type': 'text'}, 'index': 1}
 
     async def typed(*_, **__):
@@ -2024,4 +2025,110 @@ def test_a_known_check_is_not_rechecked_while_its_form_was_never_used_properly(t
     memory.close()
     memory = LearningMemory(tmp_path, 'site')  # the next visit
     assert decide_next_step(memory, 'http://x/', [], set(), set()).kind == 'finished'
+    memory.close()
+
+
+def test_a_login_the_page_offers_signs_in_when_the_agent_has_no_account_that_works(tmp_path):
+    """"Try the demo account: demo@x.test with password Demo-1" beside a sign-in form: typed as shown, not made fresh, and the
+    password is the one shown, not the agent's own. Once it has an account of its own, that comes first unless the flow plans
+    the offered login."""
+    from qa_agents.learning_agent.understanding.test_data import shown_credentials
+    assert shown_credentials('Just looking? Try the demo account: demo@x.test with password Demo-1.') == ('demo@x.test', 'Demo-1')
+    assert shown_credentials('Demo login: admin / admin123') == ('admin', 'admin123')
+    assert shown_credentials('Write to help@shop.com for a demo') is None, 'an email on a page is not an account'
+    memory = LearningMemory(tmp_path, 'site')
+    email, secret = {**field('Email', 'email', index=1), 'form_id': 7}, {**field('Password', 'password', index=2), 'form_id': 7}
+    sign_in = button('Sign in', index=3, form_id=7)
+    agent = LearningAgent(FakeBrowser([email, secret, sign_in]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    agent.page_text = 'Sign in. Just looking? Try the demo account: demo@x.test with password Demo-1'
+    agent.flow_intent = 'normal'
+    assert agent._value_for({'name': 'Email', 'value': ''}, email) == 'demo@x.test'
+    assert agent._value_for({'name': 'Password', 'value': ''}, secret) == 'Demo-1'
+    memory.test_data.mark_creating('component:button:sign up')
+    memory.test_data.made('', 'component:button:sign up', {'email': 'me@example.com', 'password': 'mine-1'})
+    assert agent._value_for({'name': 'Password', 'value': ''}, secret) != 'Demo-1', 'its own account comes first now'
+    memory.close()
+
+
+def test_a_form_that_may_change_what_signs_in_gets_a_spare_account_not_the_one_in_use(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    reset = lambda: agent._account_email('someone@example.com', {'type': 'email'}, [], 'component:button:reset', False)
+    memory.test_data.mark_creating('component:button:sign up')
+    memory.test_data.made('', 'component:button:sign up', {'email': 'first@example.com', 'password': 'one-1'})
+    assert reset() == 'first@example.com', 'with one account, that one: it is retired after, and a new one made'
+    memory.test_data.made('', 'component:button:sign up', {'email': 'second@example.com', 'password': 'two-2'})
+    assert reset() == 'first@example.com' and memory.test_data.latest_email() == 'second@example.com', 'the account in use is kept'
+    memory.close()
+
+
+def test_a_write_refused_for_want_of_a_session_finds_a_way_to_sign_in_even_one_never_tried(tmp_path):
+    """Booking refused 401 before the agent ever signed in: without signing in next, a visit could end with it only ever refused."""
+    memory = LearningMemory(tmp_path, 'site')
+    email, secret = field('Email', 'email', index=1), field('Password', 'password', index=2)
+    join, enter = button('Create account', index=3), button('Sign in now', index=4)
+    steps = lambda *controls: [{'component': component_id(c), 'name': component_name(c)} for c in controls]
+    memory.see_page('http://x/register', 'Join', [email, secret, join])
+    memory.see_page('http://x/signin', 'Sign in', [email, secret, enter])
+    memory.add_flow('http://x/register', 'Fill in Email, Password and use Create account', 1, steps(email, secret, join), 'structure', 'shows_message', 'normal')
+    memory.add_flow('http://x/signin', 'Log in with Email and Password', 1, steps(email, secret, enter), 'structure', 'shows_message', 'normal')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    register = next(f for f in memory.flows() if f.page == '/register')
+    memory.finish_flow(register, 'done', 'Account created', verdict='worked')
+    memory.test_data.mark_creating(component_id(join))
+    assert agent._a_way_to_sign_in().goal == 'Log in with Email and Password', 'the form that makes accounts is no way to sign in'
+    memory.close()
+
+
+def test_a_form_that_adds_a_person_by_email_gets_a_fresh_email_and_makes_no_account(tmp_path):
+    """"Add staff member" answered 409 for an email it had: what it adds must be new each time, and a person added is not an
+    account to sign in with."""
+    memory = LearningMemory(tmp_path, 'site')
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/', test_password='made-up')
+    add = 'component:button:add staff member'
+    memory.test_data.mark_creating(add)
+    memory.test_data.made('', add, {'component:input:#email': 'alice@example.com'})
+    typed = agent._account_email('alice@example.com', {'type': 'email'}, [], add, False)
+    assert typed != 'alice@example.com' and typed.startswith('alice+') and memory.test_data.latest_account() is None
+    memory.close()
+
+
+def test_the_budget_goes_to_signing_in_and_main_forms_before_probes_and_table_cells(tmp_path):
+    """The LLM rated "See what Class does" and a table cell above booking: they took the visit, and booking never ran."""
+    memory = LearningMemory(tmp_path, 'site')
+    email, secret, enter = field('Email', 'email', index=1), field('Password', 'password', index=2), button('Sign in', index=3)
+    note, book = field('Note', index=4), button('Book seat', index=5)
+    cell = {**button('Reads the list', index=6), 'tag_name': 'td', 'role': 'cell'}
+    controls = [email, secret, enter, note, book, cell]
+    memory.remember_page_meaning('http://x/', 'Book a seat')
+    memory.remember_controls_understood(controls)
+    memory.see_page('http://x/', 'T', controls)
+    step = lambda c: {'component': component_id(c), 'name': component_name(c), 'value': ''}
+    memory.add_flow('http://x/', 'See what Reads the list does', 5, [step(cell)], 'llm', '', 'normal')
+    memory.add_flow('http://x/', 'See what Note does', 5, [step(note)], 'llm', '', 'normal')
+    memory.add_flow('http://x/', 'Book a seat', 3, [step(note), step(book)], 'llm', '', 'normal')
+    memory.add_flow('http://x/', 'Sign in', 2, [step(email), step(secret), step(enter)], 'llm', '', 'normal')
+    next_goal = lambda facts: decide_next_step(memory, 'http://x/', controls, set(), set(), facts).flow.goal
+    assert next_goal(set()) == 'Sign in', 'signed out, with a way to sign in'
+    assert next_goal({'signed_in'}) == 'Book a seat', 'then the form the page is for'
+    when = field('When', index=7)
+    memory.see_page('http://x/', 'T', [*controls, when])
+    memory.add_flow('http://x/', 'Book for a time', 1, [step(when), step(note), step(book)], 'structure', '', 'normal')
+    booked = next(f for f in memory.flows() if f.goal == 'Book a seat')
+    memory.finish_flow(booked, 'done', 'Seat booked', verdict='worked')
+    assert next_goal({'signed_in'}) == 'Book for a time', 'booked, but the When field was never sent'
+    from qa_agents.learning_agent.next_step_decider import is_cell_probe
+    assert is_cell_probe(memory, next(f for f in memory.flows() if f.goal == 'See what Reads the list does'))
+    memory.close()
+
+
+def test_a_form_gets_its_full_flow_while_the_llms_flows_leave_a_field_out(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    name, role, save = placed(field('Full name'), None, [5, 100]), placed(field('Role', index=2), None, [5, 100]), placed(button('Save changes', index=3), None, [5, 100])
+    step = lambda c: {'component': component_id(c), 'name': component_name(c), 'value': ''}
+    memory.add_flow('http://x/', 'Save the role as Viewer', 4, [step(role), step(save)], 'llm', '', 'normal')
+    goals = [f.goal for f in structural_flows([name, role, save], 'http://x/', memory)]
+    assert 'Fill in Full name, Role and use Save changes' in goals, 'the name was never going to be sent'
+    memory.add_flow('http://x/', 'Change both', 4, [step(name), step(role), step(save)], 'llm', '', 'normal')
+    assert not [g for g in (f.goal for f in structural_flows([name, role, save], 'http://x/', memory)) if g.startswith('Fill in')]
     memory.close()
