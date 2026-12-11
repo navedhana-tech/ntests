@@ -136,7 +136,7 @@ def save_tracker(project_id: str, kind: str, repo: str = '', site: str = '', pro
 def _post(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     request = urllib.request.Request(url, json.dumps(body).encode(), {'Content-Type': 'application/json', 'User-Agent': 'ntests', **headers})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310 (https only: checked when saved)
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # https only: checked when saved
             return json.loads(response.read() or b'{}')
     except urllib.error.HTTPError as e:
         said = e.read(400).decode('utf-8', errors='replace')
