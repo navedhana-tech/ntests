@@ -39,6 +39,9 @@ class User(Base):
     totp_secret: Mapped[str | None] = mapped_column(String(64))
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(20), default='active')  # active | suspended
+    # Goes up on every suspension, password change and two-factor change; sessions and links carry it, so all made
+    # before such a change stop working, and stay stopped after a reinstatement
+    session_epoch: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     last_sign_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     memberships: Mapped[list['Membership']] = relationship(back_populates='user', cascade='all, delete-orphan')

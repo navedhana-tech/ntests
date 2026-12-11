@@ -355,7 +355,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Totp Enable */
+        /**
+         * Totp Enable
+         * @description Turns on two-factor sign-in, or moves it to a new phone. Moving it needs a code from the old one, so a stolen
+         *     session can't lock the owner out by swapping in its own authenticator.
+         */
         post: operations["totp_enable_api_auth_totp_enable_post"];
         delete?: never;
         options?: never;
@@ -623,6 +627,8 @@ export interface components {
         Body_totp_enable_api_auth_totp_enable_post: {
             /** Code */
             code: string;
+            /** Current */
+            current?: string | null;
             /** Secret */
             secret: string;
         };
@@ -970,6 +976,10 @@ export interface components {
             runs_24h: number;
             /** Users */
             users: number;
+        };
+        /** PasswordSet */
+        PasswordSet: {
+            me: components["schemas"]["Me"] | null;
         };
         /** PendingDevice */
         PendingDevice: {
@@ -1864,7 +1874,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Me"];
+                    "application/json": components["schemas"]["PasswordSet"];
                 };
             };
             /** @description Validation Error */

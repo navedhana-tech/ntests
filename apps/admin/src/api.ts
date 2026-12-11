@@ -63,7 +63,7 @@ export const api = {
   signOut: () => call<void>("POST", "/api/auth/sign-out"),
   totpSetup: () => call<S["TotpSetup"]>("POST", "/api/auth/totp/setup"),
   totpEnable: (secret: string, code: string) => call<Me>("POST", "/api/auth/totp/enable", { secret, code }),
-  setPassword: (token: string, password: string) => call<Me>("POST", "/api/auth/set-password", { token, password }),
+  setPassword: (token: string, password: string) => call<S["PasswordSet"]>("POST", "/api/auth/set-password", { token, password }),
 
   pendingDevice: (code: string) => call<S["PendingDevice"]>("GET", `/api/device/${encodeURIComponent(code)}`),
   approveDevice: (code: string, orgId: string) => call<void>("POST", `/api/device/${encodeURIComponent(code)}/approve`, { org_id: orgId }),

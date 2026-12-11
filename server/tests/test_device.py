@@ -54,7 +54,7 @@ def test_heartbeat_takes_only_allow_listed_fields(world):
     assert device['online'] and device['app_version'] == '1.0.0-rc.1' and device['runs_24h'] == 4
 
 
-def test_refresh_is_signed_by_the_device_and_good_once(world):
+def test_refresh_is_signed_by_the_device_and_good_once(world, db):
     pc = FakeDesktop()
     pc.sign_in(world['acme_dev'], world['acme'].id)
     first = pc.tokens['refresh_token']
@@ -63,9 +63,49 @@ def test_refresh_is_signed_by_the_device_and_good_once(world):
     assert r.status_code == 200
     pc.tokens = r.json()
     assert pc.heartbeat().status_code == 204
-    # The old token used again means a copy exists: the device is signed out
+    # Retried at once (its answer lost on the network): answered again
+    assert pc.refresh(token=first).status_code == 200
+    # Used again later: a copy exists, so the device is signed out
+    _age_refresh_tokens(db, minutes=5)
     assert pc.refresh(token=first).status_code == 401
     assert pc.heartbeat().status_code == 401
+
+
+def _age_refresh_tokens(db, minutes: int) -> None:
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from ntests_server.db import now
+    from ntests_server.models import RefreshToken
+    db.execute(update(RefreshToken).where(RefreshToken.used_at.is_not(None)).values(used_at=now() - timedelta(minutes=minutes)))
+    db.commit()
+
+
+def test_suspension_does_not_burn_the_refresh_token(world, db):
+    pc = FakeDesktop()
+    pc.sign_in(world['acme_dev'], world['acme'].id)
+    org = f'/api/admin/orgs/{world["acme"].id}'
+    world['staff'].http.patch(org, json={'status': 'suspended'})
+    assert pc.refresh().status_code == 403
+    _age_refresh_tokens(db, minutes=60)
+    world['staff'].http.patch(org, json={'status': 'active'})
+    assert pc.refresh().status_code == 200
+
+
+def test_removed_member_cannot_finish_a_sign_in(world):
+    pc = FakeDesktop()
+    pending = pc.start()
+    world['acme_dev'].http.post(f'/api/device/{pending["user_code"]}/approve', json={'org_id': str(world['acme'].id)})
+    world['acme_admin'].http.delete(f'/api/admin/orgs/{world["acme"].id}/members/{world["acme_dev"].id}')
+    assert pc.poll().json()['detail']['error'] == 'access_denied'
+
+
+def test_absurd_timestamp_is_refused_not_crashed(world):
+    pc = FakeDesktop()
+    pc.sign_in(world['acme_dev'], world['acme'].id)
+    r = pc.http.post('/v1/device/refresh', json={'refresh_token': pc.tokens['refresh_token'], 'timestamp': 10**400, 'signature': 'x'})
+    assert r.status_code == 422
 
 
 def test_revoked_device_and_suspended_org_are_cut_off(world):

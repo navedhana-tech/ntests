@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, licences
 from ..db import now
-from ..deps import DB, CurrentAdmin, parse_id
+from ..deps import DB, CurrentAdmin, end_sessions, parse_id
 from ..keys import hash_password
 from ..models import ROLES, AuditEvent, Device, Heartbeat, Licence, Membership, Org, User
 from ..scope import Admin
@@ -340,6 +340,8 @@ def update_user(user_id: str, body: UserPatch, a: CurrentAdmin, request: Request
         if user.id == a.user.id:
             raise HTTPException(409, "You can't suspend yourself")
         user.status = body.status
+        if body.status == 'suspended':
+            end_sessions(user)
         audit.record(db, request, f'user.{"suspended" if body.status == "suspended" else "reinstated"}', actor=a.user, target=user.email)
     if body.name and body.name != user.name:
         user.name = body.name

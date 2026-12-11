@@ -14,12 +14,19 @@ class Limiter:
 
     def check(self, key: str) -> None:
         t = time.monotonic()
+        if len(self.seen) > 10_000:
+            self._sweep(t)
         q = self.seen[key]
         while q and q[0] < t - self.seconds:
             q.popleft()
         if len(q) >= self.attempts:
             raise HTTPException(429, 'Too many tries; wait a few minutes and try again')
         q.append(t)
+
+    def _sweep(self, t: float) -> None:
+        """Forgets keys with no recent tries, so a flood of new keys can't grow memory forever."""
+        for k in [k for k, q in self.seen.items() if not q or q[-1] < t - self.seconds]:
+            del self.seen[k]
 
     def reset(self, key: str) -> None:
         self.seen.pop(key, None)

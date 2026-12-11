@@ -20,6 +20,7 @@ URL = os.environ.get('NTESTS_TEST_DATABASE_URL', 'postgresql+psycopg://ntests:nt
 _TMP = tempfile.mkdtemp(prefix='ntests-server-tests-')
 os.environ['NTESTS_DATABASE_URL'] = URL
 os.environ['NTESTS_SIGNING_KEY_PATH'] = os.path.join(_TMP, 'signing-key.pem')
+os.environ['NTESTS_CREATE_SIGNING_KEY'] = '1'
 os.environ['NTESTS_ADMIN_DIST'] = os.path.join(_TMP, 'no-admin-build')
 
 

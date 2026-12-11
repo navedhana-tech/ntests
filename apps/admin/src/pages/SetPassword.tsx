@@ -19,8 +19,10 @@ export function SetPassword() {
         e.preventDefault();
         if (password !== again) { setError("The two passwords don't match"); return; }
         try {
-          const me = await api.setPassword(token, password);
+          const { me } = await api.setPassword(token, password);
           history.replaceState(null, "", location.pathname);
+          // With two-factor on, a link never signs you in by itself: sign in with the new password and your code
+          if (!me) { navigate("/sign-in?changed=1", { replace: true }); return; }
           setMe(me);
           navigate(me.platform_admin && !me.totp_on ? "/two-factor" : "/", { replace: true });
         } catch (err) { setError(errorText(err)); }

@@ -173,8 +173,20 @@
             "title": "Code",
             "type": "string"
           },
+          "current": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
           "secret": {
-            "maxLength": 64,
+            "pattern": "^[A-Z2-7]{32}$",
             "title": "Secret",
             "type": "string"
           }
@@ -1178,6 +1190,25 @@
         "title": "Overview",
         "type": "object"
       },
+      "PasswordSet": {
+        "properties": {
+          "me": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Me"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "me"
+        ],
+        "title": "PasswordSet",
+        "type": "object"
+      },
       "PendingDevice": {
         "properties": {
           "expires_at": {
@@ -1220,6 +1251,8 @@
             "type": "string"
           },
           "timestamp": {
+            "maximum": 1099511627776.0,
+            "minimum": 0.0,
             "title": "Timestamp",
             "type": "integer"
           }
@@ -2969,7 +3002,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Me"
+                  "$ref": "#/components/schemas/PasswordSet"
                 }
               }
             },
@@ -3049,6 +3082,7 @@
     },
     "/api/auth/totp/enable": {
       "post": {
+        "description": "Turns on two-factor sign-in, or moves it to a new phone. Moving it needs a code from the old one, so a stolen\nsession can't lock the owner out by swapping in its own authenticator.",
         "operationId": "totp_enable_api_auth_totp_enable_post",
         "parameters": [
           {

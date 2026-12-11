@@ -14,7 +14,7 @@ from sqlalchemy import select
 from .. import audit, limits
 from ..config import settings
 from ..db import now
-from ..deps import ADMIN_COOKIE, DB, SignedInUser, session_version
+from ..deps import ADMIN_COOKIE, DB, SignedInUser, end_sessions, session_version
 from ..keys import hash_password, password_matches, sign, verify
 from ..models import Membership, Org, User
 
@@ -46,7 +46,8 @@ class Me(BaseModel):
 
 
 def me_of(db, user: User) -> Me:
-    rows = db.execute(select(Org, Membership.role).join(Membership).where(Membership.user_id == user.id).order_by(Org.name)).all()
+    # Suspended orgs are left out: their members can neither admin them nor sign a PC into them
+    rows = db.execute(select(Org, Membership.role).join(Membership).where(Membership.user_id == user.id, Org.status == 'active').order_by(Org.name)).all()
     return Me(id=str(user.id), email=user.email, name=user.name, platform_admin=user.is_platform_admin, totp_on=bool(user.totp_secret),
               orgs=[OrgRole(id=str(o.id), name=o.name, role=r) for o, r in rows])
 
@@ -108,10 +109,16 @@ def totp_setup(user: SignedInUser) -> TotpSetup:
 
 @router.post('/totp/enable')
 def totp_enable(user: SignedInUser, request: Request, response: Response, db: DB,
-                secret: Annotated[str, Body(max_length=64)], code: Annotated[str, Body(max_length=10)]) -> Me:
+                secret: Annotated[str, Body(pattern=r'^[A-Z2-7]{32}$')], code: Annotated[str, Body(max_length=10)],
+                current: Annotated[str | None, Body(max_length=10)] = None) -> Me:
+    """Turns on two-factor sign-in, or moves it to a new phone. Moving it needs a code from the old one, so a stolen
+    session can't lock the owner out by swapping in its own authenticator."""
+    if user.totp_secret and not (current and TOTP(user.totp_secret).verify(current, valid_window=1)):
+        raise HTTPException(400, 'Enter a code from your current authenticator to move two-factor sign-in')
     if not TOTP(secret).verify(code, valid_window=1):
         raise HTTPException(400, 'That code is wrong; check the time on your phone and try again')
     user.totp_secret = secret
+    end_sessions(user)
     audit.record(db, request, 'totp.enabled', actor=user, target=user.email)
     db.commit()
     _set_session(response, user)  # the old session no longer counts once 2FA changes
@@ -123,8 +130,14 @@ class SetPassword(BaseModel):
     password: str = Field(min_length=12, max_length=200)
 
 
+class PasswordSet(BaseModel):
+    # Empty when the account has two-factor sign-in: a link must never stand in for the second factor, so the person
+    # signs in normally with the new password and their code
+    me: Me | None
+
+
 @router.post('/set-password')
-def set_password(body: SetPassword, request: Request, response: Response, db: DB) -> Me:
+def set_password(body: SetPassword, request: Request, response: Response, db: DB) -> PasswordSet:
     """Finishes an invite or a reset link. The link stops working once used, because the session version changes."""
     try:
         claims = verify(body.token, 'invite')
@@ -134,10 +147,13 @@ def set_password(body: SetPassword, request: Request, response: Response, db: DB
     if user is None or user.status != 'active' or claims.get('sv') != session_version(user):
         raise HTTPException(400, 'This link was already used or replaced; ask your admin for a new one')
     user.password_hash = hash_password(body.password)
+    end_sessions(user)
     audit.record(db, request, 'password.set', actor=user, target=user.email)
     db.commit()
+    if user.totp_secret:
+        return PasswordSet(me=None)
     _set_session(response, user)
-    return me_of(db, user)
+    return PasswordSet(me=me_of(db, user))
 
 
 def invite_link(user: User) -> str:

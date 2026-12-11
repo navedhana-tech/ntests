@@ -21,11 +21,13 @@ from ..config import settings
 from ..db import now
 from ..deps import DB, CurrentDevice, SignedInUser, parse_id
 from ..keys import device_signed, digest, key_id, new_secret, new_user_code, public_key_b64, sign, valid_public_key
-from ..models import Device, DeviceCode, FeatureFlag, Heartbeat, Membership, Org, RefreshToken
+from ..models import Device, DeviceCode, FeatureFlag, Heartbeat, Membership, Org, RefreshToken, User
 
 router = APIRouter(tags=['desktop'])
 
 POLL_SECONDS = 5
+# A refresh retried this soon with the same token (its answer lost on the network) is answered again, not punished
+REUSE_GRACE = timedelta(seconds=60)
 
 
 class Keys(BaseModel):
@@ -152,6 +154,11 @@ def token(body: DeviceToken, request: Request, db: DB) -> Tokens:
         raise HTTPException(400, detail={'error': 'expired_token'})
     if code.approved_by is None or code.org_id is None:
         raise HTTPException(400, detail={'error': 'authorization_pending', 'interval': POLL_SECONDS})
+    # Things may have changed since the approval: the person removed from the org, or the org or person suspended
+    member = db.scalar(select(Membership).join(Org).join(User, Membership.user_id == User.id).where(
+        Membership.org_id == code.org_id, Membership.user_id == code.approved_by, Org.status == 'active', User.status == 'active'))
+    if member is None:
+        raise HTTPException(400, detail={'error': 'access_denied'})
     device = Device(org_id=code.org_id, user_id=code.approved_by, name=code.name, os=code.os, public_key=code.public_key)
     db.add(device)
     db.flush()
@@ -165,7 +172,7 @@ def token(body: DeviceToken, request: Request, db: DB) -> Tokens:
 class Refresh(BaseModel):
     model_config = ConfigDict(extra='forbid')
     refresh_token: str = Field(max_length=100)
-    timestamp: int
+    timestamp: int = Field(ge=0, le=2**40)
     signature: str = Field(max_length=200)
 
 
@@ -182,17 +189,18 @@ def refresh(body: Refresh, request: Request, db: DB) -> Tokens:
         raise HTTPException(401, 'Sign in again')
     if abs(now().timestamp() - body.timestamp) > 300 or not device_signed(device.public_key, refresh_message(body.refresh_token, body.timestamp), body.signature):
         raise HTTPException(401, 'The refresh must be signed by this device within 5 minutes')
-    if row.used_at is not None:
-        # A refresh token is good once. Seeing it twice means a copy exists somewhere, so the device is signed out.
+    # Checked before the token is used up, so a suspension that is later lifted doesn't strand the PC
+    org, owner = db.get(Org, device.org_id), db.get(User, device.user_id)
+    if org is None or org.status != 'active' or owner is None or owner.status != 'active':
+        raise HTTPException(403, 'This account or org is suspended')
+    if row.used_at is not None and now() - row.used_at > REUSE_GRACE:
+        # A refresh token is good once. Seeing it again, after the short grace for a retry whose answer was lost,
+        # means a copy exists, so the device is signed out.
         device.revoked_at = now()
         audit.record(db, request, 'device.revoked', device_id=device.id, org_id=device.org_id, target=device.name, reason='refresh token reused')
         db.commit()
         raise HTTPException(401, 'This device was signed out for safety; sign in again')
-    row.used_at = now()
-    org = db.get(Org, device.org_id)
-    if org is None or org.status != 'active':
-        db.commit()
-        raise HTTPException(403, 'This org is suspended')
+    row.used_at = row.used_at or now()
     tokens = _issue(db, device)
     db.commit()
     return tokens

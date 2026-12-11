@@ -5,9 +5,11 @@ The desktop holds only the public key (GET /v1/keys), so it can check a licence 
 
 import base64
 import hashlib
+import os
 import secrets
 from datetime import timedelta
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import jwt
@@ -26,15 +28,24 @@ ISSUER = 'ntests'
 @lru_cache
 def private_key() -> Ed25519PrivateKey:
     path = settings().signing_key_path
-    if path.exists():
-        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
-        if not isinstance(key, Ed25519PrivateKey):
-            raise RuntimeError(f'{path} is not an Ed25519 key')
-        return key
-    key = Ed25519PrivateKey.generate()
-    path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    path.chmod(0o600)
+    if not path.exists():
+        if not settings().create_signing_key:
+            # Never quietly make a new key: every licence and token in the field would stop verifying at once
+            raise RuntimeError(f'No signing key at {path}. Make one with `python -m ntests_server.cli make-signing-key {path}`, '
+                               'or set NTESTS_CREATE_SIGNING_KEY=1 for local development.')
+        make_key_file(path)
+    key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise RuntimeError(f'{path} is not an Ed25519 key')
     return key
+
+
+def make_key_file(path: Path) -> None:
+    """A new key, readable by its owner only from the first byte; refuses to replace an existing file."""
+    pem = Ed25519PrivateKey.generate().private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(pem)
 
 
 def public_key_b64() -> str:

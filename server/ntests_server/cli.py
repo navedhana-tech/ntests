@@ -1,6 +1,7 @@
 """Operator commands: python -m ntests_server.cli <command>
 
   create-platform-admin EMAIL NAME   makes (or promotes) a platform admin and prints a link to set the password
+  make-signing-key PATH              makes the Ed25519 signing key (once, before first start; keep it secret)
   openapi PATH                       writes the API contract (packages/contracts/openapi.json)
   housekeeping                       deletes heartbeats past 90 days, used device codes, old refresh tokens
 """
@@ -24,6 +25,11 @@ def main(argv: list[str]) -> int:
     if command == 'openapi':
         from .main import create_app
         Path(args[0]).write_text(json.dumps(create_app().openapi(), indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        return 0
+    if command == 'make-signing-key':
+        from .keys import make_key_file
+        make_key_file(Path(args[0]))
+        print(f'Wrote {args[0]}. Back it up somewhere safe: losing it signs every desktop out.')
         return 0
     if command == 'create-platform-admin':
         from . import audit

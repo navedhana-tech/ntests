@@ -10,9 +10,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix='NTESTS_', env_file='.env', extra='ignore')
 
     database_url: str = 'postgresql+psycopg://ntests:ntests@localhost:5432/ntests'
-    # The Ed25519 private key that signs access tokens, licences and config. Made on first start when missing; in
-    # production it comes from the host's secret store and is never committed.
+    # The Ed25519 private key that signs access tokens, licences and config. In production it comes from the host's
+    # secret store and is never committed; `python -m ntests_server.cli make-signing-key PATH` makes one.
     signing_key_path: Path = Path('signing-key.pem')
+    # Only for local development and tests: make the key above when it is missing
+    create_signing_key: bool = False
     # Where the built admin site lives (apps/admin/dist); served at / when present
     admin_dist: Path = Path(__file__).resolve().parents[2] / 'apps' / 'admin' / 'dist'
     # The address people open to approve a desktop sign-in; shown in the desktop app

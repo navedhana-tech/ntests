@@ -37,6 +37,7 @@ export function SignIn() {
         } finally { setBusy(false); }
       }}>
         <div className="card-brand"><Mascot size={36} title="ntests" />ntests</div>
+        {params.get("changed") && !error && <div className="banner banner-pass">Password saved. Sign in with it and your authenticator code.</div>}
         <ErrorBanner text={error} />
         {!needsTotp ? <>
           <label className="field">Email<input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus /></label>

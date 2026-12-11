@@ -66,6 +66,8 @@ Needs PostgreSQL 15 or later, Python 3.11+ and pnpm.
 cd server
 pip install -e ".[dev]"
 set NTESTS_DATABASE_URL=postgresql+psycopg://ntests:ntests@localhost:5432/ntests_dev
+python -m ntests_server.cli make-signing-key signing-key.pem   # once; keep it secret and backed up
+set NTESTS_SIGNING_KEY_PATH=signing-key.pem
 alembic upgrade head
 python dev/seed.py                     # demo orgs, PCs and a staff login; refuses unless the database ends in _dev
 uvicorn ntests_server.main:app --port 8080

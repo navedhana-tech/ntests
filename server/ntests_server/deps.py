@@ -40,7 +40,12 @@ def signed_in_user(request: Request, db: DB, x_ntests_admin: Annotated[str | Non
 
 
 def session_version(user: User) -> str:
-    return digest(f'{user.password_hash}|{user.totp_secret or ""}|{user.status}')[:12]
+    return digest(f'{user.session_epoch}|{user.password_hash}|{user.totp_secret or ""}')[:12]
+
+
+def end_sessions(user: User) -> None:
+    """Every session cookie and invite or reset link made for this user so far stops working."""
+    user.session_epoch = (user.session_epoch or 0) + 1
 
 
 def admin(user: Annotated[User, Depends(signed_in_user)], db: DB) -> Admin:
