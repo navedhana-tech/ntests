@@ -19,6 +19,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from qa_agents.knowledge.memory_graph import COMPONENT, LEADS_TO, LINKS_TO, NO_EFFECT, PAGE, REVEALS, confidence
 from qa_agents.learning_agent.understanding.dependencies import INVALIDATES, USES_DATA
@@ -183,7 +184,8 @@ def export(memory: Any, out: Path) -> Path:
              'first_visit': n['first_run'], 'last_visit': n['last_run']}
             for n in nodes if n['type'] == COMPONENT],
         'behaviour/interactions.json': [c for c in every if c['type'] in ('interaction', 'flow_outcome')],
-        'behaviour/flows.json': [{'id': f.id, 'page': f.page, 'goal': f.goal, 'intent': f.intent, 'source': f.source, 'verdict': f.verdict,
+        # Only whether the address it was learned at carried a query: the address may hold a token or an email
+        'behaviour/flows.json': [{'id': f.id, 'page': f.page, 'query': bool(urlsplit(f.url).query), 'goal': f.goal, 'intent': f.intent, 'source': f.source, 'verdict': f.verdict,
                                   'importance': f.importance, 'status': f.status, 'last_result': f.last_result, 'times_done': f.times_done,
                                   'requires': state.get(f.id, ([], []))[0], 'produces': state.get(f.id, ([], []))[1],
                                   'steps': [{'component': s.get('component'), 'name': s.get('name'), **({'action': s['action']} if s.get('action') else {})} for s in f.steps],
