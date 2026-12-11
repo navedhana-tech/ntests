@@ -148,3 +148,7 @@ def test_a_page_whose_address_carries_what_a_form_was_given_runs_that_form_first
     k = _Knowledge(Package())
     assert k.setup_for('confirm') == ['signup']
     assert k.setup_for('search') == [], 'an address with no query carries nothing a form was given'
+    # the page first opened bare, the flow learned at ?email=
+    files['structure/routes.json'][0]['url'] = 'http://x/signup/confirm'
+    flows[1]['query'] = True
+    assert _Knowledge(Package()).setup_for('confirm') == ['signup']
