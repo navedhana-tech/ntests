@@ -508,7 +508,7 @@ COMMANDS: dict[str, Callable[..., Any]] = {
 
 # The arguments a command may take, by their camelCase name, with the type each must have (None: any JSON)
 _TEXT = ('text', 'path', 'id', 'projectId', 'runId', 'build', 'findingId', 'keyword', 'value', 'status', 'note', 'imapHost', 'imapUser', 'imapPassword', 'totpSecret',
-         'kind', 'repo', 'site', 'projectKey', 'email', 'role', 'key')
+         'kind', 'repo', 'site', 'projectKey', 'email', 'role', 'key', 'server')
 _FLAGS = ('vision', 'forgetSite', 'enabled', 'allowed', 'quick')
 _COUNTS = ('days', 'limit', 'offset', 'imapPort')
 _SHAPES = {'input': ProjectInput, 'options': RunOptions, 'settings': Settings}

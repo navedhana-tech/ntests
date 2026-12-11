@@ -306,3 +306,8 @@ def test_a_sync_after_sign_out_leaves_no_file(home, server):
 def test_commands_are_offered_to_the_screens(home):
     from ntests import api
     assert api.dispatch('account_status', {})['signedIn'] is False
+
+
+def test_the_screens_can_start_a_sign_in(home, server):
+    from ntests import api
+    assert api.dispatch('account_start_sign_in', {'server': server.url})['userCode'] == 'ABCD-EFGH'

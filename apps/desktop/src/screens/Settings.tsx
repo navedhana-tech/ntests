@@ -223,7 +223,7 @@ function AccountCard() {
       <h3><Cloud size={15} /> Account</h3>
       {status.error ? <ErrorBox message={status.error} onRetry={status.reload} /> : !a ? <Loading /> : start ? (
         <>
-          <p className="muted small">Your browser opened <span className="mono selectable">{start.verificationUri}</span>. Sign in there and enter this code to let this PC in. This page updates by itself.</p>
+          <p className="muted small">Your browser opened <span className="mono selectable">{start.verificationUri}</span>. Sign in there, check it shows this code, and approve. This page updates by itself.</p>
           <div className="card-foot">
             <span className="mono selectable" style={{ fontSize: 22, letterSpacing: 2 }}>{start.userCode}</span>
             <Button small kind="ghost" onClick={() => copyCode(start.userCode)}><Copy size={13} /> Copy</Button>
