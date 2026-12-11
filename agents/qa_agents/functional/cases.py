@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import re
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -88,6 +89,7 @@ class _Knowledge:
         self.outcome = {_flow_of(c['subject']): c for c in self.claims if c['type'] == 'flow_outcome'}
         self.purposes = {p['route']: p.get('purpose') or '' for p in package.pages()}
         self.urls = {r['route']: r['url'] for r in package.read('structure/routes.json') if r.get('url')}
+        self.data_flow = package.read('application_data/data_flow.json') if 'application_data/data_flow.json' in package.manifest.get('files', []) else []
         # A package exported before operations were modelled has none: its cases are the replayed ones only
         self.operations = package.read('behaviour/operations.json') if 'behaviour/operations.json' in package.manifest.get('files', []) else []
         # A form that worked once and then met what it made before (409 for the same email) still works: its last verdict says less
@@ -96,9 +98,22 @@ class _Knowledge:
         self.echoes = {o['flow'] for o in package.read('evidence/observations.json') if o['verdict'] == 'worked' and echoed(o)}
 
     def setup_for(self, flow_id: str) -> list[str]:
-        """What a flow needs run before it: the steps before it in the shortest journey holding it."""
+        """What a flow needs run before it: the steps before it in the shortest journey holding it. Or, where its page's
+        address carries what another page's form was given (a confirm page at ?email=the address just signed up with), that
+        form, run again: the old address leads to an account already confirmed, a one-time link already used."""
         holding = sorted((j['steps'] for j in self.journeys if flow_id in j['steps']), key=len)
-        return holding[0][:holding[0].index(flow_id)] if holding else []
+        if holding:
+            return holding[0][:holding[0].index(flow_id)]
+        page = self.page(flow_id)
+        if not urlsplit(self.urls.get(page, '')).query:
+            return []
+        for row in self.data_flow:
+            if row['to_page'] == page and row['from_page'] != page:
+                maker = next((f['id'] for f in self.flows.values() if f['page'] == row['from_page'] and f['intent'] == 'normal'
+                              and f['id'] in self.worked and row['field'] in {s.get('component') for s in f.get('steps') or []}), None)
+                if maker is not None:
+                    return [maker]
+        return []
 
     def weight_of(self, flow_id: str) -> Weight:
         claim = self.outcome.get(flow_id)
