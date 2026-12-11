@@ -11,6 +11,7 @@ import { PlansTab } from "./Plans";
 import { FlowsTab, JourneysTab, LearnedTab, PagesTab } from "./Knowledge";
 import { FindingsTab } from "./Findings";
 import { ProjectSettings, TestDataTab } from "./ProjectSettings";
+import { LookChanges } from "./clients/LookChanges";
 import { Requirements } from "./clients/Requirements";
 import { Coverage } from "./clients/Coverage";
 import { ProjectOverview } from "./clients/ProjectOverview";
@@ -131,7 +132,7 @@ function RunsTab({ project }: { project: ProjectT }) {
 }
 
 type Tab = "overview" | "requirements" | "coverage" | "release" | "builds" | "tickets" | "sitemap" | "history" | "lines" | "report" | "data" | "settings";
-type SiteView = "map" | "flows" | "pages" | "journeys" | "learned";
+type SiteView = "map" | "looks" | "flows" | "pages" | "journeys" | "learned";
 /** Tabs before the client page was regrouped, so old links (notifications, bookmarks) still land well */
 const OLD: Record<string, [Tab, SiteView?]> = {
   brief: ["overview"], findings: ["tickets"], runs: ["history"], plans: ["lines"],
@@ -311,11 +312,11 @@ export function Project() {
         ) : needsU((u) => (
           <div className="stack">
             <div className="segmented" role="tablist" aria-label="Site map">
-              {([["map", "Map"], ["flows", "Flows"], ["pages", "Pages"], ["journeys", "Journeys"], ["learned", "What the analyst learned"]] as [SiteView, string][]).map(([id, label]) => (
+              {([["map", "Map"], ["looks", "Look changes"], ["flows", "Flows"], ["pages", "Pages"], ["journeys", "Journeys"], ["learned", "What the analyst learned"]] as [SiteView, string][]).map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={view === id} className={view === id ? "active" : ""} onClick={() => setTab("sitemap", id)}>{label}</button>
               ))}
             </div>
-            {view === "map" ? <SiteMapGrid u={u} tickets={tickets.data ?? []} onOpenPage={() => setTab("sitemap", "pages")} /> : view === "pages" ? <PagesTab u={u} /> : view === "journeys" ? <JourneysTab u={u} /> : view === "learned" ? <LearnedTab project={p} u={u} /> : <FlowsTab u={u} />}
+            {view === "map" ? <SiteMapGrid u={u} tickets={tickets.data ?? []} onOpenPage={() => setTab("sitemap", "pages")} /> : view === "looks" ? <LookChanges projectId={p.id} /> : view === "pages" ? <PagesTab u={u} /> : view === "journeys" ? <JourneysTab u={u} /> : view === "learned" ? <LearnedTab project={p} u={u} /> : <FlowsTab u={u} />}
           </div>
         ))}
       {runOpen && <RunModal project={p} agent={runOpen.agent} onClose={() => setRunOpen(false)} />}

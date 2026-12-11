@@ -2,7 +2,7 @@
 // screens and the commands from one address and opens its window with a link carrying the token; `ntests serve` does the
 // same for the screens in a browser (pnpm dev). Desktop-only actions go through the window's bridge (`desktop` below).
 
-import type { About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate, Settings, TriageStatus, Understanding, TestPlan, TestData, ReleaseVerdict, FlakyCase } from "./types";
+import type { BaselineChange, IssueTracker, Roles, SentIssue, About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate, Settings, TriageStatus, Understanding, TestPlan, TestData, ReleaseVerdict, FlakyCase } from "./types";
 
 /** What the desktop window offers the screens (backend/ntests/desktop.py), as pywebview gives it. */
 interface Bridge {
@@ -135,6 +135,16 @@ export const api = {
   /** The release gate's verdicts on a client's builds, newest first (made by `ntests gate`) */
   releaseGates: (projectId: string) => call<ReleaseVerdict[]>("release_gates", { projectId }),
   /** The release gate's verdict on a build, from the run named (tagged with the build); kept in the build history */
+  baselines: (projectId: string) => call<BaselineChange[]>("baselines", { projectId }),
+  decideBaseline: (projectId: string, key: string, allowed: boolean, by: string) => call<null>("decide_baseline", { projectId, key, allowed, note: by }),
+  issueTracker: (projectId: string) => call<IssueTracker>("issue_tracker", { projectId }),
+  saveIssueTracker: (projectId: string, t: { kind: string; repo?: string; site?: string; projectKey?: string; email?: string; token?: string }) =>
+    call<IssueTracker>("save_issue_tracker", { projectId, kind: t.kind, repo: t.repo ?? "", site: t.site ?? "", projectKey: t.projectKey ?? "", email: t.email ?? "", ...(t.token ? { value: t.token } : {}) }),
+  sendIssue: (projectId: string, findingId: string, title: string, body: string, severity: string) =>
+    call<SentIssue>("send_issue", { projectId, findingId, note: title, text: body, status: severity }),
+  roles: (projectId: string) => call<Roles>("roles", { projectId }),
+  saveRoleLogin: (projectId: string, role: string, keyword: string, value: string) => call<Record<string, string[]>>("save_role_login", { projectId, role, keyword, value }),
+  removeRole: (projectId: string, role: string) => call<Record<string, string[]>>("remove_role", { projectId, role }),
   judgeBuild: (projectId: string, build: string, runId: string) => call<ReleaseVerdict>("judge_build", { projectId, build, runId }),
   reportMarkdown: (projectId: string) => call<string>("report_markdown", { projectId }),
   exportReport: (projectId: string) => call<string>("export_report", { projectId }),

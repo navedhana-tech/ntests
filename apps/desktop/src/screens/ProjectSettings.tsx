@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { KeyRound, Lock, Mail, Plus, Trash2, Users, X } from "../icons";
+import { KeyRound, Lock, Mail, Plus, Trash2, X } from "../icons";
+import { IssueTrackerCard, RolesCard } from "./clients/Roles";
 import { api } from "../api/client";
 import type { Project, ProjectInput, TestData } from "../api/types";
 import { useApp } from "../components/Shell";
@@ -138,15 +139,10 @@ export function TestDataTab({ project, testAccounts, onSaved }: { project: Proje
   return (
     <div className="stack narrow">
       <Logins project={project} onChanged={onSaved} />
-      <div className="card">
-        <h3><Users size={15} /> Roles</h3>
-        <p className="muted small">The kinds of account the Site analyst met on the site, and how often. Testing what each role, like admin, editor or viewer, may see and do needs one login per role: the team signs in with the one test login above for now.</p>
-        {testAccounts.length ? (
-          <ul className="list">{testAccounts.map(([who, n]) => <li key={who} className="row"><strong>{who}</strong><span className="grow" /><span className="muted small">seen {n} {n === 1 ? "time" : "times"}</span></li>)}</ul>
-        ) : <p className="muted small">None met yet.</p>}
-      </div>
+      <RolesCard project={project} met={testAccounts} />
       <TestInbox project={project} />
       <FieldValues value={project.fieldValues} onChange={saveValues} />
+      <IssueTrackerCard project={project} />
     </div>
   );
 }

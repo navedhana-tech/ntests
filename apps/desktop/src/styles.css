@@ -882,3 +882,7 @@ kbd { font: 11px var(--mono); background: var(--raised); border: 1px solid var(-
 .drop-zone { display: flex; flex-direction: column; border-radius: 4px; outline: 1px dashed transparent; outline-offset: 3px; }
 .drop-zone.dragging { outline-color: var(--accent); }
 .drop-bar { display: flex; align-items: center; gap: 6px; padding-top: 6px; }
+.confirm-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--raised); }
+.look-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+.look-pair figure { margin: 0; }
+.look-pair img { width: 100%; border: 1px solid var(--line); border-radius: 4px; display: block; }

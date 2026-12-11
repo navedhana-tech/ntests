@@ -92,3 +92,4 @@ stand-in agent in `dev/fake-agent`. Toolshop's data is a copy of a real agent ru
 | 85-mascot-team.jpg | The Team with each agent's mascot (demo data) |
 | 86-flat-office.jpg … 91-flat-office-light.jpg | Flat like VS Code (no glows or shadows), VS Code's fonts (Segoe UI, Cascadia Code or Consolas), pages using the full width at 1920 px: Live office, Overview, Team, Settings, Bugs, Live office in light (demo data) |
 | 92-judged.jpg … 97-requirements.jpg | New features: Judge a build on the Release tab, Builds and trends, the site map as coloured tiles, a bug's window with Retest and Copy as issue, Logins and data, and Word or PDF requirements (demo data) |
+| 98-look-changes.jpg … 100-send-to-github.jpg | Approve or reject changed screenshots, roles with their own logins and a GitHub or Jira tracker, and sending a bug after a confirm (demo data) |
