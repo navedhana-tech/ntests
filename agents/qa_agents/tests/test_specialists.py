@@ -284,3 +284,43 @@ def test_every_page_script_is_one_the_main_web_driver_takes():
     from qa_agents.drivers import web_audit
     scripts = {k: v for k, v in vars(web_audit).items() if k.endswith('_JS') and isinstance(v, str)}
     assert scripts and all(v.startswith('(') and '=>' in v for v in scripts.values()), [k for k, v in scripts.items() if not v.startswith('(')]
+
+
+def test_a_picture_that_did_not_load_is_a_fault_from_the_first_visit(tmp_path):
+    """A broken image is broken with no baseline to compare with; one not yet loaded, hidden, or an SVG with no size, is not."""
+    import asyncio
+
+    from playwright.async_api import async_playwright
+
+    from qa_agents.drivers.web_audit import BROKEN_IMAGES_JS
+    from qa_agents.specialists import visual
+
+    good = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+    html = (f'<img src="{good}" alt="ok"><img src="/missing/hero.png" alt="Hero"><img src="/missing/hero.png">'
+            '<img src="/missing/hidden.png" style="display:none"><img src="/missing/later.png" loading="lazy" style="margin-top:5000px">'
+            '<img src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E">')
+
+    async def broken():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            # routed: no network. The page itself, and a 404 for every picture it asks for
+            await page.route('http://example.test/**', lambda route: route.fulfill(status=200, content_type='text/html', body=html)
+                             if route.request.url.endswith('/') else route.fulfill(status=404, body='gone'))
+            await page.goto('http://example.test/')
+            await page.wait_for_timeout(300)
+            found = await page.evaluate(BROKEN_IMAGES_JS)
+            await browser.close()
+            return json.loads(found)
+
+    found = asyncio.run(broken())
+    assert [b['src'].rsplit('/', 1)[-1] for b in found] == ['hero.png'], found
+
+    class Driver:
+        async def broken_images(self):
+            return found
+
+        async def screen_picture(self, width, height):
+            return None
+    faults, read = asyncio.run(visual.look(Driver(), '/', visual.Baselines(tmp_path), {'desktop': (200, 100)}))
+    assert read != 'none' and [f.rule for f in faults] == ['broken-image'] and 'hero.png' in faults[0].evidence

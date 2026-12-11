@@ -86,7 +86,7 @@ CONTROLS_JS = r"""() => {
 WHERE_JS = r"""(i) => {
     const e = (window.__ntqControls || [])[i];
     if (!e || !e.isConnected) return null;
-    e.scrollIntoView({block: 'center', inline: 'center'});
+    e.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});  // instant: a page's smooth scrolling would move it after it is read
     const r = e.getBoundingClientRect();
     const x = r.x + r.width / 2, y = r.y + r.height / 2;
     const top = document.elementFromPoint(x, y);
@@ -449,13 +449,21 @@ class PlaywrightWebDriver(Driver):
             vitals.pop('cls', None)
         return vitals
 
+    async def broken_images(self) -> list[dict[str, str]] | None:
+        from qa_agents.drivers.web_audit import BROKEN_IMAGES_JS
+
+        try:
+            return json.loads(await self.page.evaluate(BROKEN_IMAGES_JS))
+        except Exception:
+            return None
+
     async def screen_picture(self, width: int, height: int) -> tuple[bytes, list[list[int]]] | None:
         from qa_agents.drivers.web_audit import MASKS_JS
 
         before = self.page.viewport_size
         await self.page.set_viewport_size({'width': width, 'height': height})
         try:
-            await self.page.evaluate('() => { window.scrollTo(0, 0); return document.fonts ? document.fonts.ready.then(() => 1) : 1; }')
+            await self.page.evaluate('() => { window.scrollTo({top: 0, left: 0, behavior: "instant"}); return document.fonts ? document.fonts.ready.then(() => 1) : 1; }')
             await asyncio.sleep(0.4)
             masks = json.loads(await self.page.evaluate(MASKS_JS))
             shot = await self.page.screenshot()

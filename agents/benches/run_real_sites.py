@@ -4,12 +4,14 @@ Every kind of tester on public practice sites, politely: one short learning visi
 accessibility, speed, visual and passive security reviews, and the main journeys in Chrome and Firefox. Then a report
 per site of what each found, and every confirmed bug listed for the false-alarm review (real, demo quirk or false alarm).
 
-Polite means: an action at most every QA_PACE_SECONDS (1.5 s here), a small action budget, no forms (so no accounts
-are made and no data is sent), no load and no active security probes: those are for a test environment the client
-owns. Runs in its own workspace, so nothing touches the user's projects.
+Polite means: an action at most every QA_PACE_SECONDS (1.5 s here), a small action budget, no load and no active
+security probes: those are for a test environment the client owns. Forms only with --forms, and then never an account:
+no password is typed, so nothing is signed up for or signed in to, and no API writes. Runs in its own workspace, so
+nothing touches the user's projects.
 
     python benches/run_real_sites.py --headless
     python benches/run_real_sites.py --sites saucedemo herokuapp --label retry
+    python benches/run_real_sites.py --headless --forms --sites restfulbooker toolshop-bugs
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ SITES = {
     'parabank': 'https://parabank.parasoft.com/parabank/index.htm',
     'saucedemo': 'https://www.saucedemo.com/',
     'herokuapp': 'https://the-internet.herokuapp.com/',
+    'restfulbooker': 'https://automationintesting.online/',  # a B&B with bugs left in on purpose
+    'toolshop-bugs': 'https://with-bugs.practicesoftwaretesting.com/',  # the tool shop with its bugs switched on
 }
 PACE_SECONDS = 1.5
 STEPS = [  # (what, the qa command after its project name); each step gets --url and --json
@@ -46,10 +50,12 @@ STEPS = [  # (what, the qa command after its project name); each step gets --url
 STEP_SECONDS = 1800  # a step that takes longer is stopped and reported as such
 
 
-def run_step(name: str, url: str, command: list[str], workspace: Path, headless: bool, log: Path) -> dict:
+def run_step(name: str, url: str, command: list[str], workspace: Path, headless: bool, log: Path, forms: bool = False) -> dict:
     env = {**os.environ, 'QA_WORKSPACE': str(workspace), 'QA_PACE_SECONDS': str(PACE_SECONDS), 'PYTHONIOENCODING': 'utf-8',
            'PYTHONPATH': os.pathsep.join([str(AGENTS), str(AGENTS / 'vendor')])}
     args = [sys.executable, '-u', '-m', 'qa_agents.cli', command[0], name, *command[1:], '--url', url, '--json']
+    if forms:
+        args += ['--allow-forms', '--no-accounts']
     if not headless:
         args.append('--watch')
     began = time.monotonic()
@@ -108,6 +114,7 @@ def main() -> int:
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--out', help='Where the reports go (default: workspace/real_sites/<time>)')
     parser.add_argument('--label', default='')
+    parser.add_argument('--forms', action='store_true', help='Send forms with made-up values; still no accounts, no passwords, no API writes')
     args = parser.parse_args()
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -120,14 +127,14 @@ def main() -> int:
         print(f'== {name}: {url}', flush=True)
         for step, command in STEPS:
             if step in args.steps:
-                steps[step] = run_step(name, url, command, workspace, args.headless, out / f'{name}.log')
+                steps[step] = run_step(name, url, command, workspace, args.headless, out / f'{name}.log', args.forms)
                 print(f"   {step:14} exit {steps[step]['exit']} in {steps[step]['seconds']} s", flush=True)
         saved = results_of(workspace, name)
         (out / f'{name}.md').write_text(report(name, url, steps, saved), encoding='utf-8')
         summary[name] = {'steps': steps, 'confirmed': [b for s in saved for b in confirmed(s)]}
     (out / 'confirmed.json').write_text(json.dumps(summary, indent=1), encoding='utf-8')
     with open(AGENTS.parent / 'workspace' / 'real_sites_results.jsonl', 'a', encoding='utf-8') as history:
-        history.write(json.dumps({'at': datetime.now(UTC).isoformat(), 'label': args.label, 'out': str(out), 'summary': summary}) + '\n')
+        history.write(json.dumps({'at': datetime.now(UTC).isoformat(), 'label': args.label, 'forms': args.forms, 'out': str(out), 'summary': summary}) + '\n')
     total = sum(len(s['confirmed']) for s in summary.values())
     print(f'\n{total} confirmed findings across {len(summary)} sites, for review: {out / "confirmed.json"}\nReports: {out}', flush=True)
     return 0

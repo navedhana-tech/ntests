@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 
 import pytest
@@ -154,3 +155,27 @@ def test_the_smoke_suite_is_the_main_journeys_seen_working_and_full_is_everythin
     assert [c.id for c in smoke[:2]] == ['c1', 'c3'] and len(smoke) == qa_cli.SMOKE_MOST
     assert all(c.kind != 'validation' and c.weight == 'confirmable' for c in smoke)
     assert qa_cli.suite_of(cases, 'full') == cases and qa_cli.suite_of(cases[:1], 'smoke') == cases[:1], 'no journey known: every case'
+    # One sure case leaves room: the features seen working once fill it, after the sure ones
+    few = [case(1, 'access'), case(2, 'feature', 'review'), case(3, 'validation')]
+    assert [c.id for c in qa_cli.suite_of(few, 'smoke')] == ['c1', 'c2']
+
+
+def test_forms_without_accounts_types_no_password_unless_the_owner_saved_a_login(home, monkeypatch):
+    from qa_agents.learning_agent.run import build_safety_gate
+
+    qa_cli.main(['project', 'add', 'shop', 'https://shop.example.com/', '--allow-forms', '--no-accounts'])
+    project = qa_cli.Project('shop')
+    options = qa_cli._learn_options(project, argparse.Namespace(actions=None, watch=False))
+    assert options.allow_forms and not options.allow_test_passwords
+    gate = build_safety_gate(options.url, project.profile(), options.allow_forms, options.allow_test_passwords)
+    typed = gate.evaluate_action('input', {'text': 'x'}, {'attributes': {'type': 'password', 'name': 'password'}}, current_url=options.url)
+    assert typed.decision.value != 'allowed', 'no password is typed, so no account is made'
+
+    monkeypatch.setattr(qa_cli, 'getpass', lambda prompt: 's3cret!')
+    qa_cli.main(['project', 'login', 'shop', '--username', 'tester@example.com'])
+    gate = build_safety_gate(options.url, project.profile(), options.allow_forms, options.allow_test_passwords)
+    typed = gate.evaluate_action('input', {'text': 'x'}, {'attributes': {'type': 'password', 'name': 'password'}}, current_url=options.url)
+    assert typed.decision.value == 'allowed', "the owner's own saved login is typed"
+
+    qa_cli.main(['project', 'edit', 'shop', '--accounts'])
+    assert qa_cli._passwords(project.load())

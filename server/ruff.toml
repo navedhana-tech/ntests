@@ -1,0 +1,5 @@
+# The server follows the repo's rules (../ruff.toml); only its own package name is added for import sorting
+extend = "../ruff.toml"
+
+[lint.isort]
+known-first-party = ["ntests_server"]

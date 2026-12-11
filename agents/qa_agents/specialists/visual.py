@@ -10,6 +10,9 @@ of what changed. Only the viewport is compared, as a person first sees it.
 Baselines are kept per page template and viewport. The first picture of a screen becomes its baseline. A changed one is kept
 as a candidate: a person approves it in the app, and it becomes the baseline, or rejects it, and the change stays a fault.
 Changes since the last passing build are risks for the gate.
+
+A picture the screen shows that did not load is a fault of its own, baseline or not: a broken image is broken on the
+first visit too.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from qa_agents.specialists.base import Fault
 
 KIND = 'visual'
 VIEWPORTS = {'desktop': (1280, 800), 'mobile': (390, 844)}
-CHECKED = ['looks-changed']
+CHECKED = ['looks-changed', 'broken-image']
 THRESHOLD = 0.002  # share of the picture that changed clearly
 MIN_PIXELS = 60  # fewer changed pixels than this is noise, whatever the share
 APPROVED, CANDIDATE = 'approved', 'candidate'
@@ -117,6 +120,13 @@ async def look(driver, page: str, baselines: Baselines, viewports: dict[str, tup
     """Each viewport's picture against its baseline. The first becomes the baseline; one that changed is kept as a candidate.
     With keep off (the second look that confirms a fault), nothing is written."""
     faults, read = [], False
+    broken = await driver.broken_images() if hasattr(driver, 'broken_images') else None
+    if broken:
+        shown = ', '.join(b['src'].rsplit('/', 1)[-1][:60] for b in broken[:5])
+        faults.append(Fault(KIND, 'broken-image', 'high' if len(broken) > 1 else 'medium', page,
+                            f"{len(broken)} picture{'s' if len(broken) > 1 else ''} did not load",
+                            f"Shown but empty: {shown}{' and more' if len(broken) > 5 else ''}", '', len(broken)))
+    read = broken is not None
     for name, (width, height) in (viewports or VIEWPORTS).items():
         taken = await driver.screen_picture(width, height)
         if taken is None:

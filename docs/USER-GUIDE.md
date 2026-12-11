@@ -118,6 +118,8 @@ cleaned under Settings; the runs stay in the history.
   a switch that turns it off in the test environment.
 - **Forms are off by default on sites you don't own.** On a production site, or someone else's, the staff send no forms,
   make no accounts and type no logins unless you allow it for that client. Fewer functional cases run there.
+  You can allow forms but not test accounts (`qa project edit <name> --no-accounts`): the staff then type no password,
+  so they sign up for nothing and sign in only with a login you saved yourself.
 - **Load and active security tests run only on a test environment you own**, and only when you allow them. Everywhere
   else the performance and security checks are passive.
 - **Bot protection can turn the staff away.** A site behind a bot wall (such as Cloudflare's challenge) may refuse the

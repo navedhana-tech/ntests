@@ -41,7 +41,14 @@ def history(name: str) -> list[dict]:
 
 def rounds(what: str, records: list[dict], score: Callable[[dict], tuple[int, int, int] | None], bar: int, where: str) -> Line:
     """The latest ROUNDS records that score this kind: each found >= bar with 0 false alarms."""
-    scored = [(r.get('label') or r.get('at', '')[:16], s) for r in records if (s := score(r)) is not None][-ROUNDS:]
+    # A label run twice is one round, held to its worse run
+    by_label: dict[str, tuple[int, int, int]] = {}
+    for i, r in enumerate(records):
+        if (s := score(r)) is not None:
+            label = r.get('label') or r.get('at') or f'#{i + 1}'
+            old = by_label.pop(label, s)
+            by_label[label] = (min(old[0], s[0]), s[1], max(old[2], s[2]))
+    scored = list(by_label.items())[-ROUNDS:]
     shown = '; '.join(f'{label}: {found}/{planted}, {false} false' for label, (found, planted, false) in scored)
     if len(scored) < ROUNDS:
         return what, False, f'{len(scored)} of {ROUNDS} rounds run ({shown or "none"}) in {where}'
@@ -109,10 +116,10 @@ def keyboard_bar(records: list[dict]) -> int:
 
 def practice_sites() -> Line:
     what = 'Practice sites: false alarms under 2%'
-    full = [r for r in history('real_sites_results.jsonl') if len(r.get('summary') or {}) == 5
+    full = [r for r in history('real_sites_results.jsonl') if r.get('forms') and len(r.get('summary') or {}) >= 5
             and all(len(site.get('steps') or {}) >= 8 for site in r['summary'].values())]
     if not full:
-        return what, False, 'no full run of the five sites (benches/run_real_sites.py)'
+        return what, False, 'no full run of the practice sites with forms on (benches/run_real_sites.py --forms)'
     run = full[-1]
     out = Path(run['out'])
     review_path = out / 'review.json'

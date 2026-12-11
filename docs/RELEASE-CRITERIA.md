@@ -35,9 +35,10 @@ reload the agents do not always make. Both are reported as coverage, never as pa
 
 ## 2. Real sites: under 2% false alarms
 
-On the five public practice sites (OrangeHRM demo, Practice Software Testing, ParaBank, Sauce Demo, The Internet), run
-read-only by `run_real_sites.py`: every confirmed finding of the latest full run is reviewed as **real**, **demo quirk**
-(true, but on purpose for a practice site) or **false alarm**, in `review.json` beside that run's reports. False alarms
+On public practice sites (OrangeHRM demo, Practice Software Testing and its bug-injected copy, ParaBank, Sauce Demo,
+The Internet, Restful Booker Platform), run by `run_real_sites.py --forms`: forms on with made-up values, but no test
+accounts, no load and no active probes. Every confirmed finding of the latest full run is reviewed as **real**, **demo
+quirk** (true, but on purpose for a practice site) or **false alarm**, in `review.json` beside that run's reports. False alarms
 must be **under 2%** of confirmed findings, and every finding must have a verdict.
 
 ## 3. It keeps going when things go wrong

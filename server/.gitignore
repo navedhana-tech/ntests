@@ -1,0 +1,3 @@
+# Never commit the signing key or local settings
+*.pem
+.env

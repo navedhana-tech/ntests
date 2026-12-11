@@ -379,6 +379,10 @@ class Driver(ABC):
         """The screen at this size as a PNG, with the boxes [left, top, right, bottom] of what changes on its own, to mask."""
         return None
 
+    async def broken_images(self) -> list[dict[str, str]] | None:
+        """The pictures the screen shows that did not load: [{src, alt}]. None if the platform can't tell."""
+        return None
+
     async def layout_facts(self) -> dict[str, Any]:
         """What the mobile and localization specialists judge: the screen's size, what sticks out, small targets and text, fixed
         bars, cut-off text, the direction rows run in, the text blocks and the locale's own formats (drivers/web_layout.py)."""

@@ -16,6 +16,10 @@ def test_a_kind_passes_only_on_its_last_three_rounds_at_the_bar_without_false_al
     assert readiness.rounds('Visual', [false, *good], score, 2, 'w')[1]
     # a round that scored another kind only is not this kind's round
     assert not readiness.rounds('Visual', [*good[:2], {'scores': {'speed': {}}}], score, 2, 'w')[1]
+    # a label run twice is one round, held to its worse run
+    again = {'label': 'r2', 'scores': {'visual': {'found': 1, 'planted': 2, 'false_alarms': 0}}}
+    assert not readiness.rounds('Visual', [*good, again], score, 2, 'w')[1]
+    assert readiness.rounds('Visual', [*good, good[2]], score, 2, 'w')[1]
 
 
 def test_functional_rounds_are_told_apart_by_site_and_first_visit():
@@ -39,7 +43,7 @@ def test_practice_sites_need_every_finding_reviewed_and_under_two_percent_false(
     out = tmp_path / 'run'
     out.mkdir()
     summary = {f's{i}': {'steps': {k: {} for k in range(8)}, 'confirmed': [{'title': f't{i}{j}'} for j in range(20)]} for i in range(5)}
-    (tmp_path / 'real_sites_results.jsonl').write_text(json.dumps({'out': str(out), 'summary': summary}) + '\n', encoding='utf-8')
+    (tmp_path / 'real_sites_results.jsonl').write_text(json.dumps({'out': str(out), 'forms': True, 'summary': summary}) + '\n', encoding='utf-8')
     monkeypatch.setattr(readiness, 'WORKSPACE', tmp_path)
     assert 'not reviewed' in readiness.practice_sites()[2]
     review = {s: {f['title']: 'real' for f in v['confirmed']} for s, v in summary.items()}

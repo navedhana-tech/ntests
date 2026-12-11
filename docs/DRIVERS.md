@@ -62,7 +62,7 @@ Some extras have answers that are right for a platform without them, so the agen
 | `send_again` | Not sent. |
 | `place_refusal` | Nothing refused. |
 | `field_problems`, `text_around_fields` | Nothing found. |
-| `accessibility_violations`, `focus_walk`, `web_vitals`, `screen_picture`, `security_surface` | Nothing measured: the specialist records the screen as not covered. |
+| `accessibility_violations`, `focus_walk`, `web_vitals`, `screen_picture`, `broken_images`, `security_surface` | Nothing measured: the specialist records the screen as not covered. |
 
 ## The specialists' extras
 
@@ -75,6 +75,7 @@ answers in a shape any platform can fill:
 | `focus_walk(stops)` | The order Tab reaches controls, each with whether its focus shows | Real Tab presses; the focus ring compared with and without focus |
 | `web_vitals()` | `{lcp, cls, inp, ttfb, weight_kb}` | PerformanceObserver; one Tab press for INP |
 | `screen_picture(width, height)` | PNG bytes at that size, dates, ads and the agent's pointer masked | Device metrics override, then a screenshot |
+| `broken_images()` | Pictures shown that did not load: `[{src, alt}]` | Finished images with no natural size; lazy ones not yet reached, hidden ones and size-less SVGs left out |
 | `security_surface()` | `{headers, cookies, https, html, text, scripts, insecure, link_answers, query_fields}` | The page's answer headers, CDP cookies, same-site scripts; link answers only where the safety gate allows the click |
 
 | `layout_facts()` | `{viewport, too_wide, small_targets, tiny_text, fixed, cut, rows, aligned, blocks, dir, lang, locale, text}` | `drivers/web_layout.py`, at the device size and locale the browser has |

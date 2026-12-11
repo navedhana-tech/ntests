@@ -92,6 +92,9 @@ def test_keyboard_only_reaches_with_tab_uses_with_keys_and_reports_what_it_canno
     state['reachable'] = False
     assert run('click', {'tag_name': 'canvas', 'ax_name': 'Game', 'attributes': {}}).refused == NOT_BY_KEYBOARD
     found = driver.take_keyboard_findings()
+    # An option of a list is reached with the arrow keys, not Tab: a note that it was not tried, never a sure fault
+    assert run('click', {'tag_name': 'li', 'role': 'option', 'ax_name': 'Amsterdam', 'attributes': {}}).refused == NOT_BY_KEYBOARD
+    assert [f['rule'] for f in driver.take_keyboard_findings()] == ['keyboard-arrow-item']
     assert [f['rule'] for f in found] == ['keyboard-no-response', 'keyboard-drag-only', 'keyboard-unreachable'] and not driver.keyboard_findings
     memory = LearningMemory(tmp_path, 'x')
     for finding in found:

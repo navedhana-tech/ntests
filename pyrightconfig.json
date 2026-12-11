@@ -1,6 +1,7 @@
 {
   "typeCheckingMode": "basic",
   "pythonVersion": "3.11",
+  "pythonPlatform": "Windows",
   "include": ["agents/qa_agents", "backend/ntests"],
   "exclude": ["**/tests", "agents/vendor", "**/node_modules", "**/__pycache__"],
   "extraPaths": ["agents", "agents/vendor", "agents/benches", "backend"]

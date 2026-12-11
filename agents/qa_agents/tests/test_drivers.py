@@ -55,3 +55,27 @@ def test_a_bot_walls_refusal_is_told_from_the_sites():
     assert walled(429, {}, '<title>Just a moment...</title>')
     assert not walled(403, {'Server': 'nginx'}, '{"error": "forbidden"}'), "the site's own refusal is the site's"
     assert not walled(200, {'Server': 'cloudflare'}, 'ok'), 'an answer is not a wall'
+
+
+def test_a_control_is_read_where_it_ends_up_on_a_page_that_scrolls_smoothly():
+    """Bootstrap pages scroll smoothly; a control read mid-scroll was clicked where it had been, and the value missed it."""
+    import asyncio
+
+    from playwright.async_api import async_playwright
+
+    from qa_agents.drivers.web_playwright import WHERE_JS
+
+    async def read():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.set_content('<style>:root{scroll-behavior:smooth}</style><div style="height:3000px">x</div><input id=e>')
+            await page.evaluate('() => { window.__ntqControls = [document.getElementById("e")]; }')
+            where = await page.evaluate(WHERE_JS, 0)
+            await page.wait_for_timeout(800)
+            settled = await page.evaluate('() => document.getElementById("e").getBoundingClientRect().y')
+            await browser.close()
+            return where, settled
+
+    where, settled = asyncio.run(read())
+    assert where['reaches'] and abs(where['y'] - settled) < 2
