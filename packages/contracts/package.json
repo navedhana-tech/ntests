@@ -1,0 +1,15 @@
+{
+  "name": "@ntests/contracts",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The desktop-to-server and admin API contract. openapi.json is written by the server; api.ts is generated from it.",
+  "type": "module",
+  "types": "./api.ts",
+  "exports": { ".": "./api.ts" },
+  "scripts": {
+    "generate": "openapi-typescript openapi.json -o api.ts"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.4.0"
+  }
+}
