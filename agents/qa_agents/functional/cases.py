@@ -105,7 +105,8 @@ class _Knowledge:
         if holding:
             return holding[0][:holding[0].index(flow_id)]
         page = self.page(flow_id)
-        if not urlsplit(self.urls.get(page, '')).query:
+        # The flow's own address, as it was learned at: the page's first one may have been opened bare
+        if not ((self.flows.get(flow_id) or {}).get('query') or urlsplit(self.urls.get(page, '')).query):
             return []
         for row in self.data_flow:
             if row['to_page'] == page and row['from_page'] != page:
