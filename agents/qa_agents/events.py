@@ -103,6 +103,7 @@ def _pipe_lines():
     """stdin's lines on Windows, read only once they have arrived. A read left waiting on the pipe blocks every other
     thread that asks Windows about the standard handles, which a DLL does as it loads (numpy's did, inside browser-use's
     start), so the agent froze before opening its browser. Peeking first means no read is ever left waiting."""
+    assert sys.platform == 'win32'
     import ctypes
     import msvcrt
     from ctypes import wintypes

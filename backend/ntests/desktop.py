@@ -248,6 +248,7 @@ class Bridge:
     def toggle_maximize(self) -> bool:
         """Fills the screen it is on, above the taskbar, or goes back to where it was; True when it ends up filling it. Done
         here as a window with no frame maximised by Windows would cover the taskbar."""
+        assert sys.platform == 'win32'  # the frameless window's own buttons: Windows only
         import ctypes
         from ctypes import wintypes
         user32 = ctypes.windll.user32
@@ -278,6 +279,7 @@ class Bridge:
 
     def bounds(self) -> dict:
         """Where the window is and its size, in the screens' pixels, for resizing it from its edges."""
+        assert sys.platform == 'win32'  # the frameless window's own buttons: Windows only
         import ctypes
         from ctypes import wintypes
         form = self._app.window.native
@@ -289,6 +291,7 @@ class Bridge:
 
     def set_bounds(self, x: float, y: float, width: float, height: float) -> None:
         """Moves and sizes the window in one step, never below its smallest size."""
+        assert sys.platform == 'win32'  # the frameless window's own buttons: Windows only
         import ctypes
         form = self._app.window.native
         scale = getattr(form, '_scale', 1) or 1
