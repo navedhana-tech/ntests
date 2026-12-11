@@ -2,6 +2,15 @@
 
 export type Environment = "local" | "staging" | "production";
 
+/** A client's test inbox (IMAP) and authenticator secret: the password and the secret stay in the keychain */
+export interface TestData {
+  imapHost: string;
+  imapUser: string;
+  imapPort: number;
+  hasImapPassword: boolean;
+  hasTotpSecret: boolean;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -54,6 +63,8 @@ export interface Plan {
   /** "", "hourly", "daily HH:MM" or "weekdays HH:MM" */
   schedule: string;
   stopOnFailure: boolean;
+  /** When it ends, the release gate judges its runs; kept in the build history */
+  gate?: boolean;
   lastStartedAt: string | null;
   createdAt: string;
   /** Running in the app now; set only when listed */
@@ -95,7 +106,8 @@ export interface Settings {
   managerLlmUrl: string;
 }
 
-export type RequirementKind = "functional" | "journey" | "discovery" | "accessibility" | "speed" | "visual" | "security" | "automation";
+export type RequirementKind = "functional" | "journey" | "discovery" | "accessibility" | "speed" | "visual" | "security" | "automation" | "api"
+  | "compatibility" | "mobile" | "localization";
 
 /** One thing the client wants tested, as the Project manager planned it */
 export interface Requirement {
@@ -149,6 +161,9 @@ export interface TestPlan {
   /** The client report by requirement, in Markdown, once the job is over */
   report: string;
   endedAt: string;
+  /** The release gate's verdict on the job's build, like "No-go: build 41", once one was asked for (ntests gate) */
+  gate?: string;
+  gateReasons?: string[];
 }
 
 export interface Check {
@@ -427,4 +442,24 @@ export interface DiskUse {
   runLogsBytes: number;
   runLogs: number;
   sites: [string, number][];
+}
+
+/** The release gate's word on one build (backend/ntests/gate.py) */
+export interface BuildVerdict {
+  projectId: string;
+  build: string;
+  verdict: "go" | "go_with_risks" | "no_go" | string;
+  reasons: string[];
+  risks: string[];
+  flakyRate: number;
+  comparedWith: string;
+  at: string;
+}
+
+/** A case that failed and then passed on its clean re-run, and what the owner decided: quarantined counts as a risk only */
+export interface FlakyCase {
+  title: string;
+  decision: "pending" | "quarantined" | "kept";
+  note: string;
+  at: string;
 }

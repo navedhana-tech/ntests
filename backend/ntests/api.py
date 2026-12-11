@@ -3,18 +3,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import platform
 import re
 import shutil
+from collections.abc import Callable
 from dataclasses import fields
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from ntests import Error, agents, findings, health, housekeeping, manager, paths, plans, report, runner, secrets
+from ntests import Error, agents, findings, gate, health, housekeeping, manager, paths, plans, report, runner, secrets
 from ntests.events import parse_all
 from ntests.knowledge import Site
-from ntests.models import Plan, ProjectInput, RunOptions, Settings, TestPlan, from_wire, wire
+from ntests.models import Plan, ProjectInput, RunOptions, Settings, TestData, TestPlan, from_wire, wire
 from ntests.runner import Listener
 from ntests.store import Store, now
 
@@ -87,7 +89,7 @@ def delete_project(id='', forget_site=False, **_):
         project = store.project(id)
         if any(r.project_id == id for r in store.running()):
             raise Error('conflict', "Stop the project's run first.")
-        for keyword in project.logins:
+        for keyword in [*project.logins, secrets.IMAP_PASSWORD, secrets.TOTP_SECRET]:
             secrets.delete(id, keyword)
         store.delete_project(id)
         if forget_site:
@@ -111,9 +113,43 @@ def remove_login(project_id='', keyword='', **_):
         return store.project(project_id)
 
 
+def test_data(project_id='', **_):
+    with _Open() as store:
+        store.project(project_id)
+        inbox = store.test_inbox(project_id)
+        return TestData(str(inbox.get('host') or ''), str(inbox.get('user') or ''), int(inbox.get('port') or 993),
+                        secrets.read(project_id, secrets.IMAP_PASSWORD) is not None, secrets.read(project_id, secrets.TOTP_SECRET) is not None)
+
+
+def save_test_data(project_id='', imap_host=None, imap_user=None, imap_port=None, imap_password=None, totp_secret=None, **_):
+    """Sets what is given and keeps the rest. An empty password or secret removes it."""
+    with _Open() as store:
+        store.project(project_id)
+        inbox = store.test_inbox(project_id)
+        for key, value in (('host', imap_host), ('user', imap_user)):
+            if value is not None:
+                inbox[key] = str(value).strip()
+        if imap_port is not None:
+            inbox['port'] = int(imap_port or 993)
+        store.save_test_inbox(project_id, inbox)
+    if totp_secret is not None:
+        secret = str(totp_secret).replace(' ', '').upper()
+        if secret and not re.fullmatch(r'[A-Z2-7]+=*', secret):
+            raise Error('invalid', 'An authenticator secret is base32: letters A to Z and digits 2 to 7.')
+        secrets.save(project_id, secrets.TOTP_SECRET, secret) if secret else secrets.delete(project_id, secrets.TOTP_SECRET)
+    if imap_password is not None:
+        secrets.save(project_id, secrets.IMAP_PASSWORD, imap_password) if imap_password else secrets.delete(project_id, secrets.IMAP_PASSWORD)
+    return test_data(project_id)
+
+
 def start_run(options: RunOptions, project_id='', listener: Listener = lambda u: None, **_):
     with _Open() as store:
         return runner.start(store, paths.app_db(), store.project(project_id), options, listener)
+
+
+def resume_run(run_id='', listener: Listener = lambda u: None, **_):
+    with _Open() as store:
+        return runner.resume(store, paths.app_db(), run_id, listener)
 
 
 def stop_run(run_id='', **_):
@@ -148,6 +184,8 @@ def get_test_plan(project_id='', **_):
 
 
 def update_test_plan(test_plan=None, **_):
+    if test_plan is None:
+        raise Error('invalid', 'A test plan to save is needed')
     with _Open() as store:
         return manager.update(store, test_plan)
 
@@ -212,10 +250,8 @@ def pending_approvals(project_id='', **_):
     folder = _approvals(project_id)
     pending = []
     for path in sorted(folder.glob('*.json')) if folder.is_dir() else []:
-        try:
+        with contextlib.suppress(OSError, ValueError):
             pending.append(json.loads(path.read_text(encoding='utf-8')))
-        except (OSError, ValueError):
-            pass
     return pending
 
 
@@ -237,6 +273,23 @@ def triage_finding(project_id='', finding_id='', status='', note='', **_):
 def agent_report(project_id='', **_):
     with _Open() as store:
         return Site.agent_report(store.project(project_id))
+
+
+def release_gates(project_id='', **_):
+    """The release gate's verdicts on a client's builds, newest first."""
+    with _Open() as store:
+        return store.gates(project_id)
+
+
+def quarantine(project_id='', **_):
+    """A client's flaky cases, by gate item id, with the owner's decision on each."""
+    with _Open() as store:
+        return store.quarantine(project_id)
+
+
+def decide_quarantine(project_id='', item_id='', decision='', note='', **_):
+    with _Open() as store:
+        return gate.decide_quarantine(store, project_id, item_id, decision, note)
 
 
 def report_markdown(project_id='', **_):
@@ -356,9 +409,11 @@ COMMANDS: dict[str, Callable[..., Any]] = {
     'list_projects': list_projects, 'get_project': get_project, 'create_project': create_project, 'update_project': update_project,
     'delete_project': delete_project, 'save_login': save_login, 'remove_login': remove_login, 'start_run': start_run,
     'plan_tests': plan_tests, 'get_test_plan': get_test_plan, 'update_test_plan': update_test_plan, 'sign_off': sign_off,
-    'stop_run': stop_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
+    'stop_run': stop_run,
+    'resume_run': resume_run, 'send_hint': send_hint, 'artifact': artifact, 'list_runs': list_runs, 'get_run': get_run, 'understanding': understanding, 'observations': observations,
     'list_findings': list_findings, 'triage_finding': triage_finding, 'pending_approvals': pending_approvals,
-    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown,
+    'answer_approval': answer_approval, 'agent_report': agent_report, 'report_markdown': report_markdown, 'release_gates': release_gates, 'quarantine': quarantine,
+    'decide_quarantine': decide_quarantine, 'test_data': test_data, 'save_test_data': save_test_data,
     'export_report': export_report, 'data_folder': data_folder, 'notifications': notifications,
     'mark_notifications_read': mark_notifications_read, 'clear_notifications': clear_notifications, 'about': about,
     'disk_use': disk_use, 'delete_old_logs': delete_old_logs, 'diagnostics': diagnostics, 'export_projects': export_projects,
@@ -367,9 +422,9 @@ COMMANDS: dict[str, Callable[..., Any]] = {
 }
 
 # The arguments a command may take, by their camelCase name, with the type each must have (None: any JSON)
-_TEXT = ('text', 'path', 'id', 'projectId', 'runId', 'findingId', 'keyword', 'value', 'status', 'note')
+_TEXT = ('text', 'path', 'id', 'projectId', 'runId', 'findingId', 'keyword', 'value', 'status', 'note', 'imapHost', 'imapUser', 'imapPassword', 'totpSecret')
 _FLAGS = ('vision', 'forgetSite', 'enabled', 'allowed', 'quick')
-_COUNTS = ('days', 'limit', 'offset')
+_COUNTS = ('days', 'limit', 'offset', 'imapPort')
 _SHAPES = {'input': ProjectInput, 'options': RunOptions, 'settings': Settings}
 
 

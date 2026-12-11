@@ -62,6 +62,71 @@ Some extras have answers that are right for a platform without them, so the agen
 | `send_again` | Not sent. |
 | `place_refusal` | Nothing refused. |
 | `field_problems`, `text_around_fields` | Nothing found. |
+| `accessibility_violations`, `focus_walk`, `web_vitals`, `screen_picture`, `broken_images`, `security_surface` | Nothing measured: the specialist records the screen as not covered. |
+
+## The specialists' extras
+
+The specialists (`agents/qa_agents/specialists`) judge what a driver measures, and know nothing of the platform. Each extra
+answers in a shape any platform can fill:
+
+| Extra | Answer | Web driver |
+|---|---|---|
+| `accessibility_violations()` | axe-shaped violations: `{id, impact, tags, nodes: [{target, html}]}` | axe-core from `vendor/axe/axe.min.js` (or `QA_AXE_JS`), never a CDN; its own checks of the same rules without it |
+| `focus_walk(stops)` | The order Tab reaches controls, each with whether its focus shows | Real Tab presses; the focus ring compared with and without focus |
+| `web_vitals()` | `{lcp, cls, inp, ttfb, weight_kb}` | PerformanceObserver; one Tab press for INP |
+| `screen_picture(width, height)` | PNG bytes at that size, dates, ads and the agent's pointer masked | Device metrics override, then a screenshot |
+| `broken_images()` | Pictures shown that did not load: `[{src, alt}]` | Finished images with no natural size; lazy ones not yet reached, hidden ones and size-less SVGs left out |
+| `security_surface()` | `{headers, cookies, https, html, text, scripts, insecure, link_answers, query_fields}` | The page's answer headers, CDP cookies, same-site scripts; link answers only where the safety gate allows the click |
+
+| `layout_facts()` | `{viewport, too_wide, small_targets, tiny_text, fixed, cut, rows, aligned, blocks, dir, lang, locale, text}` | `drivers/web_layout.py`, at the device size and locale the browser has |
+
+An Android or desktop driver fills the same shapes (an accessibility tree's labels, frame timings, a screenshot, the app's
+traffic), and the specialists judge them unchanged. Web-only JavaScript lives in `drivers/web_audit.py`.
+
+## What the web driver does like a person
+
+- **Read-back.** After typing, choosing or uploading, the driver reads the control back. A value that didn't land is tried another way: a click into the field and the text inserted, then key by key; a choice by its option text; a file put straight into the field. What real keys leave in a focused field, like a mask dropping letters, is the site's doing. If nothing lands, the step is `AUTOMATION_FAILED`: it is not used, and nothing after it is learned as the site's behaviour.
+- **Mouse and touch.** `hover`, `right_click`, `double_click`, `long_press` and `drag` (press, move in steps, release; an HTML5 drag is handed over by Chrome). An element marked `draggable` counts as a control.
+- **Tabs and windows.** A control that opens a tab or a popup window moves the driver there, so its answer is read where it shows. Opening the next page closes them and goes back to the first tab.
+- **Downloads.** A downloaded file is checked as a person opening it would: saved, not empty, of the type its name says, readable as that type. A broken one makes the flow not work.
+- **Uploads.** With no file given, a small valid file is made of a type the field accepts (`learning_agent/sample_files.py`). A field that names its types also gets a check with a file of another type, which must be refused.
+- **Frames and shadow DOM.** Controls inside same-origin iframes and open shadow roots are in the controls tree like any other.
+- **Endless lists.** Reading a page scrolls until it stops growing, waiting for what each scroll asked the server for, up to a cap. `scroll_to_end` goes further when a flow needs the end.
+
+## The Playwright web driver
+
+`drivers/web_playwright.py` is a second web driver for the browsers browser-use can't reach: Firefox, WebKit (Safari's
+engine), and Chrome or Edge by their installed channel. It keeps the same contract and rules: the safety gate judges each
+action and each page load first (a route on the browser context aborts a page load the gate refuses), the agent's pointer
+moves along cursor.py's path and presses through Playwright's mouse, keyboard and touchscreen (the browser's own input events),
+and a control something else lies over is not pressed (`CONTROL_COVERED`). Its controls are read in the shape browser-use gives,
+so the knowledge layer and the testers can't tell the two apart.
+
+One exception: a native `<select>` opens a list drawn outside the page in Firefox and WebKit, which no page input reaches, so a
+choice in one uses Playwright's `select_option`, which sends the same input and change events.
+
+`start_playwright_driver(url, gate, browser=..., device=..., locale=..., timezone=...)` makes it a phone or tablet (size, pixel
+ratio, touch, mobile user agent) and a visitor from another country (Accept-Language, `navigator.language`, `Intl`, time zone).
+The compatibility, mobile web and localization testers (`specialists/reach.py`) use it.
+
+## The API driver
+
+`drivers/api.py` is the contract over HTTP, for the API tester (`qa test-api`, `functional/api_tests.py`):
+
+- **Screens** are the endpoints of the learned API catalog, and of an OpenAPI file given with `--openapi`.
+- **Acting** sends one request.
+- **Signals** are the answers (`network`) and their timings.
+- **The gate** judges each request as a link to its address, so the host must be the same. A DELETE needs the
+  project's `allow_delete`, and any write needs forms to be allowed.
+- **The session** comes from a browser that ran the learned sign-in (`load_state` takes its cookies), or from the
+  headers given with `--header`.
+
+## Readiness per platform
+
+What a platform needs on the machine is checked before any run, in `backend/ntests/health.py`: for the web, a Chrome,
+Edge or Chromium (`find_browser`, the places browser-use looks). It is shown, not required, as runs of agents that
+need no browser still work. A new platform adds its own check there (an Android SDK and a device, say) and to
+`setup.ps1`, never inside an agent.
 
 ## Limits for now
 
@@ -74,3 +139,17 @@ Some extras have answers that are right for a platform without them, so the agen
 
 Tests: `agents/qa_agents/tests/test_fake_driver.py` runs the learner and the functional tester on an in-memory app with
 no browser.
+
+### Canvas and vision
+
+A canvas has no parts the agents can read. With `VISION_LLM_BASE_URL` set (its own setting, apart from the text model; the local model started with `start_llm.ps1 -Vision` works), a click on a canvas shows the vision model the canvas and the flow's goal, clicks where it points, and counts only if the page changed. Without it the canvas's middle is clicked and the page gets a coverage gap. No hosted model is used unless its address is set.
+
+### Keyboard only
+
+`--keyboard-only` (qa learn, the learner, the interaction bench) reaches each control with Tab and uses it with Enter, Space, typing or Shift+F10. What the keys can't reach or use, and what only a drag or a press and hold does, is an accessibility finding on that page. A typing field, its label or a frame is only focused, as a click would do. A read-only field is treated as a picker, so it must open on Enter or Space. A key counts as answered when the page changes: its text, including a same-site frame's text, the URL, a request, a new tab, a download, or the control's own checked state. A send button whose form still needs its fields also counts as answered. A finding stays on the page until the page is used with the keyboard again.
+
+### The agent's own pointer
+
+Every driver acts as a person does, through the platform's own input system: on the web, Chrome's Input events (pointer moves, presses, wheel turns and key presses), never `element.click()` or a value set by script, and never the computer's own mouse or keyboard, so a person keeps using theirs during a run. On the web the pointer keeps its place between actions and moves to each control along an eased, slightly curved path. It presses at a point inside the control's box, not always the middle. It turns the wheel to bring the control into view. Before pressing, it checks that the point is the control's own. If something lies over the control, such as a banner, a sticky header or a see-through layer, the pointer closes it the way a person would, when it has a close or accept button. Otherwise the cover is named as the reason ("covered by div#shield"). It is never clicked through, and in a test run it is a failed case. Typing is key by key, and text over 200 characters is pasted. Dates and times are typed part by part, as the field shows them. A choice in a list is made with the arrow keys.
+
+When a run is watched (`--watch`, or a live run in the app), the pointer is drawn in the page as a purple arrow labelled "agent", with a ripple on each press. It lets every event through (`pointer-events: none`) and is hidden from screenshots used for checks. `--pace human` (the default when watched) moves and types at a person's speed. `--pace fast` (the default headless, and in benches) keeps the path but drops the pauses. Other drivers say the same in their contract. The test FakeDriver records the control each action went to.

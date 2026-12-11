@@ -50,7 +50,8 @@ def scope_fields(controls: list[dict[str, Any]]) -> None:
 
 def fields_for(button: dict[str, Any], controls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The fields this button acts on, or none if nothing clearly belongs to it."""
-    fields = [c for c in controls if action_kind(c) != 'click']
+    # A file box is clicked, not typed into, yet it is one of the form's fields: an upload form sends what it holds
+    fields = [c for c in controls if action_kind(c) != 'click' or str((c.get('attributes') or {}).get('type')).lower() == 'file']
     if button.get('form_id') is not None:
         return [f for f in fields if f.get('form_id') == button['form_id']]
     for container in button.get('ancestors') or []:

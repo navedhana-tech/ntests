@@ -385,7 +385,7 @@ function JobBoard({ box, jobs, client, onOpen }: { box: Box; jobs: TestPlan[]; c
   const inCol = (col: string) => cards.filter((c) => c.col === col);
   const said = jobs.map((j) => {
     const n = (col: string) => j.requirements.filter((r) => columnOf(r) === col).length;
-    return `${client(j.projectId)}: ${n("todo")} to do, ${n("passed")} passed, ${n("not")} not passed`;
+    return `${client(j.projectId)}: ${n("todo")} to do, ${n("passed")} passed, ${n("not")} not passed${j.gate ? `, release gate ${j.gate}` : ""}`;
   }).join("; ");
   const go = () => jobs[0] && onOpen(jobs[0].projectId);
   return (
@@ -403,7 +403,7 @@ function JobBoard({ box, jobs, client, onOpen }: { box: Box; jobs: TestPlan[]; c
         const extra = inCol(col).length - fits;
         return (
           <g key={col}>
-            <text x={box.x + 10 + i * colW} y={box.y + 16} className="office-small">{name}{i === 0 ? ` · ${jobs.map((j) => short(client(j.projectId), 14)).join(", ")}` : ""}</text>
+            <text x={box.x + 10 + i * colW} y={box.y + 16} className="office-small">{name}{i === 0 ? ` · ${jobs.map((j) => short(client(j.projectId), 14) + (j.gate ? ` (${j.gate.split(":")[0]})` : "")).join(", ")}` : ""}</text>
             {extra > 0 && <text x={box.x + 10 + i * colW + perRow * (CARD_W + 4)} y={box.y + 52} className="office-small" textAnchor="end">+{extra + 1}</text>}
           </g>
         );

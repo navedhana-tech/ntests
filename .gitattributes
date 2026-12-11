@@ -1,1 +1,2 @@
-*.sh text eol=lf
+# axe-core is kept byte for byte, so its checksum holds on every checkout
+agents/vendor/axe/** -text

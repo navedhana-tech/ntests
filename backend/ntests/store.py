@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS triage (
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS test_plans (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS gates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, build TEXT NOT NULL, verdict TEXT NOT NULL, data TEXT NOT NULL, at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, tone TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
     project_id TEXT, run_id TEXT, read INTEGER NOT NULL DEFAULT 0
@@ -41,8 +44,9 @@ CREATE TABLE IF NOT EXISTS notifications (
 # Columns added after the first release; an app.db made before gets them when opened
 ADDED = [('runs', "agent_id TEXT NOT NULL DEFAULT 'learning'"), ('runs', "group_id TEXT NOT NULL DEFAULT ''"),
          ('runs', "plan_id TEXT NOT NULL DEFAULT ''"), ('triage', 'visit INTEGER NOT NULL DEFAULT 0'),
-         ('projects', "platform TEXT NOT NULL DEFAULT 'web'")]
-PLATFORMS = ('web', 'android')
+         ('projects', "platform TEXT NOT NULL DEFAULT 'web'"), ('runs', "build TEXT NOT NULL DEFAULT ''"),
+         ('runs', "options TEXT NOT NULL DEFAULT ''"), ('plans', 'gate INTEGER NOT NULL DEFAULT 0')]
+PLATFORMS = ('web', 'android', 'api')
 
 _counter = itertools.count()
 
@@ -66,12 +70,13 @@ def _run(row: sqlite3.Row) -> Run:
     return Run(id=row['id'], project_id=row['project_id'], agent_id=row['agent_id'], group_id=row['group_id'], plan_id=row['plan_id'],
                status=row['status'], visits=row['visits'], actions=row['actions'], headless=bool(row['headless']),
                allow_forms=bool(row['allow_forms']), vision=bool(row['vision']), started_at=row['started_at'], ended_at=row['ended_at'],
-               exit_code=row['exit_code'], pid=row['pid'], log_path=row['log_path'], summary=row['summary'] or '')
+               exit_code=row['exit_code'], pid=row['pid'], log_path=row['log_path'], summary=row['summary'] or '', build=row['build'] or '',
+               options=_json(row['options'], {}))
 
 
 def _plan(row: sqlite3.Row) -> Plan:
     return Plan.from_wire({'id': row['id'], 'projectId': row['project_id'], 'name': row['name'], 'steps': _json(row['steps'], []),
-                           'schedule': row['schedule'], 'stopOnFailure': bool(row['stop_on_failure']),
+                           'schedule': row['schedule'], 'stopOnFailure': bool(row['stop_on_failure']), 'gate': bool(row['gate']),
                            'lastStartedAt': row['last_started_at'], 'createdAt': row['created_at']})
 
 
@@ -175,11 +180,9 @@ class Store:
 
     def insert_run(self, run: Run) -> None:
         row = dataclasses.asdict(run)
-        row.update(headless=int(run.headless), allow_forms=int(run.allow_forms), vision=int(run.vision))
+        row.update(headless=int(run.headless), allow_forms=int(run.allow_forms), vision=int(run.vision), options=json.dumps(run.options))
         self.db.execute(f"INSERT INTO runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
 
-    def set_run_pid(self, id: str, pid: int) -> None:
-        self.db.execute('UPDATE runs SET pid = ? WHERE id = ?', (pid, id))
 
     def finish_run(self, id: str, status: str, exit_code: int | None, summary: str) -> None:
         """Ends a run once. A run already ended, like one the user stopped, keeps its status."""
@@ -199,6 +202,12 @@ class Store:
         return [_run(r) for r in self.db.execute(
             "SELECT * FROM runs WHERE group_id = ? AND group_id != '' ORDER BY started_at, id", (group_id,))]
 
+    def runs_of_build(self, project_id: str, build: str) -> list[Run]:
+        return [_run(r) for r in self.db.execute('SELECT * FROM runs WHERE project_id = ? AND build = ? ORDER BY started_at, id', (project_id, build))]
+
+    def set_run_build(self, id: str, build: str) -> None:
+        self.db.execute('UPDATE runs SET build = ? WHERE id = ?', (build, id))
+
     def running(self) -> list[Run]:
         return [_run(r) for r in self.db.execute("SELECT * FROM runs WHERE status = 'running'")]
 
@@ -214,10 +223,10 @@ class Store:
     def save_plan(self, plan: Plan) -> None:
         """Adds the plan, or replaces the one with its id. When it last started is kept by the app, not by an edit."""
         self.db.execute(
-            'INSERT INTO plans (id, project_id, name, steps, schedule, stop_on_failure, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) '
+            'INSERT INTO plans (id, project_id, name, steps, schedule, stop_on_failure, gate, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) '
             'ON CONFLICT DO UPDATE SET name = excluded.name, steps = excluded.steps, schedule = excluded.schedule, '
-            'stop_on_failure = excluded.stop_on_failure',
-            (plan.id, plan.project_id, plan.name, _dumps(wire(plan.steps)), plan.schedule, int(plan.stop_on_failure), plan.created_at))
+            'stop_on_failure = excluded.stop_on_failure, gate = excluded.gate',
+            (plan.id, plan.project_id, plan.name, _dumps(wire(plan.steps)), plan.schedule, int(plan.stop_on_failure), int(plan.gate), plan.created_at))
 
     # --- test plans (manager.py) -------------------------------------------------------------------------------------
 
@@ -233,6 +242,53 @@ class Store:
         row = self.db.execute('SELECT data FROM test_plans WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
                               (project_id,)).fetchone()
         return TestPlan.from_wire(_json(row['data'], {})) if row else None
+
+    def test_plans(self, project_id: str) -> list[TestPlan]:
+        return [TestPlan.from_wire(_json(r['data'], {})) for r in self.db.execute(
+            'SELECT data FROM test_plans WHERE project_id = ? ORDER BY created_at DESC, id DESC', (project_id,))]
+
+    # --- release gate (gate.py) --------------------------------------------------------------------------------------
+
+    def save_gate(self, verdict) -> None:
+        self.db.execute('INSERT INTO gates (project_id, build, verdict, data, at) VALUES (?, ?, ?, ?, ?)',
+                        (verdict.project_id, verdict.build, verdict.verdict, _dumps(wire(verdict)), verdict.at or now()))
+
+    def gates(self, project_id: str, limit: int = 50) -> list:
+        """The verdicts on a project's builds, newest first."""
+        from ntests.gate import Verdict
+        return [Verdict.from_wire(_json(r['data'], {})) for r in self.db.execute(
+            'SELECT data FROM gates WHERE project_id = ? ORDER BY id DESC LIMIT ?', (project_id, limit))]
+
+    def gate_rules(self, project_id: str):
+        """A client's own gate rules, or the defaults."""
+        from ntests.gate import Rules
+        row = self.db.execute('SELECT value FROM settings WHERE key = ?', (f'gate_rules:{project_id}',)).fetchone()
+        saved = _json(row['value'], {}) if row else {}
+        return from_wire(Rules, saved if isinstance(saved, dict) else {})
+
+    def test_inbox(self, project_id: str) -> dict:
+        """A project's test inbox: host, user and port. Its password is in the keychain."""
+        row = self.db.execute('SELECT value FROM settings WHERE key = ?', (f'test_inbox:{project_id}',)).fetchone()
+        saved = _json(row['value'], {}) if row else {}
+        return saved if isinstance(saved, dict) else {}
+
+    def save_test_inbox(self, project_id: str, inbox: dict) -> None:
+        self.db.execute('INSERT INTO settings VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
+                        (f'test_inbox:{project_id}', _dumps(inbox)))
+
+    def quarantine(self, project_id: str) -> dict[str, dict]:
+        """A client's flaky cases, by gate item id: what the owner decided for each (gate.py)."""
+        row = self.db.execute('SELECT value FROM settings WHERE key = ?', (f'quarantine:{project_id}',)).fetchone()
+        listed = _json(row['value'], {}) if row else {}
+        return listed if isinstance(listed, dict) else {}
+
+    def save_quarantine(self, project_id: str, listed: dict[str, dict]) -> None:
+        self.db.execute('INSERT INTO settings VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
+                        (f'quarantine:{project_id}', _dumps(listed)))
+
+    def save_gate_rules(self, project_id: str, rules) -> None:
+        self.db.execute('INSERT INTO settings VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
+                        (f'gate_rules:{project_id}', _dumps(wire(rules))))
 
     def delete_plan(self, id: str) -> None:
         self.db.execute('DELETE FROM plans WHERE id = ?', (id,))

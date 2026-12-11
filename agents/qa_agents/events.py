@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 ENV = 'QA_JSON_EVENTS'
@@ -42,7 +42,7 @@ def on() -> bool:
 
 
 def _send(kind: str, data: dict[str, Any]) -> None:
-    line = json.dumps({'v': PROTOCOL, 'seq': next(_seq), 'type': kind, 'id': uuid.uuid4().hex, 'at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+    line = json.dumps({'v': PROTOCOL, 'seq': next(_seq), 'type': kind, 'id': uuid.uuid4().hex, 'at': datetime.now(UTC).isoformat(timespec='seconds'),
                        'data': data}, ensure_ascii=False)
     with _lock:
         print(line, flush=True)

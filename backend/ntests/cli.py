@@ -4,6 +4,7 @@ project made in one shows in the other, and runs started here appear in the app'
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import queue
@@ -12,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from ntests import Error, __version__, api, findings, health, housekeeping, paths, plans, report, runner, secrets
+from ntests import Error, __version__, api, findings, gate, health, housekeeping, paths, plans, report, runner, secrets
 from ntests.agents import LEARNER
 from ntests.events import Event
 from ntests.knowledge import Site
@@ -135,7 +136,7 @@ def cmd_run(store: Store, a) -> int:
     options = RunOptions(visits=settings.default_visits if a.visits is None else a.visits,
                          actions=settings.default_actions if a.actions is None else a.actions,
                          headless=a.headless or settings.default_headless, allow_forms=a.forms, vision=a.vision, agent=a.agent or '',
-                         values={k: _value(v) for k, v in (p.split('=', 1) for p in a.set)})
+                         values={k: _value(v) for k, v in (p.split('=', 1) for p in a.set)}, build=a.build or '')
     updates: queue.Queue = queue.Queue()
     started = runner.start(store, paths.app_db(), project, options, updates.put)
     if a.json:
@@ -145,6 +146,20 @@ def cmd_run(store: Store, a) -> int:
     else:
         print(f'Run {started.id} of {project.name} by {started.agent_id}. Log: {started.log_path}')
     _stop_on_ctrl_c(lambda s: runner.stop(s, started.id), 'Stopped. What the agents learned so far is kept.')
+    return follow(updates, store, project, a.json, a.no_fail, False)
+
+
+def cmd_resume(store: Store, a) -> int:
+    """Carries on a run that stopped early: from its last unfinished case, or with the visits it had left."""
+    old = store.run(a.run)
+    project = store.project(old.project_id)
+    updates: queue.Queue = queue.Queue()
+    started = runner.resume(store, paths.app_db(), old.id, updates.put)
+    if a.json:
+        print(json.dumps({'type': 'Started', 'run': wire(started)}, ensure_ascii=False), flush=True)
+    else:
+        print(f'Run {started.id} carries on {old.id} of {project.name}. Log: {started.log_path}')
+    _stop_on_ctrl_c(lambda s: runner.stop(s, started.id), 'Stopped. What the agents did so far is kept.')
     return follow(updates, store, project, a.json, a.no_fail, False)
 
 
@@ -158,8 +173,11 @@ def cmd_plan(store: Store, a) -> int:
         return 0
     if a.action == 'add':
         settings = store.settings()
-        steps = [RunOptions(agent=agent, visits=settings.default_visits, actions=settings.default_actions, headless=True) for agent in a.step]
-        plan = plans.save(store, Plan(project_id=project.id, name=a.name, steps=steps, schedule=a.schedule, stop_on_failure=not a.keep_going))
+        values = {'suite': a.suite} if a.suite else {}
+        steps = [RunOptions(agent=agent, visits=settings.default_visits, actions=settings.default_actions, headless=True, values=dict(values),
+                            build=a.build or '') for agent in a.step]
+        plan = plans.save(store, Plan(project_id=project.id, name=a.name, steps=steps, schedule=a.schedule, stop_on_failure=not a.keep_going,
+                                      gate=a.gate))
         print(f'Added plan {plan.name} ({plan.id})')
         return 0
     plan = named(a.plan)
@@ -251,10 +269,8 @@ def cmd_project(store: Store, a) -> int:
         store.set_logins(project.id, logins)
     elif a.action == 'logout':
         project = store.find_project(a.project)
-        try:
+        with contextlib.suppress(Error):
             secrets.delete(project.id, a.keyword)
-        except Error:
-            pass
         store.set_logins(project.id, [k for k in project.logins if k.lower() != a.keyword.lower()])
     return 0
 
@@ -291,6 +307,43 @@ def cmd_findings(store: Store, a) -> int:
         print(f'{f.id} {f.severity:<6} {f.status:<9} {f.agent:<15} {f.title}\n         {f.evidence}')
     print(f'{len(found)} findings')
     return 0
+
+
+NO_GO_EXIT = 3
+
+
+def cmd_quarantine(store: Store, a) -> int:
+    """The flaky cases the gate found, and the owner's decision on each: quarantined cases count as a risk, not a No-go."""
+    project = store.find_project(a.project)
+    listed = gate.decide_quarantine(store, project.id, a.item, a.decision, a.note or '') if a.item else store.quarantine(project.id)
+    if a.json:
+        print(json.dumps(listed, ensure_ascii=False))
+        return 0
+    for item_id, entry in listed.items():
+        print(f"{entry.get('decision', ''):<12} {entry.get('title', '')[:70]:<70} {item_id}")
+    if not listed:
+        print('No flaky cases yet.')
+    return 0
+
+
+def cmd_gate(store: Store, a) -> int:
+    """The release gate on a build: Go and Go with risks exit 0 (risks too with --fail-on risks), No-go exits 3."""
+    project = store.find_project(a.project)
+    verdict = gate.judge(store, project, a.build, run_id=a.run or '', job_id=a.job or '')
+    text = gate.markdown(verdict, project.name)
+    if a.junit:
+        Path(a.junit).write_text(gate.junit(verdict), encoding='utf-8')
+    if a.report:
+        Path(a.report).write_text(text, encoding='utf-8')
+    if a.json:
+        print(json.dumps(wire(verdict), ensure_ascii=False))
+    else:
+        print(color('32' if verdict.verdict == gate.GO else '33' if verdict.verdict == gate.RISKS else '31', f'{verdict.said}: build {verdict.build}'))
+        for line in [*(f'  why: {r}' for r in verdict.reasons), *(f'  risk: {r}' for r in verdict.risks),
+                     *(f'  not covered: {n}' for n in verdict.not_covered)]:
+            print(line)
+    stops = verdict.verdict == gate.NO_GO or (a.fail_on == 'risks' and verdict.verdict == gate.RISKS)
+    return NO_GO_EXIT if stops else 0
 
 
 def _write_or_print(text: str, output: str | None) -> int:
@@ -361,6 +414,12 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument('--json', action='store_true', help='One JSON object per line, for CI tools: each event, then the result')
     run.add_argument('--agent', help='The agent to run, by id; the site learner when not given. See: ntests agents')
     run.add_argument('--set', action='append', default=[], metavar='NAME=VALUE', help='An option of the agent, like --set level=AAA')
+    run.add_argument('--build', help='The build under test: the run and its results are tagged with it, for ntests gate')
+
+    resumed = sub.add_parser('resume', help='Carry on a run that stopped early, was cut short or failed, from where it got to')
+    resumed.add_argument('run', help='The run id, as ntests runs lists it')
+    resumed.add_argument('--no-fail', action='store_true', help='Exit 0 even when flows did not work')
+    resumed.add_argument('--json', action='store_true', help='One JSON object per line, for CI tools')
 
     plan = sub.add_parser('plan', help='Saved test plans: agents run one after another, by hand, from CI or on a schedule')
     plan_sub = plan.add_subparsers(dest='action', required=True)
@@ -371,6 +430,9 @@ def parser() -> argparse.ArgumentParser:
     plan_add.add_argument('--step', action='append', required=True)
     plan_add.add_argument('--schedule', default='', help='hourly, "daily HH:MM" or "weekdays HH:MM"; runs while the app or ntests serve is open')
     plan_add.add_argument('--keep-going', action='store_true', help='Run the next steps even when one fails')
+    plan_add.add_argument('--suite', choices=('smoke', 'full'), help="The testers' suite: smoke, the main journeys only, or full (default)")
+    plan_add.add_argument('--gate', action='store_true', help='When it ends, the release gate judges its runs; kept in the build history')
+    plan_add.add_argument('--build', help='The build its runs are tagged with; a dated one when not given and --gate is')
     plan_run = plan_sub.add_parser('run', help='Run a plan now and stream every step. Exit codes as for run')
     plan_run.add_argument('project')
     plan_run.add_argument('plan')
@@ -379,6 +441,24 @@ def parser() -> argparse.ArgumentParser:
     plan_remove = plan_sub.add_parser('remove')
     plan_remove.add_argument('project')
     plan_remove.add_argument('plan')
+
+    held = sub.add_parser('quarantine', help='Flaky cases, and your decision on each: quarantined (a risk only), kept or pending')
+    held.add_argument('project')
+    held.add_argument('item', nargs='?', help='The case, by the id this lists')
+    held.add_argument('decision', nargs='?', choices=('pending', 'quarantined', 'kept'))
+    held.add_argument('--note', help='Why, for the build history')
+    held.add_argument('--json', action='store_true')
+
+    gated = sub.add_parser('gate', help='The release gate: Go, Go with risks or No-go on a build, from its test results. Exit 0, or 3 for No-go')
+    gated.add_argument('project', help='The client: a project name or id')
+    gated.add_argument('--build', required=True, help='The build, as its tests were tagged (qa test --build, or a run of the app)')
+    which = gated.add_mutually_exclusive_group()
+    which.add_argument('--run', help='A run of the app to judge the build by, tagged with it')
+    which.add_argument('--job', help='A job (runs started together) to judge the build by, its signed-off plan included')
+    gated.add_argument('--junit', metavar='FILE', help='Write JUnit XML: one testcase per case or requirement, and one for the verdict')
+    gated.add_argument('--report', metavar='FILE', help='Write a Markdown report that leads with the verdict and its reasons')
+    gated.add_argument('--fail-on', choices=('no-go', 'risks'), default='no-go', help='Exit 3 on No-go only (default), or on risks too')
+    gated.add_argument('--json', action='store_true')
 
     sub.add_parser('runs', help="List a project's runs").add_argument('project')
     sub.add_parser('show', help="What the agents understood about a project's site").add_argument('project')
@@ -409,7 +489,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     a = parser().parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding='utf-8', errors='replace')  # site text can be in any language
+        stream.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]  # site text can be in any language
     store = Store.open_default()
     try:
         runner.recover(store)
@@ -430,13 +510,11 @@ def main(argv: list[str] | None = None) -> int:
         if command == 'clean':
             print(f'Deleted {housekeeping.delete_old_logs(store, a.days)} run logs older than {a.days} days')
             return 0
-        return {'doctor': cmd_doctor, 'agents': cmd_agents, 'settings': cmd_settings, 'project': cmd_project, 'run': cmd_run,
-                'plan': cmd_plan, 'runs': cmd_runs, 'show': cmd_show, 'findings': cmd_findings, 'serve': cmd_serve}[command](store, a)
+        return {'doctor': cmd_doctor, 'agents': cmd_agents, 'settings': cmd_settings, 'project': cmd_project, 'run': cmd_run, 'resume': cmd_resume,
+                'plan': cmd_plan, 'runs': cmd_runs, 'show': cmd_show, 'findings': cmd_findings, 'serve': cmd_serve, 'gate': cmd_gate, 'quarantine': cmd_quarantine}[command](store, a)
     except (Error, Failed, OSError) as e:
         print(f'error: {e}', file=sys.stderr)
         return 1
     finally:
-        try:
+        with contextlib.suppress(Exception):
             store.close()
-        except Exception:  # noqa: BLE001  serve closed it already
-            pass

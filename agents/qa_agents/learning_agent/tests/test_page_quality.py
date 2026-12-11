@@ -6,8 +6,8 @@ import asyncio
 import io
 
 from browser_use.browser import BrowserProfile, BrowserSession
-from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.drivers.web import WebDriver
+from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 from qa_agents.learning_agent.understanding.page_quality import picture_difference, slow_parts

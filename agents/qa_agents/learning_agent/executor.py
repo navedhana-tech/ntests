@@ -1,26 +1,33 @@
+# pyright: reportAttributeAccessIssue=false
+# A part of LearningAgent: what it reads on self is the whole agent's, which the checker can't see from one part
 """
 Doing a flow through the driver: finding each step's control on the screen, the value to type, and using it.
 """
 
 
+import asyncio
 import json
 import os
 import re
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from qa_agents.drivers.base import AUTOMATION_FAILED, CONTROL_COVERED, CONTROL_NOT_READY, NOT_BY_KEYBOARD, REQUIRED_FIELDS_EMPTY, ActionResult, PageView
 from qa_agents.events import say
 from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
-from qa_agents.drivers.base import CONTROL_COVERED, CONTROL_NOT_READY, REQUIRED_FIELDS_EMPTY, ActionResult, PageView
-from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_search, value_that_fits
+from qa_agents.learning_agent.browser_actions_kinds import PATTERN_CANDIDATES, action_kind, as_date, date_format, fits, is_search, opens_menu_on_right_click, value_that_fits
 from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, LearnedFlow, sign_in_flow
+from qa_agents.learning_agent.sample_files import WRONG_FILE, forbidden_for, sample_for
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
+from qa_agents.learning_agent.test_inbox import address_on, is_code_field
 from qa_agents.learning_agent.understanding.field_rules import build_value, satisfies
 from qa_agents.learning_agent.understanding.test_data import shown_credentials
 
 NEEDS_TEST_LOGIN = 'NEEDS_TEST_LOGIN'
+COMBOBOX_LETTERS = 'aeo'  # typed one at a time into a combobox that offered nothing, until it offers something
 JOURNEY = 'journey'  # a step of the journey run end to end in this visit
 FIELD_VALUE = 'field value:'  # in the memory's answers: the value to type into a field, learned from this site
 FIELD_REFUSED = 'field refused:'  # and the values this site refused in it, never typed there again in a normal flow
@@ -78,7 +85,10 @@ class Executor:
                 self.memory.finish_flow(flow, flow.status, f'{flow.page} did not open, went to {page_type_of(page.url)}', failed=True)
                 return
 
-        if self._still_shows_a_reply(page) or (self.typed_this_flow and not opened):
+        first = next((str(step['component']) for step in flow.steps if step.get('component')), '')
+        # The same address showing something else, like a form's answer page after it was sent: the form is back on a fresh load
+        gone = bool(first) and not opened and first not in {str(component_id(c)) for c in page.controls}
+        if gone or self._still_shows_a_reply(page) or (self.typed_this_flow and not opened):
             # An earlier flow's "Thanks for joining" still on screen would hide this flow's identical reply, and nothing
             # changing would then look like failure. Values it typed would stay in the boxes too, and only empty fields get
             # filled, so a retry would send the email that was refused again. Every flow starts from the page as it loads
@@ -108,6 +118,7 @@ class Executor:
                 self.memory.finish_flow(flow, flow.status, f"could not find {step['name']}", failed=True)
                 return
             before = page
+            self.driver.wanted = flow.goal  # what a vision model is asked to find, where only a picture shows it
             result = await self._do_step(action, control, step, page)
             self.actions_left -= 1
             if result.refused == NEEDS_TEST_LOGIN:
@@ -115,8 +126,8 @@ class Executor:
                 await self.driver.show_status(f"{step['name'][:60]} needs a test login, skipping")
                 self.memory.finish_flow(flow, NEEDS_LOGIN, 'needs a test login, so it was not attempted')
                 return
-            if result.refused in (REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED):
-                # Not the site's answer: the agent couldn't reach the control, so no verdict. A cover that never went is kept by name
+            if result.refused in (REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED, AUTOMATION_FAILED, NOT_BY_KEYBOARD):
+                # Not the site's answer: the agent couldn't reach or fill the control, so no verdict. A cover that never went is kept by name
                 why = f'{result.refused} ({result.error})' if result.error else result.refused
                 say('flow_result', f"    Not using {step['name']}: {why}")
                 self.memory.finish_flow(flow, flow.status, f"not used: {why}"[:300], failed=True)
@@ -143,11 +154,15 @@ class Executor:
                 page = await self._take_a_suggestion(control, step, before, page, flow.steps[number + 1:])
             # An action with no control, like scroll, gets a place in the graph too, so what it reveals is learned
             subject = control or {'tag_name': 'page', 'ax_name': action}
-            learned = self.memory.record_action(subject, before.url, page.url, before.controls, page.controls, result.succeeded, action or action_kind(control))
+            learned = self.memory.record_action(subject, before.url, page.url, before.controls, page.controls, result.succeeded, action or action_kind(subject))
             self.taught_by_flow += len(learned.new_edges)
             messages = self._record_what_appeared(subject, before, page)
             all_messages += messages
-            result_text = (self._last_outcome() + (f": {'; '.join(messages[:2])}" if messages else '') + (f' | {self._without_secrets(result.content)[:120]}' if action and result.content else ''))[:300]
+            result_text = (
+                self._last_outcome()
+                + (f": {'; '.join(messages[:2])}" if messages else '')
+                + (f' | {self._without_secrets(result.content)[:120]}' if action and result.content else '')
+            )[:300]
             if not result.succeeded:
                 self.memory.finish_flow(flow, flow.status, f"{step['name']} failed: {result.error}", failed=True)
                 return
@@ -156,7 +171,7 @@ class Executor:
             # A control going somewhere else means the site changed, so look again. What it reveals often depends on the page's state.
             if any('expected LEADS_TO' in surprise for surprise in learned.surprises):
                 self.memory.forget_page_meaning(flow.url)
-            is_last =number == len(flow.steps) - 1
+            is_last = number == len(flow.steps) - 1
             if not is_last and page_type_of(page.url) != flow.page:
                 # The site answered sooner than the flow expected, which is what it does and not a failure
                 await self._finish_with_verdict(flow, flow_start, page, all_messages, result_text)
@@ -164,6 +179,8 @@ class Executor:
 
         page = await self._finish_with_verdict(flow, flow_start, page, all_messages, result_text)
         await self._follow_up_on_messages(flow, messages, page)
+        if self.flow_intent == 'normal' and self.submitted is not None:
+            await self._open_mailed_link()
 
     def _ends_on_a_field(self, flow: LearnedFlow) -> bool:
         node = self.memory.node(flow.steps[-1].get('component') or '')
@@ -193,26 +210,47 @@ class Executor:
             # A file picker is often hidden behind a styled button, so clicking it gets nowhere. It takes a file the person allowed,
             # through browser-use's upload; with none, it is left empty as a person would leave an optional photo (a required one
             # is then refused by the form, which is what the flow learns)
+            accept = str(((control or {}).get('attributes') or {}).get('accept') or '')
+            folder = getattr(self.driver, 'files_dir', None)
+            samples = Path(folder) / 'samples' if folder else None
             files = getattr(self.driver, 'upload_files', None)
-            if not files:
-                return ActionResult(True, content='left empty: no file to upload was given')
-            return await self.driver.perform('upload_file', control, files[0], page.url)
+            if step.get('value') == WRONG_FILE:
+                path = forbidden_for(accept, samples) if samples else None
+                if path is None:
+                    return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error='no file this field refuses could be made')
+            else:  # a file the person gave, else a small one made of a type the field accepts
+                path = files[0] if files else (sample_for(accept, samples) if samples else None)
+                if path is None:
+                    return ActionResult(True, content='left empty: no file to upload was given')
+            if files is not None and str(path) not in files:
+                files.append(str(path))  # browser-use uploads only files on its list
+            return await self.driver.perform('upload_file', control, str(path), page.url)
         # A button or a link is never a dropdown, whatever value a plan gave it: only a box drawn by script, like a div, is
-        picker = (control is not None and action_kind(control) == 'click' and not is_submit_type(control) and str(control.get('tag_name')).lower() not in ('a', 'button')
-                  and str(control.get('role')).lower() not in ('button', 'link'))
+        picker = (
+            control is not None
+            and action_kind(control) == 'click'
+            and not is_submit_type(control)
+            and str(control.get('tag_name')).lower() not in ('a', 'button')
+            and str(control.get('role')).lower() not in ('button', 'link')
+        )
         # A planned value says it is a dropdown; with none, a normal flow still picks one where the control looks like a dropdown,
         # as an empty one would only get the form refused. A negative flow may leave it empty on purpose
-        if not action and picker and (step.get('value') or (self.flow_intent == 'normal' and _looks_like_a_dropdown(control))):
-            return await self._choose(control, str(step.get('value') or ''), page)
         if not action:
+            if control is None:
+                return ActionResult(False, error=f"{step.get('name') or 'that control'} is not on the page")
+            if picker and (step.get('value') or (self.flow_intent == 'normal' and _looks_like_a_dropdown(control))):
+                return await self._choose(control, str(step.get('value') or ''), page)
+            await self._read_code_for(control, step['name'], page)
             result = await self.driver.use_control(control, self._value_for(step, control), page.url)
+            if result.refused == AUTOMATION_FAILED and 'read-only' in result.error and self.flow_intent == 'normal':
+                return await self._choose(control, str(step.get('value') or ''), page)  # set through its own picker, like a calendar
             if result.missing:
                 result = await self._fill_and_retry(result, control, step, page)
             return result
         if action == 'drag':
             # The value names where it goes, as a component, found the way any step's control is
             to = {'component': str(step.get('value') or ''), 'name': str(step.get('to_name') or step.get('value') or '')}
-            target = await self._locate(to, page, self.flow_running) if to['component'] else None
+            target = await self._locate(to, page, self.flow_running) if to['component'] and self.flow_running else None
             if target is None:
                 return ActionResult(False, error=f"could not find {to['name']} to drag onto")
             return await self.driver.perform('drag', control, str(target.get('index')), page.url)
@@ -234,14 +272,36 @@ class Executor:
         picked = await self._pick_option(picker, value, page, shown)
         return picked or opened  # nothing to choose from opened, so it was a plain control after all
 
-    async def _take_a_suggestion(self, field: dict[str, Any], step: dict[str, Any], before: PageView, page: PageView, rest: list[dict[str, Any]]) -> PageView:
+    async def _take_a_suggestion(
+        self, field: dict[str, Any], step: dict[str, Any], before: PageView, page: PageView, rest: list[dict[str, Any]]
+    ) -> PageView:
         """A field that offers suggestions as you type, like a person's name, takes only one of them: typed text alone is refused.
         So when options appear after typing, and the flow doesn't pick one itself next, the closest one is picked, as a person would."""
         known = {component_id(c) for c in before.controls}
-        suggested = {component_id(c) for c in page.controls if component_id(c) not in known and str(c.get('role')).lower() in OPTION_ROLES}
+        offered = lambda shown: {
+            component_id(c) for c in shown.controls if component_id(c) not in known and str(c.get('role')).lower() in OPTION_ROLES
+        }
+        suggested = offered(page)
+        value = str(step.get('value') or '')
+        # A combobox that takes only its own choices and offered none for the planned value, like a city it doesn't ship to:
+        # a person types a letter and looks at what it offers. Common letters first, a few at most
+        attrs = field.get('attributes') or {}
+        if not suggested and (str(field.get('role')).lower() == 'combobox' or str(attrs.get('aria-autocomplete')).lower() in ('list', 'both')):
+            for letter in COMBOBOX_LETTERS:
+                if self.actions_left <= 0:
+                    break
+                typed = await self.driver.use_control(field, letter, page.url)
+                self.actions_left -= 1
+                if not typed.succeeded:
+                    break
+                await self.driver.settle()
+                page = await self._read_and_record_page()
+                if suggested := offered(page):
+                    value = ''  # the first offered: any of them is a valid choice
+                    break
         if not suggested or suggested & {s.get('component') for s in rest}:
             return page
-        picked = await self._pick_option(field, str(step.get('value') or ''), before, page)
+        picked = await self._pick_option(field, value, before, page)
         if picked is None or not picked.succeeded:
             return page
         await self.driver.settle()
@@ -256,21 +316,31 @@ class Executor:
         wanted = value.strip().lower()
         # Matched by name among whatever appeared; the first one only from a real list, as what else appeared, like a tab's content,
         # is no choice to guess
-        named = (next((c for c in new if component_name(c).strip().lower() == wanted), None)
-                 or next((c for c in listed or new if wanted in component_name(c).lower() or component_name(c).lower() in wanted), None)) if wanted else None
+        named = (
+            (
+                next((c for c in new if component_name(c).strip().lower() == wanted), None)
+                or next((c for c in listed or new if wanted in component_name(c).lower() or component_name(c).lower() in wanted), None)
+            )
+            if wanted
+            else None
+        )
         option = named or (listed[0] if listed else None)
         if option is None:
             return None
         picked = await self.driver.use_control(option, '', shown.url)
         self.actions_left -= 1
         if picked.succeeded:
-            self.typed_this_flow[str(component_id(field))] = component_name(option)
+            # What the field holds now, as a person reads what the picker put in it: "2026-12-01" for the day "1" clicked
+            state = await self.driver.control_state(field) if hasattr(self.driver, 'control_state') else None
+            held = str((state or {}).get('value') or '').strip()
+            self.typed_this_flow[str(component_id(field))] = held or component_name(option)
         return picked
 
     async def _fill_and_retry(self, refused: ActionResult, control: dict[str, Any], step: dict[str, Any], page: PageView) -> ActionResult:
         """A normal flow that left fields empty gets them filled. One whose required field can't be filled isn't attempted."""
         for field in refused.missing:
             await self.driver.show_status(f'{component_name(field)[:60]} is empty, filling it before submitting')
+            await self._read_code_for(field, component_name(field), page)
             value = self._value_for({'name': component_name(field), 'value': ''}, field)
             if not value:
                 if component_name(field) in refused.required:
@@ -278,6 +348,8 @@ class Executor:
                 self.driver.left_empty.add(component_name(field))
                 continue  # an optional field nothing can fill, like a password with no test login, is left as it is
             filled = await self.driver.use_control(field, value, page.url)
+            if filled.refused == AUTOMATION_FAILED and 'read-only' in filled.error:
+                filled = await self._choose(field, value, page)  # set through its own picker, like a calendar
             self.actions_left -= 1
             if not filled.succeeded:
                 return filled
@@ -302,7 +374,15 @@ class Executor:
             return control
         for edge in self.memory.edges_to(component, 'REVEALS'):
             revealer, _ = find_control(edge['src'], self.memory.ranked_locators(edge['src']), page.controls)
-            if revealer is not None and not (await self.driver.use_control(revealer, '', page.url)).refused:
+            if revealer is None:
+                continue
+            # A menu opened with a right click, like a file's, is opened the same way again to reach its items
+            reveal = (
+                self.driver.perform('right_click', revealer, '', page.url)
+                if opens_menu_on_right_click(revealer)
+                else self.driver.use_control(revealer, '', page.url)
+            )
+            if not (await reveal).refused:
                 self.actions_left -= 1
                 page.controls = (await self._read_and_record_page()).controls
                 control, _ = find_control(component, ranked, page.controls)
@@ -314,6 +394,42 @@ class Executor:
             self.memory.count_activity('control_found_again')
         return control
 
+    async def _read_code_for(self, control: dict[str, Any] | None, name: str, page: PageView) -> None:
+        """A one-time code a normal flow types, read as a person would: from the authenticator, or from the mail the site sent to
+        the account made last, waiting a little for it to arrive. Read in a thread, as a mailbox can take seconds to answer."""
+        self.one_time_code = ''
+        if control is None or self.flow_intent != 'normal' or not is_code_field(control, name):
+            return
+        data = getattr(self, 'outside_data', None)
+        if data is None or not (data.inbox or data.totp_secret):
+            return
+        account = self.memory.test_data.latest_account()
+        text = getattr(self, 'page_text', '') or page.text
+        # The address the page says the code went to, as a person reads "We sent a code to ...": else the account made last
+        to = address_on(page.url, text) or (account[0] if account else '')
+        await self.driver.show_status(f'Reading the code for {name[:60]}')
+        self.one_time_code = await asyncio.to_thread(data.code_for, text, name, to)
+        if self.one_time_code:
+            say(
+                'note',
+                f'    {name}: a one-time code was read from the {"authenticator" if len(self.one_time_code) == 6 and data.totp_secret else "test inbox"}',
+            )
+
+    async def _open_mailed_link(self) -> None:
+        """A link the site mailed, like one confirming an email or signing in, followed as a person clicks it in their inbox."""
+        data = getattr(self, 'outside_data', None)
+        if data is None or data.inbox is None:
+            return
+        account = self.memory.test_data.latest_account()
+        link = await asyncio.to_thread(data.link_for, urlsplit(self.start_url).hostname or '', account[0] if account else '', 2)
+        if not link or link in self.links_opened:
+            return
+        self.links_opened.add(link)
+        say('note', f'    Following the link the site mailed: {urlsplit(link).path}')
+        if (await self.driver.open_url(link)).succeeded:
+            await self.driver.settle()
+            await self._read_and_record_page()
+
     def _value_for(self, step: dict[str, Any], control: dict[str, Any]) -> str:
         """The site profile first, as it may hold a test login. Passwords come only from there, never from the LLM."""
         attrs = control.get('attributes') or {}
@@ -324,6 +440,10 @@ class Executor:
         if configured is not None and not (self.flow_intent == 'negative' and step.get('value')):
             self.typed_given_password = self.typed_given_password or kind == 'password'  # known without keeping the value anywhere else
             return configured
+        if self.one_time_code and self.flow_intent == 'normal' and is_code_field(control, step['name']):
+            code, self.one_time_code = self.one_time_code, ''
+            self.secret_fields.add(str(component_id(control)))  # never shown in a result, never kept as what this field takes
+            return code
         if action_kind(control) == 'click':
             return ''
         if action_kind(control) == 'select_dropdown':
@@ -331,10 +451,14 @@ class Executor:
             chosen = step.get('value') if step.get('value') in options else (options[-1] if options else '')
             if chosen:
                 self.chosen_this_flow.append(chosen)
-            return chosen  # chosen, not typed: a search word is checked against results, an option isn't
+            return str(chosen or '')  # chosen, not typed: a search word is checked against results, an option isn't
         if (offered := self._offered_login(step, control, kind)) is not None:
             return offered
-        made = self.memory.dependencies.value_for(self.flow_running.id, str(component_id(control))) if self.flow_running and self.flow_intent == 'normal' else None
+        made = (
+            self.memory.dependencies.value_for(self.flow_running.id, str(component_id(control)))
+            if self.flow_running and self.flow_intent == 'normal'
+            else None
+        )
         if made and not self.memory.test_data.creates_accounts(self._form_of(control)[0]):  # a sign-up always gets fresh values
             if kind == 'password':
                 self.typed_this_flow[str(component_id(control))] = made
@@ -406,7 +530,11 @@ class Executor:
         account's email once one exists: it is about that account, and an email the site doesn't know only shows the refusal."""
         if '@' not in value and str(attrs.get('type')).lower() != 'email':
             return value
-        fresh = lambda: value if any(rule == 'unique' for rule, _ in rules) else             build_value(value if '@' in value else 'learning.agent@example.com', [('unique', '')], self.memory.test_data.fresh_suffix())
+        fresh = lambda: (
+            value
+            if any(rule == 'unique' for rule, _ in rules)
+            else build_value(value if '@' in value else 'learning.agent@example.com', [('unique', '')], self.memory.test_data.fresh_suffix())
+        )
         if not has_password:
             data = self.memory.test_data
             if data.creates_accounts(form):
@@ -431,7 +559,9 @@ class Executor:
             button = next((b for b in controls if is_submit_type(b) and any(same(f) for f in fields_for(b, controls))), None)
         if button is None:
             return '', False
-        return str(component_id(button)), any(str((f.get('attributes') or {}).get('type')).lower() == 'password' for f in fields_for(button, controls))
+        return str(component_id(button)), any(
+            str((f.get('attributes') or {}).get('type')).lower() == 'password' for f in fields_for(button, controls)
+        )
 
     def _refused_in(self, field: str) -> list[str]:
         return json.loads(self.memory.recall_answer(FIELD_REFUSED + field) or '[]')
@@ -445,7 +575,7 @@ class Executor:
             messages = self._new_lines(before, after)
             self.memory.see_messages(control, messages)
         elif is_submit_type(control) or control.get('in_form'):
-            messages = self._new_lines(before, after)[:self.MAX_MESSAGES_JUDGED]
+            messages = self._new_lines(before, after)[: self.MAX_MESSAGES_JUDGED]
             self.memory.see_messages(control, messages)
         host = '.'.join((urlsplit(after.url).hostname or '').split('.')[-2:])
         for call in after.api_calls:
@@ -453,7 +583,13 @@ class Executor:
             if key not in self.api_calls_seen and call.get('method') not in ('GET', 'OPTIONS') and host in str(call.get('url')):
                 self.memory.see_api_call(control, str(call.get('method')), str(call.get('url')), call.get('status'))
             self.api_calls_seen.add(key)
-        return [m for m in messages if 2 < len(m) <= 200 and m.lower() not in {component_name(c).lower() for c in after.controls}]
+        # What the agent typed, still in an editor that shows it as text, like a note's box, is its own words, not the site's reply
+        own = {' '.join(line.split()).lower() for value in self.typed_this_flow.values() for line in str(value).splitlines() if line.strip()}
+        return [
+            m
+            for m in messages
+            if 2 < len(m) <= 200 and m.lower() not in {component_name(c).lower() for c in after.controls} and ' '.join(m.split()).lower() not in own
+        ]
 
     def _is_form_step(self, step: dict[str, Any], page: PageView) -> bool:
         control, _ = find_control(step.get('component') or '', [], page.controls)
@@ -466,14 +602,16 @@ class Executor:
         used = [str(s['name'])[:30] for s in (flow.steps if flow else []) if s.get('name')]
         shown = [self._without_secrets(v)[:30] for f, v in self.typed_this_flow.items() if v and f not in self.secret_fields]
         shown += [c[:30] for c in self.chosen_this_flow if c not in shown]
-        parts = [f"used {', '.join(used[:4])}{f' and {len(used) - 4} more' if len(used) > 4 else ''}" if used else '',
-                 f"entered {', '.join(repr(v) for v in shown[:3])}" if shown else ('entered nothing' if used else '')]
+        parts = [
+            f"used {', '.join(used[:4])}{f' and {len(used) - 4} more' if len(used) > 4 else ''}" if used else '',
+            f"entered {', '.join(repr(v) for v in shown[:3])}" if shown else ('entered nothing' if used else ''),
+        ]
         return '; '.join(p for p in parts if p)
 
     def _without_secrets(self, text: str) -> str:
         if self.test_password:
             text = text.replace(self.test_password, '[REDACTED]')
-        for env_name in (self.site_profile.credentials.values() if self.site_profile else []):
+        for env_name in self.site_profile.credentials.values() if self.site_profile else []:
             if os.environ.get(env_name):
                 text = text.replace(os.environ[env_name], '[REDACTED]')
         return text

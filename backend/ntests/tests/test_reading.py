@@ -5,7 +5,7 @@ import json
 
 from ntests import findings, report
 from ntests.events import Event, ending, is_hello, parse, parse_all
-from ntests.findings import Finding, of_events, of_quality, page_errors, stable_id, write_corrections
+from ntests.findings import Finding, of_quality, page_errors, stable_id, write_corrections
 from ntests.knowledge import changes_from, number, quality_of, strings, text
 from ntests.models import ProjectInput, Run
 from ntests.store import Store, new_id, now
@@ -75,8 +75,7 @@ def test_a_run_ends_with_a_sentence():
     assert ending(events, 0, False) == '1 visit, 1 flow run, 1 did not work'
     assert 'no model' in ending([Event('fatal', 'no model')], 1, False)
     # A repair's learner visit says its own done first; the repair's result is the last word
-    repair = events + [Event('done', 'Learned over 1 visit'), Event('finding', 'Playwright test fails: Register'),
-                       Event('done', '2 Playwright test(s) failed: 1 repaired, 1 likely bugs')]
+    repair = [*events, Event('done', 'Learned over 1 visit'), Event('finding', 'Playwright test fails: Register'), Event('done', '2 Playwright test(s) failed: 1 repaired, 1 likely bugs')]
     assert ending(repair, 0, True) == '2 Playwright test(s) failed: 1 repaired, 1 likely bugs, 1 finding reported'
     assert ending([Event('done', 'Checked')], 3, False) == 'Ended with an error (exit code 3)'
 

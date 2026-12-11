@@ -20,8 +20,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from pydantic import BaseModel, Field
 
+from qa_agents.drivers.base import CONTROL_COVERED
 from qa_agents.functional.bugs import _classify_browser_error
-from qa_agents.functional.cases import REVIEW, TYPED, TestCase, key_paths, missing_paths
+from qa_agents.functional.cases import ECHO_LENGTH, REVIEW, TYPED, TestCase, echoed, key_paths, missing_paths
 from qa_agents.knowledge.memory_graph import component_id, page_type_of
 from qa_agents.learning_agent.learning_memory import flow_id_of, sign_in_flow
 from qa_agents.learning_agent.understanding.data_checks import in_order
@@ -84,6 +85,9 @@ def _took_write(observation: dict[str, Any]) -> bool:
     return any(call.rsplit(' ', 1)[-1].startswith('2') for call in observation['calls'])
 
 
+REVIEW_NOTE = ' (expected only from what the LLM inferred or saw once: review, not a bug)'
+
+
 def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, extra: dict[str, Any]) -> tuple[str, str]:
     """(status, what actually happened) for one case, from the observations its flows left, in order, the page just before and
     just after its last flow, and what the runner checked itself (endpoint answers, a reload)."""
@@ -95,7 +99,7 @@ def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, e
         return BLOCKED, f"setup step did not work: {failed_setup['goal'][:80]} ({'; '.join(failed_setup['reply'][:1]) or failed_setup['verdict']})"
     status, actual = _against_oracle(case, runs, last, before, after, extra)
     if status == FAILED and case.weight == REVIEW:
-        return INCONCLUSIVE, f'{actual} (expected only from what the LLM inferred or saw once: review, not a bug)'
+        return INCONCLUSIVE, f'{actual}{REVIEW_NOTE}'
     return status, actual
 
 
@@ -163,12 +167,26 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
                 return PASSED, f'it worked, and {shown[0][:40]} shows on {page_type_of(url)}'
         return FAILED, f"it said it worked ({said}), but none of {', '.join(v[:30] for v in values)} shows on {', '.join(page_type_of(u) for u in oracle['reads_back'])}"
     if oracle.get('last_worked'):
-        return (PASSED, f'it worked: {said}') if last['verdict'] == 'worked' else (FAILED, f"{last['verdict'].replace('_', ' ')}: {said}")
+        if last['verdict'] != 'worked':
+            return FAILED, f"{last['verdict'].replace('_', ' ')}: {said}"
+        if oracle.get('echoes'):
+            # Its answer repeated what was entered before; an answer that leaves it out now dropped it, like "Booked for " with no day
+            values = [str(v) for v in last['typed'].values() if len(str(v)) >= ECHO_LENGTH and v != HIDDEN]
+            if values and not echoed(last):
+                answer = '; '.join(r for r in last['reply'] if not r.startswith('The server answered'))[:120] or 'nothing'
+                return FAILED, f"it said it worked, but its answer ({answer}) leaves out what was entered: {', '.join(v[:30] for v in values)}"
+        reloaded = extra.get('reloaded_items')
+        if oracle.get('order_kept') and reloaded is not None and reloaded != after.items:
+            return FAILED, f"it said it worked ({said}), but after a reload the list is back in another order: {' | '.join(reloaded[:3])}"[:300]
+        return PASSED, f'it worked: {said}'
     if oracle.get('refused'):
         accepted = last['tone'] == 'success' or (last['tone'] != 'error' and (_took_write(last) or (last['went_to'] and last['went_to'] != last['page'])))
         # The site refused this before and takes it now: a regression, whatever the runner made of the reply. Without that
         # history, a check the runner couldn't judge, like a wrong password where accounts are made, is no evidence
-        if oracle.get('refused_before') and accepted:
+        # The server taking it now (2xx, nothing refused) outranks how its page reads: "Uploaded not-allowed.exe" read as an
+        # error because the upload was meant to be refused is still the server taking it
+        took = _took_write(last) and not any(call.rsplit(' ', 1)[-1][:1] in '45' for call in last['calls'])
+        if oracle.get('refused_before') and (accepted or took):
             return FAILED, f'the site accepted what it refused before: {said}'
         if last['verdict'] == 'unclear':
             return INCONCLUSIVE, f'the check could not be judged: {said}'
@@ -284,6 +302,21 @@ def _steps(memory: Any, runs: list[dict[str, Any]]) -> list[str]:
 
 async def run_case(case: TestCase, memory: Any, url: str, browser_factory: Any, out_dir: Path | None = None, session: int = 0,
                    attempt: int = 1, seconds: float = CASE_SECONDS) -> CaseResult:
+    """A case whose expected result was seen only once, like a flow that worked once while learning, and that fails, runs again
+    in a fresh browser: failing both times now, against once working, is a failure to report, no longer a guess to review."""
+    done = await _run_case_once(case, memory, url, browser_factory, out_dir, session, attempt, seconds)
+    # Only what was seen working: an expectation the LLM inferred, like a page needing sign-in, stays for review however often
+    if done.status != INCONCLUSIVE or not done.actual.endswith(REVIEW_NOTE) or attempt != 1 or not case.oracle.get('last_worked'):
+        return done
+    again = await _run_case_once(case, memory, url, browser_factory, out_dir, session, attempt, seconds)
+    if again.status == INCONCLUSIVE and again.actual.endswith(REVIEW_NOTE):
+        again.status = FAILED
+        again.actual = f"{again.actual.removesuffix(REVIEW_NOTE)} (twice now, where it worked once before)"
+    return again
+
+
+async def _run_case_once(case: TestCase, memory: Any, url: str, browser_factory: Any, out_dir: Path | None, session: int,
+                         attempt: int, seconds: float) -> CaseResult:
     """One case in a browser of its own, within a time limit. browser_factory() gives (agent, browser, close) on the test run's
     memory. A browser that won't start is the environment, so the case is blocked; running out of time leaves it not run."""
     began = time.monotonic()
@@ -301,7 +334,7 @@ async def run_case(case: TestCase, memory: Any, url: str, browser_factory: Any, 
         if not case.flows:
             return await asyncio.wait_for(_check_page(case, agent, browser, close, memory, site, out_dir, result), timeout=seconds)
         return await asyncio.wait_for(_run(case, memory, agent, browser, close, out_dir, result, site), timeout=seconds)
-    except asyncio.TimeoutError:  # the case's own finally has closed its browser
+    except TimeoutError:  # the case's own finally has closed its browser
         return result(NOT_RUN, f'stopped after {int(seconds)} seconds')
     except Exception as e:  # the tool broke, not the site: this case is not run, and the others still are
         return result(NOT_RUN, f'the test tool failed: {type(e).__name__}: {str(e)[:150]}')
@@ -360,12 +393,28 @@ def _sign_in_first(case: TestCase, memory: Any) -> str:
     return ways[0].id if refused or only_signed_in or any(SIGNED_IN in memory.state.of(f).requires for f in related) else ''
 
 
+def repeated_items(items: list[str]) -> list[str]:
+    """Numbered rows of a list that appear twice, like "Post 7" after scrolling: a feed or a pager that loaded a page again.
+    Only rows with a number count, as rows like "Reply" or a product sold in two sizes repeat by design."""
+    if len(items) < MIN_LIST:
+        return []
+    seen, twice = set(), []
+    for item in items:
+        key = ' '.join(item.split()).lower()
+        if len(key) >= 5 and re.search(r'\d', key) and key in seen and key not in twice:
+            twice.append(key)
+        seen.add(key)
+    return twice
+
+
 async def _check_page(case: TestCase, agent: Any, browser: Any, close: Any, memory: Any, site: str, out_dir: Path | None, result: Any) -> CaseResult:
     """A page case: open the page, signing in first if it needs it, and read what went wrong loading it."""
     shot = ''
     try:
         landed = await _signed_in_for(case.url, agent, browser, memory)
         await browser.settle()
+        if hasattr(browser, 'load_whole_page'):
+            await browser.load_whole_page()  # scrolled through, as a person looks at all of it: a feed loads its next pages
         page = await browser.read_page()
         broken = site_errors([page], site, everything=True, page_url=case.url)
         arrived = landed in _shown_for(memory, case.url)
@@ -378,6 +427,8 @@ async def _check_page(case: TestCase, agent: Any, browser: Any, close: Any, memo
     elif any(e.startswith('HTTP 405 ') and page_type_of(urlsplit(e.split()[2]).path) == page_type_of(urlsplit(case.url).path) for e in broken):
         # 405 Method Not Allowed to opening the address itself: the server says it only takes a form's data, so it is no page
         done = result(INCONCLUSIVE, 'the address only takes what a form sends (405 to opening it), so it is no page to load on its own')
+    elif repeated := repeated_items(page.items):
+        done = result(FAILED, f"its list shows the same item more than once, as a feed that loads a page twice does: {'; '.join(repeated[:2])}")
     else:
         done = result(FAILED if broken else PASSED, f"it did not load cleanly: {'; '.join(broken[:3])}" if broken else 'it loads cleanly')
     done.steps, done.console, done.screenshot = [f'Open {case.url}'], page.errors[:10], shot
@@ -414,14 +465,15 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
         await browser.settle()  # a page that fills its list after loading would otherwise be read empty
         before = await browser.read_page()
         # Clicking the tab already open or the page already shown rightly changes nothing: which one it is is seen now, not learned
-        clicked = str(last.steps[0].get('name') or '').strip().lower() if last is not None and len(last.steps) == 1 else ''
+        only = last.steps[0] if last is not None and len(last.steps) == 1 else {}
+        clicked = str(only.get('name') or '').strip().lower()
         if clicked and any(str(w.get('current') or '').strip().lower() == clicked for w in before.widgets if w.get('kind') in ('tabs', 'pagination')):
-            extra['already_shown'] = last.steps[0].get('name')
+            extra['already_shown'] = only.get('name')
         # A control switched off now, like "Previous" on the first page, rightly changes nothing
-        target = next((c for c in before.controls if clicked and component_id(c) == last.steps[0].get('component')), None)
+        target = next((c for c in before.controls if clicked and component_id(c) == only.get('component')), None)
         state = await browser.control_state(target) if target is not None else None
         if state and not state['enabled']:
-            extra['switched_off'] = last.steps[0].get('name')
+            extra['switched_off'] = only.get('name')
         if 'counts' in case.oracle:
             extra['count_before'] = count_of(await browser.read_json(case.oracle['counts']['endpoint'].split(' ', 1)[1]), case.oracle['counts'])
         seen_calls = {c.get('id') for c in browser.signals()['network']}  # by id: the browser keeps only its last 100 calls, so positions shift
@@ -467,12 +519,21 @@ async def _run(case: TestCase, memory: Any, agent: Any, browser: Any, close: Any
             else:
                 status, answer = await browser.send_again(call, call['body'], signed_out=True)
                 extra['resent'] = {'status': status, 'answer': answer}
+        if case.oracle.get('order_kept') and len(after.items) >= MIN_LIST:
+            await browser.open_url(after.url)
+            await browser.settle()
+            extra['reloaded_items'] = (await browser.read_page()).items
         if case.oracle.get('reload_keeps'):
             kept = {f for f in facts_from_storage(await browser.storage_state() or {}) if f.startswith(('cookie:', 'local:', 'session:'))}
             await browser.open_url(after.url)
             extra['reload_lost'] = kept - facts_from_storage(await browser.storage_state() or {})
         runs = memory.observations._rows('AND id > ?', (start,))
         status, actual = judge(case, runs, before, after, extra)
+        # A control that worked before and now lies under something no way out closes, like a see-through layer, is one a person
+        # can't press either: the site's fault, named by what covers it
+        ran = next((f for f in memory.flows() if f.id == flows[-1]), None)
+        if ran is not None and ran.last_run == memory.run and ran.last_result.startswith(f'not used: {CONTROL_COVERED}'):
+            status, actual = FAILED, f"a person can't use it: {ran.last_result.removeprefix('not used: ')}"[:300]
         # Whatever the case expected, a server error or a JavaScript error on the site while it ran is a fault of the site
         check_status = status
         broken = site_errors([before, after], site) if status not in (BLOCKED, NOT_RUN) else []
@@ -532,27 +593,29 @@ def copy_memory(site_dir: Path, run_dir: Path) -> Path:
 
 
 def browser_factory(url: str, memory: Any, site_dir: Path, run_dir: Path, headless: bool = False, allow_forms: bool = True, profile: Any = None,
-                    keep_session: bool = False, ask_before_risky: int = 0) -> Any:
+                    keep_session: bool = False, ask_before_risky: int = 0, keyboard_only: bool = False, passwords: bool = True) -> Any:
     """What run_case() calls for each case: a browser of its own, with the learning agent's safety gate and runner on the test
-    run's memory. Forms only where the caller allows them, as for the learning agent."""
-    from qa_agents.llm.inference import local_llm
-    from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
+    run's memory. Forms only where the caller allows them, as for the learning agent; passwords (so accounts) only with passwords."""
     from qa_agents.drivers.web import start_web_driver
+    from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
     from qa_agents.learning_agent.approvals import Approvals
     from qa_agents.learning_agent.learning_agent import LearningAgent
     from qa_agents.learning_agent.llm_advisor import LlmAdvisor
     from qa_agents.learning_agent.made_up_password import made_up_password_for
     from qa_agents.learning_agent.run import session_file
+    from qa_agents.llm.inference import local_llm
+    from qa_agents.llm.vision import vision_from_env
 
     parts = urlsplit(url)
     llm = local_llm(max_tokens=2048)
 
     async def start() -> tuple[Any, Any, Any]:
-        gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname], allow_custom_ports=parts.port is not None,
-                                                        defer_ambiguous_submissions=not allow_forms, allow_credentials=True))
+        gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[parts.hostname or ''], allow_custom_ports=parts.port is not None,
+                                                        defer_ambiguous_submissions=not allow_forms, allow_credentials=passwords or bool(profile and profile.credentials)))
         browser = await start_web_driver(url, gate, headless=headless, files_dir=run_dir / 'agent_files', downloads_path=run_dir / 'agent_files' / 'downloads',
                                          storage_state=session_file(site_dir) if keep_session else None, allow_forms=allow_forms,
-                                         approvals=Approvals(site_dir, wait_seconds=ask_before_risky) if ask_before_risky else None)
+                                         approvals=Approvals(site_dir, wait_seconds=ask_before_risky) if ask_before_risky else None, vision=vision_from_env(),
+                                         keyboard_only=keyboard_only)
         agent = LearningAgent(browser, memory, LlmAdvisor(llm, memory, browser.capabilities().actions, has_login=True), url, profile,
                               test_password=made_up_password_for(site_dir))
         return agent, browser, browser.close

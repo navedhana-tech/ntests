@@ -6,6 +6,7 @@ once when it opens again the same day. For runs with nothing open, call `ntests 
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import threading
 import time
@@ -14,7 +15,7 @@ from datetime import datetime, timedelta
 from datetime import time as clock
 from pathlib import Path
 
-from ntests import Error, runner
+from ntests import Error, gate, runner
 from ntests.models import Plan, Run, RunOptions
 from ntests.runner import Ended, Listener, PlanEnded
 from ntests.store import Store, new_id, now
@@ -44,7 +45,7 @@ def due(schedule: tuple[str, clock | None], last: datetime, at: datetime) -> boo
         return at - last >= timedelta(minutes=59)
     if kind == 'weekdays' and at.weekday() >= 5:
         return False
-    slot = datetime.combine(at.date(), slot_time)
+    slot = datetime.combine(at.date(), slot_time or clock())
     return at >= slot > last
 
 
@@ -121,7 +122,7 @@ def start(store: Store, db_path: Path, plan: Plan, listener: Listener) -> Run:
 
     def go_on() -> None:
         running = {first.id: 0}  # run id -> its step
-        ended: dict[int, Run] = {}
+        ended: dict[int, Run | None] = {}
         results, ok, halted = [], True, False
         not_started = set(range(1, len(plan.steps)))
         step_store = Store(db_path)
@@ -158,6 +159,14 @@ def start(store: Store, db_path: Path, plan: Plan, listener: Listener) -> Run:
         ok = ok and not skipped
         end_store = Store(db_path)
         try:
+            if plan.gate:  # a nightly line ends with the gate's verdict on what it ran, kept in the build history
+                build = next((s.build.strip() for s in plan.steps if s.build.strip()), '') or f'{plan.name}-{datetime.now():%Y%m%d-%H%M}'
+                try:
+                    verdict = gate.judge(end_store, project, build, job_id=group_id)
+                    summary += f'\nRelease gate on build {build}: {verdict.said}'
+                    ok = ok and verdict.verdict != gate.NO_GO
+                except Error as e:
+                    summary += f'\nRelease gate on build {build}: not judged, {e.message}'
             end_store.notify('pass' if ok else 'fail', f"{project.name}: plan {plan.name} {'finished' if ok else 'stopped early'}",
                              summary, project.id, group_id)
         finally:
@@ -196,10 +205,8 @@ def run_scheduler(db_path: Path, listener: Listener) -> None:
     """Starts each scheduled plan when its time comes, checking twice a minute, for as long as this process runs."""
     def loop() -> None:
         while True:
-            try:
+            with contextlib.suppress(Exception):
                 run_due(db_path, listener)
-            except Exception:  # noqa: BLE001  a scheduler that stops is worse than one check missed
-                pass
             time.sleep(30)
 
     threading.Thread(target=loop, daemon=True).start()

@@ -6,6 +6,7 @@ Entries are kept where the Rust app kept them (its `keyring` crate), so logins s
 Windows a generic credential named `<user>.ntests`, elsewhere service `ntests` and account `<user>`, `<user>` being
 `<project id>:<keyword>`."""
 
+import contextlib
 import sys
 
 from ntests import Error
@@ -52,10 +53,8 @@ else:
         return keyring.get_password(SERVICE, user)
 
     def _delete(user: str) -> None:
-        try:
+        with contextlib.suppress(keyring.errors.PasswordDeleteError):
             keyring.delete_password(SERVICE, user)
-        except keyring.errors.PasswordDeleteError:
-            pass
 
 
 def _keychain(do, *args):
@@ -82,3 +81,7 @@ def delete(project_id: str, keyword: str) -> None:
 def env_name(position: int) -> str:
     """The environment variable a login is passed in: fixed per position, so no keyword text ends up in a variable name."""
     return f'NTESTS_LOGIN_{position}'
+
+
+# Kept like a login, under keywords no field has, so they never fill a form: only the agents' test data reads them
+IMAP_PASSWORD, TOTP_SECRET = '~imap password', '~totp secret'

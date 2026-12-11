@@ -10,6 +10,7 @@ this machine, so Windows Smart App Control has nothing to refuse."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -18,6 +19,7 @@ import threading
 import urllib.request
 import webbrowser
 from pathlib import Path
+from typing import Any
 
 import webview
 
@@ -76,8 +78,8 @@ class App:
         self.backend.listeners.append(self._ended)
         self.page = VITE if dev else self.backend.url
         self.hidden = self.minimized = self.quitting = False
-        self.place = dict(WINDOW, **self._saved_place())
-        self.window: webview.Window | None = None
+        self.place: dict[str, Any] = dict(WINDOW, **self._saved_place())
+        self.window: Any = None  # made in open(), before anything uses it
         self.tray = None
 
     # --- the window -------------------------------------------------------------------------------------------------
@@ -90,10 +92,8 @@ class App:
             return {}
 
     def _keep_place(self) -> None:
-        try:
+        with contextlib.suppress(OSError):
             (paths.data_dir() / 'window.json').write_text(json.dumps(self.place), encoding='utf-8')
-        except OSError:
-            pass
 
     def open(self) -> None:
         link = f'{self.page}/?ntests_token={self.backend.token}&ntests_url={self.backend.url}&ntests_desktop=1'
@@ -174,7 +174,7 @@ class App:
         try:
             from winotify import Notification
             Notification(app_id='ntests', title=note.title, msg=note.body, icon=str(ASSETS / '128x128.png')).show()
-        except Exception:  # noqa: BLE001  the in-app list still has it
+        except Exception:
             pass
 
     # --- running ------------------------------------------------------------------------------------------------------
@@ -219,6 +219,7 @@ class Bridge:
         path = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
         if not path:
             return None
+        path = str(path)
         if Path(path).suffix.lower().lstrip('.') not in TEXT_FILES:
             raise ValueError(f"Only {', '.join(TEXT_FILES)} files")
         Path(path).write_text(text, encoding='utf-8')

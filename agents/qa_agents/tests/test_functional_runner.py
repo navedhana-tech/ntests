@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 from qa_agents.functional.cases import TestCase
-import asyncio
-
 from qa_agents.functional.runner import BLOCKED, FAILED, INCONCLUSIVE, NOT_RUN, PASSED, judge, run_case
 
 
@@ -101,7 +100,7 @@ def test_the_environment_blocks_a_case_and_a_slow_one_is_not_run():
             closed.append(True)
         return Stuck(), None, close
 
-    memory = SimpleNamespace(db=SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: (0,))), website='site', flows=lambda: [])
+    memory = SimpleNamespace(db=SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchone=lambda: (0,))), website='site', flows=list)
     slow = asyncio.run(run_case(case, memory, 'http://x/', slow_browser, seconds=0.2))
     assert slow.status == NOT_RUN and closed == [True], 'stopped in time, and its browser closed'
 
@@ -288,7 +287,7 @@ def test_a_page_whose_address_was_learned_to_show_another_page_passes_when_it_sh
             pass
         return None, Browser(), close
 
-    memory = SimpleNamespace(flows=lambda: [], node=lambda c: {'props': {'redirects_to': '/admin/users'}} if c == 'page:/admin/module' else None)
+    memory = SimpleNamespace(flows=list, node=lambda c: {'props': {'redirects_to': '/admin/users'}} if c == 'page:/admin/module' else None)
     case = Case(kind='page', title='Page loads: /admin/module', flows=[], oracle={'page_ok': True}, expected='e', url='http://h/admin/module')
     assert asyncio.run(run_case(case, memory, 'http://h/', start)).status == PASSED
     memory.node = lambda c: None  # with nothing learned about it, being sent elsewhere is not passing

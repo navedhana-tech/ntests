@@ -80,7 +80,8 @@ class Observations:
         lowered = text.lower()
         for row in self._rows("AND typed != '{}'"):
             for field, value in row['typed'].items():
-                if row['page'] != page and len(str(value)) >= MIN_FOLLOWED and str(value).lower() in lowered:
+                # As a whole word: a code 555123 inside the phone number 5551234567 is a coincidence of digits, not that code shown
+                if row['page'] != page and len(str(value)) >= MIN_FOLLOWED and re.search(rf'(?<!\w){re.escape(str(value).lower())}(?!\w)', lowered):
                     found[(field, row['page'])] = None
         for field, source in found:
             self.db.execute('INSERT INTO data_flow VALUES (?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET seen = seen + 1', (self.website, field, source, page))
@@ -131,5 +132,5 @@ class Observations:
             goal = next((r['goal'] for r in self._rows('AND flow = ?', (flow,))), '?')
             lines.append(f'Answer depends on {fact} (seen {times}x): {goal[:45]} says "{said_with[:40]}" with it, "{said_without[:40]}" without')
         for item in self.data_flow()[:6]:
-            lines.append(f"Data flows: {field_names.get(item['field'], item['field'])[:30]} typed on {item['from_page']} shows on {item['to_page']} ({item['seen']}x)")
+            lines.append(f"Data flows: {(field_names.get(item['field']) or item['field'])[:30]} typed on {item['from_page']} shows on {item['to_page']} ({item['seen']}x)")
         return lines

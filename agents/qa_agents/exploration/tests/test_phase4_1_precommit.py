@@ -17,8 +17,6 @@ from qa_agents.exploration import (
 )
 
 
-
-
 @pytest.mark.asyncio
 async def test_allowed_page_redirecting_to_unauthorized_hostname():
     """

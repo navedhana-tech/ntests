@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Briefcase, CheckCircle2, FileText, Plus, Radio, Send, ShieldAlert, Trash2, Undo2 } from "lucide-react";
+import { Briefcase, CheckCircle2, FileText, Plus, Radio, Send, ShieldAlert, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import { api } from "../../api/client";
 import type { Agent, Project, Question, Requirement, RequirementKind, TestPlan } from "../../api/types";
 import { useApp } from "../../components/Shell";
@@ -17,6 +17,10 @@ const KINDS: { id: RequirementKind; label: string }[] = [
   { id: "visual", label: "Visual" },
   { id: "security", label: "Security" },
   { id: "automation", label: "Automation" },
+  { id: "api", label: "API" },
+  { id: "compatibility", label: "Browsers" },
+  { id: "mobile", label: "Mobile web" },
+  { id: "localization", label: "Languages" },
 ];
 const STATUS: Record<string, [string, string]> = {
   passed: ["Passed", "pass"],
@@ -142,6 +146,11 @@ export function Requirements({ project }: { project: Project }) {
         {plan.endedAt && (
           <div className={`banner ${plan.requirements.some((r) => r.status === "failed") ? "banner-warn" : "banner-info"}`}>
             <FileText size={15} /> I reported back {timeAgo(plan.endedAt)}: each requirement below shows what it rests on. <Link className="link" to={`/p/${project.id}?tab=report`}>The client report</Link> starts with it. <button className="link" onClick={() => navigate(`/runs/${plan.groupId}`)}>The job</button>
+          </div>
+        )}
+        {plan.gate && (
+          <div className={`banner ${plan.gate.startsWith("No-go") ? "banner-warn" : "banner-info"}`}>
+            <ShieldCheck size={15} /> Release gate: <strong>{plan.gate}</strong>{plan.gateReasons?.length ? `. ${plan.gateReasons.join("; ")}` : ""}
           </div>
         )}
       </div>

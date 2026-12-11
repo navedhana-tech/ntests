@@ -29,17 +29,19 @@ def _ok(call: str) -> bool:
 
 
 def operations(memory: Any) -> list[dict[str, Any]]:
-    """One operation per control that sends fields, from every flow ending on it."""
-    by_target: dict[str, list[Any]] = {}
+    """One operation per control that sends fields, on each page it is on, from every flow ending on it there. A button known
+    by its id, like #save, may be on several pages, each sending its own form: "Save" of a dialog and "Save phone" are two."""
+    by_target: dict[tuple[str, str], list[Any]] = {}
     for flow in memory.flows():
         if flow.steps and flow.steps[-1].get('component'):
-            by_target.setdefault(flow.steps[-1]['component'], []).append(flow)
+            by_target.setdefault((flow.steps[-1]['component'], flow.page), []).append(flow)
+    pages_of = Counter(button for button, _ in by_target)
     runs_of: dict[str, list[dict[str, Any]]] = {}
     for observation in memory.observations._rows():
         runs_of.setdefault(observation['flow'], []).append(observation)
     data_flow = memory.observations.data_flow()
     found = []
-    for button, flows in by_target.items():
+    for (button, page), flows in by_target.items():
         fields = _fields(memory, button, flows)
         if not fields:
             continue
@@ -63,8 +65,8 @@ def operations(memory: Any) -> list[dict[str, Any]]:
         needs = sorted(memory.state.of(best.id).requires) if best else []
         goal_of = {f.id: f.goal for f in memory.flows()}
         found.append({
-            'id': button,
-            'name': memory.node(button)['name'] if memory.node(button) else button,
+            'id': button if pages_of[button] == 1 else f'{button}@{page}',
+            'name': (flows[0].steps[-1].get('name') if pages_of[button] > 1 else '') or (memory.node(button)['name'] if memory.node(button) else button),
             'page': flows[0].page,
             'url': flows[0].url,
             'kind': kind,

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -130,7 +130,7 @@ def claims(memory: Any) -> list[dict[str, Any]]:
     for row in _rows(memory, "SELECT * FROM data_checks WHERE website = ? AND kind = 'reload'"):
         found.append(_claim(memory, 'behaviour', f"flow:{row['flow']}", f"After {goal(row['flow'])}: {row['detail']}", OBSERVED, [f"flow:{row['flow']}"], row['run'], row['run']))
     for row in _rows(memory, "SELECT flow, run FROM experiments WHERE website = ? AND kind = 'repeat'"):
-        replies = [o for o in memory.observations._rows('AND flow = ? AND run = ?', (row['flow'], row['run']))][-2:]
+        replies = list(memory.observations._rows('AND flow = ? AND run = ?', (row['flow'], row['run'])))[-2:]
         said = lambda o: (o['reply'][0] if o['reply'] else o['verdict'] or 'nothing')[:80]
         if len(replies) == 2:
             found.append(_claim(memory, 'behaviour', f"flow:{row['flow']}", f'Doing {goal(row["flow"])} twice in a row: first "{said(replies[0])}", then "{said(replies[1])}"',
@@ -186,7 +186,8 @@ def export(memory: Any, out: Path) -> Path:
         'behaviour/flows.json': [{'id': f.id, 'page': f.page, 'goal': f.goal, 'intent': f.intent, 'source': f.source, 'verdict': f.verdict,
                                   'importance': f.importance, 'status': f.status, 'last_result': f.last_result, 'times_done': f.times_done,
                                   'requires': state.get(f.id, ([], []))[0], 'produces': state.get(f.id, ([], []))[1],
-                                  'steps': [{'component': s.get('component'), 'name': s.get('name')} for s in f.steps], 'last_visit': f.last_run}
+                                  'steps': [{'component': s.get('component'), 'name': s.get('name'), **({'action': s['action']} if s.get('action') else {})} for s in f.steps],
+                                  'last_visit': f.last_run}  # how a control was used, like a drag, is part of what a test checks
                                  for f in memory.flows()],
         'behaviour/data_checks.json': _rows(memory, 'SELECT flow, kind, passed, detail, run FROM data_checks WHERE website = ?') if _has(memory, 'data_checks') else [],
         'behaviour/surprises.json': _rows(memory, 'SELECT run, component, expected, actual FROM surprises WHERE website = ? ORDER BY run DESC LIMIT 200'),
@@ -213,14 +214,15 @@ def export(memory: Any, out: Path) -> Path:
                                  'llm_tokens': usage.get(r['run'], {}).get('tokens') or 0}
                                 for r in _rows(memory, 'SELECT run, started, ended, actions, new_nodes, new_edges, surprises FROM runs WHERE website = ? ORDER BY run')],
         'intelligence/coverage.json': {**memory.coverage(), 'claims_by_status': {s: sum(c['status'] == s for c in every) for s in (OBSERVED, INFERRED, UNVERIFIED, CONTRADICTED, STALE)}},
-        'intelligence/knowledge_gaps.json': {**memory.gaps(), 'unverified_claims': [c['id'] for c in every if c['status'] == UNVERIFIED]},
+        'intelligence/knowledge_gaps.json': {**memory.gaps(), 'unverified_claims': [c['id'] for c in every if c['status'] == UNVERIFIED],
+                                            'coverage_gaps': memory.coverage_gaps() if hasattr(memory, 'coverage_gaps') else []},
     }
     for name, data in files.items():
         path = out / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=1, default=str), encoding='utf-8')
     manifest = {'schema_version': SCHEMA_VERSION, 'website': memory.website, 'knowledge_version': memory.run,
-                'exported_at': datetime.now(timezone.utc).isoformat(), 'files': sorted(files),
+                'exported_at': datetime.now(UTC).isoformat(), 'files': sorted(files),
                 'counts': {name: len(data) for name, data in files.items() if isinstance(data, list)}}
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=1), encoding='utf-8')
     return out

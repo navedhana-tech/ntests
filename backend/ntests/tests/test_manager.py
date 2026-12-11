@@ -13,7 +13,7 @@ import pytest
 
 from ntests import manager, paths
 from ntests.models import ProjectInput
-from ntests.runner import Ended, PlanEnded
+from ntests.runner import PlanEnded
 from ntests.store import Store
 
 DEV = Path(__file__).resolve().parents[2] / 'dev'
@@ -59,8 +59,8 @@ def test_without_a_model_the_rules_plan_it_and_say_so(home):
     assert plan.source == 'rules' and "didn't answer" in plan.said
     by = {r.kind: r for r in plan.requirements}
     assert by['functional'].agent == 'functional' and not by['functional'].partial
-    assert by['accessibility'].agent == 'learning' and by['accessibility'].partial and by['accessibility'].open_role == 'Accessibility auditor'
-    assert by['security'].agent == '' and by['security'].open_role == 'Security reviewer', 'nobody covers it: said, not pretended'
+    assert by['accessibility'].agent == 'accessibility' and not by['accessibility'].partial, 'the Accessibility auditor takes it'
+    assert by['security'].agent == 'security' and not by['security'].open_role
     assert [q.about for q in plan.questions] == ['forms', 'login']
     assert store.latest_test_plan(project.id).id == plan.id
     with pytest.raises(Exception, match='Write or paste'):
@@ -102,6 +102,7 @@ def test_the_models_reading_is_checked_before_it_is_used(model):
 
 def test_the_model_reads_a_word_match_against_passes_when_before_it_passes(model, monkeypatch):
     from types import SimpleNamespace
+
     from ntests.events import Event
     from ntests.models import Requirement
     r = Requirement('R1', 'Searching for a product shows matching results', 'functional', 'functional', passing='The results match the words searched')
@@ -144,6 +145,7 @@ def test_the_model_reads_a_word_match_against_passes_when_before_it_passes(model
 
 def test_the_model_reads_every_matching_flow_closest_first(monkeypatch):
     from types import SimpleNamespace
+
     from ntests.events import Event
     from ntests.models import Requirement
     r = Requirement('R1', 'Products can be sorted by price from high to low', 'functional', 'functional', passing='Most expensive first')
@@ -160,6 +162,7 @@ def test_the_model_reads_every_matching_flow_closest_first(monkeypatch):
 
 def test_a_pass_stands_when_a_later_work_order_only_could_not_show_it(monkeypatch):
     from types import SimpleNamespace
+
     from ntests.models import Evidence, Requirement
     r = Requirement('R1', 'Products can be sorted by price', 'functional', 'functional')
     runs = [SimpleNamespace(id=i, agent_id='functional', status='completed', summary='') for i in ('first', 'retest-for-R2')]
@@ -184,6 +187,7 @@ def test_the_flows_are_read_one_at_a_time_and_one_that_shows_it_is_enough(monkey
 
 def test_the_model_takes_a_second_look_at_what_worked_but_shares_one_word(monkeypatch):
     from types import SimpleNamespace
+
     from ntests.events import Event
     from ntests.models import Requirement
     r = Requirement('R2', 'When a user enters a search term, the system displays only the products that match it', 'functional', 'functional',
@@ -257,6 +261,7 @@ def test_sign_off_starts_the_staff_in_order_after_the_questions(home, monkeypatc
     store, project = home
     settings = store.settings()
     settings.default_visits = 1  # the fake learner breaks a flow from its second visit on; here only the tester does
+    settings.disabled_agents = ['accessibility', 'speed', 'visual', 'security', 'compatibility', 'mobile', 'localization']  # switched off: the analyst covers a11y partly, security nobody
     store.save_settings(settings)
     monkeypatch.setenv('NTESTS_FAKE_BREAK', 'register')
     plan = manager.plan_tests(store, project, REQUIREMENTS.replace('The contact form sends a message', 'A visitor can register a new account'))
@@ -313,7 +318,7 @@ def test_a_job_that_ended_while_the_app_was_closed_is_judged_when_looked_at(home
 
 
 def test_steps_start_when_the_steps_they_wait_for_end(home):
-    store, project = home
+    _store, project = home
     from ntests import plans
     from ntests.models import Plan, RunOptions
     with pytest.raises(Exception, match='only wait for steps before it'):
@@ -337,9 +342,12 @@ def test_the_manager_staffs_by_kind_and_the_projects_platform(home):
     staff = manager._staff(store)
     web = {kind: manager.assign(kind, 'web', staff)[:3] for kind in manager.KINDS}
     assert web == {'functional': ('functional', '', False), 'journey': ('learning', '', False), 'discovery': ('learning', '', False),
-                   'automation': ('playwright', '', False), 'accessibility': ('learning', 'Accessibility auditor', True),
-                   'speed': ('learning', 'Performance analyst', True), 'visual': ('learning', 'Visual reviewer', True),
-                   'security': ('', 'Security reviewer', False)}, 'the web is staffed as it always was'
+                   'automation': ('playwright', '', False), 'accessibility': ('accessibility', '', False),
+                   'speed': ('speed', '', False), 'visual': ('visual', '', False),
+                   'security': ('security', '', False), 'api': ('api', '', False), 'compatibility': ('compatibility', '', False),
+                   'mobile': ('mobile', '', False), 'localization': ('localization', '', False)}, 'each kind has its own specialist on the web'
+    assert manager.assign('api', 'api', staff)[0] == 'api', 'an API-only project has its API tested'
+    assert manager.kind_of('The orders endpoint answers 401 without a token') == 'api'
     agent, _, _, why = manager.assign('functional', 'android', staff)
     assert agent == '' and 'on android' in why, 'no built-in agent tests android yet'
     folder = paths.agents_dir() / 'android-tester'
@@ -355,3 +363,28 @@ def test_the_manager_staffs_by_kind_and_the_projects_platform(home):
     assert plan.requirements[0].agent == 'android-tester'
     with pytest.raises(Exception, match='Platform'):
         store.create_project(ProjectInput(name='X', url='https://x.test/', environment='staging', platform='fridge'))
+
+
+def test_the_specialists_fill_their_open_roles_fully_and_run_qa_audit(home):
+    from pathlib import Path
+
+    from ntests import agents, runner
+    from ntests.models import RunOptions, Settings
+
+    store, _ = home
+    staff = manager._staff(store)
+    without = [a for a in staff if a.id not in agents.SPECIALISTS]
+    assert manager.assign('speed', 'web', without)[:3] == ('learning', 'Performance analyst', True), 'without the specialist, the learner covers it partly'
+    security = next(a for a in staff if a.id == 'security')
+    for env, probes in (('staging', True), ('production', False)):
+        made = store.create_project(ProjectInput(name=f'Shop {env}', url='http://127.0.0.1:8000/', environment=env))
+        command, _env = runner.builtin_command(security, Settings(), made, RunOptions(agent='security', values={'allowProbes': True}), Path('python'))
+        assert command[4:6] == ['audit', made.id] and command[command.index('--only') + 1] == 'security'
+        assert ('--allow-probes' in command) is probes and ('--test-environment' in command) is probes, 'never probe production'
+
+
+def test_the_rules_read_browsers_phones_and_languages_as_their_kinds():
+    assert manager.kind_of('The shop works the same in Firefox and Safari') == 'compatibility'
+    assert manager.kind_of('Pages are usable on a phone') == 'mobile'
+    assert manager.kind_of('Every page is translated into German and Arabic') == 'localization'
+    assert manager.kind_of('The layout looks right') == 'visual'

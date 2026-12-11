@@ -146,7 +146,7 @@ def widget_flows(widgets: list[dict[str, Any]], controls: list[dict[str, Any]], 
                 flows.append(proposed(f'Go to page {numbers[0]} of the list', EXPLORE_IMPORTANCE + 1, [step(control)], 'changes_content'))
         elif widget['kind'] == SORTABLE:
             # The first item dropped on the second: whether the order changes, and stays, is what the list does
-            first, second = (named(m) for m in (widget['members'][:2] + ['', ''])[:2])
+            first, second = (named(m) for m in ([*widget['members'][:2], '', ''])[:2])
             if first is not None and second is not None:
                 flows.append(proposed(f"Drag {component_name(first)} onto {component_name(second)}", EXPLORE_IMPORTANCE,
                                       [{**step(first, str(component_id(second))), 'action': 'drag', 'to_name': component_name(second)}], 'changes_content'))

@@ -3,7 +3,9 @@ fails here with what to do, not minutes later inside Python."""
 
 from __future__ import annotations
 
+import glob
 import os
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -108,8 +110,25 @@ def _check_model(settings: Settings) -> Check:
                  else 'Start your model server, or set its URL in Settings.')
 
 
+def find_browser() -> str | None:
+    """A Chrome, Edge or Chromium the web agents can drive, where they look for one (as browser-use does), or None."""
+    local = os.environ.get('LOCALAPPDATA', '')
+    places = [r'C:\Program Files\Google\Chrome\Application\chrome.exe', r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
+              rf'{local}\Google\Chrome\Application\chrome.exe', r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+              r'C:\Program Files\Microsoft\Edge\Application\msedge.exe', *glob.glob(rf'{local}\ms-playwright\chromium-*\chrome-win\chrome.exe')] \
+        if sys.platform == 'win32' else []
+    found = next((p for p in places if Path(p).is_file()), None)
+    return found or next(filter(None, map(shutil.which, ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'msedge'))), None)
+
+
+def _check_browser() -> Check:
+    found = find_browser()
+    return Check('Browser', bool(found), f'Found {found}' if found else 'No Chrome, Edge or Chromium found',
+                 '' if found else 'Install Google Chrome, or run: python -m playwright install chromium')
+
+
 def check(settings: Settings) -> Health:
     python = python_for(settings)
-    checks = [check_agent(agent_dir(settings)), _check_python(python), _check_model(settings)]
+    checks = [check_agent(agent_dir(settings)), _check_python(python), _check_browser(), _check_model(settings)]
     # The model isn't needed to start: a run starts a local model itself
-    return Health(checks, all(c.ok for c in checks if c.name != 'Model'), str(python), str(paths.data_dir()))
+    return Health(checks, all(c.ok for c in checks if c.name not in ('Model', 'Browser')), str(python), str(paths.data_dir()))

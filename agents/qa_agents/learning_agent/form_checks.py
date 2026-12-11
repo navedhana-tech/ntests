@@ -10,9 +10,10 @@ from __future__ import annotations
 from typing import Any
 
 from qa_agents.knowledge.memory_graph import component_id, component_name
-from qa_agents.learning_agent.browser_actions_kinds import WRONG_PASSWORD, _kind_of, action_kind  # noqa: F401  # kept here for its users
+from qa_agents.learning_agent.browser_actions_kinds import WRONG_PASSWORD, _kind_of, action_kind  # kept here for its users
 from qa_agents.learning_agent.flow_verdict import ERROR, SHOWS_MESSAGE
 from qa_agents.learning_agent.llm_advisor import ProposedFlow
+from qa_agents.learning_agent.sample_files import WRONG_FILE
 
 CHECK_IMPORTANCE = 3  # with the LLM's own ordinary flows: what a form refuses says as much about a site as what it accepts
 MAX_EMPTY_CHECKS = 3  # per form, the first required fields; one empty field shows how the site says "required"
@@ -34,7 +35,9 @@ def _wrong_value(field: dict[str, Any], rules: list[tuple[str, str]]) -> str | N
     wrong = WRONG_FOR_KIND.get(_kind_of(attrs))
     if wrong is None and (attrs.get('pattern') or attrs.get('minlength')):
         wrong = '~' if attrs.get('pattern') else 'x'
-    return wrong or next((WRONG_FOR_RULE[rule] for rule, _ in rules if rule in WRONG_FOR_RULE), None)
+    # 'x' breaks a least length of 2 or more only: "write something first" taught a length rule with no number, which is required
+    breaks = lambda rule, arg: rule in WRONG_FOR_RULE and (rule != 'min_length' or (str(arg).isdigit() and int(arg) > 1))
+    return wrong or next((WRONG_FOR_RULE[rule] for rule, arg in rules if breaks(rule, arg)), None)
 
 
 def form_checks(button: dict[str, Any], fields: list[dict[str, Any]], rules_of: Any, can_sign_in: bool) -> list[ProposedFlow]:
@@ -55,6 +58,11 @@ def form_checks(button: dict[str, Any], fields: list[dict[str, Any]], rules_of: 
     for field, wrong in [(f, w) for f, w in wrong_kind if w][:MAX_WRONG_KIND_CHECKS]:
         checks.append(ProposedFlow(f'Enter {wrong!r} in {component_name(field)} and use {send}', CHECK_IMPORTANCE,
                                    [*[step(f, wrong if f is field else '') for f in fillable], step(button)], SHOWS_MESSAGE, 'negative', outcome=ERROR))
+    # A file field that names the types it takes must refuse others; the browser's picker hides them, the server must too
+    files = [f for f in fields if f in fillable and str((f.get('attributes') or {}).get('type')).lower() == 'file' and (f.get('attributes') or {}).get('accept')]
+    for field in files[:1]:
+        checks.append(ProposedFlow(f'Upload {WRONG_FILE} in {component_name(field)} and use {send}', CHECK_IMPORTANCE,
+                                   [*[step(f, WRONG_FILE if f is field else '') for f in fillable], step(button)], SHOWS_MESSAGE, 'negative', outcome=ERROR))
     # One password among a few fields is how a sign-in form looks in any language; a form that makes accounts usually asks twice
     if can_sign_in and len(passwords) == 1 and len(inputs) <= 3:
         checks.append(ProposedFlow(f'Use {send} with a wrong password', CHECK_IMPORTANCE,

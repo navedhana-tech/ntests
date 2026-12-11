@@ -1,0 +1,81 @@
+
+
+def test_actions_keep_the_pace_asked_for_on_a_site_somebody_else_runs(monkeypatch):
+    import asyncio
+    import time
+
+    from qa_agents.drivers.base import Driver
+
+    class Paced(Driver):
+        platform = 'test'
+
+        async def gate(self, action):
+            return None
+
+        async def _act(self, action):
+            return time.monotonic()
+
+        def capabilities(self): ...
+        def signals(self): return {}
+        async def screenshot(self): return None
+        async def sign_out(self): ...
+        async def close(self): ...
+        async def observe(self): ...
+        async def open(self, url): ...
+
+    driver = Paced.__new__(Paced)
+    monkeypatch.setenv('QA_PACE_SECONDS', '0.3')
+
+    async def twice():
+        return [await driver.act(None), await driver.act(None)]
+
+    first, second = asyncio.run(twice())
+    assert second - first >= 0.28
+    monkeypatch.setenv('QA_PACE_SECONDS', '0')
+    first, second = asyncio.run(twice())
+    assert second - first < 0.1, 'no pace, no wait'
+
+
+def test_a_session_with_a_partitioned_cookie_opens_in_playwright(tmp_path):
+    import json
+
+    from qa_agents.drivers.web_playwright import playwright_storage
+    saved = {'cookies': [{'name': 'a', 'value': '1', 'partitionKey': {'topLevelSite': 'https://x.com', 'hasCrossSiteAncestor': False}},
+                         {'name': 'b', 'value': '2', 'partitionKey': {}}, {'name': 'c', 'value': '3'}], 'origins': []}
+    (tmp_path / 's.json').write_text(json.dumps(saved), encoding='utf-8')
+    cookies = playwright_storage(tmp_path / 's.json')['cookies']
+    assert playwright_storage({'origins': [{'origin': 'https://x.com'}]})['origins'] == [{'origin': 'https://x.com', 'localStorage': []}]
+    assert cookies[0]['partitionKey'] == 'https://x.com' and 'partitionKey' not in cookies[1] and cookies[2] == saved['cookies'][2]
+
+
+def test_a_bot_walls_refusal_is_told_from_the_sites():
+    from qa_agents.drivers.api import walled
+    assert walled(403, {'Server': 'cloudflare', 'cf-mitigated': 'challenge'}, '')
+    assert walled(403, {}, '{"type":"https://developers.cloudflare.com/support/troubleshooting/..."}')
+    assert walled(429, {}, '<title>Just a moment...</title>')
+    assert not walled(403, {'Server': 'nginx'}, '{"error": "forbidden"}'), "the site's own refusal is the site's"
+    assert not walled(200, {'Server': 'cloudflare'}, 'ok'), 'an answer is not a wall'
+
+
+def test_a_control_is_read_where_it_ends_up_on_a_page_that_scrolls_smoothly():
+    """Bootstrap pages scroll smoothly; a control read mid-scroll was clicked where it had been, and the value missed it."""
+    import asyncio
+
+    from playwright.async_api import async_playwright
+
+    from qa_agents.drivers.web_playwright import WHERE_JS
+
+    async def read():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
+            await page.set_content('<style>:root{scroll-behavior:smooth}</style><div style="height:3000px">x</div><input id=e>')
+            await page.evaluate('() => { window.__ntqControls = [document.getElementById("e")]; }')
+            where = await page.evaluate(WHERE_JS, 0)
+            await page.wait_for_timeout(800)
+            settled = await page.evaluate('() => document.getElementById("e").getBoundingClientRect().y')
+            await browser.close()
+            return where, settled
+
+    where, settled = asyncio.run(read())
+    assert where['reaches'] and abs(where['y'] - settled) < 2

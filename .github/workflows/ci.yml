@@ -5,9 +5,26 @@ on:
   pull_request:
 
 jobs:
-  agents:
+  lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install (the type check reads the packages' own types)
+        # winotify and pywin32-ctypes are Windows-only at run time, but pure Python: installed here so their types are read
+        run: pip install -e "agents[dev]" -r backend/requirements.txt winotify pywin32-ctypes
+      - name: Lint (ruff.toml at the root)
+        run: ruff check .
+      - name: Type-check (basic)
+        run: pyright -p pyrightconfig.json  # pythonPlatform Windows: the app's own platform, whatever the runner's
+
+  agents:
+    # Windows, the app's own platform: browser-use's browser sessions never finish closing on a Linux runner
+    runs-on: windows-latest
+    timeout-minutes: 40
     env:
       ANONYMIZED_TELEMETRY: 'false'
     defaults:
@@ -19,9 +36,15 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install
-        run: pip install -e ".[dev]"
-      - name: Checks without a browser
-        run: python benches/run_release_checks.py --quick
+        run: |
+          pip install -e ".[dev]"
+          python -m playwright install chromium
+      - name: Undefined names and syntax
+        run: ruff check --select F821,E9 qa_agents/ benches/
+      - name: Fast tests (a test stuck for 4 minutes dumps where it waits)
+        run: python -m pytest -v -m "not slow" -o faulthandler_timeout=240 qa_agents
+      - name: A quick bench (the specialists' judges on planted pages, no model)
+        run: python -m pytest -q qa_agents/tests/test_specialists.py qa_agents/tests/test_reach.py -k "not playwright_driver"
 
   backend:
     runs-on: ubuntu-latest
@@ -34,7 +57,7 @@ jobs:
       - uses: actions/setup-python@v5  # the runner test starts the fake agent
         with:
           python-version: '3.11'
-      - run: pip install keyring pytest
+      - run: pip install keyring keyrings.alt pytest  # a Linux runner has no keychain; keyrings.alt stands in for it
       - name: Test the backend and the CLI
         run: python -m pytest ntests/tests
 
@@ -55,3 +78,29 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Type-check and build
         run: pnpm build
+
+  gate:
+    # The release gate in a real pipeline: the API tester on the admin bench site (its API bugs planted, no model needed),
+    # then `ntests gate` on that build. The right verdict is No-go; the bench fails unless the gate says so.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ANONYMIZED_TELEMETRY: 'false'
+    defaults:
+      run:
+        working-directory: agents
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: pip install -e ".[dev]" keyring
+      - name: Gate a bench build
+        run: python benches/run_gate_bench.py --out gate-out
+      - name: Keep the JUnit XML and the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-gate
+          path: agents/gate-out/

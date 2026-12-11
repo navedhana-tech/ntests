@@ -6,9 +6,9 @@ import asyncio
 import json
 
 from browser_use.browser import BrowserProfile, BrowserSession
+from qa_agents.drivers.web import WebDriver
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.approvals import Approvals
-from qa_agents.drivers.web import WebDriver
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 
 NOTE = "document.body.dataset.done = (document.body.dataset.done || '') + "

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 from pydantic import BaseModel, Field
+
 
 class BugFinding(BaseModel):
     """A problem seen while using the site. Evidence is what was observed, not a judgment of intent."""
@@ -45,7 +46,11 @@ def _classify_browser_error(text: str) -> tuple[str, str] | None:
 _ORDER = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3}
 
 
-def write_bug_reports(findings: list[BugFinding], out: Path, url: str, environment: str) -> None:
+_B = TypeVar('_B', bound=BugFinding)
+Severity = Literal['critical', 'high', 'medium', 'low']
+
+
+def write_bug_reports(findings: list[_B], out: Path, url: str, environment: str) -> None:
     """One file per bug, most severe first."""
     folder = out / 'bugs'
     folder.mkdir(parents=True, exist_ok=True)

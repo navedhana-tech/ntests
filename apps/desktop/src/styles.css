@@ -635,3 +635,4 @@ kbd { font: 11px "Geist Mono Variable", ui-monospace, monospace; background: var
 .staff-progress dt { font-size: 11px; color: var(--muted); }
 .staff-progress dd { margin: 0; font-weight: 650; font-size: 16px; }
 .log-box { max-height: 60vh; overflow: auto; font-size: 11px; white-space: pre-wrap; }
+.row-actions { display: flex; gap: 6px; justify-content: flex-end; }

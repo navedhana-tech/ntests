@@ -40,6 +40,7 @@ def test_one_cause_is_one_bug_however_many_cases_it_broke():
 
 def test_a_bug_shown_again_on_a_rerun_is_confirmed_and_one_that_passes_is_intermittent():
     import asyncio
+
     from qa_agents.functional.triage import CONFIRMED, INTERMITTENT, NOT_RERUN, confirm
     paging = _case('component', 'Changes the list: Go to page 2', '/workshops', 'c1')
     help_page = _case('page', 'Page loads: /help', '/help', 'c2')
@@ -60,6 +61,7 @@ def test_a_bug_shown_again_on_a_rerun_is_confirmed_and_one_that_passes_is_interm
 
 def test_checks_one_endpoint_wrongly_takes_are_one_bug_and_a_duplicate_on_the_rerun_confirms_it():
     import asyncio
+
     from qa_agents.functional.triage import CONFIRMED, confirm
     note = _case('validation', 'Refuses: Book with an invalid note', '/book', 'c1')
     empty = _case('validation', 'Refuses: Book with no class', '/book', 'c2')

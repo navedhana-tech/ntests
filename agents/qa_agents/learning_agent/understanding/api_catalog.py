@@ -15,7 +15,8 @@ from urllib.parse import parse_qs
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS api_endpoints (
     website TEXT, method TEXT, route TEXT, request TEXT DEFAULT 'null', response TEXT DEFAULT 'null', statuses TEXT DEFAULT '{}',
-    called_by TEXT DEFAULT '[]', seen INTEGER DEFAULT 0, first_run INTEGER, last_run INTEGER, PRIMARY KEY (website, method, route)
+    called_by TEXT DEFAULT '[]', seen INTEGER DEFAULT 0, first_run INTEGER, last_run INTEGER, sent_as TEXT DEFAULT '',
+    sessions TEXT DEFAULT '{}', PRIMARY KEY (website, method, route)
 );
 CREATE TABLE IF NOT EXISTS api_entities (
     website TEXT, name TEXT, fields TEXT DEFAULT '{}', refs TEXT DEFAULT '{}', endpoints TEXT DEFAULT '[]', seen INTEGER DEFAULT 0,
@@ -107,9 +108,18 @@ class ApiCatalog:
         self.db = memory.db
         self.website = memory.website
         self.db.executescript(SCHEMA)
+        for column in ("sent_as TEXT DEFAULT ''", "sessions TEXT DEFAULT '{}'"):  # added later: a catalog made before gets them
+            try:
+                self.db.execute(f'ALTER TABLE api_endpoints ADD COLUMN {column}')
+            except Exception as e:
+                if 'duplicate column' not in str(e):
+                    raise
 
-    def record(self, method: str, route: str, request: Any, response: Any, status: int | None, caller: str) -> list[str]:
-        """One call: its endpoint's shapes and statuses grow, and its answer's entities are kept. Returns the entities seen."""
+    def record(self, method: str, route: str, request: Any, response: Any, status: int | None, caller: str, sent_as: str = '',
+               signed_in: bool | None = None) -> list[str]:
+        """One call: its endpoint's shapes and statuses grow, and its answer's entities are kept. Returns the entities seen.
+        sent_as is the body's content type; signed_in whether the session was, counted for the successes, so an endpoint that
+        only ever answered a signed-in session is known."""
         row = self.db.execute('SELECT * FROM api_endpoints WHERE website = ? AND method = ? AND route = ?', (self.website, method, route)).fetchone()
         statuses = json.loads(row['statuses']) if row else {}
         statuses[str(status)] = statuses.get(str(status), 0) + 1
@@ -118,12 +128,17 @@ class ApiCatalog:
         request_shape = merge(json.loads(row['request']) if row else None, shape(request) if request is not None else None)
         # Only a success shows what the endpoint gives; an error's answer is about the error
         ok = status is not None and 200 <= status < 300
+        sessions = json.loads(row['sessions'] or '{}') if row else {}
+        if ok and signed_in is not None:
+            sessions['in' if signed_in else 'out'] = sessions.get('in' if signed_in else 'out', 0) + 1
         response_shape = merge(json.loads(row['response']) if row else None, shape(response) if ok and response is not None else None)
         self.db.execute(
-            'INSERT INTO api_endpoints VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT DO UPDATE SET request = excluded.request, '
-            'response = excluded.response, statuses = excluded.statuses, called_by = excluded.called_by, seen = seen + 1, last_run = excluded.last_run',
+            'INSERT INTO api_endpoints (website, method, route, request, response, statuses, called_by, seen, first_run, last_run, sent_as, sessions) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET request = excluded.request, response = excluded.response, '
+            'statuses = excluded.statuses, called_by = excluded.called_by, seen = seen + 1, last_run = excluded.last_run, '
+            "sent_as = CASE WHEN excluded.sent_as != '' THEN excluded.sent_as ELSE sent_as END, sessions = excluded.sessions",
             (self.website, method, route, json.dumps(request_shape), json.dumps(response_shape), json.dumps(statuses), json.dumps(callers),
-             self.memory.run, self.memory.run),
+             self.memory.run, self.memory.run, sent_as, json.dumps(sessions)),
         )
         names = []
         for name, fields, refs in entities_in(response, resource_of(route)) if ok else []:
@@ -145,7 +160,7 @@ class ApiCatalog:
 
     def endpoints(self) -> list[dict[str, Any]]:
         rows = self.db.execute('SELECT * FROM api_endpoints WHERE website = ? ORDER BY route, method', (self.website,))
-        return [{**{k: r[k] for k in r.keys() if k != 'website'}, **{k: json.loads(r[k]) for k in ('request', 'response', 'statuses', 'called_by')}} for r in rows]
+        return [{**{k: r[k] for k in r.keys() if k != 'website'}, **{k: json.loads(r[k]) for k in ('request', 'response', 'statuses', 'called_by', 'sessions')}} for r in rows]
 
     def entities(self) -> list[dict[str, Any]]:
         rows = self.db.execute('SELECT * FROM api_entities WHERE website = ? ORDER BY name', (self.website,))

@@ -9,6 +9,9 @@ approvals first, with the same code for every platform, before the platform does
 
 from __future__ import annotations
 
+import asyncio
+import os
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,6 +27,14 @@ ACTIONS = ('click', 'tap', 'type', 'clear', 'key', 'select', 'check', 'scroll', 
 # Why a driver didn't act, in words every platform shares
 REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED = 'REQUIRED_FIELDS_EMPTY', 'CONTROL_NOT_READY', 'CONTROL_COVERED'
 VALUE_DID_NOT_LAND = 'the value typed did not land in the field: a miss of the tool, not an answer from the site'
+# Every way the driver knows was tried and the control still didn't take the value: the tool failed, so nothing that follows is
+# the site's behaviour, and nothing is learned from it
+AUTOMATION_FAILED = 'AUTOMATION_FAILED'
+# A CAPTCHA stops bots by design, so it is never solved or tried: it is reported as a gap the client opens for testing
+CAPTCHA = 'CAPTCHA_NEEDS_TEST_BYPASS'
+# In keyboard-only mode, a control the keys can't reach or use: an accessibility finding, and the step is not used
+NOT_BY_KEYBOARD = 'NOT_BY_KEYBOARD'
+CAPTCHA_GAP = 'a CAPTCHA guards this page: it needs a test-mode bypass from the client (a test key, or a switch that turns it off in the test environment)'
 SIGNALS = ('network', 'console', 'app_log', 'dialogs', 'crashes', 'timings')
 # The name the safety gate judges each action by: tapping is clicking, typing is input, whatever the platform
 GATE_NAMES = {'click': 'click', 'tap': 'click', 'long_press': 'click', 'check': 'click', 'type': 'input', 'clear': 'input',
@@ -35,11 +46,21 @@ TAG_OF_ROLE = {'button': 'button', 'link': 'a', 'textbox': 'input', 'searchbox':
                'row': 'tr', 'tab': 'button', 'menuitem': 'button', 'image': 'img', 'heading': 'h2', 'text': 'span'}
 TYPE_OF_ROLE = {'checkbox': 'checkbox', 'radio': 'radio', 'switch': 'checkbox', 'searchbox': 'search'}
 
+def landed(wanted: str, got: str) -> bool:
+    """Whether what a control holds is what was put in it, as a person reading it back would judge: the same letters and digits,
+    whatever a mask added around them, like "(555) 123-4567" for 5551234567, or cut short by the field's own length limit."""
+    norm = lambda text: ''.join(c for c in str(text).lower() if c.isalnum())
+    w, g = norm(wanted), norm(got)
+    if not g:
+        return not w
+    return g == w or w.startswith(g) or w in g
+
+
 # Actions on a control, judged by the safety gate
 CONTROL_ACTIONS = ('click', 'input', 'select_dropdown')
 # Only read the page, move around it, or use the agent's own folder of files
 NO_SITE_EFFECT_ACTIONS = (
-    'done', 'go_back', 'wait', 'switch', 'close', 'extract', 'search_page', 'find_elements', 'scroll', 'find_text',
+    'done', 'go_back', 'wait', 'switch', 'close', 'scroll_to_end', 'extract', 'search_page', 'find_elements', 'scroll', 'find_text',
     'screenshot', 'save_as_pdf', 'dropdown_options', 'write_file', 'replace_file', 'read_file',
 )
 
@@ -61,6 +82,7 @@ class PageView:
     entities: dict[str, Any] = field(default_factory=dict)  # schema.org types and table columns the page declares
     widgets: list[dict[str, Any]] = field(default_factory=list)  # tabs, tables, pagination, filters, dialogs, search: understanding/widgets.py
     downloads: list[str] = field(default_factory=list)  # files the browser downloaded in this session, so far
+    captcha: str = ''  # what shows the page asks to prove a person is there, like a reCAPTCHA: never to be solved
 
 
 @dataclass
@@ -153,16 +175,20 @@ class Screen:
 
 class Driver(ABC):
     """One platform, behind the contract. A subclass implements the abstract methods; the rest have answers that are right for a
-    platform that can't do them (nothing to wait for, no page beyond the screen), so the agents never ask which platform it is."""
+    platform that can't do them (nothing to wait for, no page beyond the screen), so the agents never ask which platform it is.
+
+    Every action is performed as a user would perform it, through the platform's own input system (on the web, Chrome's Input
+    events from the agent's own pointer; on a phone, touches), never by changing the app's state directly, and never with the
+    computer's own mouse or keyboard. A control something else lies over is not pressed through (docs/DRIVERS.md)."""
 
     platform = ''
     safety_gate: Any = None  # the ExplorationSafetyGate every action passes
     approvals: Any = None  # set to ask a person before a risky action instead of refusing it
     allow_forms = False
     allow_scripts = False
-    upload_files: list[str] = []
+    upload_files: list[str] = []  # noqa: RUF012 - each driver sets its own; never changed in place
     flow_intent = 'normal'
-    controls: list[dict[str, Any]] = []  # the records of the screen read last, as read_page() gave them
+    controls: list[dict[str, Any]] = []  # noqa: RUF012 - replaced, never changed in place. the records of the screen read last, as read_page() gave them
 
     # The contract
     @abstractmethod
@@ -173,9 +199,24 @@ class Driver(ABC):
     async def observe(self) -> Screen: ...
 
     async def act(self, action: Action) -> ActionResult:
-        """The action, once the safety gate allows it."""
+        """The action, once the safety gate allows it, and no sooner after the last one than the pace allows."""
         refusal = await self.gate(action)
-        return refusal if refusal is not None else await self._act(action)
+        if refusal is not None:
+            return refusal
+        await self._keep_pace()
+        return await self._act(action)
+
+    async def _keep_pace(self) -> None:
+        """Waits so actions on the app are at least QA_PACE_SECONDS apart: politeness on a site somebody else runs, like a
+        public demo. 0, the default, never waits."""
+        try:
+            pace = float(os.getenv('QA_PACE_SECONDS', '0') or 0)
+        except ValueError:
+            pace = 0.0
+        last = getattr(self, '_last_action_at', None)
+        if pace > 0 and last is not None:
+            await asyncio.sleep(max(0.0, pace - (time.monotonic() - last)))
+        self._last_action_at = time.monotonic()
 
     async def _act(self, action: Action) -> ActionResult:
         raise NotImplementedError
@@ -241,7 +282,7 @@ class Driver(ABC):
             decision = self.safety_gate.evaluate_action(action, params, control or {}, url)
         elif action == 'hover':
             return None if control else ActionResult(False, error='hover needs a control')  # pointing changes nothing a click would
-        elif action in ('double_click', 'right_click'):
+        elif action in ('double_click', 'right_click', 'long_press'):
             decision = self.safety_gate.evaluate_action('click', params, control or {}, url)  # still a click on what it says
         elif action == 'drag':
             # Dropping can reorder or move a record, so both ends meet the rule a click on them would: no dragging onto "Delete"
@@ -296,25 +337,60 @@ class Driver(ABC):
 
     # What a platform may not have: these answers are right for one that doesn't
     async def show_status(self, message: str) -> None:
-        pass
+        return None
 
     async def load_whole_page(self) -> None:
-        pass
+        return None
 
     async def settle(self, longest: float = 3.0) -> None:
-        pass
+        return None
 
     async def guard_page_loads(self) -> None:
-        pass
+        return None
 
     async def capture_calls_and_errors(self) -> None:
-        pass
+        return None
 
     async def small_screenshot(self, width: int = 640) -> bytes | None:
         return None
 
     async def page_quality(self) -> dict[str, Any]:
         return {}
+
+    # What the specialists read of a screen (qa_agents/specialists). A platform that can't read one says so by its empty answer,
+    # which the specialist reports as a coverage gap, never as a pass
+
+    async def accessibility_violations(self) -> tuple[str, list[dict[str, Any]]]:
+        """axe-shaped violations of WCAG A and AA ({id, impact, tags, help, nodes: [{target}]}), and what read them: on the web
+        axe-core or the driver's own checks, elsewhere the platform's accessibility tree. ('none', []) if it can't be read."""
+        return 'none', []
+
+    async def web_vitals(self) -> dict[str, Any]:
+        """How fast the screen came up and answered: lcp, cls, inp, ttfb (ms, cls unitless), weight_kb, requests. A platform
+        names what it can measure; {} if nothing."""
+        return {}
+
+    async def security_surface(self) -> dict[str, Any]:
+        """What the screen shows of its security, read passively: {https, status, headers, cookies: [{name, httpOnly, secure,
+        sameSite}], html, text, scripts: [{url, text}], insecure: [urls], link_answers: [{url, status, text}]}. {} if unread."""
+        return {}
+
+    async def screen_picture(self, width: int, height: int) -> tuple[bytes, list[list[int]]] | None:
+        """The screen at this size as a PNG, with the boxes [left, top, right, bottom] of what changes on its own, to mask."""
+        return None
+
+    async def broken_images(self) -> list[dict[str, str]] | None:
+        """The pictures the screen shows that did not load: [{src, alt}]. None if the platform can't tell."""
+        return None
+
+    async def layout_facts(self) -> dict[str, Any]:
+        """What the mobile and localization specialists judge: the screen's size, what sticks out, small targets and text, fixed
+        bars, cut-off text, the direction rows run in, the text blocks and the locale's own formats (drivers/web_layout.py)."""
+        return {}
+
+    async def focus_walk(self, stops: int = 20) -> list[dict[str, Any]]:
+        """The keyboard focus moved stop by stop: [{where, name, visible}], visible when the focused control looks different."""
+        return []
 
     async def control_state(self, control: dict[str, Any]) -> dict[str, Any] | None:
         """What the control really holds now: value, enabled, checked. None if the platform can't read it apart from observe()."""

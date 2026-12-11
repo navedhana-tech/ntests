@@ -1,3 +1,5 @@
+# pyright: reportAttributeAccessIssue=false
+# A part of LearningAgent: what it reads on self is the whole agent's, which the checker can't see from one part
 """
 What to do next: reading the screen, recording what is new, asking the LLM about it, and picking the next flow.
 """
@@ -7,23 +9,39 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-from qa_agents.events import emit, on as json_events_on, say
-from qa_agents.learning_agent import hints
+from qa_agents.drivers.base import CAPTCHA_GAP, PageView
+from qa_agents.events import emit, say
+from qa_agents.events import on as json_events_on
 from qa_agents.knowledge.memory_graph import LINKS_TO, component_id, component_name, page_type_of
-from qa_agents.drivers.base import PageView
-from qa_agents.learning_agent.browser_actions_kinds import action_kind, is_plain_text, is_search_box
+from qa_agents.learning_agent import hints
+from qa_agents.learning_agent.browser_actions_kinds import action_kind, is_plain_text, is_search_box, opens_menu_on_right_click
+from qa_agents.learning_agent.executor import FIELD_VALUE, JOURNEY
+from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, SHOWS_MESSAGE, SUCCESS, WORKED
 from qa_agents.learning_agent.form_checks import form_checks
-from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, SHOWS_MESSAGE, WORKED
 from qa_agents.learning_agent.learning_memory import BLOCKED, NEEDS_LOGIN, TODO, LearnedFlow, LearningMemory, sign_in_flow
-from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.llm_advisor import ProposedFlow
-from qa_agents.learning_agent.next_step_decider import MAIN_FEATURE, ASK_LLM, FINISHED, NOTE_CONTROLS, OPEN_PAGE, decide_next_step, is_cell_probe, normal_ran_first, times_done, MAX_SAME_CHECKS_PER_VISIT
+from qa_agents.learning_agent.next_step_decider import (
+    ASK_LLM,
+    FINISHED,
+    MAIN_FEATURE,
+    MAX_SAME_CHECKS_PER_VISIT,
+    NOTE_CONTROLS,
+    OPEN_PAGE,
+    decide_next_step,
+    is_cell_probe,
+    normal_ran_first,
+    times_done,
+)
+from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.understanding.api_catalog import body_of
 from qa_agents.learning_agent.understanding.experiments import COLD, CONFIRM, REPEAT
+from qa_agents.learning_agent.understanding.site_state import SIGNED_IN
 from qa_agents.learning_agent.understanding.widgets import widget_flows
-from qa_agents.learning_agent.executor import FIELD_VALUE, JOURNEY
 
 DEFAULT_IMPORTANCE = 1  # what only structure found and no LLM has ranked
+# A control whose HTML says how it is used, dragged or opened with a right click: used that way before the LLM's guesses at it,
+# which click or press keys on it and can't move it
+HOW_IT_IS_USED = 5
 EMPTY_FORM_IMPORTANCE = 2  # above that, as what a form requires says a lot about the site
 _NOT_ITEM_WORDS = {'home', 'about', 'contact', 'sign', 'login', 'register', 'account', 'cart', 'menu', 'more', 'next', 'previous',
                    'page', 'search', 'categories', 'category', 'privacy', 'terms', 'help', 'show', 'only', 'with', 'from', 'your', 'this'}
@@ -65,8 +83,9 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
             continue
         used.update(component_id(f) for f in fields)
         name = ', '.join(component_name(f) for f in usable[:4])
-        if not any({component_id(f) for f in usable} <= done for done in filled.get(component_id(button), [])):
-            flows.append(ProposedFlow(f'Fill in {name} and use {component_name(button)}', DEFAULT_IMPORTANCE, [*[step_for(f) for f in usable], step_for(button)], '', 'normal', len(usable) < len(fields)))
+        if not any({component_id(f) for f in usable} <= done for done in filled.get(component_id(button) or '', [])):
+            flows.append(ProposedFlow(f'Fill in {name} and use {component_name(button)}', DEFAULT_IMPORTANCE, [*[step_for(f) for f in usable], step_for(button)],
+                                      SHOWS_MESSAGE, 'normal', len(usable) < len(fields), outcome=SUCCESS))  # sent properly, the site should take it
         if component_id(button) not in alone:
             # Everything left empty is how a site shows what it requires, on any kind of form
             flows.append(ProposedFlow(f'Use {component_name(button)} with nothing filled in', EMPTY_FORM_IMPORTANCE, [step_for(button)], SHOWS_MESSAGE, 'negative', outcome=ERROR))
@@ -78,10 +97,22 @@ def structural_flows(controls: list[dict[str, Any]], url: str, memory: LearningM
             flows.append(ProposedFlow(f"Search for products matching '{word}'", MAIN_FEATURE, [step_for(usable[0], word), step_for(button)], '', 'normal'))
         # Then the checks a QA engineer runs on every form, so they never depend on the LLM thinking of them
         form = str(component_id(button))
-        flows += form_checks(button, fields, lambda field: memory.field_rules.of(str(component_id(field)), form), has_login)
+        flows += form_checks(button, fields, lambda field: memory.field_rules.of(str(component_id(field)), form), has_login)  # noqa: B023 - called within this iteration
+    # Items a person drags, like a list sorted by hand: the last dragged above the first, then the page's one button, like Save
+    draggable = [c for c in controls if str((c.get('attributes') or {}).get('draggable')).lower() == 'true' and not c.get('unnamed')]
+    if len(draggable) >= 2 and not any(s.get('action') == 'drag' for flow in memory.flows() for s in flow.steps if s['component'] == component_id(draggable[-1])):
+        buttons = [c for c in controls if (str(c.get('tag_name')).lower() == 'button' or str(c.get('role')).lower() == 'button') and not c.get('form_id')
+                   and c not in draggable]
+        drag = {**step_for(draggable[-1], str(component_id(draggable[0]))), 'action': 'drag', 'to_name': component_name(draggable[0])}
+        flows.append(ProposedFlow(f'Drag {component_name(draggable[-1])} onto {component_name(draggable[0])}' + (f' and use {component_name(buttons[0])}' if len(buttons) == 1 else ''),
+                                  HOW_IT_IS_USED, [drag, *([step_for(buttons[0])] if len(buttons) == 1 else [])],
+                                  *((SHOWS_MESSAGE, 'normal', False, SUCCESS) if len(buttons) == 1 else ())))  # pyright: ignore[reportArgumentType]
     for control in controls:
         if control.get('unnamed') and not (control.get('attributes') or {}).get('href'):
             continue  # the safety rules won't click it, so it would only use up a turn
+        # Something that says it has a menu but isn't a button or a link opens it on a right click, like a file in a list
+        if opens_menu_on_right_click(control) and not any(s.get('action') == 'right_click' and s['component'] == component_id(control) for flow in memory.flows() for s in flow.steps):
+            flows.append(ProposedFlow(f'Open the menu of {component_name(control)}', HOW_IT_IS_USED, [{**step_for(control), 'action': 'right_click'}]))
         if action_kind(control) == 'click' and not is_plain_text(control) and component_id(control) not in used | in_flows:
             flows.append(ProposedFlow(f'See what {component_name(control)} does', DEFAULT_IMPORTANCE, [step_for(control)]))
     return flows
@@ -165,7 +196,11 @@ class Explorer:
         if self.experiment_queue:
             kind, flow = self.experiment_queue.pop(0)
             self.last_experiment = (kind, flow.id)
-            say('journey' if kind == JOURNEY else 'experiment', f"  {'Journey step' if kind == JOURNEY else f'Experiment ({kind})'}: {flow.goal[:90]}", text=f"{'step' if kind == JOURNEY else kind}: {flow.goal[:90]}")
+            say(
+                'journey' if kind == JOURNEY else 'experiment',
+                f"  {'Journey step' if kind == JOURNEY else f'Experiment ({kind})'}: {flow.goal[:90]}",
+                text=f"{'step' if kind == JOURNEY else kind}: {flow.goal[:90]}",
+            )
             before = self.actions_left
             await self._run_flow(flow, page)
             if kind != JOURNEY:
@@ -181,7 +216,9 @@ class Explorer:
             if kind not in (JOURNEY, 'setup'):
                 self.memory.experiments.record(kind, flow, verdict)
             return True
-        step = decide_next_step(self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts, self.loops, hints.focus())
+        step = decide_next_step(
+            self.memory, page.url, page.controls, self.urls_tried, self.pages_asked_this_run, self.facts, self.loops, hints.focus(), self.start_url
+        )
         if step.kind == FINISHED:
             retry = self._retry_due()
             if retry is None:
@@ -197,11 +234,11 @@ class Explorer:
         elif step.kind == OPEN_PAGE:
             say('page_opened', f'  Opening a page not seen yet: {step.url}', text=step.url)
             self.urls_tried.add(step.url)  # some never open, like a download, so one try per run
-            await self._open_unseen_page(step.url, page)
+            await self._open_unseen_page(step.url or '', page)
             landed = await self.driver.current_url()
             # Showing another page instead is where that address leads, so it isn't opened again on every visit. The start page is
             # left out: being sent there usually means the session ended, and the page is still to be opened once signed in again
-            if page_type_of(landed) not in (page_type_of(step.url), page_type_of(self.start_url)):
+            if page_type_of(landed) not in (page_type_of(step.url or ''), page_type_of(self.start_url)):
                 self.memory.mark_redirect(step.url, landed)
         else:
             retry = self._retry_due() if self.checking_spent < self.checking_budget else None
@@ -230,6 +267,14 @@ class Explorer:
                 await self.driver.open_url(page.url)
                 await self.driver.settle()
                 page = await self.driver.read_page()
+        for finding in self.driver.take_keyboard_findings() if hasattr(self.driver, 'take_keyboard_findings') else []:
+            say('note', f"  Keyboard: {finding['example']}")
+            self.memory.quality.add_issue(finding.pop('page'), finding)
+        for where, why in self.driver.take_gaps() if hasattr(self.driver, 'take_gaps') else []:
+            if self.memory.note_coverage_gap(page_type_of(where), why):
+                say('note', f'  {page_type_of(where)}: {why}')
+        if getattr(page, 'captcha', '') and self.memory.note_coverage_gap(page_type_of(page.url), CAPTCHA_GAP):
+            say('note', f'  {page_type_of(page.url)}: {CAPTCHA_GAP} (found {page.captcha})')
         self.page_text = page.text  # read before secrets are hidden: a login the page offers is typed from it, never stored
         page.texts = [{**item, 'text': self._without_secrets(item['text'])} for item in page.texts]
         self.memory.see_texts(page.url, page.texts)
@@ -262,7 +307,16 @@ class Explorer:
             if f"accepted:{call['method']} {route}" in self.memory.state.background():
                 continue  # something every page sends by itself, like an analytics beacon
             response = await self.driver.response_body(call) if hasattr(self.driver, 'response_body') else None
-            self.memory.api.record(call['method'], route, body_of(call.get('body')), response, call['status'], caller)
+            self.memory.api.record(
+                call['method'],
+                route,
+                body_of(call.get('body')),
+                response,
+                call['status'],
+                caller,
+                str(call.get('sent_as') or ''),
+                SIGNED_IN in self.facts,
+            )
 
     async def _open_unseen_page(self, url: str, page: PageView) -> None:
         """Clicks a link to it if this page has one, as that also teaches which control leads there. A URL is the last resort."""
@@ -302,7 +356,11 @@ class Explorer:
             self.memory.remember_page_meaning(page.url, '')
             proposed, avoid = [], set()
         else:
-            say('page_understood', f'  LLM on {page_type_of(page.url)}: {understanding.purpose[:110]}', text=f'{page_type_of(page.url)}: {understanding.purpose[:110]}')
+            say(
+                'page_understood',
+                f'  LLM on {page_type_of(page.url)}: {understanding.purpose[:110]}',
+                text=f'{page_type_of(page.url)}: {understanding.purpose[:110]}',
+            )
             self.memory.remember_page_meaning(page.url, understanding.purpose)
             proposed, avoid = understanding.flows, understanding.avoid
         self._add_flows(page, proposed, avoid)
@@ -312,7 +370,12 @@ class Explorer:
         for flow in proposed:
             if not any(step['component'] in avoid for step in flow.steps):
                 self._add_flow(page, flow, 'llm')
-        for flow in structural_flows([c for c in page.controls if component_id(c) not in avoid], page.url, self.memory, bool(self.test_password) or bool(self.site_profile and self.site_profile.credentials)):
+        for flow in structural_flows(
+            [c for c in page.controls if component_id(c) not in avoid],
+            page.url,
+            self.memory,
+            bool(self.test_password) or bool(self.site_profile and self.site_profile.credentials),
+        ):
             self._add_flow(page, flow, 'structure')
 
     def _add_flow(self, page: PageView, flow: ProposedFlow, source: str) -> None:
@@ -326,7 +389,10 @@ class Explorer:
         """Planned at the start, while the session is fresh. A confirm run gets what produces its need queued just before it."""
         queue: list[tuple[str, LearnedFlow]] = []
         flows = self.memory.flows()
-        for kind, flow in self.memory.experiments.plan(self.facts):
+        # A visit sent to one page checks only what is on that page (and what a check there needs first): checks elsewhere would
+        # take the budget the page was given, and wait for a visit of their own
+        sent_to = page_type_of(self.start_url) if urlsplit(self.start_url).path.strip('/') else None
+        for kind, flow in [planned for planned in self.memory.experiments.plan(self.facts) if sent_to is None or planned[1].page == sent_to]:
             if kind == CONFIRM:
                 for fact in self.memory.state.missing_for(flow.id, self.facts):
                     producer = self.memory.state.producer_for(fact, flows)
@@ -336,14 +402,21 @@ class Explorer:
         # Then one journey end to end, the one run least recently
         self.journey, self.journey_verdicts = self.memory.journeys.next_to_run(), []
         by_id = {f.id: f for f in flows}
+        # A visit sent to one page is about that page: a journey elsewhere would take its budget, so only one through it runs
+        if self.journey is not None and sent_to and all(by_id[step].page != sent_to for step in self.journey.steps if step in by_id):
+            self.journey = None
         if self.journey is not None:
-            say('journey', f'  Journey planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)', text=f'planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)')
+            say(
+                'journey',
+                f'  Journey planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)',
+                text=f'planned: {self.journey.goal[:90]} ({len(self.journey.steps)} steps)',
+            )
             steps = [by_id[step] for step in self.journey.steps if step in by_id]
             # An experiment that runs the same flows in the same order, like confirming sign-in needs an account, is the journey:
             # run once, it counts for both, so a visit doesn't spend its steps repeating them
-            if steps and [f.id for _, f in queue[-len(steps):]] == [f.id for f in steps]:
-                self.journey_also = {f.id: kind for kind, f in queue[-len(steps):] if kind != 'setup'}
-                del queue[-len(steps):]
+            if steps and [f.id for _, f in queue[-len(steps) :]] == [f.id for f in steps]:
+                self.journey_also = {f.id: kind for kind, f in queue[-len(steps) :] if kind != 'setup'}
+                del queue[-len(steps) :]
             queue += [(JOURNEY, f) for f in steps]
         return queue
 
@@ -373,8 +446,16 @@ class Explorer:
         # was never used properly waits, as in the decider
         flows = self.memory.flows()
         by_id = {f.id: f for f in flows}
-        due = next((flow_id for flow_id, changes in self.failed_at.items() if self.session_changes > max(changes, 0) and flow_id not in self.retried
-                    and (flow_id not in by_id or (normal_ran_first(by_id[flow_id], flows) and not is_cell_probe(self.memory, by_id[flow_id])))), None)
+        due = next(
+            (
+                flow_id
+                for flow_id, changes in self.failed_at.items()
+                if self.session_changes > max(changes, 0)
+                and flow_id not in self.retried
+                and (flow_id not in by_id or (normal_ran_first(by_id[flow_id], flows) and not is_cell_probe(self.memory, by_id[flow_id])))
+            ),
+            None,
+        )
         if due is None:
             return None
         self.retries_left -= 1
@@ -413,5 +494,11 @@ class Explorer:
         A field that still holds a value the site accepted keeps it: the proposal may be about another field's message."""
         for step in steps:
             field = step.get('component')
-            if field and step.get('value') and not step.get('action') and step['value'] not in self._refused_in(field) and not self.memory.recall_answer(FIELD_VALUE + field):
+            if (
+                field
+                and step.get('value')
+                and not step.get('action')
+                and step['value'] not in self._refused_in(field)
+                and not self.memory.recall_answer(FIELD_VALUE + field)
+            ):
                 self.memory.remember_answer(FIELD_VALUE + field, step['value'])

@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import re
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,7 @@ from qa_agents.learning_agent.understanding.site_state import SIGNED_IN
 WORKFLOW, FEATURE, VALIDATION, ACCESS, DATA, API, COMPONENT, BEHAVIOUR, PAGE = (
     'workflow', 'feature', 'validation', 'access', 'data', 'api', 'component', 'behaviour', 'page')
 CONFIRMABLE, REVIEW = 'confirmable', 'review'
+Weight = Literal['confirmable', 'review']
 MAX_CALLERS_OF_A_FEATURE = 3  # controls or page loads calling one endpoint; more is the site's background, like analytics
 
 
@@ -87,17 +89,33 @@ class _Knowledge:
         self.outcome = {_flow_of(c['subject']): c for c in self.claims if c['type'] == 'flow_outcome'}
         self.purposes = {p['route']: p.get('purpose') or '' for p in package.pages()}
         self.urls = {r['route']: r['url'] for r in package.read('structure/routes.json') if r.get('url')}
+        self.data_flow = package.read('application_data/data_flow.json') if 'application_data/data_flow.json' in package.manifest.get('files', []) else []
         # A package exported before operations were modelled has none: its cases are the replayed ones only
         self.operations = package.read('behaviour/operations.json') if 'behaviour/operations.json' in package.manifest.get('files', []) else []
         # A form that worked once and then met what it made before (409 for the same email) still works: its last verdict says less
         self.worked = {o['flow'] for o in package.read('evidence/observations.json') if o['verdict'] == 'worked'}
+        # Flows whose answer, when they worked, repeated what was typed, like "Booked for 2026-12-15": it must still
+        self.echoes = {o['flow'] for o in package.read('evidence/observations.json') if o['verdict'] == 'worked' and echoed(o)}
 
     def setup_for(self, flow_id: str) -> list[str]:
-        """What a flow needs run before it: the steps before it in the shortest journey holding it."""
+        """What a flow needs run before it: the steps before it in the shortest journey holding it. Or, where its page's
+        address carries what another page's form was given (a confirm page at ?email=the address just signed up with), that
+        form, run again: the old address leads to an account already confirmed, a one-time link already used."""
         holding = sorted((j['steps'] for j in self.journeys if flow_id in j['steps']), key=len)
-        return holding[0][:holding[0].index(flow_id)] if holding else []
+        if holding:
+            return holding[0][:holding[0].index(flow_id)]
+        page = self.page(flow_id)
+        if not urlsplit(self.urls.get(page, '')).query:
+            return []
+        for row in self.data_flow:
+            if row['to_page'] == page and row['from_page'] != page:
+                maker = next((f['id'] for f in self.flows.values() if f['page'] == row['from_page'] and f['intent'] == 'normal'
+                              and f['id'] in self.worked and row['field'] in {s.get('component') for s in f.get('steps') or []}), None)
+                if maker is not None:
+                    return [maker]
+        return []
 
-    def weight_of(self, flow_id: str) -> str:
+    def weight_of(self, flow_id: str) -> Weight:
         claim = self.outcome.get(flow_id)
         return CONFIRMABLE if claim and claim['status'] == OBSERVED else REVIEW
 
@@ -123,14 +141,28 @@ def _workflows(k: _Knowledge) -> list[TestCase]:
     return cases
 
 
+ECHO_LENGTH = 4  # shorter values turn up in an answer by chance
+
+
+def echoed(observation: dict) -> list[str]:
+    """The values typed that the site's answer repeated, beyond the server's status line: "Shipping to Paris" for Paris."""
+    said = ' '.join(line for line in observation.get('reply') or [] if not line.startswith('The server answered')).lower()
+    return [str(v) for v in (observation.get('typed') or {}).values() if len(str(v)) >= ECHO_LENGTH and str(v) != '***' and str(v).lower() in said]
+
+
 def _features(k: _Knowledge) -> list[TestCase]:
     """Each normal flow that worked, run again after what it needs."""
     cases = []
     for flow in k.flows.values():
         if flow['intent'] == 'normal' and flow['verdict'] == 'worked':
             cases.append(TestCase(kind=FEATURE, title=f"Works: {flow['goal']}", flows=[*k.setup_for(flow['id']), flow['id']],
-                                  oracle={'last_worked': True}, expected=f"{flow['goal']} works, as it did before",
-                                  evidence=[k.outcome[flow['id']]['id']] if flow['id'] in k.outcome else [], weight=k.weight_of(flow['id']),
+                                  oracle={'last_worked': True, **({'echoes': True} if flow['id'] in k.echoes else {}),
+                                          # Moving items by hand, then saving, must survive a reload, as a person comes back to it
+                                          **({'order_kept': True} if any(s.get('action') == 'drag' for s in flow['steps']) else {})},
+                                  expected=f"{flow['goal']} works, as it did before" + (', and its answer repeats what was entered' if flow['id'] in k.echoes else ''),
+                                  evidence=[k.outcome[flow['id']]['id']] if flow['id'] in k.outcome else [],
+                                  # An answer seen repeating what was entered is itself observed, so leaving it out is no guess
+                                  weight=CONFIRMABLE if flow['id'] in k.echoes else k.weight_of(flow['id']),
                                   pages=[flow['page']]))
     return cases
 
@@ -380,20 +412,20 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
         step = lambda f, value='': {'component': f['component'], 'name': f['name'], 'value': value}
 
         def plan(goal: str, steps: list[dict[str, Any]], outcome: str) -> dict[str, Any]:
-            steps = [*steps, button]
-            return {'id': flow_id_of(op['url'], steps), 'url': op['url'], 'goal': goal, 'steps': steps, 'intent': 'negative',
+            steps = [*steps, button]  # noqa: B023 - called within this iteration
+            return {'id': flow_id_of(op['url'], steps), 'url': op['url'], 'goal': goal, 'steps': steps, 'intent': 'negative',  # noqa: B023 - called within this iteration
                     'outcome': outcome, 'expect': 'shows_message'}
 
         def check(technique: str, goal: str, steps: list[dict[str, Any]], expected: str, field: dict[str, Any], refused: bool = True,
-                  weight: str = CONFIRMABLE) -> None:
+                  weight: Weight = CONFIRMABLE) -> None:
             designed = plan(goal, steps, 'error' if refused else 'success')
             if designed['id'] in covered:
                 return
-            cases.append(TestCase(kind=VALIDATION, technique=technique, title=f"{technique.title()}: {goal}", flows=[designed['id']],
+            cases.append(TestCase(kind=VALIDATION, technique=technique, title=f"{technique.title()}: {goal}", flows=[designed['id']],  # noqa: B023 - called within this iteration
                                   oracle={'refused': True} if refused else {'last_worked': True}, expected=expected,
-                                  evidence=[f"operation:{op['id']}", f"field:{field['component']}"], weight=weight, pages=[op['page']], plans=[designed]))
+                                  evidence=[f"operation:{op['id']}", f"field:{field['component']}"], weight=weight, pages=[op['page']], plans=[designed]))  # noqa: B023 - called within this iteration
 
-        others = lambda field: [step(f) for f in fields if f is not field]
+        others = lambda field: [step(f) for f in fields if f is not field]  # noqa: B023 - called within this iteration
         sent = _best_normal(k, op)
         for field in fields:
             name = field['name']
@@ -414,14 +446,14 @@ def _designed(k: _Knowledge, covered: set[str]) -> list[TestCase]:
                 check('format', f'Enter {wrong!r} in {name} and use {op["name"]}', [*others(field), step(field, wrong)],
                       f"Refused: {wrong!r} is not what {name} takes, by {_source(field, 'pattern' if field.get('pattern') else 'type')}", field)
             text = field['type'] in PLAIN_TEXT
-            limits = {rule: value for rule, value in field['rules']}
-            shortest = field.get('minlength') or limits.get('min_length')
-            longest = field.get('maxlength') or limits.get('max_length')
-            if text and str(shortest or '').isdigit() and int(shortest) > 1:
+            limits = dict(field['rules'])
+            shortest = str(field.get('minlength') or limits.get('min_length') or '')
+            longest = str(field.get('maxlength') or limits.get('max_length') or '')
+            if text and shortest.isdigit() and int(shortest) > 1:
                 n = int(shortest)
                 check('boundary', f'Enter {n - 1} characters in {name} (fewest {n}) and use {op["name"]}', [*others(field), step(field, 'a' * (n - 1))],
                       f'Refused: {name} takes at least {n} characters, by {_source(field, "minlength")}', field)
-            if text and str(longest or '').isdigit():
+            if text and longest.isdigit():
                 n = int(longest)
                 if field.get('maxlength') is None:  # HTML's maxlength stops typing at n, so one more is testable only where the site says it
                     check('boundary', f'Enter {n + 1} characters in {name} (most {n}) and use {op["name"]}', [*others(field), step(field, 'a' * (n + 1))],
@@ -562,7 +594,8 @@ def build_cases(package: KnowledgePackage, feature: str | None = None, requireme
     validation = _validation(k)
     covered = {c.flows[-1] for c in validation}
     access = _access(k)
-    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *access, *_signed_out(k, access), *_data(k), *_api(k, (requirements or {}).get('api')), *_components(k), *_behaviour(k), *_pages(k)]
+    cases = [*_workflows(k), *_features(k), *validation, *_designed(k, covered), *access, *_signed_out(k, access), *_data(k),
+             *_api(k, (requirements or {}).get('api')), *_components(k), *_behaviour(k), *_pages(k)]
     words = [w for w in re.findall(r'\w+', (feature or '').lower()) if len(w) > 2]
     if words:
         cases = [c for c in cases if _mentions(c, k, words)]
@@ -576,11 +609,3 @@ def build_cases(package: KnowledgePackage, feature: str | None = None, requireme
     return sorted(unique, key=lambda c: (c.weight != CONFIRMABLE, order.index(c.kind)))
 
 
-def cases_to_markdown(cases: list[TestCase], package: KnowledgePackage) -> str:
-    goals = {f['id']: f['goal'] for f in package.read('behaviour/flows.json')}
-    lines = [f"# Test cases for {package.manifest['website']}", '', f'{len(cases)} cases from knowledge version {package.manifest["knowledge_version"]}.', '',
-             '| Case | Kind | Can confirm a bug | Steps | Expected |', '| :--- | :--- | :--- | :--- | :--- |']
-    for case in cases:
-        steps = ' → '.join(goals.get(f, f)[:40] for f in case.flows)
-        lines.append(f"| {case.title[:70]} | {case.kind} | {'yes' if case.weight == CONFIRMABLE else 'review only'} | {steps} | {case.expected[:90]} |")
-    return '\n'.join(lines) + '\n'

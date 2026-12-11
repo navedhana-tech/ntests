@@ -7,7 +7,6 @@ import re
 from enum import Enum
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
-from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -182,9 +181,9 @@ class CanonicalStateIdentityBuilder:
                 semantic_texts.append(st[:50])
 
         ui_ctx = UIContext(
-            active_dialogs=sorted(list(set(dialogs))),
-            expanded_elements=sorted(list(set(expanded))),
-            active_tabs=sorted(list(set(active_tabs))),
+            active_dialogs=sorted(set(dialogs)),
+            expanded_elements=sorted(set(expanded)),
+            active_tabs=sorted(set(active_tabs)),
         )
         ctx_hash = ui_ctx.compute_hash()
 

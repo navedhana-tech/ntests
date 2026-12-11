@@ -1,6 +1,6 @@
 """The agents the app can run. Three are built in, the agents of this repository's `agents/` folder, run through their `qa`
-command line: the site learner (`qa learn`), the functional tester (`qa test`) and the Playwright tests (`qa export-tests`,
-`qa repair-tests`). Any other agent describes itself in an `agent.json` in a folder under `<data folder>/agents`, so adding
+command line: the site learner (`qa learn`), the functional tester (`qa test`), the API tester (`qa test-api`) and the Playwright
+tests (`qa export-tests`, `qa repair-tests`). Any other agent describes itself in an `agent.json` in a folder under `<data folder>/agents`, so adding
 one means adding a folder, not changing the app."""
 
 from __future__ import annotations
@@ -14,7 +14,10 @@ from typing import Any
 from ntests import health, paths
 from ntests.models import LEARNER, Check, Settings
 
-TESTER, PLAYWRIGHT, MANIFEST = 'functional', 'playwright', 'agent.json'
+TESTER, API_TESTER, PLAYWRIGHT, MANIFEST = 'functional', 'api', 'playwright', 'agent.json'
+# The specialists: each fills its open role, runs `qa audit --only KIND` on the screens the learner knows, and takes that kind
+SPECIALISTS = {'accessibility': 'Accessibility auditor', 'speed': 'Performance analyst', 'visual': 'Visual reviewer', 'security': 'Security reviewer',
+               'compatibility': 'Compatibility tester', 'mobile': 'Mobile web tester', 'localization': 'Localization tester'}
 
 
 @dataclass
@@ -67,11 +70,11 @@ FORMS = _option('allowForms', 'Submit forms', 'bool', False, 'Only for a site yo
 HIDE = _option('headless', 'Hide the browser', 'bool', True)
 
 
-def _builtin(id, name, description, command, options, kinds) -> Agent:
+def _builtin(id, name, description, command, options, kinds, platforms=('web',), role='') -> Agent:
     # Shown on the Agents page; the runner builds the real command line (runner.builtin_command)
     return Agent(id, name, ['{python}', '-m', 'qa_agents.cli', command, '{project}', '--url', '{url}', '--json'], description,
                  options=options, needs=['python', 'llm', 'browser'], protocol=replace(PROTOCOL), builtin=True, enabled=True,
-                 platforms=['web'], kinds=kinds)
+                 platforms=list(platforms), kinds=kinds, role=role)
 
 
 def _builtins() -> list[Agent]:
@@ -89,18 +92,51 @@ def _builtins() -> list[Agent]:
                  'each failure in a clean one to confirm the bug.', 'test', [
                      _option('feature', 'Feature', 'text', '', 'Only this feature, in your words: "sign in", "checkout". Empty tests everything known'),
                      _option('learnFirst', 'Learn first', 'bool', False, 'Learn the site before testing it'),
+                     _option('smoke', 'Smoke suite only', 'bool', False, 'Only the main journeys seen working, at most 15 cases: minutes, not hours'),
                      _option('confirm', 'Confirm bugs', 'bool', True, 'Re-run each failure in a clean browser before calling it a bug'),
                      replace(HIDE), replace(FORMS)], ['functional']),
+        _builtin(API_TESTER, 'API tester', "Tests the site's API straight on the server: each endpoint's answer against what was learned (or an "
+                 'OpenAPI file), sign-in, required fields, wrong types, limits and read-back, and no server errors or stack traces.', 'test-api', [
+                     _option('openapi', 'OpenAPI file', 'text', '', 'A path to the API description, if there is one. Empty uses what was learned'),
+                     _option('confirm', 'Confirm bugs', 'bool', True, 'Re-run each failure in a clean session before calling it a bug'),
+                     replace(FORMS)], ['api'], ('web', 'api'), 'API tester'),
         _builtin(PLAYWRIGHT, 'Playwright tests', 'Writes the flows that worked as Playwright tests that run without a model, and repairs '
                  'them: a test whose control moved is replayed by the learner, a changed result is reported as a likely bug.', 'repair-tests', [
                      _option('repair', 'Run and repair', 'bool', True, 'Run the tests and repair those whose controls moved. Off only writes them'),
                      _option('actions', 'Actions for the repair visit', 'int', 40, 'Most actions while the learner replays the broken flows'),
                      replace(HIDE), replace(FORMS)], ['automation']),
+        _builtin('accessibility', 'Accessibility auditor', 'Checks every screen the learner knows against WCAG 2.2 A and AA: labels, names, '
+                 'contrast, language, landmarks, a visible focus, and what the keyboard alone cannot do. A critical failure on a P0 screen '
+                 'stops the release.', 'audit', [replace(HIDE)], ['accessibility'], role=SPECIALISTS['accessibility']),
+        _builtin('speed', 'Performance analyst', "Measures each screen's Core Web Vitals (LCP, CLS, INP, TTFB) and weight against the "
+                 "budgets, Google's good lines by default, and on a test environment a light load of a few users at once.", 'audit', [
+                     replace(HIDE), _option('loadUsers', 'Users at once for the load', 'int', 0,
+                                            '0 runs no load. 10 to 50 users read the pages at once, on a test environment only')],
+                 ['speed'], role=SPECIALISTS['speed']),
+        _builtin('visual', 'Visual reviewer', 'Compares each screen at desktop and mobile size with its approved picture, with times, '
+                 'ads and the agent pointer masked. A changed screen waits for your approval.', 'audit', [replace(HIDE)], ['visual'],
+                 role=SPECIALISTS['visual']),
+        _builtin('security', 'Security reviewer', 'Reads what each screen shows a visitor: security headers, cookie flags, mixed content, '
+                 'keys in pages and scripts, stack traces, folder listings. Probes for IDOR and injection only on a test environment, '
+                 'when allowed.', 'audit', [replace(HIDE), _option('allowProbes', 'Allow security probes', 'bool', False,
+                                                                     'IDOR, reflected input and SQL error probes, reads only, on a test environment only')],
+                 ['security'], role=SPECIALISTS['security']),
+        _builtin('compatibility', 'Compatibility tester', 'Repeats the flows that worked in Chrome, Edge, Firefox and Safari (WebKit), step '
+                 'by step. A flow that works in one and not another is that browser\'s bug.', 'audit', [replace(HIDE),
+                     _option('browsers', 'Browsers', 'text', 'chrome,msedge,firefox,webkit', 'The one the flows passed in first')],
+                 ['compatibility'], role=SPECIALISTS['compatibility']),
+        _builtin('mobile', 'Mobile web tester', 'Looks at every screen on a phone and a tablet: sideways scrolling, targets too small to '
+                 'tap, text too small to read, fixed bars over the content, a page not sized for the screen.', 'audit', [replace(HIDE)],
+                 ['mobile'], role=SPECIALISTS['mobile']),
+        _builtin('localization', 'Localization tester', 'Compares every screen in German, Arabic and Japanese with the first language: '
+                 'text left untranslated or cut off, right to left not mirrored, dates and numbers written another way.', 'audit', [
+                     replace(HIDE), _option('locales', 'Languages', 'text', 'de-DE,ar-SA,ja-JP', 'Locales to compare with the first')],
+                 ['localization'], role=SPECIALISTS['localization']),
     ]
 
 
 def is_builtin(id: str) -> bool:
-    return id in (LEARNER, TESTER, PLAYWRIGHT)
+    return id in (LEARNER, TESTER, API_TESTER, PLAYWRIGHT, *SPECIALISTS)
 
 
 def _read_manifest(folder: Path) -> Agent:

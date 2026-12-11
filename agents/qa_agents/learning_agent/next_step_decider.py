@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from browser_use.agent.views import ActionLoopDetector, compute_action_hash
 from qa_agents.knowledge.memory_graph import page_type_of
@@ -37,14 +38,15 @@ def normal_ran_first(flow: LearnedFlow, flows: list[LearnedFlow]) -> bool:
     if flow.intent != 'negative' or not flow.steps:
         return True
     target = flow.steps[-1].get('component')
-    normal = [f for f in flows if f.intent == 'normal' and f.steps and f.steps[-1].get('component') == target]
+    # On the same page: a button known by its id, like #save, may send another form on each page it is on
+    normal = [f for f in flows if f.intent == 'normal' and f.steps and f.steps[-1].get('component') == target and f.page == flow.page]
     return not normal or any(f.times_done for f in normal)
 
 
 def _negative_may_run(flow: LearnedFlow, flows: list[LearnedFlow], run: int) -> bool:
     """Breaking a form on purpose comes after using it properly, as a QA would, and only a little of it each run."""
     target = flow.steps[-1].get('component')
-    same_target = [f for f in flows if f.steps and f.steps[-1].get('component') == target and len(f.steps) + len(flow.steps) > 2]
+    same_target = [f for f in flows if f.steps and f.steps[-1].get('component') == target and f.page == flow.page and len(f.steps) + len(flow.steps) > 2]
     if flow.intent != 'negative':
         # Several flows that all end on one button mostly repeat each other, and other features are waiting
         return sum(f.intent == 'normal' and f.last_run == run and f.status == DONE for f in same_target) < MAX_NORMAL_FLOWS_PER_TARGET_PER_RUN
@@ -84,7 +86,7 @@ def knowledge_gain(memory: LearningMemory, all_flows: list[LearnedFlow]) -> Any:
     done = [f for f in all_flows if f.times_done]
     used = {step.get('component') for f in done for step in f.steps}
     kinds = memory.widgets.kinds_of(all_flows)
-    explored = {kinds.get(step.get('component')) for f in done for step in f.steps}
+    explored = {kinds.get(step.get('component') or '') for f in done for step in f.steps}
     sent = {f.steps[-1].get('component') for f in done if f.intent == 'normal' and f.steps}
     opened = {f.steps[0].get('component') for f in done if len(f.steps) == 1}
     area = area_of({f.page for f in all_flows})
@@ -97,7 +99,7 @@ def knowledge_gain(memory: LearningMemory, all_flows: list[LearnedFlow]) -> Any:
         # A refusal check is new until run, as its controls were often used by the normal flow already
         if flow.intent == 'negative' or any(step.get('component') not in used for step in flow.steps):
             points += GAIN_NEW_CONTROL
-        if any(kinds.get(step.get('component')) not in explored for step in flow.steps):
+        if any(kinds.get(step.get('component') or '') not in explored for step in flow.steps):
             points += GAIN_NEW_KIND
         # Being what the site exists for, or breaking a form already sent, adds only to a flow that teaches something new:
         # an important flow made of controls already used, like a 2nd way to open one product, still waits
@@ -120,8 +122,9 @@ def _props(memory: LearningMemory, step: dict[str, Any]) -> dict[str, Any]:
 
 
 def is_cell_probe(memory: LearningMemory, flow: LearnedFlow) -> bool:
-    """A click on a table cell that is no link or button: it rarely does anything."""
-    if len(flow.steps) != 1:
+    """A click on a table cell that is no link or button: it rarely does anything. A right click on a row that says it has a
+    menu is no such probe: it opens the menu."""
+    if len(flow.steps) != 1 or flow.steps[0].get('action'):
         return False
     props = _props(memory, flow.steps[0])
     return str(props.get('tag') or '').lower() in CELL_TAGS or str(props.get('role') or '').lower() in CELL_ROLES
@@ -159,9 +162,11 @@ def _check_of(flow: LearnedFlow) -> tuple:
     """What a flow checks. A normal flow that sends a form is the form and its fields: the agent picks the values itself, so the
     LLM's three ways of signing in are one check once one got through. A negative one is also its values, as each wrong value
     is its own check."""
+    # How a control is used is part of the check: dragging an item or opening its menu with a right click is not clicking it
+    how = tuple(sorted({str(step.get('action')) for step in flow.steps if step.get('action')}))
     if flow.intent == 'normal' and len(flow.steps) > 1:
-        return ('form', flow.steps[-1].get('component'), tuple(sorted(str(step.get('component')) for step in flow.steps)))
-    return tuple((step.get('component'), step.get('value') or '') for step in flow.steps)
+        return ('form', flow.steps[-1].get('component'), tuple(sorted(str(step.get('component')) for step in flow.steps)), how)
+    return tuple((step.get('component'), step.get('value') or '', step.get('action') or '') for step in flow.steps)
 
 
 def times_done(loops: ActionLoopDetector | None, flow: LearnedFlow) -> int:
@@ -177,9 +182,10 @@ class NextStep:
 
 
 def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, Any]], urls_tried: set[str], pages_asked_this_run: set[str], facts: set[str] | None = None,
-                     loops: ActionLoopDetector | None = None, focus: set[str] | None = None) -> NextStep:
+                     loops: ActionLoopDetector | None = None, focus: set[str] | None = None, start: str = '') -> NextStep:
     """`focus` is the words of what a person hinted mid-run (hints.py): flows and pages naming them come right after what a
-    person asked through triage."""
+    person asked through triage. `start` is the address the visit was sent to: one sent to a page of its own, not the site's
+    home, is about that page, so what is on it comes before the rest of the site, as a person sent to a page uses it first."""
     new_controls = memory.controls_not_understood(controls)
     here = page_type_of(url)
     if memory.page_meaning(url) is None or (memory.needs_rethinking(url) and here not in pages_asked_this_run):
@@ -212,8 +218,6 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     # The whole site comes first: a page nobody has seen could matter more than anything on this one
     # Probably another copy of a template already understood, like the 5th category page: opened only when nothing else is left
     unopened.sort(key=lambda g: memory.templates.likely_known(g['url']))
-    if unopened:
-        return NextStep(OPEN_PAGE, url=unopened[0]['url'])
 
     all_flows = memory.flows()
     not_this_run = [f for f in all_flows if f.status == TODO and f.last_run < memory.run and not memory.only_reopens_known_pages(f) and _negative_may_run(f, all_flows, memory.run)]
@@ -229,7 +233,18 @@ def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, 
     clicked_cells = {template_of.get(f.page, f.page) for f in all_flows if f.times_done and is_cell_probe(memory, f)}
     not_this_run = [f for f in not_this_run if not (is_cell_probe(memory, f) and template_of.get(f.page, f.page) in clicked_cells)]
     gain, tier = knowledge_gain(memory, all_flows), priority(memory, all_flows, facts)
-    not_this_run.sort(key=lambda f: (-tier(f), -gain(f), -f.importance, tried[template_of.get(f.page, f.page)], f.page != here))
+    # An area where nothing was tried comes first (gain); then what is on the page in front, as a person finishes the page they
+    # are on before going elsewhere: opening another page costs a step
+    sent_to = page_type_of(start) if urlsplit(start).path.strip('/') else None
+    not_this_run.sort(key=lambda f: (f.page != sent_to, -tier(f), -gain(f), f.page != here, -f.importance, tried[template_of.get(f.page, f.page)]))
+    # With nothing new on the page it was sent to, the visit uses what is known there once before going elsewhere: what that
+    # leads to, like the code page after a sign-in reached on an earlier visit's last step, may never have been read
+    if sent_to and not (not_this_run and not_this_run[0].page == sent_to):
+        known_here = [f for f in all_flows if f.page == sent_to and f.status == DONE and f.intent == 'normal' and f.last_run < memory.run]
+        if known_here:
+            return NextStep(RUN_FLOW, flow=_needs_first(max(known_here, key=lambda f: f.importance), all_flows, memory, facts))
+    if unopened and not (not_this_run and not_this_run[0].page == sent_to):
+        return NextStep(OPEN_PAGE, url=unopened[0]['url'])
     if not_this_run:
         return NextStep(RUN_FLOW, flow=_needs_first(not_this_run[0], all_flows, memory, facts))
 

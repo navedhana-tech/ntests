@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from ntests import Error, api, paths
+from ntests import Error, __version__, api, paths
 from ntests.models import Run
 from ntests.runner import Ended
 from ntests.server import Backend, new_token
@@ -34,8 +34,8 @@ def test_commands_answer_json_and_refuse_what_is_wrong(home):
     settings = api.dispatch('get_settings', {})
     settings['defaultVisits'] = 4
     assert api.dispatch('save_settings', {'settings': settings})['defaultVisits'] == 4
-    assert api.dispatch('about', {})['version'] == '0.1.0'
-    assert [a['id'] for a in api.dispatch('list_agents', {'quick': True})][:3] == ['learning', 'functional', 'playwright']
+    assert api.dispatch('about', {})['version'] == __version__
+    assert [a['id'] for a in api.dispatch('list_agents', {'quick': True})][:4] == ['learning', 'functional', 'api', 'playwright']
     assert 'learning' in api.dispatch('set_agent_enabled', {'id': 'learning', 'enabled': False})[0]['id']
     assert api.dispatch('get_settings', {})['disabledAgents'] == ['learning']
 
@@ -99,6 +99,29 @@ def test_a_login_is_kept_in_the_keychain_and_only_its_keyword_in_the_project(hom
         assert api.dispatch('remove_login', {'projectId': shop['id'], 'keyword': 'password'})['logins'] == []
 
 
+def test_a_test_inbox_and_an_authenticator_secret_reach_the_agents_but_only_their_presence_the_screens(home):
+    from ntests import runner
+    from ntests.store import Store
+    shop = _project()
+    try:
+        saved = api.dispatch('save_test_data', {'projectId': shop['id'], 'imapHost': 'imap.mail.test', 'imapUser': 'qa@shop.test',
+                                                'imapPassword': 'inbox-pass', 'totpSecret': 'jbsw y3dp ehpk 3pxp'})
+        assert saved == {'imapHost': 'imap.mail.test', 'imapUser': 'qa@shop.test', 'imapPort': 993, 'hasImapPassword': True, 'hasTotpSecret': True}
+        assert 'inbox-pass' not in json.dumps(saved) and 'JBSW' not in json.dumps(saved)
+        store = Store.open_default()
+        try:
+            env = runner.test_data_env(store, store.project(shop['id']))
+        finally:
+            store.close()
+        assert env == {'NTESTS_IMAP_HOST': 'imap.mail.test', 'NTESTS_IMAP_USER': 'qa@shop.test', 'NTESTS_IMAP_PORT': '993',
+                       'NTESTS_IMAP_PASSWORD': 'inbox-pass', 'NTESTS_TOTP_SECRET': 'JBSWY3DPEHPK3PXP'}
+        with pytest.raises(Error):
+            api.dispatch('save_test_data', {'projectId': shop['id'], 'totpSecret': 'not base32!'})
+        assert api.dispatch('save_test_data', {'projectId': shop['id'], 'totpSecret': ''})['hasTotpSecret'] is False
+    finally:
+        api.dispatch('save_test_data', {'projectId': shop['id'], 'imapPassword': '', 'totpSecret': ''})
+
+
 def test_tokens_are_random():
     assert len(new_token()) == 32 and new_token() != new_token()
 
@@ -124,7 +147,7 @@ def test_the_server_answers_only_with_its_token_from_an_allowed_origin_and_serve
         token = {'X-Ntests': backend.token}
         assert _ask(backend, 'POST', '/api/about', {})[0] == 401
         status, _, body = _ask(backend, 'POST', '/api/about', {}, token)
-        assert status == 200 and json.loads(body)['ok']['version'] == '0.1.0'
+        assert status == 200 and json.loads(body)['ok']['version'] == __version__
         status, _, body = _ask(backend, 'POST', '/api/get_project', {'id': 'nope'}, token)
         assert status == 404 and json.loads(body)['error']['code'] == 'not_found'
         assert _ask(backend, 'POST', '/api/about', {}, {**token, 'Origin': 'https://evil.test'})[0] == 403
@@ -135,7 +158,7 @@ def test_the_server_answers_only_with_its_token_from_an_allowed_origin_and_serve
         status, headers, body = _ask(backend, 'GET', '/assets/app.js')
         assert status == 200 and headers['Content-Type'] == 'text/javascript' and body == b'console.log(1)'
         assert b'<title>ntests</title>' in _ask(backend, 'GET', '/projects/p1')[2], "the app's own routes get its page"
-        assert b'no' != _ask(backend, 'GET', '/../secret.txt')[2] and b'<title>' in _ask(backend, 'GET', '/%2e%2e/secret.txt')[2]
+        assert _ask(backend, 'GET', '/../secret.txt')[2] != b'no' and b'<title>' in _ask(backend, 'GET', '/%2e%2e/secret.txt')[2]
 
         # Run updates reach a page listening on the event stream
         connection = http.client.HTTPConnection('127.0.0.1', backend.port, timeout=10)
