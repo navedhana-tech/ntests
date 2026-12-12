@@ -7,10 +7,9 @@ import asyncio
 
 import pytest
 
-from browser_use.browser import BrowserProfile, BrowserSession
-from qa_agents.drivers.web import WebDriver
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
+from qa_agents.tests.web_drivers import DRIVERS, close_browser, current_page, driver_on, open_browser
 
 NOTE = "document.body.dataset.done = (document.body.dataset.done || '') + "
 
@@ -33,15 +32,15 @@ class _AskingSite(_Site):
         return _page('Nothing', '', ''), None
 
 
-@pytest.fixture(scope='module')
-def done():
+@pytest.fixture(scope='module', params=DRIVERS)
+def done(request):
+    kind = request.param
     async def look():
         site = RunningSite(_AskingSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             page = await actions.read_page()
             named = lambda name: next(c for c in page.controls if name in (c.get('ax_name') or '') or name in (c.get('text_content') or ''))
@@ -52,10 +51,10 @@ def done():
             results['double'] = await actions.perform('double_click', named('Double click to edit'), '', page.url)
             results['right'] = await actions.perform('right_click', named('Right click for options'), '', page.url)
             await asyncio.sleep(0.3)
-            browser_page = await session.get_current_page()
+            browser_page = await current_page(actions)
             return results, (await browser_page.evaluate("() => document.body.dataset.done || ''")).split(), actions.dialogs
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     return asyncio.run(look())
@@ -90,7 +89,8 @@ class _TableSite(_Site):
         return _page('Nothing', '', ''), None
 
 
-def test_the_edit_in_one_rows_is_used_when_a_step_names_the_row():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_the_edit_in_one_rows_is_used_when_a_step_names_the_row(kind):
     """Edit on every row is one component, as it does the same everywhere; a step naming a record gets that record's Edit."""
     from qa_agents.knowledge.memory_graph import component_id
     from qa_agents.learning_agent.control_locators import find_control
@@ -98,19 +98,18 @@ def test_the_edit_in_one_rows_is_used_when_a_step_names_the_row():
     async def look():
         site = RunningSite(_TableSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             page = await actions.read_page()
             edits = [c for c in page.controls if c.get('ax_name') == 'Edit' and c.get('tag_name') == 'button']
             chosen, _ = find_control(component_id(edits[0]), [], page.controls, row='Bob')
             await actions.use_control(chosen, '', page.url)
-            browser_page = await session.get_current_page()
+            browser_page = await current_page(actions)
             return edits, chosen, await browser_page.evaluate("() => document.body.dataset.done || ''")
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     edits, chosen, marks = asyncio.run(look())

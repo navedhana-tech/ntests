@@ -6,8 +6,6 @@ import asyncio
 
 import pytest
 
-from browser_use.browser import BrowserProfile, BrowserSession
-from qa_agents.drivers.web import WebDriver
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.learning_agent import LearningAgent
 from qa_agents.learning_agent.learning_memory import LearningMemory
@@ -22,24 +20,25 @@ from qa_agents.learning_agent.tests.hidden_elements_site import (
     HiddenElementsSite,
 )
 from qa_agents.learning_agent.tests.sector_sites import BankSite, NewsSite, PortalSite, RunningSite, _page, _Site
+from qa_agents.tests.web_drivers import DRIVERS, close_browser, current_page, driver_on, open_browser
 
 
-@pytest.fixture(scope='module')
-def seen():
+@pytest.fixture(scope='module', params=DRIVERS)
+def seen(request):
+    kind = request.param
     async def look():
         site = HiddenElementsSite()
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = WebDriver(session, gate)
+            actions = driver_on(session, gate)
             await actions.open_url(url)
             await actions.load_whole_page()
             page = await actions.read_page()
             far = next(c for c in page.controls if (c.get('attributes') or {}).get('id') == 'far-button')
             clicked = await actions.use_control(far, '', page.url)
-            browser_page = await session.get_current_page()
+            browser_page = await current_page(actions)
             marked = await browser_page.evaluate("() => document.body.dataset.far || ''")
             nameless_link = next((c for c in page.controls if (c.get('attributes') or {}).get('href') == NAMELESS_LINK_HREF), None)
             nameless_button = next((c for c in page.controls if NAMELESS_BUTTON_CLASS in str((c.get('attributes') or {}).get('class'))), None)
@@ -50,7 +49,7 @@ def seen():
                 'link_refusal': actions.action_refusal('click', {'index': 1}, nameless_link, page.url) if nameless_link else None,
             }
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     return asyncio.run(look())
@@ -92,17 +91,17 @@ def test_what_still_cannot_be_seen_is_known(seen):
     assert not set(CANNOT_SEE_YET) & seen['ids']
 
 
-def test_the_check_reads_what_fields_really_hold():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_the_check_reads_what_fields_really_hold(kind):
     """Real browser, real values. Reading nothing must never look the same as reading a filled field."""
 
     async def look():
         site = RunningSite(BankSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = WebDriver(session, gate)
+            actions = driver_on(session, gate)
             await actions.open_url(url + 'transfer')
             page = await actions.read_page()
             submit = next(c for c in page.controls if is_submit_type(c))
@@ -113,7 +112,7 @@ def test_the_check_reads_what_fields_really_hold():
             submit = next(c for c in page.controls if is_submit_type(c))
             return before, await actions.check_before_action(submit)
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     before, after = asyncio.run(look())
@@ -121,17 +120,17 @@ def test_the_check_reads_what_fields_really_hold():
     assert after['empty_fields'] == [] and after['unreadable'] == 0 and after['page_ready'] and after['control_ready']
 
 
-def test_the_gate_stops_an_empty_submit_and_waits_for_a_late_button():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_the_gate_stops_an_empty_submit_and_waits_for_a_late_button(kind):
     """Real browser: nothing is sent with an empty field, a negative flow may send it, and a late button is waited for."""
 
     async def look():
         site = RunningSite(PortalSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = WebDriver(session, gate)
+            actions = driver_on(session, gate)
             await actions.open_url(url + 'lookup')
             page = await actions.read_page()
             find = next(c for c in page.controls if c.get('ax_name') == 'Find record')
@@ -146,7 +145,7 @@ def test_the_gate_stops_an_empty_submit_and_waits_for_a_late_button():
             late = await actions.use_control(next(c for c in page.controls if c.get('ax_name') == 'Late action'), '', page.url)
             return normal, negative, late
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     normal, negative, late = asyncio.run(look())
@@ -155,23 +154,23 @@ def test_the_gate_stops_an_empty_submit_and_waits_for_a_late_button():
     assert late.succeeded, 'it waited for the button to become enabled'
 
 
-def test_the_status_line_changes_nothing_the_agent_sees_or_does():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_the_status_line_changes_nothing_the_agent_sees_or_does(kind):
     """Real browser: same text and controls with and without it, and a button right under it still clicks."""
 
     async def look():
         site = HiddenElementsSite()
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = WebDriver(session, gate, show_status=True)
+            actions = driver_on(session, gate, show_status=True)
             await actions.open_url(url)
             await actions.show_status('')
             plain = await actions.read_page()
             await actions.show_status('STATUS-LINE-TEXT')
             shown = await actions.read_page()
-            live = await session.get_current_page()
+            live = await current_page(actions)
             drawn = await live.evaluate("() => document.getElementById('learning-agent-status').textContent")
             fixed = next(c for c in shown.controls if (c.get('attributes') or {}).get('id') == 'bottom-fixed')
             clicked = await actions.use_control(fixed, '', shown.url)
@@ -179,7 +178,7 @@ def test_the_status_line_changes_nothing_the_agent_sees_or_does():
             shot_hides = await actions.screenshot()
             return plain, shown, drawn, clicked, marked, shot_hides
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     plain, shown, drawn, clicked, marked, shot = asyncio.run(look())
@@ -191,7 +190,8 @@ def test_the_status_line_changes_nothing_the_agent_sees_or_does():
     assert shot
 
 
-def test_a_made_up_password_really_signs_in_and_stays_out_of_what_is_saved(tmp_path):
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_a_made_up_password_really_signs_in_and_stays_out_of_what_is_saved(tmp_path, kind):
     """Real browser, local site, whole agent: the form gets the password, and it appears nowhere the agent saved."""
 
     class NoLlm:
@@ -201,12 +201,11 @@ def test_a_made_up_password_really_signs_in_and_stays_out_of_what_is_saved(tmp_p
     async def go():
         site = RunningSite(NewsSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         memory = LearningMemory(tmp_path, '127.0.0.1')
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True, allow_credentials=True, defer_ambiguous_submissions=False))
-            actions = WebDriver(session, gate, allow_forms=True)
+            actions = driver_on(session, gate, allow_forms=True)
             agent = LearningAgent(actions, memory, LlmAdvisor(NoLlm(), memory, has_login=True), url + 'sign-in', test_password='Made-Up-Secret-1a')
             await agent.run(30)
             memory.db.execute('PRAGMA wal_checkpoint(FULL)')
@@ -214,7 +213,7 @@ def test_a_made_up_password_really_signs_in_and_stays_out_of_what_is_saved(tmp_p
             return site.posted, site.requested, flows
         finally:
             memory.close()
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     posted, requested, flows = asyncio.run(go())
@@ -237,17 +236,17 @@ class _ValiditySite(_Site):
         return _page('Joined', '', '<p>Welcome</p>'), None
 
 
-def test_what_the_browser_refuses_in_a_field_is_read_only_after_a_submit():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_what_the_browser_refuses_in_a_field_is_read_only_after_a_submit(kind):
     """Real browser: HTML's own validation says a field was refused, in any language, and an untouched form says nothing."""
 
     async def look():
         site = RunningSite(_ValiditySite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True, defer_ambiguous_submissions=False))
-            actions = WebDriver(session, gate, allow_forms=True)
+            actions = driver_on(session, gate, allow_forms=True)
             await actions.open_url(url)
             page = await actions.read_page()
             join = next(c for c in page.controls if is_submit_type(c))
@@ -257,7 +256,7 @@ def test_what_the_browser_refuses_in_a_field_is_read_only_after_a_submit():
             page = await actions.read_page()
             return untouched, await actions.field_problems(next(c for c in page.controls if is_submit_type(c)))
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     untouched, refused = asyncio.run(look())
@@ -278,17 +277,17 @@ class _ScriptedSite(_Site):
         return _page('Nothing', '', ''), None
 
 
-def test_a_page_reached_by_script_meets_the_same_rules_as_a_link():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_a_page_reached_by_script_meets_the_same_rules_as_a_link(kind):
     """Real browser: the gate judged each button by what it says about itself, and both say nothing. Where they go decides."""
 
     async def look():
         site = RunningSite(_ScriptedSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = WebDriver(session, gate)
+            actions = driver_on(session, gate)
             await actions.guard_page_loads()
             await actions.open_url(url)
             page = await actions.read_page()
@@ -300,7 +299,7 @@ def test_a_page_reached_by_script_meets_the_same_rules_as_a_link():
             await actions.use_control(next(c for c in page.controls if c.get('ax_name') == 'Next step'), '', page.url)
             return after_load, await actions.place_refusal(url), set(site.requested)
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     after_load, after_url_change, requested = asyncio.run(look())
@@ -309,20 +308,20 @@ def test_a_page_reached_by_script_meets_the_same_rules_as_a_link():
     assert after_url_change == 'CONSEQUENTIAL_PAYMENT_OR_ORDER'
 
 
-def test_what_the_server_is_sent_and_answers_is_recorded():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_what_the_server_is_sent_and_answers_is_recorded(kind):
     """Real browser: without the capture switched on, API calls were never seen, and verdicts couldn't use the server's answer."""
 
     async def look():
         site = RunningSite(_ValiditySite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
             gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
-            actions = WebDriver(session, gate)
+            actions = driver_on(session, gate)
             await actions.capture_calls_and_errors()
             await actions.open_url(url)
-            browser_page = await session.get_current_page()
+            browser_page = await current_page(actions)
             await browser_page.evaluate("() => fetch('/joined', {method: 'POST', body: new URLSearchParams({email: 'a@b.c'})}).then(() => 'sent')")
             await asyncio.sleep(0.5)
             fetched = (await actions.read_page()).api_calls
@@ -334,7 +333,7 @@ def test_what_the_server_is_sent_and_answers_is_recorded():
             after = await actions.read_page()
             return fetched, after.api_calls, after.text
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     fetched, calls, text = asyncio.run(look())
@@ -344,22 +343,22 @@ def test_what_the_server_is_sent_and_answers_is_recorded():
     assert 'Saved for later' in text, 'what an alert said is read as part of the reply'
 
 
-def test_storing_something_for_the_site_changes_the_session_fingerprint():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_storing_something_for_the_site_changes_the_session_fingerprint(kind):
     """Real browser, browser-use's own storage reader: filling a basket kept in localStorage counts as changing the session."""
 
     async def look():
         site = RunningSite(_ValiditySite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             before, again = await actions.session_state(), await actions.session_state()
-            await (await session.get_current_page()).evaluate("() => { localStorage.basket = '1'; return 'stored'; }")
+            await (await current_page(actions)).evaluate("() => { localStorage.basket = '1'; return 'stored'; }")
             return before, again, await actions.session_state()
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     before, again, after = asyncio.run(look())
@@ -394,39 +393,39 @@ class _OneFieldSite(_Site):
         return _page('Nothing', '', ''), None
 
 
-def test_a_reply_under_a_one_field_forms_button_is_not_that_fields_error():
-    around = {field.get('ax_name'): text for field, text in asyncio.run(_around(_OneFieldSite()))}
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_a_reply_under_a_one_field_forms_button_is_not_that_fields_error(kind):
+    around = {field.get('ax_name'): text for field, text in asyncio.run(_around(_OneFieldSite(), kind))}
     assert 'A new password was sent' not in around.get('Email', '')
 
 
-async def _around(site_maker):
+async def _around(site_maker, kind):
     site = RunningSite(site_maker)
     url = site.start()
-    session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-    await session.start()
+    session = await open_browser(kind)
     try:
-        actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+        actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
         await actions.open_url(url)
         page = await actions.read_page()
         return await actions.text_around_fields(next(c for c in page.controls if is_submit_type(c)))
     finally:
-        await session.kill()
+        await close_browser(session)
         site.stop()
 
 
-def test_an_error_is_tied_to_the_field_whose_box_holds_it():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_an_error_is_tied_to_the_field_whose_box_holds_it(kind):
     async def look():
         site = RunningSite(_FieldErrorSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             page = await actions.read_page()
             return await actions.text_around_fields(next(c for c in page.controls if is_submit_type(c)))
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     around = {field.get('ax_name'): text for field, text in asyncio.run(look())}
@@ -434,14 +433,14 @@ def test_an_error_is_tied_to_the_field_whose_box_holds_it():
     assert 'Only numbers are allowed' not in around['Name']
 
 
-def test_a_normal_submit_waits_for_every_empty_field_unless_left_empty_on_purpose():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_a_normal_submit_waits_for_every_empty_field_unless_left_empty_on_purpose(kind):
     async def look():
         site = RunningSite(_FieldErrorSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             page = await actions.read_page()
             await actions.use_control(next(c for c in page.controls if c.get('ax_name') == 'Name'), 'Alex', page.url)
@@ -451,7 +450,7 @@ def test_a_normal_submit_waits_for_every_empty_field_unless_left_empty_on_purpos
             actions.left_empty = {'Phone'}
             return held, await actions._precondition_refusal(register)
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     held, allowed = asyncio.run(look())
@@ -476,35 +475,35 @@ class _ListSite(_Site):
         return _page('Nothing', '', ''), None
 
 
-def test_the_repeated_items_of_a_page_are_read_in_order_and_navigation_is_not():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_the_repeated_items_of_a_page_are_read_in_order_and_navigation_is_not(kind):
     async def look():
         site = RunningSite(_ListSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             return (await actions.read_page()).items
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     assert asyncio.run(look()) == ['Tool 3 Price 30 Edit', 'Tool 1 Price 10 Edit', 'Tool 2 Price 20 Edit']
 
 
-def test_a_page_structure_is_read_without_its_navigation():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_a_page_structure_is_read_without_its_navigation(kind):
     async def look():
         site = RunningSite(_ListSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             return (await actions.read_page()).structure
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     structure = asyncio.run(look())
@@ -523,25 +522,26 @@ class _DeclaringSite(_Site):
         return _page('Nothing', '', ''), None
 
 
-def test_what_a_page_declares_is_read_from_schema_org_and_its_tables():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_what_a_page_declares_is_read_from_schema_org_and_its_tables(kind):
     async def look():
         site = RunningSite(_DeclaringSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             return (await actions.read_page()).entities
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     found = asyncio.run(look())
     assert set(found['types']) == {'Product', 'Offer', 'Review'} and found['tables'] == [['Account', 'Balance']]
 
 
-def test_components_bigger_than_one_control_are_found_and_get_their_experiments():
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_components_bigger_than_one_control_are_found_and_get_their_experiments(kind):
     """Real browser: tabs, a table, pagination and filters from structure and ARIA alone, and a flow planned for each."""
     from qa_agents.learning_agent.llm_advisor import ProposedFlow
     from qa_agents.learning_agent.tests.sector_sites import ChainSite
@@ -550,14 +550,13 @@ def test_components_bigger_than_one_control_are_found_and_get_their_experiments(
     async def look():
         site = RunningSite(ChainSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url + 'workshops')
             return await actions.read_page()
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     page = asyncio.run(look())

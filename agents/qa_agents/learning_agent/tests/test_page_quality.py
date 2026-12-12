@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import io
 
-from browser_use.browser import BrowserProfile, BrowserSession
-from qa_agents.drivers.web import WebDriver
+import pytest
+
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 from qa_agents.learning_agent.understanding.page_quality import picture_difference, slow_parts
+from qa_agents.tests.web_drivers import DRIVERS, close_browser, driver_on, open_browser
 
 
 class _PoorSite(_Site):
@@ -30,16 +31,16 @@ class _PoorSite(_Site):
         return _page('Nothing', '', ''), None
 
 
-def test_a_pages_accessibility_speed_and_looks_are_checked(tmp_path):
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_a_pages_accessibility_speed_and_looks_are_checked(tmp_path, kind):
     site = _PoorSite()
 
     async def look():
         running = RunningSite(site)
         url = running.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             memory = LearningMemory(tmp_path, 'poor')
             await actions.open_url(url)
             first = await memory.quality.check(actions, url)
@@ -50,7 +51,7 @@ def test_a_pages_accessibility_speed_and_looks_are_checked(tmp_path):
             changed = await memory.quality.check(actions, url)
             return first, again, changed, memory.quality.latest()
         finally:
-            await session.kill()
+            await close_browser(session)
             running.stop()
 
     first, again, changed, latest = asyncio.run(look())

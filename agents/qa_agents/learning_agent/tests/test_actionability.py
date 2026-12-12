@@ -7,10 +7,10 @@ import asyncio
 
 import pytest
 
-from browser_use.browser import BrowserProfile, BrowserSession
-from qa_agents.drivers.web import CONTROL_COVERED, WebDriver
+from qa_agents.drivers.web import CONTROL_COVERED
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
+from qa_agents.tests.web_drivers import DRIVERS, close_browser, current_page, driver_on, open_browser
 
 MARK = "onclick=\"document.body.dataset.clicked = (document.body.dataset.clicked || '') + this.id + ' '\""
 
@@ -38,20 +38,20 @@ class _CoveredSite(_Site):
         return _page('Nothing', '', ''), None
 
 
-@pytest.fixture(scope='module')
-def clicked():
+@pytest.fixture(scope='module', params=DRIVERS)
+def clicked(request):
+    kind = request.param
     async def look():
         site = RunningSite(_CoveredSite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             page = await actions.read_page()
             # What appears after the page was read, as a cookie banner or a spinner does: browser-use leaves out what is already
             # covered when it reads a page, so the click is where a cover that came later is caught
-            browser_page = await session.get_current_page()
+            browser_page = await current_page(actions)
             await browser_page.evaluate("""() => {
                 document.body.insertAdjacentHTML('beforeend', '<div id="cookie-banner" style="position:fixed;inset:0 0 auto 0;height:200px;background:#eee;z-index:10"><p>We use cookies to improve your visit</p></div>');
                 document.getElementById('spinner-holder').insertAdjacentHTML('beforeend', '<div id="spinner" style="position:absolute;inset:0;background:#fff"></div>');
@@ -65,7 +65,7 @@ def clicked():
                 results[name] = await actions.use_control(control, '', page.url) if control else None
             return results, await browser_page.evaluate("() => document.body.dataset.clicked || ''"), actions.dialogs
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     return asyncio.run(look())
