@@ -40,7 +40,6 @@ def read_repairs(site_dir: Path) -> set[str]:
         return set()
 
 
-os.environ.setdefault('ANONYMIZED_TELEMETRY', 'false')
 os.environ.setdefault('BROWSER_USE_LOGGING_LEVEL', 'result')
 
 from qa_agents.drivers.web import start_web_driver
