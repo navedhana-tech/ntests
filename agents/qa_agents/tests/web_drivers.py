@@ -90,7 +90,7 @@ async def open_browser(kind: str, downloads_path: Any = None) -> Any:
     if kind == 'playwright':
         from qa_agents.drivers.web_playwright import start_playwright_driver
 
-        return await start_playwright_driver('about:blank', None, browser='chromium', headless=True, downloads_path=downloads_path)
+        return await start_playwright_driver('about:blank', None, headless=True, downloads_path=downloads_path)  # the default: the installed Chrome or Edge
     raise ValueError(f'kind is one of {DRIVERS}')
 
 

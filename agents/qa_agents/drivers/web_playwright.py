@@ -1,6 +1,6 @@
 """
-A web driver over Playwright, for the browsers the main web driver (Chrome over browser-use) can't reach: Firefox and WebKit,
-and Chrome or Edge by their installed channel. Same contract, same rules: every action passes the safety gate first; the
+A web driver over Playwright: the installed Chrome or Edge by default, so pages render as they do for a person, and Firefox
+and WebKit, which the browser-use driver can't reach (docs/PLAYWRIGHT-MIGRATION.md). Same contract, same rules: every action passes the safety gate first; the
 agent's own pointer moves along the same path (cursor.py) and presses through the page's input system (Playwright's mouse,
 keyboard and touchscreen, which send the browser's own input events), never the computer's mouse or keyboard; a control
 something else lies over is not pressed through; every page load is judged as a link before it happens.
@@ -29,11 +29,12 @@ from qa_agents.drivers.base import CONTROL_COVERED, CONTROL_NOT_READY, VALUE_DID
 from qa_agents.drivers.cursor import CURSOR_JS, Cursor
 from qa_agents.exploration.safety import SafetyDecisionStatus
 
-BROWSERS = {  # name: (Playwright engine, installed channel)
-    'chromium': ('chromium', None), 'chrome': ('chromium', 'chrome'), 'msedge': ('chromium', 'msedge'), 'edge': ('chromium', 'msedge'),
+BROWSERS = {  # name: (Playwright engine, installed channel). 'chromium' is the bundled build in its new headless mode, not the headless shell
+    'chromium': ('chromium', 'chromium'), 'chrome': ('chromium', 'chrome'), 'msedge': ('chromium', 'msedge'), 'edge': ('chromium', 'msedge'),
     'firefox': ('firefox', None), 'webkit': ('webkit', None),
 }
 ENGINE_OF = {name: engine for name, (engine, _channel) in BROWSERS.items()}
+REAL_FIRST = ('chrome', 'msedge', 'chromium')  # with no browser named: the person's own Chrome, else Edge, else the bundled one
 CALL_TYPES = ('xhr', 'fetch')
 ACTIONS = {name: {'params': ['value'] if name in ('type', 'key', 'select', 'open', 'wait_for', 'upload', 'scroll', 'swipe') else [],
                   'needs_control': name in ('click', 'tap', 'type', 'clear', 'select', 'check', 'hover', 'long_press', 'upload')}
@@ -118,6 +119,9 @@ class PlaywrightWebDriver(Driver):
         self._pending: set[Any] = set()
         self._playwright: Any = None
         self._browser: Any = None
+        self.keep_session: Path | None = None  # the session file written back on close, so a login carries over to the next run
+        self.trace_path: Path | None = None  # where the run's trace is saved on close, for Playwright's trace viewer
+        self.attached = False  # driving a browser the person already had open (cdp_url)
         self._watch(page)
 
     # ------------------------------------------------------------------------------------------------ what the page reports
@@ -171,13 +175,19 @@ class PlaywrightWebDriver(Driver):
                     return
             await route.continue_()
 
-        await self.context.route('**/*', judge)
-        self.context.on('page', self._new_tab)
+        if self.attached:  # the person's browser: only the agent's own tab and the tabs it opens are guarded and followed
+            await self.page.route('**/*', judge)
+            self.page.on('popup', self._new_tab)
+        else:
+            await self.context.route('**/*', judge)
+            self.context.on('page', self._new_tab)
 
     def _new_tab(self, page: Any) -> None:
         """A new tab opens as the one the agent works in, as a person's eyes follow it; the gate already judged its address."""
         self.page = page
         self._watch(page)
+        if self.attached:
+            page.on('popup', self._new_tab)
 
     # ------------------------------------------------------------------------------------------------ the contract
 
@@ -350,15 +360,24 @@ class PlaywrightWebDriver(Driver):
             return None
 
     async def sign_out(self) -> None:
-        await self.context.clear_cookies()
+        # In the person's own browser only the site's cookies go: they stay signed in everywhere else
+        await (self.context.clear_cookies(domain=urlsplit(self.page.url).hostname or '') if self.attached else self.context.clear_cookies())
         with contextlib.suppress(Exception):
             await self.page.evaluate('() => { localStorage.clear(); sessionStorage.clear(); }')
 
     async def storage_state(self) -> dict[str, Any] | None:
+        """What the browser keeps for the site. In the person's own browser, only what belongs to the site under test, never
+        their other sites' cookies."""
         try:
-            return await self.context.storage_state()
+            state = await self.context.storage_state()
         except Exception:
             return None
+        if not self.attached:
+            return state
+        host = urlsplit(self.page.url).hostname or ''
+        mine = lambda domain: bool(host) and (host == domain.lstrip('.') or host.endswith('.' + domain.lstrip('.')))
+        return {'cookies': [c for c in state.get('cookies') or [] if mine(c.get('domain') or '')],
+                'origins': [o for o in state.get('origins') or [] if urlsplit(o.get('origin') or '').hostname == host]}
 
     async def session_state(self) -> str:
         state = await self.storage_state()
@@ -368,7 +387,16 @@ class PlaywrightWebDriver(Driver):
         return hashlib.sha1(json.dumps([cookies, state.get('origins') or []], sort_keys=True, default=str).encode()).hexdigest()
 
     async def close(self) -> None:
-        for closing in (self.context.close, getattr(self._browser, 'close', None), getattr(self._playwright, 'stop', None)):
+        if self.keep_session is not None and not self.attached:  # the person's own browser keeps its own session
+            state = await self.storage_state()
+            if state is not None:
+                Path(self.keep_session).write_text(json.dumps(state), encoding='utf-8')
+        if self.trace_path is not None:
+            with contextlib.suppress(Exception):
+                await self.context.tracing.stop(path=str(self.trace_path))
+        # A browser the person had open is theirs: only the agent's own page is closed, never their browser
+        ours = (self.page.close,) if self.attached else (self.context.close, getattr(self._browser, 'close', None))
+        for closing in (*ours, getattr(self._playwright, 'stop', None)):
             if closing is not None:
                 with contextlib.suppress(Exception):
                     await closing()
@@ -541,40 +569,70 @@ def playwright_storage(storage_state: Any) -> dict[str, Any]:
     return {**state, 'cookies': cookies, 'origins': origins}
 
 
-async def start_playwright_driver(url: str, gate: Any, *, browser: str = 'firefox', headless: bool = True, device: dict[str, Any] | None = None,
-                                  locale: str | None = None, timezone: str | None = None, storage_state: Any = None, allow_forms: bool = False,
+async def start_playwright_driver(url: str, gate: Any, *, browser: str | None = None, headless: bool = True, device: dict[str, Any] | None = None,
+                                  locale: str | None = None, timezone: str | None = None, storage_state: Any = None, keep_session: Any = None,
+                                  cdp_url: str | None = None, trace_path: Any = None, allow_forms: bool = False,
                                   upload_files: list[str] | None = None, downloads_path: Any = None, pace: str | None = None) -> PlaywrightWebDriver:
-    """A browser of its own on the site, `browser` one of BROWSERS, as `device` (width, height, dpr, touch, mobile, user_agent)
-    and in `locale` and `timezone` when given. Its close() ends the browser."""
+    """A browser of its own on the site: `browser` one of BROWSERS, or with none named the installed Chrome, else Edge, else the
+    bundled Chromium. As `device` (width, height, dpr, touch, mobile, user_agent), in `locale` and `timezone` when given.
+
+    `keep_session` is a session file: loaded when there, written back on close, so a login carries over to the next run.
+    `cdp_url` drives a Chrome the person already has open (started with --remote-debugging-port) in a new tab of its own,
+    which renders exactly as they see it; close() then closes only that tab. `trace_path` saves a Playwright trace on close.
+    Its close() ends the browser."""
     from playwright.async_api import async_playwright
 
-    if browser not in BROWSERS:
+    if browser is not None and browser not in BROWSERS:
         raise ValueError(f'browser is one of {", ".join(BROWSERS)}')
-    engine, channel = BROWSERS[browser]
+    if keep_session is not None and storage_state is None and Path(keep_session).is_file():
+        storage_state = keep_session
     playwright = await async_playwright().start()
     try:
-        launched = await getattr(playwright, engine).launch(headless=headless, **({'channel': channel} if channel else {}))
         device = device or {}
-        options: dict[str, Any] = {'viewport': {'width': device.get('width', 1280), 'height': device.get('height', 800)},
-                                   'device_scale_factor': device.get('dpr', 1), 'has_touch': bool(device.get('touch')),
-                                   'accept_downloads': True}
-        if device.get('mobile') and engine != 'firefox':  # Firefox has no mobile mode; its touch and size still apply
-            options['is_mobile'] = True
-        if device.get('user_agent'):
-            options['user_agent'] = device['user_agent']
-        if locale:
-            options['locale'] = locale
-        if timezone:
-            options['timezone_id'] = timezone
-        if storage_state:
-            options['storage_state'] = playwright_storage(storage_state)
-        context = await launched.new_context(**options)
+        if cdp_url:
+            launched = await playwright.chromium.connect_over_cdp(cdp_url)
+            browser, context = browser or 'chrome', launched.contexts[0] if launched.contexts else await launched.new_context()
+        else:
+            launched, browser = await _launch(playwright, browser, headless)
+            context = await launched.new_context(**_context_options(ENGINE_OF[browser], device, locale, timezone, storage_state))
+        if trace_path is not None and not cdp_url:  # a trace of the person's browser would record their other tabs too
+            await context.tracing.start(screenshots=True, snapshots=True)
         page = await context.new_page()
         driver = PlaywrightWebDriver(browser, context, page, gate, allow_forms=allow_forms, upload_files=upload_files,
                                      cursor=Cursor(pace or ('fast' if headless else 'human')), show_cursor=not headless, touch=bool(device.get('touch')))
-        driver._playwright, driver._browser = playwright, launched
+        driver._playwright, driver._browser = playwright, None if cdp_url else launched
+        driver.attached, driver.keep_session = bool(cdp_url), Path(keep_session) if keep_session is not None else None
+        driver.trace_path = Path(trace_path) if trace_path is not None and not cdp_url else None
         await driver.guard_page_loads()
         return driver
     except BaseException:
         await playwright.stop()
         raise
+
+
+async def _launch(playwright: Any, browser: str | None, headless: bool) -> tuple[Any, str]:
+    """The browser asked for, or the first of REAL_FIRST that is installed, with the name it goes by."""
+    errors = []
+    for name in (browser,) if browser else REAL_FIRST:
+        engine, channel = BROWSERS[name]
+        try:
+            return await getattr(playwright, engine).launch(headless=headless, **({'channel': channel} if channel else {})), name
+        except Exception as e:
+            errors.append(f'{name}: {str(e).splitlines()[0]}')
+    raise RuntimeError('No browser started: ' + '; '.join(errors) + '. Install Chrome, or run: python -m playwright install chromium')
+
+
+def _context_options(engine: str, device: dict[str, Any], locale: str | None, timezone: str | None, storage_state: Any) -> dict[str, Any]:
+    options: dict[str, Any] = {'viewport': {'width': device.get('width', 1280), 'height': device.get('height', 800)},
+                               'device_scale_factor': device.get('dpr', 1), 'has_touch': bool(device.get('touch')), 'accept_downloads': True}
+    if device.get('mobile') and engine != 'firefox':  # Firefox has no mobile mode; its touch and size still apply
+        options['is_mobile'] = True
+    if device.get('user_agent'):
+        options['user_agent'] = device['user_agent']
+    if locale:
+        options['locale'] = locale
+    if timezone:
+        options['timezone_id'] = timezone
+    if storage_state:
+        options['storage_state'] = playwright_storage(storage_state)
+    return options

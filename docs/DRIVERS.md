@@ -95,8 +95,9 @@ traffic), and the specialists judge them unchanged. Web-only JavaScript lives in
 
 ## The Playwright web driver
 
-`drivers/web_playwright.py` is a second web driver for the browsers browser-use can't reach: Firefox, WebKit (Safari's
-engine), and Chrome or Edge by their installed channel. It keeps the same contract and rules: the safety gate judges each
+`drivers/web_playwright.py` is the web driver over Playwright, which replaces the browser-use one phase by phase
+(`docs/PLAYWRIGHT-MIGRATION.md`). With no browser named it opens the installed Chrome, else Edge, else the bundled Chromium
+in its new headless mode, so pages render as they do for a person. It also drives Firefox and WebKit (Safari's engine). It keeps the same contract and rules: the safety gate judges each
 action and each page load first (a route on the browser context aborts a page load the gate refuses), the agent's pointer
 moves along cursor.py's path and presses through Playwright's mouse, keyboard and touchscreen (the browser's own input events),
 and a control something else lies over is not pressed (`CONTROL_COVERED`). Its controls are read in the shape browser-use gives,
@@ -108,6 +109,15 @@ choice in one uses Playwright's `select_option`, which sends the same input and 
 `start_playwright_driver(url, gate, browser=..., device=..., locale=..., timezone=...)` makes it a phone or tablet (size, pixel
 ratio, touch, mobile user agent) and a visitor from another country (Accept-Language, `navigator.language`, `Intl`, time zone).
 The compatibility, mobile web and localization testers (`specialists/reach.py`) use it.
+
+- `keep_session=<file>` loads a saved session when the file is there and writes it back on close, so a login carries over.
+- `trace_path=<file>` saves a Playwright trace on close: every action with the page before and after, the network and the
+  console. Open it with `python -m playwright show-trace <file>`.
+- `cdp_url=http://127.0.0.1:<port>` drives a Chrome the person already has open (started with
+  `--remote-debugging-port=<port>`), in a tab of its own, so a page renders exactly as they see it. Only that tab and the
+  tabs it opens are guarded and followed; the session it reads, saves or signs out of is the site under test's alone, so
+  the person's other sites are never saved with the project or signed out. No trace is kept, as it would record their
+  other tabs. Closing the driver closes only its tab, never their browser.
 
 ## The API driver
 
@@ -124,7 +134,7 @@ The compatibility, mobile web and localization testers (`specialists/reach.py`) 
 ## Readiness per platform
 
 What a platform needs on the machine is checked before any run, in `backend/ntests/health.py`: for the web, a Chrome,
-Edge or Chromium (`find_browser`, the places browser-use looks). It is shown, not required, as runs of agents that
+Edge or Chromium (`find_browser`, the places Playwright looks). It is shown, not required, as runs of agents that
 need no browser still work. A new platform adds its own check there (an Android SDK and a device, say) and to
 `setup.ps1`, never inside an agent.
 

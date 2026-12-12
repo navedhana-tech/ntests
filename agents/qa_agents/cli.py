@@ -943,20 +943,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     checks.append(('Workspace', os.access(HOME, os.W_OK), str(HOME)))
     checks.append(('Local LLM', llm_answers(), 'running' if llm_answers() else 'not running: qa llm start (the commands also start it)'))
 
-    async def browser_starts() -> bool:
-        from browser_use.browser import BrowserProfile, BrowserSession
+    async def browser_starts() -> str:
+        """The browser the agents would use, by name, or '' when none starts."""
+        from qa_agents.drivers.web_playwright import start_playwright_driver
 
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         try:
-            await asyncio.wait_for(session.start(), timeout=90)
-            return True
+            driver = await asyncio.wait_for(start_playwright_driver('about:blank', None), timeout=90)
         except Exception:
-            return False
-        finally:
-            await session.kill()
+            return ''
+        await driver.close()
+        return driver.browser_name
 
     started = asyncio.run(browser_starts())
-    checks.append(('Browser', started, 'starts headless' if started else 'did not start: is Chrome or Chromium installed?'))
+    checks.append(('Browser', bool(started), f'{started} starts headless' if started else 'did not start: install Chrome, or run: python -m playwright install chromium'))
     checks.append(('Projects', True, ', '.join(p.name for p in projects()) or 'none yet: qa project add <name> <url>'))
     table = Table('Check', 'OK', 'Detail')
     for name, ok, detail in checks:

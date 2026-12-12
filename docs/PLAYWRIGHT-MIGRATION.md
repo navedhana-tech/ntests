@@ -1,6 +1,6 @@
 # Moving the web agents from browser-use to Playwright
 
-Status: **plan**, not started. Written 2026-12-12 on `desktop-ui`.
+Status: **phase 0 done** (2026-12-12, on `desktop-ui`); phase 1 next.
 
 ## Why
 
@@ -52,6 +52,36 @@ Each phase ships on its own, leaves every test passing, and can stop there.
 
 **Done when:** the baseline numbers are written down and the parametrized tests run in CI.
 
+#### Baseline (done 2026-12-12, browser-use driver)
+
+From the last bench rounds in `workspace/` (9 and 10 December), and the specialist bench run again on 12 December:
+
+| Bench | Baseline |
+|---|---|
+| Functional (chain, admin; later visits and first visit) | 7 of 7 and 5 of 5 planted bugs found, 0 false alarms |
+| API (chain, admin) | 4 of 4 and 4 of 4, 0 false alarms |
+| Interaction, mouse | 20 of 21 widgets used; 16 or 17 of 17 bugs found; 0 false alarms |
+| Interaction, keyboard only | 16 of 21 widgets used; the rest are accessibility findings |
+| Accuracy (chain, admin) | pages 100 and 100; understanding 100 and 66.7; outcomes right 100 and 100 |
+| Specialists | accessibility 3 of 3, speed 2 of 2, visual 2 of 2, security 6 of 6; 0 false alarms |
+
+The site bench and the read-only real-site run need the local model and the network; run them before phase 4.
+
+The six real-browser test files (`test_actionability`, `test_approvals`, `test_browser_actions_more`,
+`test_browser_control`, `test_page_quality`, `test_page_visibility`) now run on both drivers through
+`qa_agents/tests/web_drivers.py`. On the first run, every browser-use case passed. 32 Playwright cases failed; they are
+listed in `NOT_YET` in that file as strict expected failures, grouped as:
+
+| Gap | Cases |
+|---|---|
+| Reading: iframes, open shadow roots, whole page, nameless controls, row text, canvas, hidden links, items, structure, entities, widgets | 14 |
+| Covered controls: a refusal naming the cover, closing a notice with a way out | 5 |
+| Forms: check before action, required fields, field problems, text around fields | 5 |
+| Acting: drag, double and right click | 3 |
+| Downloads, new tabs, script navigation, alerts in the reply, status line | 5 |
+
+`test_saved_session.py` tests browser-use's own storage loading; it moves to phase 1 with `storage_state`.
+
 ### Phase 1: launch a real browser
 
 1. In `start_playwright_driver`, default to `chrome`, then `msedge`, then the bundled Chromium. Use the new headless mode.
@@ -62,6 +92,30 @@ Each phase ships on its own, leaves every test passing, and can stop there.
 
 **Done when:** a side-by-side screenshot test on the bench sites and one heavy public shop page (read-only, polite
 pace) looks the same through both drivers.
+
+#### What was done (2026-12-12)
+
+1. Done. With no browser named, `start_playwright_driver` opens Chrome, else Edge, else the bundled Chromium through its
+   `chromium` channel (the new headless mode, not the headless shell). `qa doctor` on the owner's machine: "chrome
+   starts headless".
+2. Changed: no persistent profile. `keep_session=<file>` loads the project's session file and writes it back on close,
+   which is what carries a login over (`test_saved_session` runs on both drivers). A profile would also keep caches and
+   consent state between runs, which makes runs less repeatable. Language and time zone were already parameters; they
+   are wired to the project in phase 4, when the learner starts using this driver.
+3. Done: `cdp_url`. It works in a tab of its own in the person's browser: only that tab is guarded, only the site's own
+   cookies are saved or cleared, no trace is kept, and close() closes only that tab (tested).
+4. Done in the driver: `trace_path`, saved on close (tested). Each run passes its path in phase 4.
+5. Done: `qa doctor` starts Playwright; `health.py` looks where Playwright looks.
+
+Side by side, same 1280 × 800 viewport (scratchpad script, not kept in the repo):
+
+| Page | Screenshots differ | Controls, browser-use / Playwright |
+|---|---|---|
+| Clinic, blog, news, shop, chain bench sites | 0.0% each | 5/5, 10/10, 5/5, 12/12, 9/9 |
+| meesho.com home page (one visit each, nothing clicked) | 0.0% | both got the site's "Access Denied" page |
+
+Meesho refuses both headless drivers alike, so that wall comes from the site's bot protection, not from Playwright's
+rendering. ntests doesn't try to get past it; `cdp_url` with the person's own Chrome is the way to see such a page as they do.
 
 ### Phase 2: read the page as well as browser-use does (the main risk)
 

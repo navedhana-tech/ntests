@@ -111,7 +111,7 @@ def _check_model(settings: Settings) -> Check:
 
 
 def find_browser() -> str | None:
-    """A Chrome, Edge or Chromium the web agents can drive, where they look for one (as browser-use does), or None."""
+    """A Chrome, Edge or Chromium the web agents can drive, where Playwright looks for its channels and its own build, or None."""
     local = os.environ.get('LOCALAPPDATA', '')
     places = [r'C:\Program Files\Google\Chrome\Application\chrome.exe', r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
               rf'{local}\Google\Chrome\Application\chrome.exe', r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
