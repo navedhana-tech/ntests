@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 
-from qa_agents.drivers.web import CONTROL_COVERED
+from qa_agents.drivers.base import CONTROL_COVERED
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 from qa_agents.tests.web_drivers import DRIVERS, close_browser, current_page, driver_on, open_browser

@@ -18,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]  # agents/
 from qa_agents.llm.inference import Inference, local_llm
 from qa_agents.llm.llm_readiness import ensure_llm_ready
 

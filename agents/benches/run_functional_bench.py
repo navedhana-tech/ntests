@@ -20,7 +20,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]  # agents/
 from qa_agents.functional.cases import build_cases
 from qa_agents.functional.report import write_report
 from qa_agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
@@ -104,7 +104,7 @@ async def main() -> int:
     site_dir = Path(tempfile.mkdtemp(prefix='functional_bench_'))
     if args.first_visit:
         planted.bugs = set(args.bugs)
-    options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=True, allow_scripts=False, upload_file=[],
+    options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=True, upload_file=[],
                                  vision=False, no_prompt_library=False, allow_test_passwords=True)
     try:
         for _ in range(args.runs):

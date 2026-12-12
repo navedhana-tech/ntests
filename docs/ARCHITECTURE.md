@@ -20,8 +20,7 @@ and a folder of JSON files. The same picture, interactive and with links to the 
         v                                                 |
  python -m qa_agents.cli learn|test <project> ...    <data>/projects/<project>/website_knowledge/*.json
         |
- agents/qa_agents  (Python): learning agent, functional tester, knowledge, safety gate
- agents/vendor/browser_use: the browser-use library they drive
+ agents/qa_agents  (Python): learning agent, functional tester, knowledge, safety gate, Playwright web driver
 ```
 
 | Folder | What lives there | Language |
@@ -33,7 +32,6 @@ and a folder of JSON files. The same picture, interactive and with links to the 
 | `backend/ntests/cli.py` | `ntests` for terminals and CI, and `ntests serve` | Python |
 | `backend/dev` | A fake `qa` CLI and an example agent, for tests and for UI work without a browser or a model | Python |
 | `agents/qa_agents` | The agents and their `qa` command line | Python |
-| `agents/vendor/browser_use` | The browser-use library, kept apart from our code; patched in a few places | Python |
 | `agents/benches` | Benchmarks on local sites with answer keys, and on approved real sites | Python |
 
 ## 1. Starting an agent
@@ -48,7 +46,7 @@ python -u -m qa_agents.cli audit <project id> --url <url> --json --only <special
 
 | Environment | Value |
 |---|---|
-| `PYTHONPATH` | `agents` and `agents/vendor` |
+| `PYTHONPATH` | `agents` |
 | `QA_WORKSPACE` | `<data>/projects`: one folder per project id |
 | `QA_LOGIN_USERNAME`, `QA_LOGIN_PASSWORD` | the project's login from the OS keychain; never written to a file |
 | `LOCAL_LLM_BASE_URL` | the model address from Settings |

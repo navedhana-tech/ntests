@@ -1,5 +1,5 @@
-# Lint for our own Python: the agents (agents/qa_agents, agents/benches) and the backend (backend/ntests). The vendored
-# browser-use library is not ours to restyle.
+# Lint for our own Python: the agents (agents/qa_agents, agents/benches) and the backend (backend/ntests). agents/vendor
+# keeps others' files, like axe-core, which are not ours to restyle.
 target-version = "py311"
 line-length = 200
 extend-exclude = ["agents/vendor", "apps", "**/node_modules"]
@@ -29,4 +29,4 @@ ignore = [
 "agents/qa_agents/learning_agent/tests/test_actionability.py" = ["E501"]
 
 [lint.isort]
-known-first-party = ["qa_agents", "ntests", "browser_use"]
+known-first-party = ["qa_agents", "ntests"]

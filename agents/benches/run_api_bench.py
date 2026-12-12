@@ -18,7 +18,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]  # agents/
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.functional.api_tests import Sessions, browser_sign_in, draft, endpoints_from, run_all
 from qa_agents.functional.runner import FAILED, browser_factory, copy_memory
@@ -73,7 +73,7 @@ async def main() -> int:
     site = RunningSite(planted)
     url = site.start()
     site_dir = Path(tempfile.mkdtemp(prefix='api_bench_'))
-    options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=True, allow_scripts=False, upload_file=[],
+    options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=True, upload_file=[],
                                  vision=False, no_prompt_library=False, allow_test_passwords=True)
     try:
         for _ in range(args.runs):

@@ -45,6 +45,7 @@ from qa_agents.drivers.base import (
 from qa_agents.drivers.cursor import CURSOR_JS, LONG_TEXT, Cursor
 from qa_agents.drivers.web_checks import (
     _AIM_JS,
+    _FILES_JS,
     _HAS_FOCUS_JS,
     _LABEL_JS,
     _LIVE_STATE_JS,
@@ -130,6 +131,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
         self.keyboard_only = False  # every control reached with Tab and used with keys, as a person who can't use a mouse
         self.keyboard_findings: list[dict[str, Any]] = []  # what the keyboard could not reach or use, for the page's quality
         self.downloads_path: Path | None = None  # where downloaded files are kept; a folder of its own when not given
+        self.files_dir: Path | None = None  # the agent's own folder, where it makes sample files to upload (web_start.py)
         self.tabs = [page]  # the tabs and windows this visit has: the first, and those its actions opened
         self._stopped_load = ''  # the page load the gate stopped last: the tab stays where it was, but the agent was sent there
         self._watch(page)
@@ -675,7 +677,18 @@ class PlaywrightWebDriver(WebChecks, Driver):
         if not pressed.succeeded:
             return pressed
         await (await chooser.value).set_files(files[:1])
-        return ActionResult(True)
+        return await self._file_landed(control, files[0])
+
+    async def _file_landed(self, control: dict[str, Any] | None, path: str) -> ActionResult:
+        """Reads the file field back, as a person sees the file's name by it: no file in it is the tool missing, so the file is
+        put straight into the field, as a file chooser does, and read again."""
+        if await self._live_state(control, _FILES_JS) != 0:
+            return ActionResult(True)
+        with contextlib.suppress(Exception):
+            await (await self._element(control)).set_input_files(path)
+        if await self._live_state(control, _FILES_JS) not in (0, None):
+            return ActionResult(True, content=f'{path}: put into the field directly')
+        return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'the file did not land in {component_name(control or {})[:60]}')
 
     async def screenshot(self) -> str | None:
         try:

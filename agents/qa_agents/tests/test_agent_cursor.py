@@ -4,9 +4,10 @@ import asyncio
 import re
 from pathlib import Path
 
-from qa_agents.drivers.base import CONTROL_COVERED, ActionResult
+from qa_agents.drivers.base import CONTROL_COVERED, Action, ActionResult
 from qa_agents.drivers.cursor import Cursor, point_in_quad
-from qa_agents.drivers.web import WebDriver, segment_keys
+from qa_agents.drivers.web_checks import segment_keys
+from qa_agents.tests.web_drivers import offline_driver
 
 DRIVERS = Path(__file__).resolve().parents[1] / 'drivers'
 
@@ -32,39 +33,33 @@ def test_dates_and_times_are_typed_part_by_part_as_the_field_shows_them():
     assert segment_keys('date', 'soon') == 'soon'
 
 
-def test_clicks_typing_and_choices_go_through_the_pointer_and_keys_never_browser_use_or_script():
-    driver = WebDriver(None, None)
-    driver.tools = type('T', (), {'registry': type('R', (), {'registry': type('A', (), {'actions': {'click': 0, 'input': 0, 'select_dropdown': 0}})()})()})()
+def test_clicks_typing_and_choices_go_through_the_pointer_and_keys_never_script():
+    driver = offline_driver()
     used = []
 
     async def nothing(*a, **k):
         return None
 
-    async def own(name):
+    def own(name):
         async def run(*a, **k):
             used.append(name)
             return ActionResult(True)
         return run
-    driver._refusal_or_approval = driver._ready_or_cleared = driver.show_status = nothing
-    driver._click, driver._input, driver._select = (asyncio.run(own(n)) for n in ('click', 'input', 'select'))
-    driver.params_for = lambda action, control, value: {}
-    for action in ('click', 'input', 'select_dropdown'):
-        assert asyncio.run(driver._perform(action, {'tag_name': 'button', 'index': 1}, 'x', 'http://x/')).succeeded
-    assert used == ['click', 'input', 'select']
+    driver._ready_or_cleared = driver.show_status = nothing
+    driver._press, driver._type, driver._select = own('press'), own('type'), own('select')
+    for action in ('click', 'type', 'select'):
+        assert asyncio.run(driver._act(Action(action, {'tag_name': 'button', 'index': 1}, '', 'http://x/'))).succeeded
+    assert used == ['press', 'type', 'select']
 
 
 def test_a_covered_control_is_named_and_never_clicked_through():
-    driver = WebDriver(None, None)
+    driver = offline_driver()
 
     async def covered(control, **k):
         return ActionResult(False, refused=CONTROL_COVERED, deferred=True, error='covered by div#shield')
-    pressed = []
-
-    async def press(*a, **k):
-        pressed.append(a)
-    driver._aim, driver._press = covered, press
-    result = asyncio.run(driver._click({'tag_name': 'button', 'ax_name': 'Save'}))
-    assert result.refused == CONTROL_COVERED and 'div#shield' in result.error and not pressed
+    driver._aim = covered  # the page is never reached: offline_driver has none
+    result = asyncio.run(driver._press({'tag_name': 'button', 'ax_name': 'Save'}))
+    assert result.refused == CONTROL_COVERED and 'div#shield' in result.error
 
 
 def test_the_drivers_never_use_the_computers_mouse_or_set_the_page_by_script():
@@ -73,6 +68,6 @@ def test_the_drivers_never_use_the_computers_mouse_or_set_the_page_by_script():
         text = source.read_text(encoding='utf-8')
         assert not os_input.search(text), f'{source.name} imports an OS-level input library'
         assert 'SendInput' not in text and 'SetCursorPos' not in text
-    web = (DRIVERS / 'web.py').read_text(encoding='utf-8')
+    web = '\n'.join((DRIVERS / name).read_text(encoding='utf-8') for name in ('web_playwright.py', 'web_checks.py'))
     code = '\n'.join(line for line in web.splitlines() if not line.strip().startswith('#'))
     assert not re.search(r'\.click\(\)|\.value\s*=[^=]|selectedIndex\s*=[^=]|\.checked\s*=[^=]', code), 'a click or value set by script'

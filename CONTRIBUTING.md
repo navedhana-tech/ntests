@@ -15,7 +15,7 @@ All four must pass; CI runs the same (`.github/workflows/ci.yml`).
 
 ```powershell
 ruff check .                                                     # lint: rules and their reasons in ruff.toml
-cd agents;  $env:PYTHONPATH = ".;vendor;benches"; python -m pytest -q -m "not slow"; cd ..
+cd agents;  $env:PYTHONPATH = ".;benches"; python -m pytest -q -m "not slow"; cd ..
 cd backend; python -m pytest -q; cd ..
 cd apps\desktop; pnpm build; cd ..\..                            # type-checks the screens, then builds them
 ```
@@ -39,8 +39,8 @@ answer keys) and keep each at its bar: every planted bug found that was found be
 - **The safety gate decides** what the browser may do (`exploration/safety.py`). Never route around it.
 - **Nothing hosted.** The agents use the local model; no hosted model is configured by default.
 - **Secrets** stay in the OS keychain and reach an agent only through its environment; never in a file or a log.
-- **Vendored code** (`agents/vendor`) is the browser-use library: kept apart, patched only where unavoidable, and
-  not linted.
+- **Vendored code** (`agents/vendor`) is others' files kept locally, like axe-core: not ours to change, and not linted.
+  Code copied from another project keeps its licence notice beside it (`llm/schema.py`, `browser_actions_kinds.py`).
 - Plain words in what people read: the app talks about clients, staff and tickets, not runs and processes.
 
 ## Commits

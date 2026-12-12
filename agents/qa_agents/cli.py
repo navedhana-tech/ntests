@@ -311,7 +311,7 @@ def cmd_project_remove(args: argparse.Namespace) -> int:
 def _learn_options(project: Project, args: argparse.Namespace) -> argparse.Namespace:
     config = project.load()
     return argparse.Namespace(url=config['url'], actions=args.actions or config.get('actions', DEFAULT_ACTIONS), headless=not args.watch,
-                              allow_forms=bool(config.get('allow_forms')) or is_local_dev_host(config['url']), allow_scripts=False,
+                              allow_forms=bool(config.get('allow_forms')) or is_local_dev_host(config['url']),
                               upload_file=config.get('upload_files') or [], vision=False, no_prompt_library=False, allow_test_passwords=_passwords(config),
                               keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0),
                               keyboard_only=getattr(args, 'keyboard_only', False), pace=getattr(args, 'pace', None))

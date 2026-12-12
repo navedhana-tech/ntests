@@ -14,23 +14,13 @@ qa_agents/
   exploration/        The safety gate and typed browser actions
   llm/                The local model client and the check that it answers
   tests/              Tests of the CLI and the functional agent
-vendor/browser_use/   The browser-use library. Kept apart from our code so it can be compared with upstream
+vendor/axe/           axe-core, the accessibility rules (drivers/web_audit.py), with its licence
 benches/              Scores on local sites with answer keys, real approved sites, planted bugs, the model
 scripts/start_llm.ps1 Starts the local model (llama-server)
 ```
 
-`vendor/browser_use` carries a few changes of ours. They came from these commits of the old agents repository
-(`E:\Research_Proects\browser-kernal\browser_use`): `68e6a35` no logo screen on blank tabs, `f0f78b7` real new tabs,
-cached answers and a shorter click wait, `77d960b` locators and evidence, alert stall, `bfb9a22` coverage, speed and
-safety fixes. Look there before updating the library.
-Made here since (each marked `ntests patch` in the code): `browser/watchdogs/popups_watchdog.py` lets whoever drives the
-browser answer the site's OK/Cancel boxes, as it pressed OK on every confirm, "Delete this record?" included; and
-`browser/session.py` has `answer_dialogs_with()` for that. Our own code works around one more library bug:
-`viewport_threshold=None` skipped iframe coordinates, so paint-order filtering dropped real controls (`WHOLE_PAGE` in
-`qa_agents/drivers/web.py`).
-
 ```powershell
-pip install -e ".[dev]"                 # both packages, and the qa command
+pip install -e ".[dev]"                 # the package and the qa command
 python -m pytest -q -m "not slow"       # from this folder
 python benches/run_accuracy_check.py --sites chain --runs 2 --headless
 ```

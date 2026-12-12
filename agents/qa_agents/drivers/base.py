@@ -185,7 +185,6 @@ class Driver(ABC):
     safety_gate: Any = None  # the ExplorationSafetyGate every action passes
     approvals: Any = None  # set to ask a person before a risky action instead of refusing it
     allow_forms = False
-    allow_scripts = False
     upload_files: list[str] = []  # noqa: RUF012 - each driver sets its own; never changed in place
     flow_intent = 'normal'
     controls: list[dict[str, Any]] = []  # noqa: RUF012 - replaced, never changed in place. the records of the screen read last, as read_page() gave them
@@ -304,9 +303,6 @@ class Driver(ABC):
             decision = self.safety_gate.evaluate_action('input', {'text': params.get('keys')}, {}, url)  # catches card numbers
         elif action == 'upload_file':
             return None if params.get('path') in self.upload_files else ActionResult(False, refused='FILE_NOT_ALLOWED')
-        elif action == 'evaluate':
-            # JavaScript could press anything on the page without the gate seeing it, so people have to turn it on
-            return None if self.allow_scripts else ActionResult(False, refused='SCRIPTS_NOT_ALLOWED')
         elif action in NO_SITE_EFFECT_ACTIONS:
             return None
         else:

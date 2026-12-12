@@ -345,7 +345,7 @@ def test_what_the_server_is_sent_and_answers_is_recorded(kind):
 
 @pytest.mark.parametrize('kind', DRIVERS)
 def test_storing_something_for_the_site_changes_the_session_fingerprint(kind):
-    """Real browser, browser-use's own storage reader: filling a basket kept in localStorage counts as changing the session."""
+    """Real browser: filling a basket kept in localStorage counts as changing the session."""
 
     async def look():
         site = RunningSite(_ValiditySite())

@@ -22,7 +22,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]  # agents/
 from qa_agents.functional.cases import build_cases
 from qa_agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
 from qa_agents.functional.triage import confirm, triage
@@ -96,7 +96,7 @@ async def main() -> int:
             widget = WIDGETS[name]
             print(f'\n=== {name}: {widget.task} ===', flush=True)
             options = argparse.Namespace(url=url + widget.page.lstrip('/'), actions=args.actions, headless=args.headless, allow_forms=True,
-                                         allow_scripts=False, upload_file=[], vision=args.vision, no_prompt_library=False,
+                                         upload_file=[], vision=args.vision, no_prompt_library=False,
                                          allow_test_passwords=True, keyboard_only=args.keyboard_only, pace=args.pace)
             try:
                 (await asyncio.wait_for(run_once(options, site_dir, HOST, None), timeout=600)).close()

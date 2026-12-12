@@ -1,8 +1,8 @@
 # Drivers
 
 A driver is one platform behind one contract. The learner, the functional tester and the judge only talk to a `Driver`
-(`agents/qa_agents/drivers/base.py`). Everything platform-specific, such as the DOM, CDP and browser-use, lives in the
-driver (`drivers/web.py` for the web).
+(`agents/qa_agents/drivers/base.py`). Everything platform-specific, such as the DOM and the browser, lives in the
+driver (`drivers/web_playwright.py` for the web).
 
 ## The contract
 
@@ -28,7 +28,8 @@ driver (`drivers/web.py` for the web).
     nothing is lost.
 - **`Action`** has a `kind` from one shared vocabulary: click, tap, type, clear, key, select, check, scroll, hover, drag,
   long_press, swipe, back, upload, switch_target, open and wait_for. A driver may also name actions of its own in
-  `capabilities()`. The web driver offers every browser-use action this way.
+  `capabilities()`. The web driver also takes the older action names the planner uses (input, select_dropdown, send_keys,
+  navigate, go_back, wait, upload_file) for the shared ones.
 - **`ActionResult`** says whether the action succeeded. If not, it gives what was refused and why, or the error, plus what
   the action found.
 
@@ -39,8 +40,6 @@ The gate is the same code for every platform.
 
 - It judges each action by its gate name. A tap or a long press is a click, typing is input, and opening a screen is
   navigation.
-- The web driver runs the same `action_refusal` inline on browser-use's own parameters, as it always has. It does this in
-  `_perform` and `_own_action`.
 
 ## What the agents call
 
@@ -95,14 +94,14 @@ traffic), and the specialists judge them unchanged. Web-only JavaScript lives in
 
 ## The Playwright web driver
 
-`drivers/web_playwright.py` is the web driver over Playwright, and **the default**: every run starts its browser through
-`drivers/web_start.py`. To go back to the browser-use driver for a site that regresses, set `QA_WEB_DRIVER=browser-use`;
-that switch is kept for one release (`docs/PLAYWRIGHT-MIGRATION.md`). With no browser named it opens the installed Chrome, else Edge, else the bundled Chromium
+`drivers/web_playwright.py` is the web driver, over Playwright. Every run starts its browser through `drivers/web_start.py`.
+It replaced the browser-use driver, now removed (`docs/PLAYWRIGHT-MIGRATION.md`). The checks it shares with any web driver
+are in `drivers/web_checks.py`, and the page reader in `drivers/web_read.py`. With no browser named it opens the installed Chrome, else Edge, else the bundled Chromium
 in its new headless mode, so pages render as they do for a person. It also drives Firefox and WebKit (Safari's engine). It keeps the same contract and rules: the safety gate judges each
 action and each page load first (a route on the browser context aborts a page load the gate refuses), the agent's pointer
 moves along cursor.py's path and presses through Playwright's mouse, keyboard and touchscreen (the browser's own input events),
-and a control something else lies over is not pressed (`CONTROL_COVERED`). Its controls are read in the shape browser-use gives,
-so the knowledge layer and the testers can't tell the two apart.
+and a control something else lies over is not pressed (`CONTROL_COVERED`). Its controls are read in the shape the browser-use driver gave,
+so what the agents learned before the move still matches the controls they see.
 
 One exception: a native `<select>` opens a list drawn outside the page in Firefox and WebKit, which no page input reaches, so a
 choice in one uses Playwright's `select_option`, which sends the same input and change events.

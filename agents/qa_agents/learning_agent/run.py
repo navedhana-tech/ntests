@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -39,8 +38,6 @@ def read_repairs(site_dir: Path) -> set[str]:
     except (OSError, ValueError, TypeError):
         return set()
 
-
-os.environ.setdefault('BROWSER_USE_LOGGING_LEVEL', 'result')
 
 from qa_agents.drivers.web_start import start_web_driver
 from qa_agents.events import say
@@ -89,7 +86,7 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
                 args.url, build_safety_gate(args.url, profile, args.allow_forms, args.allow_test_passwords), headless=args.headless,
                 files_dir=site_dir / 'agent_files', downloads_path=Path(site_dir) / 'agent_files' / 'downloads',  # what a download button gives, kept with the project
                 storage_state=session_file(site_dir) if getattr(args, 'keep_session', False) else None, allow_forms=args.allow_forms,
-                allow_scripts=args.allow_scripts, upload_files=args.upload_file, extraction_llm=llm,
+                upload_files=args.upload_file,
                 approvals=Approvals(site_dir, wait_seconds=args.ask_before_risky) if getattr(args, 'ask_before_risky', 0) else None,
                 keyboard_only=getattr(args, 'keyboard_only', False), pace=getattr(args, 'pace', None),
                 vision=vision_from_env(),
@@ -147,9 +144,6 @@ async def main() -> int:
     parser.add_argument('--runs', type=int, default=3)
     parser.add_argument('--actions', type=int, default=40, help='Most actions in each run')
     parser.add_argument('--allow-forms', action='store_true', help='Allow submitting forms. Use only on sites you may test')
-    parser.add_argument(
-        '--allow-scripts', action='store_true', help='Allow running JavaScript. It can press anything without the safety gate seeing it'
-    )
     parser.add_argument(
         '--ask-before-risky',
         type=int,

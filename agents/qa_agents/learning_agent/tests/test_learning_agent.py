@@ -12,7 +12,6 @@ from urllib.request import urlopen
 import pytest
 
 from qa_agents.drivers.base import ActionResult, PageView
-from qa_agents.drivers.web import WebDriver
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate, SafetyDecisionStatus
 from qa_agents.exploration.views import SiteProfile
 from qa_agents.knowledge.memory_graph import component_id, component_name
@@ -30,6 +29,7 @@ from qa_agents.learning_agent.page_features import page_features
 from qa_agents.learning_agent.prompt_library import guidance_for, load_library
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
 from qa_agents.learning_agent.tests.sector_sites import SECTOR_SITES, AnswerKey, RunningSite
+from qa_agents.tests.web_drivers import offline_driver
 
 
 def button(name, test_id=None, index=1, **extra):
@@ -210,29 +210,23 @@ def test_the_llm_cannot_get_a_control_past_the_safety_gate(tmp_path):
 
 @pytest.mark.parametrize('path', ['/delete-account', '/buy-now'])
 def test_a_dangerous_page_is_refused_when_opened_directly_by_url(path):
-    class NoBrowser:
-        event_bus = None  # dispatching anything would raise, and that would show as an error rather than a refusal
-
     gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['x']))
-    result = asyncio.run(WebDriver(NoBrowser(), gate).open_url(f'http://x{path}'))
+    result = asyncio.run(offline_driver(gate).open_url(f'http://x{path}'))  # with no page behind it, a load would be an error
     assert result.refused and not result.error
 
 
 def real_actions(**options):
-    class NoBrowser:
-        pass
-
-    return WebDriver(NoBrowser(), ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['x'])), **options)
+    return offline_driver(ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['x'])), **options)
 
 
-def test_every_browser_use_action_is_available():
+def test_every_action_a_person_takes_is_available():
     capabilities = real_actions().capabilities().actions
     assert len(capabilities) >= 24
     assert capabilities['click']['needs_control'] and not capabilities['scroll']['needs_control']
 
 
 @pytest.mark.parametrize('action, params, reason', [
-    ('evaluate', {'code': 'x()'}, 'SCRIPTS_NOT_ALLOWED'),
+    ('evaluate', {'code': 'x()'}, 'ACTION_NOT_REVIEWED'),  # no driver runs a script for the agent
     ('upload_file', {'index': 1, 'path': 'C:/secret.txt'}, 'FILE_NOT_ALLOWED'),
     ('send_keys', {'keys': 'Enter'}, 'ENTER_CAN_SUBMIT_A_FORM'),
     ('a_future_action', {}, 'ACTION_NOT_REVIEWED'),
@@ -249,18 +243,9 @@ def test_leaving_the_site_and_dangerous_pages_are_refused_for_every_way_of_getti
     assert actions.action_refusal('scroll', {'down': True}, None, 'http://x/') is None
 
 
-def test_turning_on_scripts_and_files_is_up_to_the_person():
-    actions = real_actions(allow_scripts=True, upload_files=['test.png'])
-    assert actions.action_refusal('evaluate', {'code': 'x()'}, None, 'http://x/') is None
+def test_the_files_to_upload_are_up_to_the_person():
+    actions = real_actions(upload_files=['test.png'])
     assert actions.action_refusal('upload_file', {'path': 'test.png'}, None, 'http://x/') is None
-
-
-def test_one_value_or_json_becomes_the_right_parameters():
-    actions = real_actions()
-    assert actions.params_for('send_keys', None, 'Escape') == {'keys': 'Escape'}
-    assert actions.params_for('scroll', None, 'up') == {'down': False}
-    assert actions.params_for('input', {'index': 4}, 'hi')['index'] == 4
-    assert actions.params_for('write_file', None, '{"file_name": "a.md", "content": "b", "index": 9}') == {'file_name': 'a.md', 'content': 'b'}
 
 
 def test_the_llm_can_use_a_page_action_and_cannot_invent_one(tmp_path):
@@ -2209,20 +2194,16 @@ def test_a_page_read_empty_is_waited_for_and_reloaded_before_it_is_believed(tmp_
 
 def test_a_value_is_read_back_and_tried_another_way_before_the_tool_is_said_to_have_failed():
     from qa_agents.drivers.base import AUTOMATION_FAILED, landed
-    from qa_agents.drivers.web import WebDriver
 
     assert landed('5551234567', '(555) 123-4567') and landed('Asha', 'ASHA ') and landed('a' * 50, 'a' * 40)
     assert not landed('Asha', '') and not landed('12/15/2026', 'banana')
-    actions = WebDriver(None, None)
+    actions = offline_driver()
     box = {'tag_name': 'input', 'ax_name': 'Name', 'attributes': {'type': 'text'}, 'index': 1}
 
     def driven(holds, focus=True, read_only=False, typed='keys'):
         """holds: what the field holds after the agent's own typing, then after each other way tried."""
         shown, ways = list(holds), []
-
-        async def typed_in(*_, **__):
-            actions._typed_way = typed  # how the agent's own typing went: keys, a paste, or no focus ('none')
-            return ActionResult(True)
+        actions._typed_way = typed  # how the agent's own typing went: keys, a paste, or no focus ('none')
 
         async def live_state(control, script=None, *args):
             return {'value': shown[0], 'chosen': '', 'read_only': read_only}
@@ -2232,8 +2213,8 @@ def test_a_value_is_read_back_and_tried_another_way_before_the_tool_is_said_to_h
             shown.pop(0)
             return focus
 
-        actions.perform, actions._live_state, actions._type_into = typed_in, live_state, type_into
-        return asyncio.run(actions.use_control(box, 'Asha', 'http://x/')), ways
+        actions._live_state, actions._type_into = live_state, type_into
+        return asyncio.run(actions._read_back(box, 'input', 'Asha', ActionResult(True), 'http://x/')), ways
 
     assert driven(['Asha'])[0].succeeded and driven(['Asha'])[1] == [], 'it landed: nothing else tried'
     result, ways = driven(['', 'Asha'])
@@ -2249,32 +2230,24 @@ def test_a_value_is_read_back_and_tried_another_way_before_the_tool_is_said_to_h
 
 def test_a_choice_and_a_file_are_read_back_too():
     from qa_agents.drivers.base import AUTOMATION_FAILED
-    from qa_agents.drivers.web import WebDriver
 
-    actions = WebDriver(None, None)
+    actions = offline_driver()
     menu = {'tag_name': 'select', 'ax_name': 'City', 'attributes': {}, 'index': 2}
-    chosen, sent = [''], []
-
-    async def perform(action, control, value, url, is_secret=False):
-        sent.append(value)
-        if value.startswith('{'):
-            chosen[0] = 'Paris'
-        return ActionResult(True)
+    chosen, tried = [''], []
 
     async def live_state(control, script=None, *args):
         return {'value': 'p1', 'chosen': chosen[0], 'read_only': False}
 
     async def by_keys(control, value):
-        sent.append(f'keys:{value}')
+        tried.append(value)
         chosen[0] = 'Paris'
         return ActionResult(True)
 
-    actions.perform, actions._live_state, actions._select = perform, live_state, by_keys
-    assert asyncio.run(actions.use_control(menu, 'Paris', 'http://x/')).succeeded and sent == ['Paris', 'keys:Paris']
-    chosen[0], sent[:] = '', []
-    actions.perform = lambda *a, **k: asyncio.sleep(0, ActionResult(True))
+    actions._live_state, actions._select = live_state, by_keys
+    assert asyncio.run(actions._read_back(menu, 'select_dropdown', 'Paris', ActionResult(True), 'http://x/')).succeeded and tried == ['Paris']
+    chosen[0] = ''
     actions._select = lambda *a, **k: asyncio.sleep(0, ActionResult(True))
-    assert asyncio.run(actions.use_control(menu, 'Paris', 'http://x/')).refused == AUTOMATION_FAILED
+    assert asyncio.run(actions._read_back(menu, 'select_dropdown', 'Paris', ActionResult(True), 'http://x/')).refused == AUTOMATION_FAILED
 
     files = {'tag_name': 'input', 'ax_name': 'Photo', 'attributes': {'type': 'file'}, 'index': 3}
     counts = [0, 0]
@@ -2282,10 +2255,12 @@ def test_a_choice_and_a_file_are_read_back_too():
     async def file_count(control, script=None, *args):
         return counts.pop(0)
 
-    actions._live_state, actions._nodes = file_count, {}
-    assert asyncio.run(actions._file_landed(files, 'photo.png', ActionResult(True))).refused == AUTOMATION_FAILED
+    async def no_element(control):
+        return None  # putting the file in straight fails too
+    actions._live_state, actions._element = file_count, no_element
+    assert asyncio.run(actions._file_landed(files, 'photo.png')).refused == AUTOMATION_FAILED
     counts[:] = [1]
-    assert asyncio.run(actions._file_landed(files, 'photo.png', ActionResult(True))).succeeded
+    assert asyncio.run(actions._file_landed(files, 'photo.png')).succeeded
 
 
 def test_a_write_the_server_accepted_is_a_success_whatever_the_llm_makes_of_the_new_text(tmp_path, monkeypatch):

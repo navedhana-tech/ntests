@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 AGENTS = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(AGENTS), str(AGENTS / 'vendor')]
+sys.path[:0] = [str(AGENTS)]
 
 from qa_agents.learning_agent.tests.sector_sites import ChainSite, RunningSite
 
@@ -44,7 +44,7 @@ def main() -> int:
     parser.add_argument('--after', type=int, default=2, help='cases saved before the kill')
     args = parser.parse_args()
     workspace = Path(tempfile.mkdtemp(prefix='resume_check_'))
-    env = {**os.environ, 'QA_WORKSPACE': str(workspace), 'PYTHONIOENCODING': 'utf-8', 'PYTHONPATH': os.pathsep.join([str(AGENTS), str(AGENTS / 'vendor')])}
+    env = {**os.environ, 'QA_WORKSPACE': str(workspace), 'PYTHONIOENCODING': 'utf-8', 'PYTHONPATH': str(AGENTS)}
     site = RunningSite(ChainSite())
     url = site.start()
     log = workspace / 'resume_check.log'

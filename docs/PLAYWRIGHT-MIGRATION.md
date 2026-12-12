@@ -1,6 +1,6 @@
 # Moving the web agents from browser-use to Playwright
 
-Status: **phases 0 to 3 done**, phase 4 under way: Playwright is the default (2026-12-12, on `desktop-ui`).
+Status: **browser-use is removed** (phase 5, 2026-12-12, on `desktop-ui`). Still to do: phase 4's benches that need the local model.
 
 ## Why
 
@@ -256,6 +256,44 @@ with copies. It is there now (taken from browser-use's own repository), and goes
 3. Update `DRIVERS.md`, `ARCHITECTURE.md`, `setup.ps1` and the CI job, which can then run the agent tests on Linux.
 
 **Done when:** nothing imports `browser_use`, and CI passes.
+
+#### What was done (2026-12-12)
+
+Started before phase 4 had a release behind it: the old driver was not kept for one, and `QA_WEB_DRIVER` is gone with it.
+
+1. **The model client is our own** (`llm/chat.py`), in place of browser-use's `ChatOpenAI`:
+   - It sends what that sent for our calls. Against a fake server, the request bodies were byte for byte the same, for
+     text and for a screenshot.
+   - The schema is shaped by browser-use's `SchemaOptimizer`, copied with its MIT notice into `llm/schema.py`. It gives
+     the same schema for all 13 answer types.
+   - The reply is read with the same tolerance: out of a code fence, a trailing comma mended, an answer cut off by its
+     token budget closed. `tests/test_chat_model.py` keeps that.
+   - Not checked against the local model itself.
+2. **Deleted:**
+   - `vendor/browser_use` and `drivers/web.py`.
+   - `exploration/precommit.py` and `exploration/state_engine.py`, which only `web.py` used.
+   - The `--allow-scripts` option. Only browser-use's `evaluate` action used it, so the gate now refuses `evaluate` as an
+     action it has not reviewed.
+   - The tests of those, the browser-use telemetry test, and the reader comparison of the two drivers.
+3. **Moved:**
+   - The browser tests run on the Playwright driver alone.
+   - Tests of the driver's own logic use `offline_driver()` (`tests/web_drivers.py`), the driver with no browser behind it.
+4. **Found on the way and fixed:**
+   - An uploaded file is read back, and put into the field directly when the chooser left it empty, as `web.py` did.
+   - `files_dir` is set on the driver, where the learner makes its sample files for file fields. Since phase 4 it had none,
+     so a file field was left empty, and the wrong-file check could not make its file.
+5. **Dependencies:** removed 18 that only browser-use used, and the `vector` and `providers` extras.
+   - Removed: aiohttp, anyio, bubus, cdp-use, click, markdownify, numpy, portalocker, posthog, pydantic-settings, pyotp,
+     python-docx, python-dotenv, requests, tiktoken, typing_extensions, uuid7, websockets.
+   - `openai` and `playwright` bring what they need themselves.
+6. **CI** still runs the agent tests on Windows, the app's own platform. Linux would now work for the browser too, but it
+   has not been tried.
+
+Not done:
+- The benches that need the local model: functional, API, interaction and accuracy.
+- The architecture diagram (`docs/architecture/`) still shows browser-use. It is generated, so it needs redrawing.
+- `drivers/web_playwright.py` is still one module beside `web_checks.py` and `web_read.py`. It was never split into a
+  `drivers/web/` package, as nothing needs that yet.
 
 ## Making the driver usable by any agent, for any task
 

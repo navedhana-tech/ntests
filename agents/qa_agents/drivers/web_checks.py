@@ -263,6 +263,11 @@ class WebChecks:
     controls: list[dict[str, Any]] = []  # noqa: RUF012 - replaced, never changed in place
     safety_gate: Any = None
     dialogs: list[str] = []  # noqa: RUF012 - replaced, never changed in place
+    # What the driver these checks are mixed into has (drivers/base.py, web_playwright.py)
+    left_empty: set[str]
+    on_check: Any
+    perform: Any
+    _judge_as_link: Any
 
     async def _live_state(self, control: dict[str, Any] | None, script: str = _LIVE_STATE_JS, *args: Any) -> Any:
         """What the element really holds right now, from a `function() { this... }` script. None if it can't be read."""

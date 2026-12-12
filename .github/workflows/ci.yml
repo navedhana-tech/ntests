@@ -22,11 +22,9 @@ jobs:
         run: pyright -p pyrightconfig.json  # pythonPlatform Windows: the app's own platform, whatever the runner's
 
   agents:
-    # Windows, the app's own platform: browser-use's browser sessions never finish closing on a Linux runner
+    # Windows, the app's own platform
     runs-on: windows-latest
     timeout-minutes: 40
-    env:
-      ANONYMIZED_TELEMETRY: 'false'
     defaults:
       run:
         working-directory: agents
@@ -84,8 +82,6 @@ jobs:
     # then `ntests gate` on that build. The right verdict is No-go; the bench fails unless the gate says so.
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      ANONYMIZED_TELEMETRY: 'false'
     defaults:
       run:
         working-directory: agents

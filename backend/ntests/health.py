@@ -29,8 +29,8 @@ def agent_dir(settings: Settings) -> Path:
 
 
 def python_path(agent_folder: Path) -> str:
-    """`PYTHONPATH` for the agents: their package, and the browser-use library vendored beside it."""
-    return os.pathsep.join([str(agent_folder), str(agent_folder / 'vendor')])
+    """`PYTHONPATH` for the agents: their package."""
+    return str(agent_folder)
 
 
 def run_quietly(command: list, timeout: float = 30) -> subprocess.CompletedProcess | None:
