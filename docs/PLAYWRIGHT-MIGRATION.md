@@ -245,8 +245,8 @@ Moved to phase 4:
    - Functional, API, interaction and accuracy need the local model. They are still to be run, with and without
      `QA_WEB_DRIVER=browser-use`.
 
-Found on the way: `agents/vendor/browser_use/` has no copy of browser-use's MIT `LICENSE`, which the licence asks to be kept
-with copies. It needs adding while the vendor folder is there, or it can go in phase 5.
+Found on the way: `agents/vendor/browser_use/` had no copy of browser-use's MIT `LICENSE`, which the licence asks to be kept
+with copies. It is there now (taken from browser-use's own repository), and goes with the folder in phase 5.
 
 ### Phase 5: remove browser-use
 
