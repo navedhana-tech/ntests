@@ -1,6 +1,6 @@
 # Moving the web agents from browser-use to Playwright
 
-Status: **phase 0 done** (2026-12-12, on `desktop-ui`); phase 1 next.
+Status: **phases 0 to 2 done**, phase 3 under way (2026-12-12, on `desktop-ui`).
 
 ## Why
 
@@ -133,6 +133,25 @@ memories stop matching.**
 **Done when:** the comparison test passes on every bench page, and a learned site replays its flows with the
 Playwright driver without learning again.
 
+#### What was done (2026-12-12)
+
+1. The reader is `drivers/web_read.py`: browser-use's own rules for what counts as a control (its
+   `ClickableElementDetector` and its serializer's containment filter), as one page script that works in every engine.
+   Click listeners are noted by an init script as the page adds them, since a page script can't ask Chrome for them.
+   Open shadow roots and same-site iframes are read by the script; iframes of another site, frame by frame through
+   Playwright. The page survey (`_SURVEY_JS`), the page evidence and the shared naming and form scoping
+   (`finish_controls`) moved there too, so both drivers use the same code.
+2. `qa_agents/tests/test_reader_parity.py` reads the 8 sector bench sites and every page they link to (50 pages, 423
+   controls) with both drivers. Before: 323 keys matched, 100 were missing and 27 were extra. Now all 423 match.
+3. Done through the shared survey: texts, items, widgets, entities, structure, hidden links, canvases, CAPTCHA, what an
+   alert said, downloads.
+
+12 of the 32 to-do cases now pass and are off `NOT_YET`. What is left is acting (phase 3), plus loading the whole of a
+long page.
+
+Not done yet: replaying a learned site's flows through the Playwright driver. The learner only starts using this driver
+in phase 4, so the replay check moves there.
+
 ### Phase 3: do everything the browser-use driver does
 
 What `web.py` has that `web_playwright.py` doesn't yet:
@@ -153,6 +172,40 @@ Move each piece into its own module under a `drivers/web/` package as it is port
 it, without a refactor of its own.
 
 **Done when:** the phase 0 `xfail` list is empty and the Playwright driver matches the baseline numbers.
+
+#### Done so far (2026-12-12)
+
+The phase 0 `xfail` list is **empty**: every browser test passes on both drivers.
+
+- `drivers/web_checks.py` holds what both drivers do on top of three small primitives (`_live_state`, `_page_eval`,
+  `_press_at`, plus `_key`, `_fingerprint` and `_type_into` for the keyboard). It covers:
+  - the readiness check before every control action: the fields a submit sends, a control that isn't ready yet, and a
+    cover named and never pressed through, or closed first when it has a way out the gate allows;
+  - `field_problems`, `text_around_fields`, `clear_fields`, `check_before_action` and the status line;
+  - `send_again`, `read_json` and `focus_walk`;
+  - keyboard-only mode and its findings.
+
+  It was moved out of `web.py`, so the code is shared, not copied. The hit-test scripts now ask the element's own
+  document, so a control inside an iframe is judged in its frame.
+- The Playwright driver has gained:
+  - aiming as a person does (wheel to it, a point of its own box, or its label), drag (pointer and HTML5), and double and
+    right click;
+  - `scroll_to_end` and `load_whole_page`;
+  - new tabs and popups followed, downloads saved to a folder, and `place_refusal`;
+  - controls in other sites' iframes;
+  - date and time fields typed part by part.
+
+  The gate now judges an opened page, and each page load, as a link to that page, the way the browser-use driver does.
+  It used to judge them from `about:blank`, which refused pages like `/transfer` that browser-use allows.
+- Drag is judged at both ends in `Driver.gate`, for every driver.
+
+Not done yet in phase 3:
+- the browser-use driver's read-back fallbacks (insert, then key by key) and choosing an option with the arrow keys;
+- clicking a canvas by sight with the vision model;
+- `switch_target` and `back_to_first_tab`;
+- the `drivers/web/` package split. While `web.py` exists, a `drivers/web/` package would clash with it, so the new
+  modules sit beside it as `web_*.py`;
+- rerunning the baseline benches with the Playwright driver.
 
 ### Phase 4: switch over
 

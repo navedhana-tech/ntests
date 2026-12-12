@@ -61,21 +61,20 @@ def test_a_control_is_read_where_it_ends_up_on_a_page_that_scrolls_smoothly():
     """Bootstrap pages scroll smoothly; a control read mid-scroll was clicked where it had been, and the value missed it."""
     import asyncio
 
-    from playwright.async_api import async_playwright
-
-    from qa_agents.drivers.web_playwright import WHERE_JS
+    from qa_agents.drivers.web_playwright import start_playwright_driver
 
     async def read():
-        async with async_playwright() as p:
-            browser = await p.chromium.launch()
-            page = await browser.new_page()
-            await page.set_content('<style>:root{scroll-behavior:smooth}</style><div style="height:3000px">x</div><input id=e>')
-            await page.evaluate('() => { window.__ntqControls = [document.getElementById("e")]; }')
-            where = await page.evaluate(WHERE_JS, 0)
-            await page.wait_for_timeout(800)
-            settled = await page.evaluate('() => document.getElementById("e").getBoundingClientRect().y')
-            await browser.close()
-            return where, settled
+        driver = await start_playwright_driver('about:blank', None)
+        try:
+            await driver.page.set_content('<style>:root{scroll-behavior:smooth}</style><div style="height:3000px">x</div><input id=e aria-label=E>')
+            await driver.read_page()
+            field = next(c for c in driver.controls if c.get('ax_name') == 'E')
+            aimed = await driver._aim(field)
+            await driver.page.wait_for_timeout(800)
+            box = await driver.page.evaluate('() => { const r = document.getElementById("e").getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }')
+            return aimed, box
+        finally:
+            await driver.close()
 
-    where, settled = asyncio.run(read())
-    assert where['reaches'] and abs(where['y'] - settled) < 2
+    (x, y), (left, top, width, height) = asyncio.run(read())
+    assert left <= x <= left + width and top <= y <= top + height, ((x, y), (left, top, width, height))

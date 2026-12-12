@@ -26,9 +26,7 @@ from qa_agents.drivers.base import (
     CAPTCHA_GAP,
     CONTROL_ACTIONS,
     CONTROL_COVERED,
-    CONTROL_NOT_READY,
     GATE_NAMES,
-    NOT_BY_KEYBOARD,
     REQUIRED_FIELDS_EMPTY,
     VALUE_DID_NOT_LAND,
     Action,
@@ -40,15 +38,33 @@ from qa_agents.drivers.base import (
     landed,
 )
 from qa_agents.drivers.cursor import CURSOR_JS, HIDE_CURSOR_JS, LONG_TEXT, Cursor, point_in_quad
+from qa_agents.drivers.web_checks import (
+    _AIM_JS,
+    _FILES_JS,
+    _HAS_FOCUS_JS,
+    _LABEL_JS,
+    _LIVE_STATE_JS,
+    _OPTION_JS,
+    ACTION_WORDS,
+    DRAG_STEPS,
+    LONG_PRESS_SECONDS,
+    MAX_SCROLL_ROUNDS,
+    MAX_SCROLL_TO_END_ROUNDS,
+    PAGE_TEXT_JS,
+    WebChecks,
+    _cropped,
+    _typed,
+    segment_keys,
+)
+from qa_agents.drivers.web_read import _SURVEY_JS, TOO_LITTLE_TEXT, name_the_nameless
 from qa_agents.exploration.live_page import ERROR_CAPTURE_SCRIPT, collect_page_evidence
 from qa_agents.exploration.precommit import PreCommitNavigationEnforcer
 from qa_agents.exploration.safety import ExplorationSafetyGate, SafetyDecisionStatus
 from qa_agents.exploration.state_engine import StateEngine
-from qa_agents.knowledge.memory_graph import component_id, component_name
+from qa_agents.knowledge.memory_graph import component_name
 from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
-from qa_agents.learning_agent.task_groups import fields_for, is_submit_type, scope_fields
-from qa_agents.learning_agent.understanding.widgets import SURVEY_JS as WIDGETS_JS
+from qa_agents.learning_agent.task_groups import is_submit_type, scope_fields
 from qa_agents.llm.vision import NO_VISION_GAP
 
 CALL_TYPES = ('XHR', 'Fetch')  # requests a page script sends; a page load counts only when it sends a form
@@ -70,323 +86,14 @@ def _field_names(post_data: str | None) -> list[str]:
 OWN_ACTIONS = {'hover': {'params': [], 'needs_control': True}, 'drag': {'params': ['to'], 'needs_control': True},
                'double_click': {'params': [], 'needs_control': True}, 'right_click': {'params': [], 'needs_control': True},
                'long_press': {'params': [], 'needs_control': True}, 'scroll_to_end': {'params': [], 'needs_control': False}}
-MAX_TABS = 80  # Tab presses to reach a control before it counts as out of the keyboard's reach
 KEYS = {'Tab': ('Tab', 9, ''), 'Enter': ('Enter', 13, '\r'), 'Space': (' ', 32, ' '), 'F10': ('F10', 121, ''), 'ArrowDown': ('ArrowDown', 40, ''),
         'Backspace': ('Backspace', 8, '')}
-LONG_PRESS_SECONDS = 0.8  # held longer than a click, as a touch screen's press-and-hold
 FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back', 'keyboard_only', 'vision', 'agent_cursor')
-DRAG_STEPS = 8  # mouse moves between press and release: sortable lists react to movement, not to a jump
 MAX_WAIT_SECONDS = 10
-_FORM_WAITS_JS = 'function() { return !!this.form && !this.form.checkValidity(); }'  # a send button whose form isn't filled in yet
-_VISIBLE_CONTROLS_JS = ('() => [...document.querySelectorAll("button,a[href],input,select,textarea,[role=option],[role=gridcell],[role=menuitem]")]'
-                        '.filter(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; }).length')
-_TICKED_JS = 'function() { return String(this.checked) + this.getAttribute("aria-checked"); }'
-_LIVE_STATE_JS = """function() {
-    const box = this.getBoundingClientRect(), style = getComputedStyle(this);
-    return {
-        value: this.isContentEditable ? this.innerText : (this.value ?? ''),
-        chosen: this.selectedOptions ? [...this.selectedOptions].map(o => o.text.trim()).join(', ') : '',
-        files: this.files ? this.files.length : null,
-        read_only: !!this.readOnly,
-        visible: box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.display !== 'none',
-        // A pager's "Previous" on the first page is often switched off by its holder's class or aria, not the disabled property
-        enabled: !this.disabled && !this.closest('[aria-disabled=true],.disabled'),
-        required: !!this.required || this.getAttribute('aria-required') === 'true',
-        page_loaded: document.readyState === 'complete',
-        problem: problem(this),
-    };
-    // HTML's own validity, and aria-invalid, say a field was refused in any language. :user-invalid only holds after a submit
-    // attempt or an edit, so a form that cleared itself after succeeding doesn't count as refused
-    function problem(field) {
-        let invalid = field.getAttribute('aria-invalid') === 'true';
-        try { invalid = invalid || field.matches(':user-invalid'); } catch (e) {}
-        if (!invalid) return '';
-        const ids = [field.getAttribute('aria-errormessage'), field.getAttribute('aria-describedby')].join(' ').split(/\\s+/).filter(Boolean);
-        const said = ids.map(id => (document.getElementById(id)?.innerText || '').trim()).filter(Boolean).join(' ');
-        return (field.validationMessage || said || `${(field.labels?.[0]?.innerText || field.name || 'A field').trim()} was marked invalid`).slice(0, 200);
-    }
-}"""
-# Outside <body> and letting clicks through, so it isn't read as the site's text and can't get in the way of a click
-_STATUS_JS = """(message) => {
-    let line = document.getElementById('learning-agent-status');
-    if (!line) {
-        line = document.createElement('div');
-        line.id = 'learning-agent-status';
-        line.style.cssText = 'all:initial;position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;'
-            + 'background:rgba(20,20,20,.88);color:#fff;font:13px/1.4 sans-serif;padding:5px 12px;border-radius:6px;max-width:80vw;white-space:nowrap;'
-            + 'overflow:hidden;text-overflow:ellipsis';
-        document.documentElement.appendChild(line);
-    }
-    line.textContent = message;
-    line.style.display = message ? 'block' : 'none';
-    return 'ok';
-}"""
-# The text in a field's own box: the largest container holding this one field and no other, which is where a site puts that
-# field's label and its error, plus what aria-describedby and aria-errormessage point to. Structure only, so any language
-_AROUND_FIELD_JS = """function() {
-    const fields = 'input:not([type=hidden]),select,textarea';
-    let box = this;
-    // A box holding the form's button is the whole form: in a one-field form, like "Forgot password", climbing to it made the
-    // form's own reply ("A new password was sent") read as that field refused
-    const buttons = 'button,input[type=submit],input[type=button],input[type=image],[role=button]';
-    while (box.parentElement && box.parentElement !== document.body && box.parentElement.querySelectorAll(fields).length === 1
-           && !box.parentElement.querySelector(buttons)) box = box.parentElement;
-    const ids = [this.getAttribute('aria-errormessage'), this.getAttribute('aria-describedby')].join(' ').split(/\\s+/).filter(Boolean);
-    const linked = ids.map(id => (document.getElementById(id)?.innerText || '').trim()).filter(Boolean);
-    return [box.innerText || '', ...linked].join('\\n');
-}"""
-# What a person's click would land on: the control brought into view, then whatever is at its centre. A cookie banner, a
-# spinner or a dialog over it takes the click instead, and browser-use reported that as a click that worked, so the agent
-# learned "does nothing" about a control it never reached. Its own label, as for a styled checkbox, or an ancestor (the point
-# fell on padding) counts as the control. Shadow roots are looked into, as elementFromPoint stops at their host
-# Items of a composite widget, moved among with the arrow keys (ARIA Authoring Practices), not with Tab
-ARROW_KEY_ROLES = ('option', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'treeitem', 'gridcell', 'tab')
-
-_HIT_TEST_JS = """function() {
-    const inside = (box) => box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
-    if (!inside(this.getBoundingClientRect())) this.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
-    const box = this.getBoundingClientRect();
-    if (box.width === 0 || box.height === 0) return {in_view: false, covered_by: ''};
-    const x = Math.min(Math.max(box.left + box.width / 2, 0), innerWidth - 1);
-    const y = Math.min(Math.max(box.top + box.height / 2, 0), innerHeight - 1);
-    let hit = document.elementFromPoint(x, y);
-    while (hit && hit.shadowRoot) {
-        const deeper = hit.shadowRoot.elementFromPoint(x, y);
-        if (!deeper || deeper === hit) break;
-        hit = deeper;
-    }
-    const within = (node, holder) => { for (let n = node; n; n = n.parentNode || n.host) if (n === holder) return true; return false; };
-    const own = !hit || within(hit, this) || within(this, hit) || [...(this.labels || [])].some(label => within(hit, label));
-    if (own) return {in_view: inside(box), covered_by: ''};
-    // Named by the outermost thing laid over the page that holds it: "the cookie banner", not one span in it
-    let cover = hit;
-    for (let n = hit; n && n !== document.body; n = n.parentElement) {
-        const position = getComputedStyle(n).position;
-        if (position === 'fixed' || position === 'sticky' || n.getAttribute('role') === 'dialog' || n.tagName === 'DIALOG') cover = n;
-    }
-    const name = cover.tagName.toLowerCase() + (cover.id ? '#' + cover.id : '') + (typeof cover.className === 'string' && cover.className.trim() ? '.' + cover.className.trim().split(/\\s+/)[0] : '');
-    const text = (cover.innerText || cover.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
-    return {in_view: inside(box), covered_by: text ? `${name} "${text}"` : name};
-}"""
-# The way out of what covers a control, as a person closes a cookie banner or a notice first: a button inside the cover that
-# accepts, closes or dismisses it. Named by a close label, the × sign, or the usual words; nothing else in it is pressed
-_COVER_WAY_OUT_JS = r"""function() {
-    const box = this.getBoundingClientRect();
-    const x = Math.min(Math.max(box.left + box.width / 2, 0), innerWidth - 1), y = Math.min(Math.max(box.top + box.height / 2, 0), innerHeight - 1);
-    let cover = document.elementFromPoint(x, y);
-    if (!cover || cover === this || this.contains(cover)) return null;
-    for (let n = cover; n && n !== document.body; n = n.parentElement) {
-        const position = getComputedStyle(n).position;
-        if (position === 'fixed' || position === 'sticky' || n.getAttribute('role') === 'dialog' || n.tagName === 'DIALOG') cover = n;
-    }
-    const words = /^(accept( all)?( cookies)?|agree|i agree|allow( all)?|ok(ay)?|got it|close|dismiss|continue|no thanks|reject( all)?|×|✕|x)$/i;
-    const name = b => (b.getAttribute('aria-label') || b.innerText || b.value || b.title || '').trim().replace(/\s+/g, ' ');
-    const ways = [...cover.querySelectorAll('button,[role=button],input[type=button],a:not([href]),a[href="#"]')]
-        .filter(b => b.getClientRects().length && (words.test(name(b)) || /close|dismiss/i.test(b.getAttribute('aria-label') || '')));
-    if (!ways.length) return null;
-    const way = ways[0], r = way.getBoundingClientRect();
-    return {label: name(way).slice(0, 60), x: r.left + r.width / 2, y: r.top + r.height / 2};
-}"""
-# Whether the focus is on this element, also inside a shadow root or where the element only holds the focused one
-_HAS_FOCUS_JS = """function() {
-    let active = document.activeElement;
-    while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
-    return !!active && (active === this || this.contains(active));
-}"""
-_FILES_JS = 'function() { return this.files ? this.files.length : -1; }'
-# Where in the control a person's pointer would press: the share of its box asked for if that point is the control's own,
-# else another point in it. A control with no box of its own, like a styled checkbox, is pressed through its label. A
-# point another element lies on, like a see-through layer, is never pressed: the cover is named instead
-_AIM_JS = """function(fx, fy) {
-    let el = this, box = this.getBoundingClientRect(), via = '';
-    if ((box.width === 0 || box.height === 0) && this.labels) {
-        const label = [...this.labels].find(l => l.getClientRects().length);
-        if (label) { el = label; box = label.getBoundingClientRect(); via = 'label'; }
-    }
-    if (box.width === 0 || box.height === 0) return {ok: false, covered_by: ''};
-    const within = (node, holder) => { for (let n = node; n; n = n.parentNode || n.host) if (n === holder) return true; return false; };
-    const hitAt = (x, y) => {
-        let hit = document.elementFromPoint(x, y);
-        while (hit && hit.shadowRoot) { const deeper = hit.shadowRoot.elementFromPoint(x, y); if (!deeper || deeper === hit) break; hit = deeper; }
-        return hit;
-    };
-    const own = hit => !!hit && (within(hit, el) || within(hit, this) || within(el, hit) || [...(this.labels || [])].some(l => within(hit, l)));
-    let first = null;
-    for (const [a, b] of [[fx, fy], [0.5, 0.5], [0.3, 0.5], [0.7, 0.5], [0.5, 0.3], [0.5, 0.7]]) {
-        const x = box.left + a * box.width, y = box.top + b * box.height;
-        if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
-        const hit = hitAt(x, y);
-        if (own(hit)) return {ok: true, fx: a, fy: b, via};
-        first = first || hit;
-    }
-    if (!first) return {ok: false, covered_by: '', out_of_view: true};
-    let cover = first;
-    for (let n = first; n && n !== document.body; n = n.parentElement) {
-        const position = getComputedStyle(n).position;
-        if (position === 'fixed' || position === 'sticky' || n.getAttribute('role') === 'dialog' || n.tagName === 'DIALOG') cover = n;
-    }
-    const name = cover.tagName.toLowerCase() + (cover.id ? '#' + cover.id : '') + (typeof cover.className === 'string' && cover.className.trim() ? '.' + cover.className.trim().split(/\\s+/)[0] : '');
-    const text = (cover.innerText || cover.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 60);
-    return {ok: false, covered_by: text ? `${name} "${text}"` : name, via};
-}"""
-_LABEL_JS = 'function() { return [...(this.labels || [])].find(l => l.getClientRects().length) || null; }'
-# The option a choice names, by its text or value, and which is chosen now: a choice is made with the keys, as a person does
-_OPTION_JS = """function(wanted) {
-    const norm = t => String(t || '').toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, '');
-    const w = norm(wanted), options = [...this.options];
-    let i = options.findIndex(o => norm(o.text) === w || norm(o.value) === w);
-    if (i < 0) i = options.findIndex(o => w && (norm(o.text).startsWith(w) || norm(o.text).includes(w)));
-    return {wanted: i, now: this.selectedIndex, disabled: i >= 0 && options[i].disabled};
-}"""
 
 
-def _cropped(png: bytes, left: float, top: float, width: float, height: float) -> bytes:
-    """The part of a screenshot where an element is, so a vision model looks at it alone. The whole picture without Pillow."""
-    try:
-        from PIL import Image
-
-        image = Image.open(io.BytesIO(png))
-        out = io.BytesIO()
-        image.crop((int(left), int(top), int(left + width), int(top + height))).save(out, 'PNG')
-        return out.getvalue()
-    except Exception:
-        return png
-
-
-def segment_keys(kind: str, value: str, language: str = 'en-US') -> str:
-    """The keys for an ISO date or time in a date or time field, part by part in the order the browser shows them."""
-    us = language.lower() in ('en-us', 'en')
-    if kind == 'datetime-local':
-        date, _, time_part = value.partition('T')
-    else:
-        date, time_part = (value, '') if kind == 'date' else ('', value)
-    typed = ''
-    if date:
-        parts = date.split('-')
-        if len(parts) != 3:
-            return value
-        year, month, day = parts
-        typed += (month + day if us else day + month) + year
-    if time_part:
-        hour, _, minute = time_part[:5].partition(':')
-        if not (hour.isdigit() and minute.isdigit()):
-            return value
-        typed += f"{(int(hour) % 12) or 12:02d}{minute}{'P' if int(hour) >= 12 else 'A'}" if us else hour + minute
-    return typed
-
-
-def _typed(value: str) -> str:
-    """The text a value puts in a field: itself, or the text of a JSON object of parameters."""
-    if value.startswith('{'):
-        try:
-            parsed = json.loads(value)
-            return str(parsed.get('text', '')) if isinstance(parsed, dict) else value
-        except ValueError:
-            pass
-    return value
-
-
-ACTION_WORDS = {
-    'long_press': 'Pressing and holding',
-    'scroll_to_end': 'Scrolling to the end of',
-    'click': 'Clicking',
-    'input': 'Typing into',
-    'select_dropdown': 'Choosing in',
-    'hover': 'Pointing at',
-    'drag': 'Dragging',
-    'double_click': 'Double-clicking',
-    'right_click': 'Right-clicking',
-}
-READY_LOOKS = 6
-READY_WAIT_SECONDS = 0.5
-MAX_SCROLL_ROUNDS = 8  # an endless feed would otherwise never finish
-MAX_SCROLL_TO_END_ROUNDS = 40  # when asked to reach the end of one
 WHOLE_PAGE = 10_000_000  # px beyond the viewport still read: every page, however long
-TOO_LITTLE_TEXT = 50  # characters, below which the page's meaning must be in pictures
 
-_SURVEY_JS = (
-    """() => {
-    const seen = new Set(), texts = [];
-    const selector = 'h1,h2,h3,h4,h5,h6,p,li,label,legend,caption,figcaption,th,td,[role=alert],[role=status]';
-    for (const element of document.querySelectorAll(selector)) {
-        if (texts.length >= 80 || element.closest('a,button,script,style,nav')) continue;
-        const text = (element.innerText || '').trim().replace(/\\s+/g, ' ');
-        if (text.length < 3 || text.length > 200 || seen.has(text) || !element.getClientRects().length) continue;
-        seen.add(text);
-        texts.push({tag: element.tagName.toLowerCase(), text});
-    }
-    const dialog = [...document.querySelectorAll('dialog[open],[role=dialog],[aria-modal=true]')].some(e => e.getClientRects().length);
-    // Links hidden until hovered or opened, like a menu's items, kept when what holds them is on show and small. A hidden link
-    // on its own, which a site may set as a trap for bots, has no such holder
-    const hidden_links = [];
-    for (const a of document.querySelectorAll('a[href]')) {
-        if (hidden_links.length >= 40 || a.getClientRects().length) continue;
-        let holder = a.parentElement;
-        while (holder && !holder.getClientRects().length) holder = holder.parentElement;
-        if (!holder || holder === document.body || holder === document.documentElement || holder.querySelectorAll('a[href]').length > 30) continue;
-        hidden_links.push({href: a.getAttribute('href'), text: (a.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80)});
-    }
-    // The page's repeated items, like product cards or result rows: the container with the most look-alike children on show,
-    // outside navigation. Found by structure, so it works on any site
-    const kind = c => c.tagName + '.' + String(c.className || '').split(' ')[0];
-    // Children that each hold a checkbox or radio are a filter's options, not the items: such a list counts only when the page has
-    // no other, or a long brand filter would be taken for the products it filters
-    // A table row with a checkbox to select it also holds its own buttons or links, like edit and delete: an option does not
-    const option = c => !!c.querySelector('input[type=checkbox],input[type=radio]') && !c.querySelector('button,a[href]');
-    let best = null, options = null, looked = 0;
-    for (const el of document.body ? document.body.querySelectorAll('*') : []) {
-        if (++looked > 4000) break;
-        // A table row's cells are one item's fields, and a header names the columns: neither is the list of items
-        if (el.children.length < 3 || el.tagName === 'TR' || el.closest('thead') || el.closest('nav,header,footer,select,[role=navigation],[role=menu]')) continue;
-        const counts = {}, picked = {};
-        // Only children with text: a slider's handles and bars are many look-alike empty spans, not the page's items
-        for (const c of el.children) if (c.getClientRects().length && (c.textContent || '').trim()) {
-            counts[kind(c)] = (counts[kind(c)] || 0) + 1;
-            picked[kind(c)] = (picked[kind(c)] || 0) + (option(c) ? 1 : 0);
-        }
-        for (const [k, n] of Object.entries(counts)) {
-            if (n < 3) continue;
-            if (picked[k] === n) { if (!options || n > options.n) options = {el, k, n}; }
-            else if (!best || n > best.n) best = {el, k, n};
-        }
-    }
-    best = best || options;
-    const items = best ? [...best.el.children].filter(c => kind(c) === best.k && c.getClientRects().length)
-        .map(c => (c.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 150)).filter(Boolean).slice(0, 200) : [];  // 200: a feed scrolled through is checked for rows shown twice
-    // The page's structure as tag paths outside navigation, for telling pages built from one template apart from others
-    const structure = [], skip = new Set(['NAV', 'HEADER', 'FOOTER', 'SCRIPT', 'STYLE', 'SVG', 'NOSCRIPT']);
-    const walk = (el, path, depth) => {
-        for (const c of el.children) {
-            if (structure.length >= 800 || depth > 12 || skip.has(c.tagName)) continue;
-            const p = path + '>' + c.tagName.toLowerCase();
-            structure.push(p);
-            walk(c, p, depth + 1);
-        }
-    };
-    if (document.body) walk(document.body, 'body', 0);
-    // What the page declares it is about, by web standards: schema.org types and the columns of its tables
-    const types = new Set(), collect = node => {
-        if (Array.isArray(node)) return node.forEach(collect);
-        if (!node || typeof node !== 'object') return;
-        [].concat(node['@type'] || []).forEach(t => types.add(String(t).split('/').pop()));
-        if (node['@graph']) collect(node['@graph']);
-    };
-    for (const s of document.querySelectorAll('script[type="application/ld+json"]')) { try { collect(JSON.parse(s.textContent)); } catch (e) {} }
-    for (const e of document.querySelectorAll('[itemtype]')) types.add(String(e.getAttribute('itemtype')).split('/').pop());
-    const tables = [...document.querySelectorAll('table')].filter(t => t.getClientRects().length).slice(0, 3)
-        .map(t => [...t.querySelectorAll('th')].map(th => (th.innerText || '').trim()).filter(Boolean).slice(0, 8));
-"""
-    + WIDGETS_JS
-    + """
-    // A CAPTCHA, by the widgets every provider ships and the words every one uses
-    const captchaFrame = [...document.querySelectorAll('iframe')].find(f => /recaptcha|hcaptcha|turnstile|captcha|arkoselabs|funcaptcha/i.test(f.src || ''));
-    const captchaBox = document.querySelector('.g-recaptcha,.h-captcha,.cf-turnstile,[data-sitekey],[id*=captcha i],[class*=captcha i],[name*=captcha i],img[alt*=captcha i]');
-    const captchaWords = /\\b(i'?m not a robot|verify (that )?you are (a )?human|verify you are not a robot|are you a robot)\\b/i.exec(document.body ? document.body.innerText : '');
-    const captcha = captchaFrame ? 'a CAPTCHA frame from ' + new URL(captchaFrame.src, location.href).hostname
-        : captchaBox ? 'a CAPTCHA widget' : captchaWords ? 'the words "' + captchaWords[0] + '"' : '';
-    return JSON.stringify({texts, canvases: document.querySelectorAll('canvas').length, dialog, hidden_links, items, structure, entities: {types: [...types].slice(0, 10), tables}, widgets, captcha});
-}"""
-)
 
 
 def _place_on_page(node: Any) -> dict[str, Any]:
@@ -422,19 +129,6 @@ def _row_of(node: Any) -> str:
     return ''
 
 
-def name_the_nameless(controls: list[dict[str, Any]]) -> None:
-    """A control with no name still exists, so it gets one from its class and its place among others like it."""
-    counts: dict[str, int] = {}
-    for control in controls:
-        if component_name(control):
-            continue
-        attrs = control.get('attributes') or {}
-        kind = f"{control.get('tag_name')} {str(attrs.get('class') or '').split(' ')[0]}".strip()
-        counts[kind] = counts.get(kind, 0) + 1
-        control['label'] = f'unnamed {kind} {counts[kind]}'
-        control['unnamed'] = True
-
-
 class _EveryPageLoadAsALink:
     """The gate, judging each page load as if a link went there. A control that reaches /checkout through JavaScript then meets
     the same rule as a link to /checkout, before the page loads. Everything else is the gate's own network policy."""
@@ -453,7 +147,7 @@ class _EveryPageLoadAsALink:
         return decision
 
 
-class WebDriver(Driver):
+class WebDriver(WebChecks, Driver):
     platform = 'web'
 
     def __init__(
@@ -557,9 +251,6 @@ class WebDriver(Driver):
 
     async def close(self) -> None:
         await self.session.kill()
-
-    async def control_state(self, control: dict[str, Any]) -> dict[str, Any] | None:
-        return await self._live_state(control)
 
     def params_for(self, action: str, control: dict[str, Any] | None, value: str) -> dict[str, Any]:
         """One value fits most actions. A JSON object gives several parameters to those that need them."""
@@ -726,104 +417,18 @@ class WebDriver(Driver):
             session_id=cdp.session_id,
         )
 
-    async def _focus_by_keys(self, control: dict[str, Any]) -> bool:
-        """Tabs through the page, as a keyboard user does, until the control has the focus: True, or False when it never does."""
-        if await self._live_state(control, _HAS_FOCUS_JS) is True:
-            return True
-        page = await self.session.get_current_page()
-        if page is not None:
-            await page.evaluate('() => { if (document.activeElement) document.activeElement.blur(); return "ok"; }')
-        for _ in range(MAX_TABS):
-            await self._key('Tab')
-            if await self._live_state(control, _HAS_FOCUS_JS) is True:
-                return True
-        return False
-
-    def _keyboard_finding(self, control: dict[str, Any], rule: str, why: str, url: str) -> ActionResult:
-        name = component_name(control)[:60]
-        finding = {'page': url, 'rule': rule, 'severity': 'serious', 'example': f'{name}: {why}'[:120], 'count': 1}
-        if finding not in self.keyboard_findings:
-            self.keyboard_findings.append(finding)
-        return ActionResult(False, refused=NOT_BY_KEYBOARD, error=f'{name} {why}'[:200])
-
     async def _fingerprint(self) -> str:
         page = await self.session.get_current_page()
         try:
             # A same-site frame's text too, as a form in a frame answers there
             text = (
-                await page.evaluate(
-                    '() => { const t = [document.body, ...[...document.querySelectorAll("iframe")]'
-                    '.map(f => { try { return f.contentDocument && f.contentDocument.body; } catch (e) { return null; } })]'
-                    '.filter(Boolean).map(b => b.innerText).join(" "); return location.href + "|" + t.length + ":" + t.slice(0, 400); }'
-                )
+                await page.evaluate(PAGE_TEXT_JS)
                 if page
                 else ''
             )
         except Exception:
             text = ''
         return f'{text}|{len(self.calls)}|{len(await self._tab_ids())}|{len(getattr(self.session, "downloaded_files", None) or [])}'  # a file arriving is an answer
-
-    async def _visible_controls(self) -> int:
-        page = await self.session.get_current_page()
-        try:
-            return int(await page.evaluate(_VISIBLE_CONTROLS_JS)) if page else 0
-        except Exception:
-            return 0
-
-    async def _by_keyboard(self, action: str, control: dict[str, Any], value: str, url: str) -> ActionResult:
-        """The action done with keys only: Tab until the control has the focus, then Enter, Space, typing, or the context-menu
-        key. What can't be reached, or reached and not used, is an accessibility finding, and the step is not used."""
-        if action == 'drag':
-            return self._keyboard_finding(control, 'keyboard-drag-only', 'can only be moved by dragging with a mouse', url)
-        if action == 'long_press':
-            return self._keyboard_finding(control, 'keyboard-long-press-only', 'needs a press and hold', url)
-        if not await self._focus_by_keys(control):
-            if str(control.get('role') or (control.get('attributes') or {}).get('role') or '').lower() in ARROW_KEY_ROLES:
-                # An option of a list, an item of a menu or a tab: ARIA has the arrow keys move among these, never Tab, so missing
-                # Tab is no fault, and only a note that this way was not tried
-                return self._keyboard_finding(control, 'keyboard-arrow-item', 'is reached with the arrow keys, not Tab: not tried', url)
-            return self._keyboard_finding(control, 'keyboard-unreachable', 'cannot be reached with the Tab key', url)
-        if action == 'hover':
-            return ActionResult(True, content='focused with the keyboard')  # what pointing reveals, focus should too
-        if action == 'right_click':
-            await self._key('F10', modifiers=8)  # Shift+F10, the context-menu key
-            return ActionResult(True, content='opened its menu with Shift+F10')
-        if action == 'double_click':
-            return self._keyboard_finding(control, 'keyboard-double-click-only', 'needs a double click', url)
-        # Clicking a field, its label or a frame only puts the focus there. A read-only field is no such field: it is a picker,
-        # like a calendar, typed into by no one, and must open with Enter or Space as it does on a click
-        attrs = control.get('attributes') or {}
-        picker = action_kind(control) == 'input' and await self._live_state(control, 'function() { return !!this.readOnly; }') in (True, 'true')
-        if action == 'input' and not picker:
-            await self._type_into(control, value, 'keys')
-            return ActionResult(True, content='typed with the keyboard')
-        if (
-            (action_kind(control) == 'input' and not picker)
-            or str(control.get('tag_name')).lower() in ('iframe', 'label')
-            or str(attrs.get('contenteditable')).lower() == 'true'
-        ):
-            return ActionResult(True, content='focused with the keyboard')
-        if picker:
-            # Only its choices showing up opens it: Enter in a field sends its form, which is the page answering, not the picker
-            shown = await self._visible_controls()
-            for key in ('Space', 'Enter'):
-                await self._key(key)
-                await asyncio.sleep(0.3)
-                if await self._visible_controls() > shown:
-                    return ActionResult(True, content=f'opened with {key}')
-            return self._keyboard_finding(control, 'keyboard-no-response', 'has the focus but its picker does not open on Enter or Space', url)
-        # A box ticked changes nothing on the page but itself, so its own state is part of what is compared
-        before = f"{await self._fingerprint()}|{await self._live_state(control, _TICKED_JS)}"
-        kind = str((control.get('attributes') or {}).get('type') or '').lower()
-        first = 'Space' if kind in ('checkbox', 'radio') or str(control.get('role')).lower() in ('checkbox', 'radio', 'switch') else 'Enter'
-        for key in (first, 'Space' if first == 'Enter' else 'Enter'):
-            await self._key(key)
-            await asyncio.sleep(0.3)
-            if f"{await self._fingerprint()}|{await self._live_state(control, _TICKED_JS)}" != before:
-                return ActionResult(True, content=f'used with {key}')
-        if await self._live_state(control, _FORM_WAITS_JS) in (True, 'true'):
-            return ActionResult(True, content='used with Enter: its form asks for its fields first')  # as it would for a click
-        return self._keyboard_finding(control, 'keyboard-no-response', 'has the focus but does nothing on Enter or Space', url)
 
     async def _click_by_sight(self, control: dict[str, Any], url: str) -> ActionResult:
         """A canvas has no parts a screen reader or the agents can read: the vision model is shown it and says where what the flow
@@ -866,33 +471,6 @@ class WebDriver(Driver):
                 error=f'clicked where the vision model pointed ({point[0]:.2f}, {point[1]:.2f}), and nothing changed',
             )
         return ActionResult(True, content=f'clicked where the vision model saw it ({point[0]:.2f}, {point[1]:.2f} of the canvas)')
-
-    def take_gaps(self) -> list[tuple[str, str]]:
-        found, self.gaps_seen = self.gaps_seen, []
-        return found
-
-    def take_keyboard_findings(self) -> list[dict[str, Any]]:
-        found, self.keyboard_findings = self.keyboard_findings, []
-        return found
-
-    async def _ready_or_cleared(self, control: dict[str, Any], url: str, sending: bool = True) -> ActionResult | None:
-        """Ready, or once more after closing what covers it, if the cover has a way out the safety gate allows."""
-        not_ready = await self._precondition_refusal(control, sending)
-        if not_ready is None or not_ready.refused != CONTROL_COVERED:
-            return not_ready
-        way = await self._live_state(control, _COVER_WAY_OUT_JS)
-        if not isinstance(way, dict) or not way.get('label'):
-            return not_ready
-        decision = self.safety_gate.evaluate_action('click', {}, {'tag_name': 'button', 'label': way['label']}, url)
-        node = self._nodes.get(control.get('index'))
-        if decision.decision != SafetyDecisionStatus.ALLOWED or node is None:
-            return not_ready
-        cdp = await self.session.cdp_client_for_node(node)
-        await self._move_to(cdp, way['x'], way['y'])
-        await self._press(cdp, way['x'], way['y'])
-        self.dialogs = [*self.dialogs[-19:], f"closed what covered {component_name(control)[:40]}: pressed {way['label']}"]
-        await asyncio.sleep(0.3)
-        return await self._precondition_refusal(control, sending)
 
     async def _bring_into_view(self, cdp: Any, backend_node_id: int) -> list[Any]:
         """Scrolls with the wheel, where the pointer is, until the element's middle is on screen, as a person scrolls to what they
@@ -1236,29 +814,6 @@ class WebDriver(Driver):
                 self.gaps_seen.append((await self.current_url(), f'axe-core did not run, so the own checks were used: {e}'[:200]))
         return 'own checks', json.loads(await page.evaluate(OWN_RULES_JS))
 
-    async def focus_walk(self, stops: int = 20) -> list[dict[str, Any]]:
-        """Tab through the page as a keyboard user does, a few stops, and at each say whether the focused control looks any
-        different than without the focus: an outline, a shadow, a colour. Those that don't are where the focus can't be seen."""
-        from qa_agents.drivers.web_audit import FOCUS_LOOK_JS, UNFOCUSED_LOOK_JS
-
-        page = await self.session.get_current_page()
-        if page is None:
-            return []
-        seen, walked = set(), []
-        for _ in range(stops):
-            await self._key('Tab')
-            await asyncio.sleep(0.15)  # a focus style may fade in
-            try:
-                focused = json.loads(await page.evaluate(FOCUS_LOOK_JS) or 'null')
-                if not focused or focused['where'] in seen:
-                    break  # back at the start, or out of the page
-                seen.add(focused['where'])
-                plain = await page.evaluate(UNFOCUSED_LOOK_JS)
-            except Exception:
-                break
-            walked.append({'where': focused['where'], 'name': focused['name'], 'visible': focused.get('inside') or focused['look'] != plain})
-        return walked
-
     async def web_vitals(self) -> dict[str, Any]:
         """The open page's Core Web Vitals and weight, once it has loaded (up to MAX_WAIT_SECONDS): lcp, cls, inp and ttfb in
         ms (cls unitless), weight_kb, requests. INP needs an interaction, so one Tab is pressed first, as a keyboard user would."""
@@ -1381,6 +936,19 @@ class WebDriver(Driver):
             pass  # without Pillow, or for an image it can't read, the full-size JPEG is still small enough
         return shot
 
+    async def _page_eval(self, script: str, *args: Any) -> Any:
+        page = await self.session.get_current_page()
+        return None if page is None else await page.evaluate(script, *args)
+
+    async def _press_at(self, control: dict[str, Any], x: float, y: float) -> bool:
+        node = self._nodes.get(control.get('index'))
+        if node is None:
+            return False
+        cdp = await self.session.cdp_client_for_node(node)
+        await self._move_to(cdp, x, y)
+        await self._press(cdp, x, y)
+        return True
+
     async def _live_state(self, control: dict[str, Any] | None, script: str = _LIVE_STATE_JS, *args: Any) -> Any:
         """What the element really holds right now. None if it can't be read, like inside some iframes."""
         node = self._nodes.get((control or {}).get('index'))
@@ -1401,121 +969,6 @@ class WebDriver(Driver):
             return result['result']['value']
         except Exception:
             return None
-
-    async def show_status(self, message: str) -> None:
-        """One short line in the browser saying what's happening. Names of fields only, never what's typed. It can never stop a run."""
-        self.status = message[:150]
-        await self._draw_status(self.status)
-
-    async def _draw_status(self, message: str) -> None:
-        if not self.show_status_line:
-            return
-        try:
-            page = await self.session.get_current_page()
-            if page is not None:
-                await page.evaluate(_STATUS_JS, message)
-        except Exception:
-            pass
-
-    async def _precondition_refusal(self, control: dict[str, Any], sending: bool = True) -> ActionResult | None:
-        """The one place every use of a control passes, whoever planned it: the LLM, the agent's rules, or a replay. Pointing at a
-        submit button or dragging it sends nothing, so only an action that may send (sending) waits for the form's fields."""
-        check = await self.check_before_action(control)
-        # Empty fields come first: many forms keep their submit button disabled until the fields are filled
-        # A normal flow means to succeed, as a person filling the form in would, so every empty field is filled, not only those the
-        # site marks required: many sites check some fields, like a password, only in their own script
-        if (
-            sending
-            and check['submit_type']
-            and self.flow_intent == 'normal'
-            and (check['empty_fields'] or set(check['blank_fields']) - self.left_empty)
-        ):
-            wanted = set(check['empty_fields']) | (set(check['blank_fields']) - self.left_empty)
-            missing = [f for f in fields_for(control, self.controls) if component_name(f) in wanted]
-            return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True, missing=missing, required=list(check['empty_fields']))
-        for _ in range(READY_LOOKS):
-            if check['page_ready'] and check['control_ready']:
-                break
-            await self.show_status(f"Waiting for {check['control'][:60]} to be ready")
-            await asyncio.sleep(READY_WAIT_SECONDS)
-            check = await self.check_before_action(control)
-        else:
-            if check.get('covered_by'):
-                return ActionResult(False, refused=CONTROL_COVERED, deferred=True, error=f"covered by {check['covered_by']}"[:200])
-            return ActionResult(False, refused=CONTROL_NOT_READY, deferred=True)
-        self.on_check(check)  # written only for what actually goes ahead, so the score reports what the agent did
-        return None
-
-    async def field_problems(self, button: dict[str, Any]) -> list[str]:
-        """What the browser or the page says is wrong with the fields this button sends. Errors, known without asking anyone."""
-        problems = []
-        for field in fields_for(button, self.controls):
-            state = await self._live_state(field)
-            if state and state['visible'] and state.get('problem') and state['problem'] not in problems:
-                problems.append(state['problem'])
-        return problems
-
-    async def text_around_fields(self, button: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
-        """Each field this button sends, with the text in its own box, so a reply like "Only numbers are allowed" can be tied to it."""
-        around = []
-        for field in fields_for(button, self.controls):
-            text = await self._live_state(field, _AROUND_FIELD_JS)
-            if isinstance(text, str) and text.strip():
-                around.append((field, text))
-        return around
-
-    async def _focused_field_is_empty(self) -> bool:
-        page = await self.session.get_current_page()
-        if page is None:
-            return False
-        answer = await page.evaluate("() => { const e = document.activeElement; return String(!!e && 'value' in e && !String(e.value).trim()); }")
-        return str(answer).lower() == 'true'
-
-    async def clear_fields(self, button: dict[str, Any], keep: set[str], url: str) -> int:
-        """Empties the text fields this button sends, except those in keep, with browser-use's own clearing. A form opened to edit
-        a record comes filled in, so a check that leaves fields out has to empty them, or it sends what was there. Gives how many."""
-        cleared = 0
-        for field in fields_for(button, self.controls):
-            if str(component_id(field)) in keep or action_kind(field) != 'input':
-                continue
-            state = await self._live_state(field)
-            if state and state['visible'] and str(state['value']).strip():
-                cleared += (await self.perform('input', field, json.dumps({'text': '', 'clear': True}), url)).succeeded
-        return cleared
-
-    async def check_before_action(self, control: dict[str, Any]) -> dict[str, Any]:
-        """The real state of the page before this control is used: ready or not, and what its fields hold."""
-        state = await self._live_state(control)
-        check: dict[str, Any] = {
-            'control': component_name(control),
-            'submit_type': is_submit_type(control),
-            'empty_fields': [],
-            'fields': 0,
-            'unreadable': int(state is None),
-            'page_ready': state is None or state['page_loaded'],
-            'control_ready': state is None or (state['visible'] and state['enabled']),
-            'blank_fields': [],
-            'covered_by': '',
-        }
-        if check['control_ready'] and state is not None and action_kind(control) in ('click', 'select_dropdown'):
-            hit = await self._live_state(control, _HIT_TEST_JS)
-            if isinstance(hit, dict) and hit.get('covered_by'):
-                check['covered_by'] = str(hit['covered_by'])
-                check['control_ready'] = False  # waited for like a spinner, refused if it stays
-        if check['submit_type']:
-            fields = fields_for(control, self.controls)
-            states = [(field, await self._live_state(field)) for field in fields]
-            shown = [(field, s) for field, s in states if s is None or s['visible']]
-            check['fields'] = len(shown)
-            check['unreadable'] += sum(s is None for _, s in shown)  # never counted as fine: a meter that can't read must say so
-            empty = [(field, s) for field, s in shown if s is not None and not str(s['value']).strip()]
-            required = [field for field, s in empty if s['required']]
-            # With no field marked required, a form with every field empty still has nothing to send, like a search box
-            check['empty_fields'] = [component_name(f) for f in required] or (
-                [component_name(f) for f, _ in empty] if empty and len(empty) == len(shown) else []
-            )
-            check['blank_fields'] = [component_name(f) for f, _ in empty]
-        return check
 
     async def _read_view(self) -> PageView:
         self._read_beyond_the_viewport()
@@ -1852,43 +1305,6 @@ class WebDriver(Driver):
             return json.loads(base64.b64decode(body) if answer.get('base64Encoded') else body)
         except Exception:
             return None  # gone from the browser's buffer, or not JSON after all
-
-    async def send_again(self, call: dict[str, Any], body: str, signed_out: bool = False) -> tuple[int | None, str]:
-        """A write the page itself sent, sent again from the page with another body: same method, address, content type and
-        cookies, or with no cookies at all when signed_out, as a visitor who never signed in would send it. Only a write the gate
-        already let through, to an address a link could open, and never a delete. Redirects aren't followed: one answers 0.
-        Gives the status and the start of the answer, or (None, '') when it was not sent or not answered."""
-        method, url = str(call.get('method') or ''), str(call.get('url') or '')
-        if method not in ('POST', 'PUT', 'PATCH') or self._judge_as_link(url, url).decision != SafetyDecisionStatus.ALLOWED:
-            return None, ''
-        page = await self.session.get_current_page()
-        if page is None:
-            return None, ''
-        script = (
-            "(m, u, b, t, c) => fetch(u, {method: m, body: b, headers: t ? {'Content-Type': t} : {}, credentials: c, redirect: 'manual'})"
-            ".then(async r => r.status + ' ' + (await r.text()).slice(0, 300)).catch(() => '')"
-        )
-        try:
-            answer = str(await page.evaluate(script, method, url, body, call.get('sent_as') or '', 'omit' if signed_out else 'same-origin'))
-        except Exception:
-            return None, ''
-        status, _, text = answer.partition(' ')
-        return (int(status), text) if status.isdigit() else (None, '')
-
-    async def read_json(self, path: str) -> Any:
-        """A GET of the site's own address, from the page with its cookies, as the page's own script would: the JSON answer, or
-        None. Only an address a link could open."""
-        page = await self.session.get_current_page()
-        if page is None:
-            return None
-        try:
-            url = str(await page.evaluate('(p) => new URL(p, location.href).href', path))
-            if self._judge_as_link(url, url).decision != SafetyDecisionStatus.ALLOWED:
-                return None
-            text = str(await page.evaluate("(u) => fetch(u, {credentials: 'same-origin'}).then(r => r.ok ? r.text() : '').catch(() => '')", url))
-            return json.loads(text) if text else None
-        except Exception:
-            return None
 
     async def guard_page_loads(self) -> None:
         """Stops a page load that isn't allowed before it happens, whatever started it: a script, a redirect, or a new tab."""

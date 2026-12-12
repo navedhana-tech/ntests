@@ -152,6 +152,7 @@ _EVIDENCE_JS = r"""() => {
 
 async def collect_page_evidence(page: Any) -> dict[str, Any]:
     """Returns the page's forms (structure only, never values), JS errors, failed requests, visible text, API calls and load time."""
-    return json.loads(await page.evaluate(_EVIDENCE_JS))
+    found = await page.evaluate(_EVIDENCE_JS)
+    return found if isinstance(found, dict) else json.loads(found)  # Playwright gives the object, browser-use its JSON
 
 

@@ -271,6 +271,9 @@ class Driver(ABC):
     # The safety gate, the same for every platform
     async def gate(self, action: Action) -> ActionResult | None:
         name = GATE_NAMES.get(action.kind, action.kind)
+        if name == 'drag':  # both ends meet the rule: the value is the index of the control it is dropped on
+            to = next((c for c in self.controls if str(c.get('index')) == str(action.value)), None)
+            return await self._refusal_or_approval(name, {'to': to}, action.target, action.where)
         key = {'input': 'text', 'navigate': 'url', 'send_keys': 'keys', 'upload_file': 'path', 'wait': 'seconds'}.get(name)
         return await self._refusal_or_approval(name, {key: action.value} if key and action.value else {}, action.target, action.where)
 
