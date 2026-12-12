@@ -78,3 +78,17 @@ def test_a_control_is_read_where_it_ends_up_on_a_page_that_scrolls_smoothly():
 
     (x, y), (left, top, width, height) = asyncio.run(read())
     assert left <= x <= left + width and top <= y <= top + height, ((x, y), (left, top, width, height))
+
+
+def test_the_playwright_driver_is_the_default_and_browser_use_is_one_switch_away(monkeypatch):
+    import pytest
+
+    from qa_agents.drivers.web_start import chosen_driver
+
+    monkeypatch.delenv('QA_WEB_DRIVER', raising=False)
+    assert chosen_driver() == 'playwright'
+    monkeypatch.setenv('QA_WEB_DRIVER', ' Browser-Use ')
+    assert chosen_driver() == 'browser-use'
+    monkeypatch.setenv('QA_WEB_DRIVER', 'selenium')
+    with pytest.raises(ValueError):
+        chosen_driver()

@@ -95,8 +95,9 @@ traffic), and the specialists judge them unchanged. Web-only JavaScript lives in
 
 ## The Playwright web driver
 
-`drivers/web_playwright.py` is the web driver over Playwright, which replaces the browser-use one phase by phase
-(`docs/PLAYWRIGHT-MIGRATION.md`). With no browser named it opens the installed Chrome, else Edge, else the bundled Chromium
+`drivers/web_playwright.py` is the web driver over Playwright, and **the default**: every run starts its browser through
+`drivers/web_start.py`. To go back to the browser-use driver for a site that regresses, set `QA_WEB_DRIVER=browser-use`;
+that switch is kept for one release (`docs/PLAYWRIGHT-MIGRATION.md`). With no browser named it opens the installed Chrome, else Edge, else the bundled Chromium
 in its new headless mode, so pages render as they do for a person. It also drives Firefox and WebKit (Safari's engine). It keeps the same contract and rules: the safety gate judges each
 action and each page load first (a route on the browser context aborts a page load the gate refuses), the agent's pointer
 moves along cursor.py's path and presses through Playwright's mouse, keyboard and touchscreen (the browser's own input events),

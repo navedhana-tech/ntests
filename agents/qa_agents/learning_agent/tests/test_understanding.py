@@ -778,8 +778,7 @@ def test_the_agents_own_record_of_calls_is_never_site_state():
 
 
 def test_a_check_repeated_with_other_values_counts_as_the_same_loop(tmp_path):
-    from browser_use.agent.views import ActionLoopDetector
-    from qa_agents.learning_agent.next_step_decider import flow_action, times_done
+    from qa_agents.learning_agent.next_step_decider import VisitLoops, flow_action, times_done
 
     memory = LearningMemory(tmp_path, 'site')
     for n, value in enumerate(['Ann', 'Bob']):
@@ -794,7 +793,7 @@ def test_a_check_repeated_with_other_values_counts_as_the_same_loop(tmp_path):
             'llm',
         )
     first, second = memory.flows()
-    loops = ActionLoopDetector()
+    loops = VisitLoops()
     loops.record_action(*flow_action(first))
     loops.record_action(*flow_action(first))
     assert times_done(loops, second) == 2, 'same controls, other value: the same check'

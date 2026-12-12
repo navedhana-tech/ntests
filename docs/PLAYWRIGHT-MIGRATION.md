@@ -1,6 +1,6 @@
 # Moving the web agents from browser-use to Playwright
 
-Status: **phases 0 to 3 done**, phase 4 under way (2026-12-12, on `desktop-ui`).
+Status: **phases 0 to 3 done**, phase 4 under way: Playwright is the default (2026-12-12, on `desktop-ui`).
 
 ## Why
 
@@ -223,6 +223,30 @@ Moved to phase 4:
 3. Re-run every bench and the read-only real-site run against the baseline.
 
 **Done when:** the benches match or beat the baseline, and one release has gone out without anybody needing the switch.
+
+#### Done so far (2026-12-12)
+
+1. **Playwright is the default.** Every run (learning, functional tests, the specialists, the specialist bench) starts its
+   browser through `drivers/web_start.py`, which reads `QA_WEB_DRIVER`: `playwright` by default, `browser-use` to go back.
+   Firefox and WebKit still choose a `<select>` option with `select_option`, as their native list is out of the page's reach.
+2. **Uses outside the driver:**
+   - Replaced:
+     - `ActionLoopDetector` is now `VisitLoops` in `next_step_decider.py`, about 20 lines.
+     - `_detect_from_attributes` is copied into `browser_actions_kinds.py` with browser-use's MIT notice.
+     - `qa_agents/exploration/__init__.py` no longer imports `precommit.py` and `state_engine.py`, which only `web.py` uses.
+     - With these, the Playwright driver and the learning agent's decisions import without browser-use.
+   - Already done in phase 1: `qa doctor` and `backend/ntests/health.py`.
+   - **Not done:** `ChatOpenAI` in `llm/inference.py` and `llm_advisor.py`. Swapping it changes how every model answer is
+     asked for and parsed, so it waits until it can be checked against the local model. It also has to wait for
+     `web.py`, whose `extract` action takes that client.
+3. **Benches:**
+   - Specialists on the Playwright default: accessibility 3 of 3, speed 2 of 2, visual 2 of 2, security 6 of 6, no false
+     alarms. The same as the baseline.
+   - Functional, API, interaction and accuracy need the local model. They are still to be run, with and without
+     `QA_WEB_DRIVER=browser-use`.
+
+Found on the way: `agents/vendor/browser_use/` has no copy of browser-use's MIT `LICENSE`, which the licence asks to be kept
+with copies. It needs adding while the vendor folder is there, or it can go in phase 5.
 
 ### Phase 5: remove browser-use
 

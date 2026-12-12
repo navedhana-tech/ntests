@@ -85,7 +85,7 @@ def record_addresses(memory_db, website: str) -> list[str]:
 
 
 async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
-    from qa_agents.drivers.web import start_web_driver
+    from qa_agents.drivers.web_start import start_web_driver
     from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
     from qa_agents.learning_agent.run import session_file
 

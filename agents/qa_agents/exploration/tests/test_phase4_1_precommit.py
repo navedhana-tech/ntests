@@ -9,12 +9,8 @@ from browser_use.browser.events import (
     NavigateToUrlEvent,
     TabCreatedEvent,
 )
-from qa_agents.exploration import (
-    DomainPolicyConfig,
-    ExplorationSafetyGate,
-    PreCommitNavigationEnforcer,
-    SafetyDecisionStatus,
-)
+from qa_agents.exploration import DomainPolicyConfig, ExplorationSafetyGate, SafetyDecisionStatus
+from qa_agents.exploration.precommit import PreCommitNavigationEnforcer
 
 
 @pytest.mark.asyncio

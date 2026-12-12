@@ -610,6 +610,25 @@ class PlaywrightWebDriver(WebChecks, Driver):
                                 error=f'clicked where the vision model pointed ({point[0]:.2f}, {point[1]:.2f}), and nothing changed')
         return ActionResult(True, content=f'clicked where the vision model saw it ({point[0]:.2f}, {point[1]:.2f} of the canvas)')
 
+    async def _select(self, control: dict[str, Any], value: str) -> ActionResult:
+        """In Chrome and Edge, the shared way (web_checks.py): pressed, then the arrow keys. Firefox and WebKit draw a native
+        list outside the page, which no page input reaches, so there Playwright's select_option sends the same input and change
+        events."""
+        if self.engine == 'chromium':
+            return await WebChecks._select(self, control, value)
+        aimed = await self._aim(control)
+        if isinstance(aimed, ActionResult):
+            return aimed
+        await self._move(*aimed)
+        element = await self._element(control)
+        wanted = _typed(value)
+        try:
+            await element.select_option(label=wanted)
+        except Exception:
+            await element.select_option(value=wanted)
+        await self.settle()
+        return ActionResult(True, content=f"chose '{wanted[:40]}' in {component_name(control)[:60]}")
+
     async def _point(self, control: dict[str, Any]) -> tuple[float, float] | ActionResult | None:
         return await self._aim(control)
 
