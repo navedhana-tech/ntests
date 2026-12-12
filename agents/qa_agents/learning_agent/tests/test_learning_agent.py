@@ -2355,6 +2355,11 @@ def test_a_login_the_page_offers_signs_in_when_the_agent_has_no_account_that_wor
     assert shown_credentials('Just looking? Try the demo account: demo@x.test with password Demo-1.') == ('demo@x.test', 'Demo-1')
     assert shown_credentials('Demo login: admin / admin123') == ('admin', 'admin123')
     assert shown_credentials('Write to help@shop.com for a demo') is None, 'an email on a page is not an account'
+    # As login pages label it in their own help
+    assert shown_credentials('Accepted usernames are:\nstandard_user\nproblem_user\nPassword for all users:\nsecret_sauce') == ('standard_user', 'secret_sauce')
+    assert shown_credentials('Username : Admin\nPassword : admin123') == ('Admin', 'admin123')
+    assert shown_credentials('Enter tomsmith for the username and SuperSecretPassword! for the password.') == ('tomsmith', 'SuperSecretPassword!')
+    assert shown_credentials('Username:\nPassword:\nForgot your password: reset it') is None, "a form's labels offer no login"
     memory = LearningMemory(tmp_path, 'site')
     email, secret = {**field('Email', 'email', index=1), 'form_id': 7}, {**field('Password', 'password', index=2), 'form_id': 7}
     sign_in = button('Sign in', index=3, form_id=7)

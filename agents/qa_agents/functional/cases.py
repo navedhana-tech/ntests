@@ -52,6 +52,7 @@ class TestCase(BaseModel):
 # The oracles the runner knows. Every one is a property of what the site did, so it holds on any site:
 ORACLES = {
     'last_worked': 'every flow worked, as before',
+    'never_worked': 'with last_worked: the flow did not work when learned, so failing again is for review, never a bug by itself',
     'refused': 'the last flow was refused: an error reply, no write accepted, no move to another page',
     'shows_values_of': 'the last flow\'s page shows a value the named flow sent',
     'endpoint': 'calls to this endpoint answer with a status seen before and keep the fields seen before',
@@ -154,6 +155,7 @@ def echoed(observation: dict) -> list[str]:
 def _features(k: _Knowledge) -> list[TestCase]:
     """Each normal flow that worked, run again after what it needs."""
     cases = []
+    sends = {f for op in k.operations for f in op['flows']['normal']}  # a form that never worked has its "Answers:" case instead
     for flow in k.flows.values():
         if flow['intent'] == 'normal' and flow['verdict'] == 'worked':
             cases.append(TestCase(kind=FEATURE, title=f"Works: {flow['goal']}", flows=[*k.setup_for(flow['id']), flow['id']],
@@ -165,6 +167,13 @@ def _features(k: _Knowledge) -> list[TestCase]:
                                   # An answer seen repeating what was entered is itself observed, so leaving it out is no guess
                                   weight=CONFIRMABLE if flow['id'] in k.echoes else k.weight_of(flow['id']),
                                   pages=[flow['page']]))
+        elif flow['intent'] == 'normal' and flow['verdict'] == 'did_not_work' and flow['steps'] and flow['id'] not in sends:
+            # Seen not working while learning, like a sort that left the order as it was: tried again, and still failing is for a
+            # person to look at, never a bug by itself, as the agent may have used it wrongly
+            cases.append(TestCase(kind=FEATURE, title=f"Works: {flow['goal']}", flows=[*k.setup_for(flow['id']), flow['id']],
+                                  oracle={'last_worked': True, 'never_worked': True},
+                                  expected=f"{flow['goal']} works; it did not when it was learned ({str(flow.get('last_result') or '')[:80]})",
+                                  evidence=[k.outcome[flow['id']]['id']] if flow['id'] in k.outcome else [], weight=REVIEW, pages=[flow['page']]))
     return cases
 
 

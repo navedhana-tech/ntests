@@ -313,7 +313,7 @@ async def run_case(case: TestCase, memory: Any, url: str, browser_factory: Any, 
     in a fresh browser: failing both times now, against once working, is a failure to report, no longer a guess to review."""
     done = await _run_case_once(case, memory, url, browser_factory, out_dir, session, attempt, seconds)
     # Only what was seen working: an expectation the LLM inferred, like a page needing sign-in, stays for review however often
-    if done.status != INCONCLUSIVE or not done.actual.endswith(REVIEW_NOTE) or attempt != 1 or not case.oracle.get('last_worked'):
+    if done.status != INCONCLUSIVE or not done.actual.endswith(REVIEW_NOTE) or attempt != 1 or not case.oracle.get('last_worked') or case.oracle.get('never_worked'):
         return done
     again = await _run_case_once(case, memory, url, browser_factory, out_dir, session, attempt, seconds)
     if again.status == INCONCLUSIVE and again.actual.endswith(REVIEW_NOTE):

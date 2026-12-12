@@ -21,12 +21,17 @@ from typing import Any
 _OFFERED = r'\b(?:demo|test|sample|guest|trial)\b[^\n]{0,80}?'
 _LOGIN = re.compile(_OFFERED + r'([\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b[\w.-]{3,}\b)\s*(?:/|,?\s*(?:with\s+)?(?:the\s+)?password\s*(?:is\s*)?:?)\s*(\S+)', re.IGNORECASE)
 
+# Or labelled as a login form's own help shows it: "Username : Admin  Password : admin123", "Accepted usernames are: standard_user
+# ... Password for all users: secret_sauce", "Enter tomsmith for the username and SuperSecretPassword! for the password"
+_LABELLED = re.compile(r'\buser\s?names?\b(?:\s+are)?\s*:\s*([\w.@+-]{3,})[\s\S]{0,300}?\bpassword\b[^:\n]{0,20}:\s*(\S+)', re.IGNORECASE)
+_SENTENCE = re.compile(r'\b(?:enter|use)\s+(\S{3,})\s+(?:for|as)\s+the\s+user\s?name\s+and\s+(\S+)\s+(?:for|as)\s+the\s+password', re.IGNORECASE)
+
 
 def shown_credentials(text: str) -> tuple[str, str] | None:
     """(login, password) a page offers, or None."""
-    for found in _LOGIN.finditer(text or ''):
+    for found in [*_LOGIN.finditer(text or ''), *_LABELLED.finditer(text or ''), *_SENTENCE.finditer(text or '')]:
         login, password = found.group(1), found.group(2).rstrip('.,;)"\'')
-        if login.lower() not in ('account', 'login', 'user', 'username', 'email', 'credentials', 'with') and password:
+        if login.lower() not in ('account', 'login', 'user', 'username', 'email', 'credentials', 'with', 'password') and password:
             return login, password
     return None
 

@@ -120,6 +120,10 @@ cleaned under Settings; the runs stay in the history.
   make no accounts and type no logins unless you allow it for that client. Fewer functional cases run there.
   You can allow forms but not test accounts (`qa project edit <name> --no-accounts`): the staff then type no password,
   so they sign up for nothing and sign in only with a login you saved yourself.
+- **On a test or demo site, let the staff sign in.** Allow forms and keep test accounts on (the default:
+  `qa project edit <name> --allow-forms --accounts`). The staff then sign up made-up accounts, sign in with the demo login
+  a site shows on its page (like "Username: standard_user, Password: secret_sauce"), and test past the sign-in. Turn it on
+  only for a site you may test this way. CAPTCHAs, attacks, real personal data and deleting others' records stay off.
 - **Load and active security tests run only on a test environment you own**, and only when you allow them. Everywhere
   else the performance and security checks are passive.
 - **Bot protection can turn the staff away.** A site behind a bot wall (such as Cloudflare's challenge) may refuse the

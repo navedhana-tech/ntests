@@ -50,12 +50,12 @@ STEPS = [  # (what, the qa command after its project name); each step gets --url
 STEP_SECONDS = 1800  # a step that takes longer is stopped and reported as such
 
 
-def run_step(name: str, url: str, command: list[str], workspace: Path, headless: bool, log: Path, forms: bool = False) -> dict:
+def run_step(name: str, url: str, command: list[str], workspace: Path, headless: bool, log: Path, forms: bool = False, accounts: bool = False) -> dict:
     env = {**os.environ, 'QA_WORKSPACE': str(workspace), 'QA_PACE_SECONDS': str(PACE_SECONDS), 'PYTHONIOENCODING': 'utf-8',
            'PYTHONPATH': os.pathsep.join([str(AGENTS), str(AGENTS / 'vendor')])}
     args = [sys.executable, '-u', '-m', 'qa_agents.cli', command[0], name, *command[1:], '--url', url, '--json']
     if forms:
-        args += ['--allow-forms', '--no-accounts']
+        args += ['--allow-forms'] + ([] if accounts else ['--no-accounts'])
     if not headless:
         args.append('--watch')
     began = time.monotonic()
@@ -114,6 +114,8 @@ def main() -> int:
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--out', help='Where the reports go (default: workspace/real_sites/<time>)')
     parser.add_argument('--label', default='')
+    parser.add_argument('--accounts', action='store_true',
+                        help='With --forms: sign in with the logins a site shows and sign up made-up accounts. Only where you may, like a test site')
     parser.add_argument('--visits', type=int, default=1, help='Learning visits per site (default 1)')
     parser.add_argument('--actions', type=int, default=25, help='Actions per learning visit (default 25)')
     parser.add_argument('--forms', action='store_true', help='Send forms with made-up values; still no accounts, no passwords, no API writes')
@@ -131,14 +133,14 @@ def main() -> int:
             if step in args.steps:
                 if step == 'learn':
                     command = ['learn', '--visits', str(args.visits), '--actions', str(args.actions)]
-                steps[step] = run_step(name, url, command, workspace, args.headless, out / f'{name}.log', args.forms)
+                steps[step] = run_step(name, url, command, workspace, args.headless, out / f'{name}.log', args.forms, args.accounts)
                 print(f"   {step:14} exit {steps[step]['exit']} in {steps[step]['seconds']} s", flush=True)
         saved = results_of(workspace, name)
         (out / f'{name}.md').write_text(report(name, url, steps, saved), encoding='utf-8')
         summary[name] = {'steps': steps, 'confirmed': [b for s in saved for b in confirmed(s)]}
     (out / 'confirmed.json').write_text(json.dumps(summary, indent=1), encoding='utf-8')
     with open(AGENTS.parent / 'workspace' / 'real_sites_results.jsonl', 'a', encoding='utf-8') as history:
-        record = {'at': datetime.now(UTC).isoformat(), 'label': args.label, 'forms': args.forms, 'visits': args.visits, 'actions': args.actions}
+        record = {'at': datetime.now(UTC).isoformat(), 'label': args.label, 'forms': args.forms, 'accounts': args.accounts, 'visits': args.visits, 'actions': args.actions}
         history.write(json.dumps({**record, 'out': str(out), 'summary': summary}) + '\n')
     total = sum(len(s['confirmed']) for s in summary.values())
     print(f'\n{total} confirmed findings across {len(summary)} sites, for review: {out / "confirmed.json"}\nReports: {out}', flush=True)

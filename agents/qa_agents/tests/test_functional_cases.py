@@ -152,3 +152,14 @@ def test_a_page_whose_address_carries_what_a_form_was_given_runs_that_form_first
     files['structure/routes.json'][0]['url'] = 'http://x/signup/confirm'
     flows[1]['query'] = True
     assert _Knowledge(Package()).setup_for('confirm') == ['signup']
+
+
+def test_a_flow_seen_not_working_while_learning_is_tried_again_for_review(tmp_path):
+    memory = LearningMemory(tmp_path, 'site')
+    _flow(memory, 'Sort by price, high to low', [('component:select:sort', 'Sort')], verdict='did_not_work')
+    _flow(memory, 'Open the help page', [('component:a:help', 'Help')], verdict='')  # never judged: the agent couldn't use it
+    package = KnowledgePackage(export(memory, tmp_path / 'knowledge'))
+    memory.close()
+    features = [c for c in build_cases(package) if c.kind == FEATURE]
+    assert [c.title for c in features] == ['Works: Sort by price, high to low']
+    assert features[0].weight == REVIEW and features[0].oracle == {'last_worked': True, 'never_worked': True}
