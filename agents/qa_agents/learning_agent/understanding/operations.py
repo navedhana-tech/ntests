@@ -25,7 +25,8 @@ def _as_control(props: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ok(call: str) -> bool:
-    return call.rsplit(' ', 1)[-1].startswith('2')
+    # Cloudflare's own beacons (/cdn-cgi/rum) answer 2xx after any click: they are the network's, not what the form sent
+    return call.rsplit(' ', 1)[-1].startswith('2') and '/cdn-cgi/' not in call
 
 
 def operations(memory: Any) -> list[dict[str, Any]]:

@@ -17,7 +17,7 @@ SEARCH = {'tag_name': 'button', 'ax_name': 'Search', 'attributes': {'id': 'searc
 ID = {c['ax_name']: f"component:{c['tag_name']}:#{c['attributes']['id']}" + (f"@{c['scope']}" if c.get('scope') else '') for c in (NAME, CODE, AGE, SAVE, QUERY, SEARCH)}
 
 
-def _site(tmp_path, read_back_seen=True, answer=None):
+def _site(tmp_path, read_back_seen=True, answer=None, search_calls=()):
     """An admin site: add an employee on /employees/add, the list on /employees shows them and has a search."""
     memory = LearningMemory(tmp_path, 'site')
     memory.see_page('http://x/employees/add', 'Add', [NAME, CODE, AGE, SAVE])
@@ -28,7 +28,7 @@ def _site(tmp_path, read_back_seen=True, answer=None):
                     [{'component': ID['Employee name'], 'name': 'Employee name', 'value': ''}, {'component': ID['Search'], 'name': 'Search', 'value': ''}],
                     'structure', 'changes_content', 'normal')
     add, search = sorted(memory.flows(), key=lambda f: f.page != '/employees/add')
-    for flow, calls in ((add, ['POST /api/employees 201']), (search, [])):
+    for flow, calls in ((add, ['POST /api/employees 201']), (search, list(search_calls))):
         memory.finish_flow(flow, 'done', 'ok', verdict='worked')
         for _ in range(2):
             memory.observations.record(flow, {ID['Name']: 'Asha Rao 7'} if flow is add else {}, set(), set(), flow.page, ['Saved'], 'success', calls, 'worked', None)
@@ -39,6 +39,12 @@ def _site(tmp_path, read_back_seen=True, answer=None):
     package = KnowledgePackage(export(memory, tmp_path / 'knowledge'))
     memory.close()
     return package, add, search
+
+
+def test_a_beacon_the_network_sends_after_a_click_is_not_what_the_form_sent(tmp_path):
+    package, _, _ = _site(tmp_path, search_calls=['POST /cdn-cgi/rum 204'])
+    search = next(op for op in package.read('behaviour/operations.json') if op['name'] == 'Search')
+    assert search['kind'] == 'search' and search['submit']['request'] == ''
 
 
 def test_a_form_becomes_an_operation_with_its_fields_request_and_where_it_shows(tmp_path):
