@@ -103,6 +103,10 @@ def judge(case: TestCase, runs: list[dict[str, Any]], before: Any, after: Any, e
     return status, actual
 
 
+def _unchanged(before: Any, after: Any) -> bool:
+    return before is not None and after is not None and all(getattr(before, k) == getattr(after, k) for k in ('url', 'text', 'items'))
+
+
 def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, Any], before: Any, after: Any, extra: dict[str, Any]) -> tuple[str, str]:
     said = '; '.join(last['reply'][:2]) or 'nothing'
     oracle = case.oracle
@@ -178,6 +182,9 @@ def _against_oracle(case: TestCase, runs: list[dict[str, Any]], last: dict[str, 
         reloaded = extra.get('reloaded_items')
         if oracle.get('order_kept') and reloaded is not None and reloaded != after.items:
             return FAILED, f"it said it worked ({said}), but after a reload the list is back in another order: {' | '.join(reloaded[:3])}"[:300]
+        if said == 'nothing' and not last['calls'] and _unchanged(before, after) and not (extra.get('already_shown') or extra.get('switched_off')):
+            # Called working while learning, but now no answer, no request and the page the same: nothing shows it did anything
+            return INCONCLUSIVE, 'nothing shows it did anything: no answer, no request, and the page did not change'
         return PASSED, f'it worked: {said}'
     if oracle.get('refused'):
         accepted = last['tone'] == 'success' or (last['tone'] != 'error' and (_took_write(last) or (last['went_to'] and last['went_to'] != last['page'])))

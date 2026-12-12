@@ -7,6 +7,7 @@ import sqlite3
 from qa_agents.specialists import accessibility
 from qa_agents.specialists.base import Fault, Screen, confirmed, results
 from qa_agents.specialists.runner import audit, known_screens
+from qa_agents.specialists.visual import misspelled
 
 
 def test_axe_shaped_violations_become_faults_with_their_wcag_criterion_and_severity():
@@ -324,3 +325,8 @@ def test_a_picture_that_did_not_load_is_a_fault_from_the_first_visit(tmp_path):
             return None
     faults, read = asyncio.run(visual.look(Driver(), '/', visual.Baselines(tmp_path), {'desktop': (200, 100)}))
     assert read != 'none' and [f.rule for f in faults] == ['broken-image'] and 'hero.png' in faults[0].evidence
+
+
+def test_a_label_with_a_letter_left_out_or_two_swapped_is_misspelled_and_real_words_are_not():
+    assert misspelled(['Serch', 'Regsiter now', 'Billing adress']) == [('Serch', 'search'), ('Regsiter', 'register'), ('adress', 'address')]
+    assert misspelled(['Search', 'Favorite', 'Sort', 'Add to cart', 'Orders', 'Order', 'Create account', 'Detail', 'Rental', 'Sign in', 'Products']) == []

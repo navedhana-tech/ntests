@@ -12,7 +12,7 @@ as a candidate: a person approves it in the app, and it becomes the baseline, or
 Changes since the last passing build are risks for the gate.
 
 A picture the screen shows that did not load is a fault of its own, baseline or not: a broken image is broken on the
-first visit too.
+first visit too. So is a button or link whose label misspells a common word, like "Serch".
 """
 
 from __future__ import annotations
@@ -24,14 +24,44 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from qa_agents.knowledge.memory_graph import component_name
 from qa_agents.specialists.base import Fault
 
 KIND = 'visual'
 VIEWPORTS = {'desktop': (1280, 800), 'mobile': (390, 844)}
-CHECKED = ['looks-changed', 'broken-image']
+CHECKED = ['looks-changed', 'broken-image', 'misspelled-label']
 THRESHOLD = 0.002  # share of the picture that changed clearly
 MIN_PIXELS = 60  # fewer changed pixels than this is noise, whatever the share
 APPROVED, CANDIDATE = 'approved', 'candidate'
+# ponytail: common words on buttons and links, not a dictionary; a misspelling of a word not here goes unseen
+LABEL_WORDS = frozenset([
+    'search', 'submit', 'cancel', 'continue', 'checkout', 'logout', 'register', 'password', 'email', 'address',
+    'contact', 'account', 'basket', 'order', 'orders', 'product', 'products', 'category', 'categories', 'filter',
+    'delete', 'update', 'remove', 'close', 'previous', 'settings', 'setting', 'profile', 'message', 'subscribe',
+    'download', 'upload', 'confirm', 'details', 'detail', 'quantity', 'payment', 'shipping', 'billing', 'language',
+    'welcome', 'compare', 'favourites', 'favorites', 'rentals', 'rental', 'support', 'invoice', 'invoices', 'customer',
+    'customers', 'employee', 'employees', 'report', 'reports',
+])
+
+
+def _one_letter_off(word: str, known: str) -> bool:
+    """A letter left out of known, like "serch", or two side by side swapped, like "saerch"."""
+    if len(word) == len(known) - 1:
+        return any(known[:i] + known[i + 1:] == word for i in range(len(known)))
+    return len(word) == len(known) and sorted(word) == sorted(known) and sum(a != b for a, b in zip(word, known, strict=True)) == 2 \
+        and any(word[i] == known[i + 1] and word[i + 1] == known[i] for i in range(len(word) - 1))
+
+
+def misspelled(labels: list[str]) -> list[tuple[str, str]]:
+    """(as written, meant) for each label word that is a common word with one letter left out or two swapped."""
+    found = []
+    for label in dict.fromkeys(labels):
+        for word in re.findall(r'[A-Za-z]{5,}', label):
+            low = word.lower()
+            meant = next((k for k in sorted(LABEL_WORDS) if len(k) >= 6 and low not in LABEL_WORDS and k != low + 's' and _one_letter_off(low, k)), None)
+            if meant:
+                found.append((word, meant))
+    return found
 
 
 def masked(png: bytes, boxes: list[list[int]]) -> Any:
@@ -127,6 +157,11 @@ async def look(driver, page: str, baselines: Baselines, viewports: dict[str, tup
                             f"{len(broken)} picture{'s' if len(broken) > 1 else ''} did not load",
                             f"Shown but empty: {shown}{' and more' if len(broken) > 5 else ''}", '', len(broken)))
     read = broken is not None
+    if hasattr(driver, 'read_page'):
+        wrong = misspelled([component_name(c) for c in (await driver.read_page()).controls])
+        if wrong:
+            faults.append(Fault(KIND, 'misspelled-label', 'low', page, f'A label is misspelled: {wrong[0][0]}',
+                                '; '.join(f'"{w}" (meant "{m}"?)' for w, m in wrong[:5]), '', len(wrong)))
     for name, (width, height) in (viewports or VIEWPORTS).items():
         taken = await driver.screen_picture(width, height)
         if taken is None:

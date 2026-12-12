@@ -317,3 +317,12 @@ def test_an_address_that_answers_405_to_opening_it_takes_only_a_forms_data_and_i
 
     case = Case(kind='page', title='Page loads: /auth/verify', flows=[], oracle={'page_ok': True}, expected='e', url='http://h/auth/verify')
     assert asyncio.run(run_case(case, None, 'http://h/', start)).status == INCONCLUSIVE
+
+
+def test_a_flow_said_to_work_that_changed_nothing_is_no_pass():
+    page = SimpleNamespace(url='http://x/p', items=['A 1'], text='Hello')
+    moved = SimpleNamespace(url='http://x/p', items=['A 1', 'B 2'], text='Hello')
+    assert judge(_case({'last_worked': True}), [_run(reply=())], page, page, {})[0] == INCONCLUSIVE
+    assert judge(_case({'last_worked': True}), [_run(reply=())], page, moved, {})[0] == PASSED
+    assert judge(_case({'last_worked': True}), [_run(reply=(), calls=['GET /api/x 200'])], page, page, {})[0] == PASSED
+    assert judge(_case({'last_worked': True}), [_run(reply=())], page, page, {'already_shown': 'Tab 1'})[0] == PASSED
