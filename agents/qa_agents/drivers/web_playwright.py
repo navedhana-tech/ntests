@@ -34,14 +34,13 @@ from qa_agents.drivers.base import (
     CONTROL_COVERED,
     CONTROL_NOT_READY,
     GATE_NAMES,
-    VALUE_DID_NOT_LAND,
+    REQUIRED_FIELDS_EMPTY,
     Action,
     ActionResult,
     Capabilities,
     Control,
     Driver,
     Screen,
-    landed,
 )
 from qa_agents.drivers.cursor import CURSOR_JS, LONG_TEXT, Cursor
 from qa_agents.drivers.web_checks import (
@@ -64,6 +63,7 @@ from qa_agents.exploration.live_page import collect_page_evidence
 from qa_agents.exploration.safety import SafetyDecisionStatus
 from qa_agents.knowledge.memory_graph import component_name
 from qa_agents.learning_agent.task_groups import is_submit_type
+from qa_agents.llm.vision import NO_VISION_GAP
 
 BROWSERS = {  # name: (Playwright engine, installed channel). 'chromium' is the bundled build in its new headless mode, not the headless shell
     'chromium': ('chromium', 'chromium'), 'chrome': ('chromium', 'chrome'), 'msedge': ('chromium', 'msedge'), 'edge': ('chromium', 'msedge'),
@@ -72,12 +72,8 @@ BROWSERS = {  # name: (Playwright engine, installed channel). 'chromium' is the 
 ENGINE_OF = {name: engine for name, (engine, _channel) in BROWSERS.items()}
 REAL_FIRST = ('chrome', 'msedge', 'chromium')  # with no browser named: the person's own Chrome, else Edge, else the bundled one
 CALL_TYPES = ('xhr', 'fetch')
-ACTIONS = {name: {'params': ['to'] if name == 'drag' else ['value'] if name in ('type', 'key', 'select', 'open', 'wait_for', 'upload', 'scroll', 'swipe') else [],
-                  'needs_control': name in ('click', 'tap', 'type', 'clear', 'select', 'check', 'hover', 'long_press', 'upload', 'drag', 'double_click', 'right_click')}
-           for name in ('click', 'tap', 'type', 'clear', 'key', 'select', 'check', 'scroll', 'hover', 'long_press', 'swipe', 'back', 'upload',
-                        'open', 'wait_for', 'drag', 'double_click', 'right_click', 'scroll_to_end')}
-FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'agent_cursor',
-            'touch', 'locale')
+FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back',
+            'keyboard_only', 'vision', 'agent_cursor', 'touch', 'locale')
 
 # Where an iframe of another site sits, and its element's number in the page; None for one the page's own script can read
 FRAME_BOX_JS = r"""e => {
@@ -90,6 +86,11 @@ FRAME_BOX_JS = r"""e => {
 OTHER_FRAME_IDS = 10_000_000
 BROWSER_USE_NAMES = {'input': 'type', 'select_dropdown': 'select', 'send_keys': 'key', 'navigate': 'open', 'go_back': 'back', 'wait': 'wait_for',
                      'upload_file': 'upload'}
+ACTIONS = {name: {'params': ['to'] if name == 'drag' else ['value'] if name in ('type', 'key', 'select', 'open', 'wait_for', 'upload', 'scroll', 'swipe', 'switch_target') else [],
+                  'needs_control': name in ('click', 'tap', 'type', 'clear', 'select', 'check', 'hover', 'long_press', 'upload', 'drag', 'double_click', 'right_click')}
+           for name in ('click', 'tap', 'type', 'clear', 'key', 'select', 'check', 'scroll', 'hover', 'long_press', 'swipe', 'back', 'upload',
+                        'open', 'wait_for', 'drag', 'double_click', 'right_click', 'scroll_to_end', 'switch_target')}
+ACTIONS |= {alias: ACTIONS[name] for alias, name in BROWSER_USE_NAMES.items()}  # the planner and the agents name actions as browser-use did
 SENDS = {'click', 'tap', 'check', 'type', 'clear', 'select', 'upload'}  # what may send a form: waits for its fields
 POINTS = {'hover', 'long_press', 'drag', 'double_click', 'right_click'}  # pointing and holding send nothing, but still need the control ready and uncovered
 FINGERPRINT_JS = '() => { const t = document.body ? document.body.innerText : ""; let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return t.length + ":" + h; }'
@@ -124,9 +125,12 @@ class PlaywrightWebDriver(WebChecks, Driver):
         self.on_check: Any = lambda check: None
         self.captcha = ''
         self._in_frame: dict[str, tuple[Any, int]] = {}
+        self.vision: Any = None  # a vision model, for a control only a picture shows (qa_agents/llm/vision.py)
+        self.wanted = ''  # what the flow running now means to do, said to the vision model
         self.keyboard_only = False  # every control reached with Tab and used with keys, as a person who can't use a mouse
         self.keyboard_findings: list[dict[str, Any]] = []  # what the keyboard could not reach or use, for the page's quality
         self.downloads_path: Path | None = None  # where downloaded files are kept; a folder of its own when not given
+        self.tabs = [page]  # the tabs and windows this visit has: the first, and those its actions opened
         self._stopped_load = ''  # the page load the gate stopped last: the tab stays where it was, but the agent was sent there
         self._watch(page)
 
@@ -209,6 +213,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
 
     def _new_tab(self, page: Any) -> None:
         """A new tab opens as the one the agent works in, as a person's eyes follow it; the gate already judged its address."""
+        self.tabs.append(page)
         self.page = page
         self._watch(page)
         if self.attached:
@@ -228,7 +233,27 @@ class PlaywrightWebDriver(WebChecks, Driver):
         refusal = await self.gate(Action('open', None, target, target))  # judged where it goes, as the browser-use driver does
         if refusal is not None:
             return refusal
+        await self.back_to_first_tab()
         return await self._open(target)
+
+    async def switch_target(self, target_id: str | None) -> ActionResult:
+        """Moves to another tab or window of this visit, by its place in `tabs` (0 the first); None: the one opened last."""
+        open_tabs = [t for t in self.tabs if not t.is_closed()]
+        try:
+            self.page = open_tabs[int(target_id)] if target_id is not None else open_tabs[-1]
+        except (ValueError, IndexError):
+            return ActionResult(False, error=f'no tab {target_id}')
+        with contextlib.suppress(Exception):
+            await self.page.bring_to_front()
+        return ActionResult(True, content=f'now in {self.page.url}')
+
+    async def back_to_first_tab(self) -> None:
+        """Closes the tabs and windows the visit opened and goes back to the one it started in, so each flow starts there."""
+        first, *opened = self.tabs
+        for tab in opened:
+            with contextlib.suppress(Exception):
+                await tab.close()
+        self.tabs, self.page = [first], first
 
     async def _open(self, target: str) -> ActionResult:
         started = self.seconds['page_since'] = time.time()
@@ -319,6 +344,10 @@ class PlaywrightWebDriver(WebChecks, Driver):
                 by_keys = {'tap': 'click', 'check': 'click', 'type': 'input', 'clear': 'input'}.get(kind, kind)
                 return await self._by_keyboard(by_keys, control, action.value, action.where)
         try:
+            if kind == 'switch_target':
+                return await self.switch_target(action.value or None)
+            if kind == 'click' and str((action.target or {}).get('tag_name')).lower() == 'canvas':
+                return await self._click_by_sight(action.target or {}, action.where)
             if kind in ('click', 'tap', 'check', 'long_press'):
                 return await self._press(action.target, long=kind == 'long_press')
             if kind in ('double_click', 'right_click'):
@@ -337,12 +366,13 @@ class PlaywrightWebDriver(WebChecks, Driver):
             if kind == 'scroll_to_end':
                 loaded = await self.load_whole_page(rounds=MAX_SCROLL_TO_END_ROUNDS)
                 return ActionResult(True, content=f'scrolled to the end: the page grew {loaded} time(s)')
-            if kind == 'type':
-                return await self._type(action.target, action.value)
+            if kind in ('type', 'select') and action.target is not None:
+                done = await (self._type(action.target, action.value) if kind == 'type' else self._select(action.target, action.value))
+                if done.succeeded and action.value:  # as a person glances at what they typed, and tries again another way
+                    return await self._read_back(action.target, 'input' if kind == 'type' else 'select_dropdown', action.value, done, action.where)
+                return done
             if kind == 'clear':
                 return await self._type(action.target, '')
-            if kind == 'select':
-                return await self._select(action.target, action.value)
             if kind == 'hover':
                 aimed = await self._aim(action.target)
                 if isinstance(aimed, ActionResult):
@@ -351,11 +381,14 @@ class PlaywrightWebDriver(WebChecks, Driver):
                 await asyncio.sleep(self.cursor.settle_pause() + 0.15)  # a menu that opens on pointing waits to see the pointer rest
                 return ActionResult(True)
             if kind == 'key':
+                if 'enter' in (action.value or 'Enter').lower() and self.flow_intent == 'normal' and await self._focused_field_is_empty():
+                    return ActionResult(False, refused=REQUIRED_FIELDS_EMPTY, deferred=True)  # Enter submits, so it passes the same rule as a button
                 await self.page.keyboard.press(action.value or 'Enter')
                 await self.settle()
                 return ActionResult(True)
             if kind in ('scroll', 'swipe'):
-                await self.page.mouse.wheel(0, float(action.value or 600))
+                value = (action.value or '').strip().lower()
+                await self.page.mouse.wheel(0, -600 if value == 'up' else float(value) if value.lstrip('-').replace('.', '', 1).isdigit() else 600)
                 await asyncio.sleep(0.2)
                 return ActionResult(True)
             if kind == 'back':
@@ -538,16 +571,47 @@ class PlaywrightWebDriver(WebChecks, Driver):
 
     async def _type(self, control: dict[str, Any] | None, value: str) -> ActionResult:
         """Typed as a person types: a click into the field, what was there selected and deleted, then the keys one by one; a long
-        text is pasted. Read back after, as a person glances at what they typed."""
-        if not await self._type_into(control or {}, value, 'insert' if len(value) > LONG_TEXT else 'keys'):
+        text is pasted. Read back after (_read_back), which tries the other way if it didn't land."""
+        way = 'insert' if len(value) > LONG_TEXT else 'keys'
+        focused = await self._type_into(control or {}, value, way)
+        self._typed_way = way if focused else 'none'
+        if not focused:
             aimed = await self._aim(control)
             if isinstance(aimed, ActionResult):
                 return aimed
             return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{component_name(control or {})[:60]} did not take the focus')
-        state = await self._live_state(control)
-        if state is not None and str((control or {}).get('tag_name')).lower() in ('input', 'textarea') and not landed(value, str(state['value'])):
-            return ActionResult(False, error=VALUE_DID_NOT_LAND)
-        return ActionResult(True)
+        return ActionResult(True, content=f'typed into {component_name(control or {})[:60]}')
+
+    async def _click_by_sight(self, control: dict[str, Any], url: str) -> ActionResult:
+        """A canvas has no parts a screen reader or the agents can read: the vision model is shown it and says where what the flow
+        wants is, the click goes there, and the page must change, or the click did not land on anything. With no vision model,
+        its middle is clicked, as before, and the canvas is a coverage gap."""
+        element = await self._element(control)
+        box = await self._wheel_into_view(element) if element is not None else None
+        if box is None:
+            return ActionResult(False, error=f'{component_name(control)} has no place on screen')
+        if self.vision is None:
+            self.gaps_seen.append((url, NO_VISION_GAP))
+            await self._press_at(control, box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+            return ActionResult(True, content='clicked the middle of the canvas: no vision model to find its parts')
+        target = self.wanted or component_name(control)
+        try:
+            picture = await self.page.screenshot(clip=box)
+            point = await asyncio.to_thread(self.vision.point, picture, target)
+        except Exception as e:
+            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'the vision model did not answer: {e}'[:200])
+        if point is None:
+            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'the vision model saw nothing that would {target[:80]}')
+        before = await self._fingerprint()
+        await self._press_at(control, box['x'] + point[0] * box['width'], box['y'] + point[1] * box['height'])
+        await self.settle(1.5)
+        if await self._fingerprint() == before:
+            return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True,
+                                error=f'clicked where the vision model pointed ({point[0]:.2f}, {point[1]:.2f}), and nothing changed')
+        return ActionResult(True, content=f'clicked where the vision model saw it ({point[0]:.2f}, {point[1]:.2f} of the canvas)')
+
+    async def _point(self, control: dict[str, Any]) -> tuple[float, float] | ActionResult | None:
+        return await self._aim(control)
 
     async def _type_into(self, control: dict[str, Any], text: str, way: str) -> bool:
         """Into the control, by a click or with Tab in keyboard-only mode; what was there selected and deleted; then the text
@@ -582,19 +646,6 @@ class PlaywrightWebDriver(WebChecks, Driver):
         except Exception:
             text = ''
         return f'{text}|{len(self.calls)}|{len(self.context.pages)}|{len(self.downloads)}'
-
-    async def _select(self, control: dict[str, Any] | None, value: str) -> ActionResult:
-        aimed = await self._aim(control)
-        if isinstance(aimed, ActionResult):
-            return aimed
-        await self._move(*aimed)
-        element = await self._element(control)
-        try:
-            await element.select_option(label=value)
-        except Exception:
-            await element.select_option(value=value)
-        await self.settle()
-        return ActionResult(True)
 
     async def _upload(self, control: dict[str, Any] | None, value: str) -> ActionResult:
         files = [f for f in self.upload_files if not value or f.endswith(value)] or self.upload_files
@@ -655,7 +706,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
             with contextlib.suppress(Exception):
                 await self.context.tracing.stop(path=str(self.trace_path))
         # A browser the person had open is theirs: only the agent's own page is closed, never their browser
-        ours = (self.page.close,) if self.attached else (self.context.close, getattr(self._browser, 'close', None))
+        ours = tuple(t.close for t in self.tabs) if self.attached else (self.context.close, getattr(self._browser, 'close', None))
         for closing in (*ours, getattr(self._playwright, 'stop', None)):
             if closing is not None:
                 with contextlib.suppress(Exception):
@@ -874,6 +925,7 @@ async def start_playwright_driver(url: str, gate: Any, *, browser: str | None = 
         driver._playwright, driver._browser = playwright, None if cdp_url else launched
         driver.attached, driver.keep_session = bool(cdp_url), Path(keep_session) if keep_session is not None else None
         driver.trace_path = Path(trace_path) if trace_path is not None and not cdp_url else None
+        driver.downloads_path = Path(downloads_path) if downloads_path is not None else None
         await driver.guard_page_loads()
         return driver
     except BaseException:

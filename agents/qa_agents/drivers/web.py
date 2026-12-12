@@ -28,14 +28,12 @@ from qa_agents.drivers.base import (
     CONTROL_COVERED,
     GATE_NAMES,
     REQUIRED_FIELDS_EMPTY,
-    VALUE_DID_NOT_LAND,
     Action,
     ActionResult,
     Capabilities,
     Driver,
     PageView,
     Screen,
-    landed,
 )
 from qa_agents.drivers.cursor import CURSOR_JS, HIDE_CURSOR_JS, LONG_TEXT, Cursor, point_in_quad
 from qa_agents.drivers.web_checks import (
@@ -44,7 +42,6 @@ from qa_agents.drivers.web_checks import (
     _HAS_FOCUS_JS,
     _LABEL_JS,
     _LIVE_STATE_JS,
-    _OPTION_JS,
     ACTION_WORDS,
     DRAG_STEPS,
     LONG_PRESS_SECONDS,
@@ -86,7 +83,7 @@ def _field_names(post_data: str | None) -> list[str]:
 OWN_ACTIONS = {'hover': {'params': [], 'needs_control': True}, 'drag': {'params': ['to'], 'needs_control': True},
                'double_click': {'params': [], 'needs_control': True}, 'right_click': {'params': [], 'needs_control': True},
                'long_press': {'params': [], 'needs_control': True}, 'scroll_to_end': {'params': [], 'needs_control': False}}
-KEYS = {'Tab': ('Tab', 9, ''), 'Enter': ('Enter', 13, '\r'), 'Space': (' ', 32, ' '), 'F10': ('F10', 121, ''), 'ArrowDown': ('ArrowDown', 40, ''),
+KEYS = {'Tab': ('Tab', 9, ''), 'Enter': ('Enter', 13, '\r'), 'Space': (' ', 32, ' '), 'F10': ('F10', 121, ''), 'ArrowDown': ('ArrowDown', 40, ''), 'ArrowUp': ('ArrowUp', 38, ''),
         'Backspace': ('Backspace', 8, '')}
 FEATURES = ('network', 'console', 'dialogs', 'timings', 'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back', 'keyboard_only', 'vision', 'agent_cursor')
 MAX_WAIT_SECONDS = 10
@@ -605,53 +602,6 @@ class WebDriver(WebChecks, Driver):
             return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{component_name(control)[:60]} did not take the focus')
         return ActionResult(True, content=f'typed into {component_name(control)[:60]}')
 
-    async def _select(self, control: dict[str, Any], value: str) -> ActionResult:
-        """A choice in a list, as a person makes it: the list pressed, then the arrow keys to the option. Never set by script."""
-        wanted = value
-        try:
-            parsed = json.loads(value) if value.startswith('{') else None
-            wanted = str(parsed.get('text') or parsed.get('value') or '') if isinstance(parsed, dict) else value
-        except ValueError:
-            pass
-        name = component_name(control)[:60]
-        where = await self._live_state(control, _OPTION_JS, wanted)
-        if not isinstance(where, dict) or where.get('wanted', -1) < 0:
-            return ActionResult(False, error=f"{name} has no option '{wanted[:40]}'")
-        if where.get('disabled'):
-            return ActionResult(False, error=f"'{wanted[:40]}' is switched off in {name}")
-        node = self._nodes[control.get('index')]
-        cdp = await self.session.cdp_client_for_node(node)
-        if self.keyboard_only:
-            if not await self._focus_by_keys(control):
-                return self._keyboard_finding(control, 'keyboard-unreachable', 'cannot be reached with the Tab key', '')
-        else:
-            aim = await self._aim(control)
-            if not isinstance(aim, tuple):
-                return (
-                    aim
-                    if isinstance(aim, ActionResult)
-                    else ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{name} has no place on screen')
-                )
-            _, x, y = aim
-            await self._move_to(cdp, x, y)
-            await self._press(cdp, x, y)  # opens the list; the arrow keys move in it either way
-            if await self._live_state(control, _HAS_FOCUS_JS) is not True:
-                return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{name} did not take the focus')
-        steps = where['wanted'] - max(where.get('now', 0), 0)
-        key = ('ArrowDown', 40) if steps >= 0 else ('ArrowUp', 38)
-        for _ in range(abs(steps)):
-            await cdp.cdp_client.send.Input.dispatchKeyEvent(
-                params={'type': 'rawKeyDown', 'key': key[0], 'code': key[0], 'windowsVirtualKeyCode': key[1]}, session_id=cdp.session_id
-            )
-            await cdp.cdp_client.send.Input.dispatchKeyEvent(
-                params={'type': 'keyUp', 'key': key[0], 'code': key[0], 'windowsVirtualKeyCode': key[1]}, session_id=cdp.session_id
-            )
-            if pause := self.cursor.key_pause():
-                await asyncio.sleep(pause)
-        # Enter on a closed list could send the form, so the open list is left as a person moves on to the next field: Tab
-        await self._key('Tab')
-        return ActionResult(True, content=f"chose '{wanted[:40]}' in {name}")
-
     async def _centre(self, control: dict[str, Any] | None) -> tuple[Any, float, float] | None:
         """Where the control's middle is on screen, after bringing it into view. From Chrome's own layout, so a control in an
         iframe gets the place a mouse must go, not its place inside the frame."""
@@ -940,6 +890,10 @@ class WebDriver(WebChecks, Driver):
         page = await self.session.get_current_page()
         return None if page is None else await page.evaluate(script, *args)
 
+    async def _point(self, control: dict[str, Any]) -> tuple[float, float] | ActionResult | None:
+        aim = await self._aim(control)
+        return aim[1:] if isinstance(aim, tuple) else aim
+
     async def _press_at(self, control: dict[str, Any], x: float, y: float) -> bool:
         node = self._nodes.get(control.get('index'))
         if node is None:
@@ -1083,54 +1037,6 @@ class WebDriver(WebChecks, Driver):
         if result.succeeded and kind in ('input', 'select_dropdown') and value:
             return await self._read_back(control, kind, _typed(value), result, current_url)
         return result
-
-    async def _read_back(self, control: dict[str, Any], kind: str, wanted: str, result: ActionResult, url: str) -> ActionResult:
-        """Reads the control back after it was filled, as a person glances at what they typed. A value that didn't land is the
-        tool missing, not the site refusing, so it is tried another way: a click into the field and the text inserted, then the
-        keys pressed one by one, as a hand types; a choice by the option's text. What real keys leave in a field that has the
-        focus is the site's own doing, like a mask that drops letters, so it stands. If no way lands, the step is AUTOMATION_FAILED,
-        and what follows, like "this field is required", is never learned as how the site treats a filled-in form."""
-        if not wanted:
-            return result
-        state = await self._live_state(control)
-        if state is None:
-            return result  # can't be read, as in some iframes: no claim either way
-        if landed(wanted, state['chosen'] if kind == 'select_dropdown' else state['value']):
-            return result
-        if kind == 'select_dropdown':
-            again = await self._select(control, wanted)
-            state = await self._live_state(control) if again.succeeded else state
-            if state and landed(wanted, state['chosen']):
-                return again
-            return ActionResult(
-                False,
-                refused=AUTOMATION_FAILED,
-                deferred=True,
-                error=f"{VALUE_DID_NOT_LAND}: {component_name(control)[:60]} shows '{(state or {}).get('chosen', '')[:40]}'",
-            )
-        if state.get('read_only'):
-            return ActionResult(
-                False,
-                refused=AUTOMATION_FAILED,
-                deferred=True,
-                error=f'{component_name(control)[:60]} is read-only: it is set through its own picker',
-            )
-        typed_by_keys = self._typed_way == 'keys'  # the agent's own keys already went to the focused field
-        for way in ('keys', 'insert') if self._typed_way == 'none' else ('keys',) if self._typed_way == 'insert' else ('insert',):
-            focused = await self._type_into(control, wanted, way)
-            state = await self._live_state(control)
-            if state is None:
-                return result
-            if landed(wanted, state['value']) or (way == 'keys' and focused):
-                self.dialogs = [
-                    *self.dialogs[-19:],
-                    f"{component_name(control)[:40]}: the value landed only when {'inserted after a click' if way == 'insert' else 'typed key by key'}",
-                ]
-                return ActionResult(True, content=result.content)
-        if typed_by_keys:
-            # Real keys into the focused field and a paste both left something else: that is the site's doing, like a mask
-            return ActionResult(True, content=result.content)
-        return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{VALUE_DID_NOT_LAND}: {component_name(control)[:60]}')
 
     async def _type_into(self, control: dict[str, Any], text: str, way: str) -> bool:
         """Clicks into the control, empties it with select-all and delete, and puts the text in: inserted at once, as a paste

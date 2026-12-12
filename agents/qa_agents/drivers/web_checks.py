@@ -12,7 +12,7 @@ import io
 import json
 from typing import Any
 
-from qa_agents.drivers.base import CONTROL_COVERED, CONTROL_NOT_READY, NOT_BY_KEYBOARD, REQUIRED_FIELDS_EMPTY, ActionResult
+from qa_agents.drivers.base import AUTOMATION_FAILED, CONTROL_COVERED, CONTROL_NOT_READY, NOT_BY_KEYBOARD, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, ActionResult, landed
 from qa_agents.exploration.safety import SafetyDecisionStatus
 from qa_agents.knowledge.memory_graph import component_id, component_name
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
@@ -559,3 +559,96 @@ class WebChecks:
     def take_keyboard_findings(self) -> list[dict[str, Any]]:
         found, self.keyboard_findings = self.keyboard_findings, []
         return found
+
+    # Choosing in a list, and reading back what was put in a field. Each driver gives _point: where its pointer would press
+    # the control, an ActionResult when something covers it, or None when it has no place on screen
+    _typed_way = 'none'  # how the last input was typed: keys, pasted for a long text, or no focus ('none')
+    cursor: Any = None
+
+    async def _point(self, control: dict[str, Any]) -> tuple[float, float] | ActionResult | None:
+        raise NotImplementedError
+
+    async def _select(self, control: dict[str, Any], value: str) -> ActionResult:
+        """A choice in a list, as a person makes it: the list pressed, then the arrow keys to the option. Never set by script."""
+        wanted = value
+        try:
+            parsed = json.loads(value) if value.startswith('{') else None
+            wanted = str(parsed.get('text') or parsed.get('value') or '') if isinstance(parsed, dict) else value
+        except ValueError:
+            pass
+        name = component_name(control)[:60]
+        where = await self._live_state(control, _OPTION_JS, wanted)
+        if not isinstance(where, dict) or where.get('wanted', -1) < 0:
+            return ActionResult(False, error=f"{name} has no option '{wanted[:40]}'")
+        if where.get('disabled'):
+            return ActionResult(False, error=f"'{wanted[:40]}' is switched off in {name}")
+        if self.keyboard_only:
+            if not await self._focus_by_keys(control):
+                return self._keyboard_finding(control, 'keyboard-unreachable', 'cannot be reached with the Tab key', '')
+        else:
+            point = await self._point(control)
+            if not isinstance(point, tuple):
+                return (
+                    point
+                    if isinstance(point, ActionResult)
+                    else ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{name} has no place on screen')
+                )
+            await self._press_at(control, *point)  # opens the list; the arrow keys move in it either way
+            if await self._live_state(control, _HAS_FOCUS_JS) is not True:
+                return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{name} did not take the focus')
+        steps = where['wanted'] - max(where.get('now', 0), 0)
+        for _ in range(abs(steps)):
+            await self._key('ArrowDown' if steps >= 0 else 'ArrowUp')
+            if pause := self.cursor.key_pause():
+                await asyncio.sleep(pause)
+        # Enter on a closed list could send the form, so the open list is left as a person moves on to the next field: Tab
+        await self._key('Tab')
+        return ActionResult(True, content=f"chose '{wanted[:40]}' in {name}")
+
+    async def _read_back(self, control: dict[str, Any], kind: str, wanted: str, result: ActionResult, url: str) -> ActionResult:
+        """Reads the control back after it was filled, as a person glances at what they typed. A value that didn't land is the
+        tool missing, not the site refusing, so it is tried another way: a click into the field and the text inserted, then the
+        keys pressed one by one, as a hand types; a choice by the option's text. What real keys leave in a field that has the
+        focus is the site's own doing, like a mask that drops letters, so it stands. If no way lands, the step is AUTOMATION_FAILED,
+        and what follows, like "this field is required", is never learned as how the site treats a filled-in form."""
+        if not wanted:
+            return result
+        state = await self._live_state(control)
+        if state is None:
+            return result  # can't be read, as in some iframes: no claim either way
+        if landed(wanted, state['chosen'] if kind == 'select_dropdown' else state['value']):
+            return result
+        if kind == 'select_dropdown':
+            again = await self._select(control, wanted)
+            state = await self._live_state(control) if again.succeeded else state
+            if state and landed(wanted, state['chosen']):
+                return again
+            return ActionResult(
+                False,
+                refused=AUTOMATION_FAILED,
+                deferred=True,
+                error=f"{VALUE_DID_NOT_LAND}: {component_name(control)[:60]} shows '{(state or {}).get('chosen', '')[:40]}'",
+            )
+        if state.get('read_only'):
+            return ActionResult(
+                False,
+                refused=AUTOMATION_FAILED,
+                deferred=True,
+                error=f'{component_name(control)[:60]} is read-only: it is set through its own picker',
+            )
+        typed_by_keys = self._typed_way == 'keys'  # the agent's own keys already went to the focused field
+        for way in ('keys', 'insert') if self._typed_way == 'none' else ('keys',) if self._typed_way == 'insert' else ('insert',):
+            focused = await self._type_into(control, wanted, way)
+            state = await self._live_state(control)
+            if state is None:
+                return result
+            if landed(wanted, state['value']) or (way == 'keys' and focused):
+                self.dialogs = [
+                    *self.dialogs[-19:],
+                    f"{component_name(control)[:40]}: the value landed only when {'inserted after a click' if way == 'insert' else 'typed key by key'}",
+                ]
+                return ActionResult(True, content=result.content)
+        if typed_by_keys:
+            # Real keys into the focused field and a paste both left something else: that is the site's doing, like a mask
+            return ActionResult(True, content=result.content)
+        return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'{VALUE_DID_NOT_LAND}: {component_name(control)[:60]}')

@@ -1,6 +1,6 @@
 # Moving the web agents from browser-use to Playwright
 
-Status: **phases 0 to 2 done**, phase 3 under way (2026-12-12, on `desktop-ui`).
+Status: **phases 0 to 3 done**, phase 4 under way (2026-12-12, on `desktop-ui`).
 
 ## Why
 
@@ -199,13 +199,22 @@ The phase 0 `xfail` list is **empty**: every browser test passes on both drivers
   It used to judge them from `about:blank`, which refused pages like `/transfer` that browser-use allows.
 - Drag is judged at both ends in `Driver.gate`, for every driver.
 
-Not done yet in phase 3:
-- the browser-use driver's read-back fallbacks (insert, then key by key) and choosing an option with the arrow keys;
-- clicking a canvas by sight with the vision model;
-- `switch_target` and `back_to_first_tab`;
-- the `drivers/web/` package split. While `web.py` exists, a `drivers/web/` package would clash with it, so the new
-  modules sit beside it as `web_*.py`;
-- rerunning the baseline benches with the Playwright driver.
+Then (the same day):
+- Choosing an option with the arrow keys and reading a value back moved into `web_checks.py` too (`_select`, `_read_back`,
+  and a `_point` primitive). When a typed value doesn't land, the Playwright driver now retries the same way: pasted, then
+  key by key.
+- Playwright gained tabs (`switch_target`, `back_to_first_tab`, each new page opened from the first tab) and clicking a
+  canvas where the vision model points.
+- It also lists the actions under browser-use's names (`send_keys`, `go_back`, `wait`, `input` and so on), because the
+  planner only offers those. Enter in an empty field waits, as a submit button does, and "scroll up" scrolls up.
+- `downloads_path` is kept, so files land in the project's folder.
+- `qa_agents/tests/test_web_acting.py` checks a choice, read-back, a new tab and a canvas on both drivers.
+
+Moved to phase 4:
+- **Bench rerun:** the benches start the browser-use driver directly and need the local model, so they can only be
+  compared once phase 4's switch is in.
+- **Package split:** while `web.py` exists, a `drivers/web/` package would clash with it, so the new modules sit beside it
+  as `web_*.py`. The split happens when `web.py` goes, in phase 5.
 
 ### Phase 4: switch over
 
