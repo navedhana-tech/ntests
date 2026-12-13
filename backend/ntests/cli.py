@@ -54,7 +54,7 @@ def show(event: Event) -> None:
         print(f"  {color('31', f'found ({severity}):')} {text}{f' on {event.page}' if event.page else ''}")
     elif kind in ('fatal', 'error'):
         print(f"  {color('31', 'error:')} {text}")
-    elif kind not in ('summary', 'output'):
+    elif kind not in ('summary', 'output', 'page_visited'):  # a page per line would drown the rest
         print(f'  {text}')
 
 

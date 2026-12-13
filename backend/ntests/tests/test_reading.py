@@ -171,3 +171,11 @@ def test_a_site_not_visited_yet_says_so(tmp_path, monkeypatch):
     shop = store.create_project(ProjectInput(name='Shop', url='https://x.test/', environment='local'))
     assert report.markdown(store, shop).endswith('The agents have not visited this site yet.\n')
     assert findings.of_project(store, shop) == []
+
+
+def test_a_page_visited_keeps_its_page_and_whether_it_was_known():
+    lines = ['{"v": 2, "seq": 1, "type": "hello", "data": {"agent": "qa learn", "protocol": {"min": 1, "max": 2}}}',
+             '{"v": 2, "seq": 2, "type": "page_visited", "data": {"text": "/orders/{id}", "page": "/orders/{id}", "known": true}}']
+    [event] = parse_all(lines)
+    assert (event.kind, event.page, event.known) == ('page_visited', '/orders/{id}', True)
+    assert event.wire()['known'] is True

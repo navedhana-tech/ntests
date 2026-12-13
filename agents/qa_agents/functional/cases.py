@@ -106,10 +106,11 @@ class _Knowledge:
         if holding:
             return holding[0][:holding[0].index(flow_id)]
         page = self.page(flow_id)
-        # A one-time code is typed only once: a flow typing one needs the form that sent it run first, query or not
+        # The flow's own address, as it was learned at: the page's first one may have been opened bare. And a one-time code is
+        # typed only once: a flow typing one needs the form that sent it run first, query or not
         typed_code = any(str(s.get('component') or '').startswith('component:input:') and CODE_WORDS.search(str(s.get('name') or ''))
                          for s in (self.flows.get(flow_id) or {}).get('steps') or [])
-        if not urlsplit(self.urls.get(page, '')).query and not typed_code:
+        if not ((self.flows.get(flow_id) or {}).get('query') or urlsplit(self.urls.get(page, '')).query or typed_code):
             return []
         for row in self.data_flow:
             if row['to_page'] == page and row['from_page'] != page:

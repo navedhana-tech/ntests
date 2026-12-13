@@ -105,8 +105,8 @@ class Executor:
         if gone or self._still_shows_a_reply(page) or still_typed:
             # An earlier flow's "Thanks for joining" still on screen would hide this flow's identical reply, and nothing
             # changing would then look like failure. Values it typed would stay in the boxes too, and only empty fields get
-            # filled, so a retry would send the email that was refused again. Every flow starts from the page as it loads: this
-            # address, where it is the flow's page, as the saved one may hold an older visit's ?email= whose code has long expired
+            # filled, so a retry would send the email that was refused again. Every flow starts from the page as it loads, at the
+            # address it is at now: a confirm page's ?email= is the account just made, where the address learned names an old one
             await self._open(page.url if page_type_of(page.url) == flow.page else flow.url)
             page = await self._read_and_record_page()
         self.state_before = await self.driver.session_state()

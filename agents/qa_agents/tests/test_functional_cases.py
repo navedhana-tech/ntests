@@ -153,9 +153,12 @@ def test_a_page_whose_address_carries_what_a_form_was_given_runs_that_form_first
     k = _Knowledge(Package())
     assert k.setup_for('confirm') == ['signup']
     assert k.setup_for('search') == [], 'an address with no query carries nothing a form was given'
+    # the page first opened bare
     files['structure/routes.json'][0]['url'] = 'http://x/signup/confirm'
-    k = _Knowledge(Package())
-    assert k.setup_for('confirm') == [], 'nothing typed here needs what was just sent'
+    assert _Knowledge(Package()).setup_for('confirm') == [], 'nothing typed here needs what was just sent'
+    # the flow learned at ?email=
+    flows[1]['query'] = True
+    assert _Knowledge(Package()).setup_for('confirm') == ['signup']
+    flows[1]['query'] = False
     flows[1]['steps'] = [{'component': 'component:input:confirmation code:@confirm', 'name': 'Confirmation code'}, {'component': 'confirm'}]
-    k = _Knowledge(Package())
-    assert k.setup_for('confirm') == ['signup'], 'a one-time code is typed once: the form sending it runs first, query or not'
+    assert _Knowledge(Package()).setup_for('confirm') == ['signup'], 'a one-time code is typed once: the form sending it runs first, query or not'
