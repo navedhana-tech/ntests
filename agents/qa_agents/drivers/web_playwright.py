@@ -6,7 +6,7 @@ keyboard and touchscreen, which send the browser's own input events), never the 
 something else lies over is not pressed through; every page load is judged as a link before it happens.
 
 One exception, said plainly: a native <select> opens a list the browser draws outside the page, which no page input reaches
-in Firefox or WebKit, so a choice in one is made with Playwright's select_option, which sends the same input and change
+in Firefox, WebKit or on a Mac, so a choice in one is made with Playwright's select_option, which sends the same input and change
 events a person's choice does.
 
 Web only. A device profile (viewport, pixel ratio, touch, mobile user agent) and a locale and time zone make it a phone, a
@@ -574,14 +574,25 @@ class PlaywrightWebDriver(WebChecks, Driver):
                 return None
             middle = box['y'] + box['height'] / 2
             if 0 <= middle <= view['height']:
-                return box
+                return await self._still_box(element, box)
             x = min(max(self.cursor.x if self.cursor.x is not None else view['width'] / 2, 1), view['width'] - 1)
             y = min(max(self.cursor.y if self.cursor.y is not None else view['height'] / 2, 1), view['height'] - 1)
             await self.page.mouse.move(x, y)
             await self.page.mouse.wheel(0, middle - view['height'] / 2)
             await asyncio.sleep(0.15 if self.cursor.human else 0.06)
         await element.scroll_into_view_if_needed()
-        return await element.bounding_box()
+        return await self._still_box(element, await element.bounding_box())
+
+    async def _still_box(self, element: Any, box: dict[str, float] | None) -> dict[str, float] | None:
+        """Where the element is once the page stops moving: a wheel scroll glides on (Chrome on a Mac animates it), and a point
+        taken mid-glide presses where the element was."""
+        for _ in range(20):
+            await asyncio.sleep(0.03)
+            again = await element.bounding_box()
+            if again == box:
+                return box
+            box = again
+        return box
 
     async def _draw_cursor(self, x: float, y: float, pressed: bool) -> None:
         with contextlib.suppress(Exception):  # a page in the middle of loading has nowhere to draw it
@@ -669,10 +680,10 @@ class PlaywrightWebDriver(WebChecks, Driver):
         return ActionResult(True, content=f'clicked where the vision model saw it ({point[0]:.2f}, {point[1]:.2f} of the canvas)')
 
     async def _select(self, control: dict[str, Any], value: str) -> ActionResult:
-        """In Chrome and Edge, the shared way (web_checks.py): pressed, then the arrow keys. Firefox and WebKit draw a native
-        list outside the page, which no page input reaches, so there Playwright's select_option sends the same input and change
-        events."""
-        if self.engine == 'chromium':
+        """In Chrome and Edge, the shared way (web_checks.py): pressed, then the arrow keys. Firefox, WebKit and any browser on a
+        Mac draw a native list outside the page, which no page input reaches, so there Playwright's select_option sends the same
+        input and change events."""
+        if self.engine == 'chromium' and not _on_mac():  # Chrome on a Mac opens a native menu on the arrow keys too
             return await WebChecks._select(self, control, value)
         aimed = await self._aim(control)
         if isinstance(aimed, ActionResult):
