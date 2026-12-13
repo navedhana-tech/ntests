@@ -10,7 +10,6 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from browser_use.agent.views import ActionLoopDetector
 from qa_agents.drivers.base import Driver
 from qa_agents.events import cancelled, say
 from qa_agents.exploration.views import SiteProfile
@@ -19,7 +18,9 @@ from qa_agents.learning_agent.explorer import DEFAULT_IMPORTANCE, EMPTY_FORM_IMP
 from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK
 from qa_agents.learning_agent.judge import Judge
 from qa_agents.learning_agent.learning_memory import LearnedFlow, LearningMemory
+from qa_agents.learning_agent.lessons import Lessons
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor
+from qa_agents.learning_agent.next_step_decider import VisitLoops
 from qa_agents.learning_agent.test_inbox import TestData
 from qa_agents.learning_agent.understanding.journeys import Journey
 
@@ -69,6 +70,7 @@ class LearningAgent(Explorer, Executor, Judge):
         self.facts_before: set[str] = set()
         self.signed_in = False
         self.retried_after_conflict: set[str] = set()
+        self.lessons = Lessons.from_env()  # what other sites taught, tried where this site's memory has nothing
         self.outside_data = TestData.from_env()  # codes and links from a test inbox or an authenticator, when the project gave one
         self.one_time_code = ''  # read for the code field of the step running now, typed and forgotten
         self.links_opened: set[str] = set()  # links from the inbox already followed in this visit
@@ -81,7 +83,7 @@ class LearningAgent(Explorer, Executor, Judge):
         self.actions_left = 0
         self.page_text = ''  # the page last read, for a login it offers
         self.checking_budget = self.checking_spent = 0  # actions experiments and retries may use in this visit, and have used
-        self.loops = ActionLoopDetector()  # browser-use's: flows repeated and pages left unchanged in this visit
+        self.loops = VisitLoops()  # flows repeated and pages left unchanged in this visit
         self.last_observation: int | None = None  # the observation before the next one in this visit, so each has its trail
         self.shown_from: list[str] = []  # pages whose typed values the page now open shows
         self.screens_dir: Path | None = None  # where a small screenshot of each page read is kept, for the app to show

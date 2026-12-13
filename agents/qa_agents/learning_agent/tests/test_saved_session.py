@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 
-from browser_use.browser import BrowserProfile, BrowserSession
 from qa_agents.learning_agent.run import session_file
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 
@@ -21,19 +20,20 @@ class _CookieSite(_Site):
 
 
 async def _visit(url, state, sign_in=False):
-    session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False, storage_state=state))
-    await session.start()
+    """The Playwright driver keeps the same file: loaded at start, written back on close."""
+    from qa_agents.drivers.web_playwright import start_playwright_driver
+    from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
+
+    gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True))
+    driver = await start_playwright_driver(url, gate, keep_session=state)
     try:
-        page = await session.get_current_page() or await session.new_page()
-        await session.navigate_to(url)
-        await asyncio.sleep(0.5)
+        await driver.page.goto(url)
         if sign_in:
-            await page.evaluate("() => { document.cookie = 'sid=abc123; max-age=3600; path=/'; return 'ok'; }")
-            await asyncio.sleep(0.5)
+            await driver.page.evaluate("() => { document.cookie = 'sid=abc123; max-age=3600; path=/'; return 'ok'; }")
             return 'signed in'
-        return await page.evaluate("() => document.getElementById('who').textContent")
+        return await driver.page.evaluate("() => document.getElementById('who').textContent")
     finally:
-        await session.kill()
+        await driver.close()
 
 
 def test_a_login_carries_over_to_the_next_browser_and_a_fresh_one_starts_without(tmp_path):

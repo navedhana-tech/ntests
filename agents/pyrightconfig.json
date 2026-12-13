@@ -1,3 +1,3 @@
 {
-  "extraPaths": [".", "vendor", "benches"]
+  "extraPaths": [".", "benches"]
 }

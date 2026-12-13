@@ -55,12 +55,13 @@ def test_the_authenticator_answers_where_the_page_speaks_of_one(tmp_path):
 
 
 def test_a_captcha_is_never_sent_and_is_kept_as_a_gap(tmp_path):
-    from qa_agents.drivers.web import WebDriver
+    from qa_agents.drivers.base import Action
+    from qa_agents.tests.web_drivers import offline_driver
 
-    driver = WebDriver(None, None)
+    driver = offline_driver()
     driver.captcha = 'a CAPTCHA widget'
     send = {'tag_name': 'button', 'ax_name': 'Send message', 'attributes': {'type': 'submit'}, 'index': 4}
-    refused = asyncio.run(driver._perform('click', send, '', 'http://x/contact'))
+    refused = asyncio.run(driver._act(Action('click', send, '', 'http://x/contact')))
     assert refused.refused == CAPTCHA and not refused.deferred and 'test-mode bypass' in refused.error
     memory = LearningMemory(tmp_path, 'x')
     assert memory.note_coverage_gap('/contact', 'a CAPTCHA guards this page') and not memory.note_coverage_gap('/contact', 'a CAPTCHA guards this page')

@@ -85,7 +85,7 @@ def record_addresses(memory_db, website: str) -> list[str]:
 
 
 async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
-    from qa_agents.drivers.web import start_web_driver
+    from qa_agents.drivers.web_start import start_web_driver
     from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
     from qa_agents.learning_agent.run import session_file
 
@@ -114,7 +114,8 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
             faults, gaps, extra, screens = await reach.run(kind, url, gate, screens, project, config, args, session, say)
         else:
             driver = await start_web_driver(url, gate, headless=not getattr(args, 'watch', False), files_dir=run_dir / 'agent_files',
-                                            downloads_path=run_dir / 'agent_files' / 'downloads', storage_state=session if session.exists() else None)
+                                            downloads_path=run_dir / 'agent_files' / 'downloads', storage_state=session if session.exists() else None,
+                                            agent=kind)
             say(f'\n{kind.capitalize()}: {len(screens)} screens of {project.name}')
             extra: dict[str, Any] = {}
             try:

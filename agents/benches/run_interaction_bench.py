@@ -22,7 +22,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]  # agents/
 from qa_agents.functional.cases import build_cases
 from qa_agents.functional.runner import FAILED, browser_factory, copy_memory, run_case
 from qa_agents.functional.triage import confirm, triage
@@ -67,7 +67,9 @@ async def main() -> int:
     parser.add_argument('--pace', choices=['fast', 'human'], default='fast', help="The agent's pointer and typing speed")
     parser.add_argument('--no-bugs', action='store_true', help='Only score using the widgets')
     parser.add_argument('--label', default='')
+    parser.add_argument('--lessons', default='', help='A lessons file to learn with (docs/CROSS-SITE-LESSONS.md); none by default, so runs compare')
     args = parser.parse_args()
+    os.environ['NTESTS_LESSONS'] = args.lessons or 'off'  # whatever the shell says: runs compare only with the same lessons
     chosen = args.widgets or list(WIDGETS)
     if unknown := set(chosen) - set(WIDGETS):
         parser.error(f"not widgets: {', '.join(sorted(unknown))}")
@@ -96,7 +98,7 @@ async def main() -> int:
             widget = WIDGETS[name]
             print(f'\n=== {name}: {widget.task} ===', flush=True)
             options = argparse.Namespace(url=url + widget.page.lstrip('/'), actions=args.actions, headless=args.headless, allow_forms=True,
-                                         allow_scripts=False, upload_file=[], vision=args.vision, no_prompt_library=False,
+                                         upload_file=[], vision=args.vision, no_prompt_library=False,
                                          allow_test_passwords=True, keyboard_only=args.keyboard_only, pace=args.pace)
             try:
                 (await asyncio.wait_for(run_once(options, site_dir, HOST, None), timeout=600)).close()
@@ -113,7 +115,7 @@ async def main() -> int:
             print(f'\n=== {len(cases)} cases; planted: {", ".join(sorted(widgets.bugs))} ===', flush=True)
             run_dir = site_dir / 'test_run'
             test_memory = LearningMemory(copy_memory(site_dir, run_dir), HOST)
-            factory = browser_factory(url, test_memory, site_dir, run_dir, headless=args.headless)
+            factory = browser_factory(url, test_memory, site_dir, run_dir, headless=args.headless, pace=args.pace)
             for number, case in enumerate(cases, 1):
                 result = await run_case(case, test_memory, url, factory, out_dir=run_dir, session=number)
                 print(f'--- {case.kind}: {case.title[:90]}\n    {result.status.upper()}: {result.actual[:150]}', flush=True)

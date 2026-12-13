@@ -81,3 +81,14 @@ def test_checks_one_endpoint_wrongly_takes_are_one_bug_and_a_duplicate_on_the_re
     asyncio.run(confirm(bugs, [note, empty, register], run_again))
     register_bug = next(b for b in bugs if 'register' in b.title)
     assert register_bug.status == CONFIRMED and 'duplicate' in register_bug.reproduced, 'what the first run made is still there'
+
+
+def test_an_answer_leaving_out_what_was_chosen_is_one_bug_whichever_day_was_chosen():
+    days = [_case('feature', f'Works: See what {d} does', '/date', f'd{d}') for d in (6, 15, 30)]
+    other = _case('feature', 'Works: Save a phone number', '/phone', 'p')
+    left_out = "it said it worked, but its answer (Booked for) leaves out what was entered: 2026-12-{}"
+    results = [_failed(c, left_out.format(c.id[1:])).model_copy(update={'network': ['GET /date 200', 'POST /api/book 200']}) for c in days]
+    results.append(_failed(other, 'did not work: Could not save').model_copy(update={'network': ['POST /api/phone 400']}))
+    bugs = triage(results, [*days, other])
+    assert [(b.title, b.cases) for b in bugs] == [('POST /api/book answers without what was entered', ['d6', 'd15', 'd30']),
+                                                  ('Works: Save a phone number: did not work: Could not save', ['p'])]

@@ -45,6 +45,7 @@ from qa_agents.functional.triage import CONFIRMED, confirm, triage
 from qa_agents.learning_agent import hints
 from qa_agents.learning_agent.knowledge import KnowledgePackage, export
 from qa_agents.learning_agent.learning_memory import LearningMemory
+from qa_agents.learning_agent.lessons import Lessons, harvest_site, turn_on_by_default
 from qa_agents.learning_agent.run import run_once
 from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready, llm_answers
 from qa_agents.paths import AGENTS_DIR, DATA_HOME, python_path
@@ -311,7 +312,7 @@ def cmd_project_remove(args: argparse.Namespace) -> int:
 def _learn_options(project: Project, args: argparse.Namespace) -> argparse.Namespace:
     config = project.load()
     return argparse.Namespace(url=config['url'], actions=args.actions or config.get('actions', DEFAULT_ACTIONS), headless=not args.watch,
-                              allow_forms=bool(config.get('allow_forms')) or is_local_dev_host(config['url']), allow_scripts=False,
+                              allow_forms=bool(config.get('allow_forms')) or is_local_dev_host(config['url']),
                               upload_file=config.get('upload_files') or [], vision=False, no_prompt_library=False, allow_test_passwords=_passwords(config),
                               keep_session=not getattr(args, 'fresh_browser', False), ask_before_risky=getattr(args, 'ask_before_risky', 0),
                               keyboard_only=getattr(args, 'keyboard_only', False), pace=getattr(args, 'pace', None))
@@ -339,6 +340,7 @@ async def learn(project: Project, args: argparse.Namespace) -> int:
             export(memory, project.knowledge)
         finally:
             memory.close()
+        harvest_site(memory.path)  # what other sites can use
     console.print()
     events.emit('done', f"Learned over {visits} visit{'s' if visits != 1 else ''}; the knowledge is in {project.knowledge}")
     return cmd_knowledge(argparse.Namespace(name=project.name, view='summary', limit=15))
@@ -937,26 +939,41 @@ def cmd_llm(args: argparse.Namespace) -> int:
     return DONE
 
 
+def cmd_lessons(args: argparse.Namespace) -> int:
+    lessons = Lessons.from_env()
+    if lessons is None:
+        console.print('Lessons are off (NTESTS_LESSONS=off).')
+        return 0
+    try:
+        if args.action == 'rebuild':
+            console.print(f'{lessons.rebuild(DATA_HOME)} answer(s) taken from the site memories under {DATA_HOME}')
+        for what, count in lessons.summary().items():
+            console.print(f'  {what}: {count}')
+        console.print(f'Kept in {lessons.path}')
+    finally:
+        lessons.close()
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     checks = [('Python', sys.version_info >= (3, 11), f'{sys.version.split()[0]} (3.11 or newer needed)')]
     HOME.mkdir(parents=True, exist_ok=True)
     checks.append(('Workspace', os.access(HOME, os.W_OK), str(HOME)))
     checks.append(('Local LLM', llm_answers(), 'running' if llm_answers() else 'not running: qa llm start (the commands also start it)'))
 
-    async def browser_starts() -> bool:
-        from browser_use.browser import BrowserProfile, BrowserSession
+    async def browser_starts() -> str:
+        """The browser the agents would use, by name, or '' when none starts."""
+        from qa_agents.drivers.web_playwright import start_playwright_driver
 
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
         try:
-            await asyncio.wait_for(session.start(), timeout=90)
-            return True
+            driver = await asyncio.wait_for(start_playwright_driver('about:blank', None), timeout=90)
         except Exception:
-            return False
-        finally:
-            await session.kill()
+            return ''
+        await driver.close()
+        return driver.browser_name
 
     started = asyncio.run(browser_starts())
-    checks.append(('Browser', started, 'starts headless' if started else 'did not start: is Chrome or Chromium installed?'))
+    checks.append(('Browser', bool(started), f'{started} starts headless' if started else 'did not start: install Chrome, or run: python -m playwright install chromium'))
     checks.append(('Projects', True, ', '.join(p.name for p in projects()) or 'none yet: qa project add <name> <url>'))
     table = Table('Check', 'OK', 'Detail')
     for name, ok, detail in checks:
@@ -1188,6 +1205,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--quick', action='store_true', help='Skip what opens a browser')
     p = command('llm', 'Start, stop or check the local LLM', cmd_llm)
     p.add_argument('action', choices=['start', 'stop', 'status'])
+    p = command('lessons', 'Show or rebuild what the agents carry from one site to the next', cmd_lessons)
+    p.add_argument('action', choices=['show', 'rebuild'], nargs='?', default='show')
     command('doctor', 'Check that everything needed is in place', cmd_doctor)
     return root
 
@@ -1208,6 +1227,7 @@ def main(argv: list[str] | None = None) -> int:
     default_hook = sys.unraisablehook
     sys.unraisablehook = lambda u: None if 'closed pipe' in str(u.exc_value) else default_hook(u)
     args = parser().parse_args(argv)
+    turn_on_by_default()  # a person's own runs keep and use lessons; the benches don't, unless asked
     if getattr(args, 'json', False):
         events.turn_on()
         events.start(f'qa {args.command}', _version())

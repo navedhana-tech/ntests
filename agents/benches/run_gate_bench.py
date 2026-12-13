@@ -41,7 +41,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix='gate_bench_'))
     env = {**os.environ, 'NTESTS_HOME': str(home), 'PYTHONIOENCODING': 'utf-8',
-           'PYTHONPATH': os.pathsep.join([str(AGENTS), str(AGENTS / 'vendor'), str(BACKEND)])}
+           'PYTHONPATH': os.pathsep.join([str(AGENTS), str(BACKEND)])}
     spec = home / 'openapi.json'
     spec.write_text(json.dumps(OPENAPI), encoding='utf-8')
     site = AdminSite()

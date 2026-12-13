@@ -27,7 +27,7 @@ run_learning_agent.py        Command line: sets up the LLM, browser and safety r
     llm_advisor.py           Asks the LLM, counts each call, and checks each answer
       context_builder.py     Builds what the LLM is told for each kind of question
       knowledge.py           The website knowledge package other agents read: claims with status and evidence, exported after every visit
-    ../drivers/web.py        Reads the page and acts on it, always through the safety gate (drivers/base.py)
+    ../drivers/web_playwright.py  Reads the page and acts on it, always through the safety gate (drivers/base.py)
     control_locators.py      Finds a saved control again after the page changes
     learning_memory.py       Stores page meanings, flows, locators and LLM usage
       understanding/         What the agent understands beyond pages, one file per kind, each with its own tables:
@@ -89,7 +89,7 @@ Everything here is learned per site from evidence and web standards, and shown i
 
 ## What it can do
 
-All 24 browser-use actions, read from its tools registry by `WebDriver.capabilities()`. Every one
+Every action the web driver lists in `PlaywrightWebDriver.capabilities()`. Every one
 goes through `action_refusal` in `drivers/base.py`, which refuses anything it doesn't list.
 
 | Actions | Rule |
@@ -152,7 +152,7 @@ Guidance only helps the LLM plan. What must hold is enforced in code, under Prec
 
 ## How LLM answers are checked
 
-`local_llm` in `agents/inference.py` is the connection: browser-use's client, a schema-enforced answer, thinking off. `llm_advisor.py` then checks each step, without spending another call:
+`local_llm` in `llm/inference.py` is the connection: our own client (`llm/chat.py`), a schema-enforced answer, thinking off. `llm_advisor.py` then checks each step, without spending another call:
 
 | Problem in an answer | What happens |
 | :--- | :--- |
@@ -223,7 +223,7 @@ The LLM is never given the value, and any password it suggests is ignored. It's 
 
 ## Preconditions
 
-Every use of a control passes `_precondition_refusal` in `drivers/web.py`, whoever planned it. It reads real values from the page:
+Every use of a control passes `_precondition_refusal` in `drivers/web_checks.py`, whoever planned it. It reads real values from the page:
 
 | Situation | What happens |
 | :--- | :--- |
@@ -251,7 +251,7 @@ Rebuilt from evidence after each run, with no LLM call, and shown at the top of 
 
 | What | How it's learned |
 | :--- | :--- |
-| What a flow needs first | Each flow is checked for whether it changed what the site holds: its cookies or storage (browser-use's `_cdp_get_storage_state`), or a write its server accepted (a POST answered 200 to 399), like creating an account. A failed flow, from this visit or an earlier one, is tried again after a flow that changed them, up to 3 retries per visit. Failed, then worked: the session-changing flows in between are what it needs, like adding to the basket. Each new observation keeps only what both agree on. Seen once it's a guess, marked "seen once, not confirmed" in the summary and prompts. Working again after its need ran confirms it; failing anyway weakens it, and it's dropped at zero. A needed flow runs first, and the accuracy score counts only confirmed needs |
+| What a flow needs first | Each flow is checked for whether it changed what the site holds: its cookies or storage (the driver's `storage_state()`), or a write its server accepted (a POST answered 200 to 399), like creating an account. A failed flow, from this visit or an earlier one, is tried again after a flow that changed them, up to 3 retries per visit. Failed, then worked: the session-changing flows in between are what it needs, like adding to the basket. Each new observation keeps only what both agree on. Seen once it's a guess, marked "seen once, not confirmed" in the summary and prompts. Working again after its need ran confirms it; failing anyway weakens it, and it's dropped at zero. A needed flow runs first, and the accuracy score counts only confirmed needs |
 | Which flows matter | A flow that revealed new relationships gains 1 importance. One failing twice in a row loses 1 |
 | How far a page's reading can be trusted | Each planned flow that worked supports it and each that failed doubts it, across visits. At 2 or more doubts outnumbering support, the page is asked about again next visit, keeping the old reading until then. The confidence is shown in prompts |
 | What the site is for, its main journeys, open questions | One `site_overview` call after a run, only when the facts changed: pages understood, verdicts, needs. The open questions go into later prompts, so the LLM plans flows to answer them |
@@ -286,7 +286,6 @@ cheaply. Whether it works on any website is shown only by real sites it was neve
 | A reply to a flow with an `outcome`, of a kind not judged before | `message_tones`, told what was just done, then known |
 | After a run that changed the facts | `site_overview` |
 | A control now goes somewhere else | `understand_page` again |
-| A flow uses the `extract` action | One call inside browser-use, counted as `extract` |
 | Anything else | None: runs from memory |
 
 ## Fixed on purpose

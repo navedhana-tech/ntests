@@ -29,7 +29,7 @@ def _start(url: str, gate: Any, args: Any, session: Any = None, **kw: Any):
 async def run(kind: str, url: str, gate: Any, screens: list[Screen], project: Any, config: dict[str, Any], args: Any, session: Any,
               say: Any = print) -> tuple[list[Fault], list[str], dict[str, Any], list[Screen]]:
     """(faults, gaps, extra for the results, the screens and cases looked at)."""
-    start = _start(url, gate, args, session)
+    start = _start(url, gate, args, session, agent=kind)
     if kind == 'compatibility':
         browsers = [b.strip() for b in (getattr(args, 'browsers', '') or config.get('browsers') or ','.join(compatibility.MATRIX)).split(',') if b.strip()]
         package = _package(project)

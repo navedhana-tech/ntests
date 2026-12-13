@@ -18,7 +18,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]  # agents/
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.functional.api_tests import Sessions, browser_sign_in, draft, endpoints_from, run_all
 from qa_agents.functional.runner import FAILED, browser_factory, copy_memory
@@ -55,6 +55,7 @@ async def main() -> int:
     parser.add_argument('--site', default='chain', choices=list(SITES))
     parser.add_argument('--bugs', nargs='*', help="Which of the site's API bugs to plant; all by default")
     parser.add_argument('--headless', action='store_true')
+    parser.add_argument('--pace', choices=['fast', 'human'], default='fast', help="The agent's pointer and typing speed")
     parser.add_argument('--label', default='')
     args = parser.parse_args()
     site_class, CAUGHT_BY = SITES[args.site]
@@ -73,8 +74,8 @@ async def main() -> int:
     site = RunningSite(planted)
     url = site.start()
     site_dir = Path(tempfile.mkdtemp(prefix='api_bench_'))
-    options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=True, allow_scripts=False, upload_file=[],
-                                 vision=False, no_prompt_library=False, allow_test_passwords=True)
+    options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=True, upload_file=[],
+                                 vision=False, no_prompt_library=False, allow_test_passwords=True, pace=args.pace)
     try:
         for _ in range(args.runs):
             (await asyncio.wait_for(run_once(options, site_dir, HOST, None), timeout=900)).close()
@@ -92,7 +93,7 @@ async def main() -> int:
         print(f'\n=== {len(cases)} cases; planted: {", ".join(sorted(planted.bugs))} ===', flush=True)
         run_dir = site_dir / 'test_run'
         test_memory = LearningMemory(copy_memory(site_dir, run_dir), HOST)
-        factory = browser_factory(url, test_memory, site_dir, run_dir, headless=args.headless)
+        factory = browser_factory(url, test_memory, site_dir, run_dir, headless=args.headless, pace=args.pace)
         gate = ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=[HOST], allow_custom_ports=True, defer_ambiguous_submissions=False,
                                                         allow_credentials=True))
         sessions = Sessions(url, endpoints, gate, browser_sign_in(package, factory), allow_writes=True)

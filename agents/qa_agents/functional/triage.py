@@ -107,9 +107,13 @@ def triage(results: list[Any], cases: list[TestCase]) -> list[Bug]:
         if _check_failed(result) and case.kind != 'page' and not server_failed:
             own = result.actual.split(' | ', 1)[-1] if result.actual.startswith('the site broke:') else result.actual
             taken = _accepted_write(result) if 'accepted' in own else ''
+            sent = next((c.rsplit(' ', 1)[0] for c in result.network if c.rsplit(' ', 1)[-1].startswith('2') and not c.startswith('GET ')), '')
             if taken:
                 # Whatever each check sent, the fault is the endpoint taking what it should refuse: one bug for all of them
                 add(f'accepts {taken}', f'{taken} accepts what it should refuse', _check_severity(case), case.kind, result, case, case.expected, own)
+            elif 'leaves out what was entered' in own and sent:
+                # Each day of a calendar, each city of a list: whichever was chosen, the endpoint answering without it is one bug
+                add(f'drops {sent}', f'{sent} answers without what was entered', _check_severity(case), case.kind, result, case, case.expected, own)
             else:
                 add(f'check {case.kind} {case.title.lower()}', f'{case.title}: {own[:120]}', _check_severity(case), case.kind, result, case, case.expected, own)
     ordered = sorted(bugs.values(), key=lambda b: (ORDER[b.severity], -b.occurrences))

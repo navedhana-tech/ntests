@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from run_accuracy_check import COLUMNS, score_visit
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]  # agents/
 from qa_agents.learning_agent.run import run_once
 from qa_agents.learning_agent.tests.sector_sites import AnswerKey
 from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready
@@ -45,7 +45,7 @@ async def bench_site(name: str, args: argparse.Namespace) -> list[list[dict]]:
     repeats = []
     for repeat in range(args.repeat):
         site_dir = Path(tempfile.mkdtemp(prefix=f'bench_{name}_{repeat}_')) / host
-        options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=host in APPROVED_FOR_FORMS, allow_scripts=False,
+        options = argparse.Namespace(url=url, actions=args.actions, headless=args.headless, allow_forms=host in APPROVED_FOR_FORMS,
                                      upload_file=[], vision=False, no_prompt_library=False, allow_test_passwords=True)
         visits = []
         for _ in range(args.runs):

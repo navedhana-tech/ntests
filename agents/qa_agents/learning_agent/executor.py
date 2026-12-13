@@ -22,7 +22,7 @@ from qa_agents.learning_agent.control_locators import find_control
 from qa_agents.learning_agent.learning_memory import BLOCKED, DONE, NEEDS_LOGIN, LearnedFlow, sign_in_flow
 from qa_agents.learning_agent.sample_files import WRONG_FILE, forbidden_for, sample_for
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
-from qa_agents.learning_agent.test_inbox import address_on, is_code_field
+from qa_agents.learning_agent.test_inbox import CODE_WORDS, address_on, is_code_field
 from qa_agents.learning_agent.understanding.field_rules import build_value, satisfies
 from qa_agents.learning_agent.understanding.test_data import shown_credentials
 
@@ -84,11 +84,25 @@ class Executor:
                 say('flow_result', f'    {flow.page} did not open, went to {page_type_of(page.url)}')
                 self.memory.finish_flow(flow, flow.status, f'{flow.page} did not open, went to {page_type_of(page.url)}', failed=True)
                 return
+            if (sender := self._code_sender(flow)) is not None:
+                # A code page opened cold has nothing pending, like a sign-in waiting for its authenticator code: a person gets
+                # there by sending the form that sends the code, so that form runs first and its answer is where this starts
+                say('flow_result', f'    {flow.page} takes a one-time code, so first: {sender.goal[:80]}')
+                await self._run_flow(sender, page)
+                self.flow_running = flow
+                page = await self._read_and_record_page()
+                opened = page_type_of(page.url) != flow.page
+                if opened:
+                    await self._open(flow.url)
+                    page = await self._read_and_record_page()
 
         first = next((str(step['component']) for step in flow.steps if step.get('component')), '')
         # The same address showing something else, like a form's answer page after it was sent: the form is back on a fresh load
         gone = bool(first) and not opened and first not in {str(component_id(c)) for c in page.controls}
-        if gone or self._still_shows_a_reply(page) or (self.typed_this_flow and not opened):
+        # Only boxes on this page keep what was typed: after a setup flow that went on (sign up, then its confirm page), opening
+        # the flow's own address again would lose where the setup left off, like the ?email= the code was sent to
+        still_typed = not opened and bool(set(self.typed_this_flow) & {str(component_id(c)) for c in page.controls})
+        if gone or self._still_shows_a_reply(page) or still_typed:
             # An earlier flow's "Thanks for joining" still on screen would hide this flow's identical reply, and nothing
             # changing would then look like failure. Values it typed would stay in the boxes too, and only empty fields get
             # filled, so a retry would send the email that was refused again. Every flow starts from the page as it loads, at the
@@ -394,6 +408,17 @@ class Executor:
             self.memory.link_moved_control(component, control)
             self.memory.count_activity('control_found_again')
         return control
+
+    def _code_sender(self, flow: LearnedFlow) -> LearnedFlow | None:
+        """The form that leads to this flow's page and sends the one-time code it types, as sign-in sends to its code page: a
+        normal flow on another page that worked and went here. None for a flow typing no code, or a page nothing was seen lead to."""
+        if flow.intent != 'normal' or not any(str(s.get('component') or '').startswith('component:input:') and CODE_WORDS.search(str(s.get('name') or ''))
+                                              for s in flow.steps):
+            return None
+        senders = [o['flow'] for o in self.memory.observations._rows('AND went_to = ? AND page != ? AND verdict = ? AND intent = ?',
+                                                                     (flow.page, flow.page, 'worked', 'normal'))]
+        by_id = {f.id: f for f in self.memory.flows()}
+        return next((by_id[f] for f in reversed(senders) if f in by_id and f != flow.id), None)
 
     async def _read_code_for(self, control: dict[str, Any] | None, name: str, page: PageView) -> None:
         """A one-time code a normal flow types, read as a person would: from the authenticator, or from the mail the site sent to

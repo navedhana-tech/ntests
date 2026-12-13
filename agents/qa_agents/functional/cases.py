@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from qa_agents.learning_agent.form_checks import _wrong_value
 from qa_agents.learning_agent.knowledge import CONTRADICTED, OBSERVED, KnowledgePackage
 from qa_agents.learning_agent.learning_memory import flow_id_of
+from qa_agents.learning_agent.test_inbox import CODE_WORDS
 from qa_agents.learning_agent.understanding.experiments import SESSION_FACTS
 from qa_agents.learning_agent.understanding.site_state import SIGNED_IN
 
@@ -105,8 +106,11 @@ class _Knowledge:
         if holding:
             return holding[0][:holding[0].index(flow_id)]
         page = self.page(flow_id)
-        # The flow's own address, as it was learned at: the page's first one may have been opened bare
-        if not ((self.flows.get(flow_id) or {}).get('query') or urlsplit(self.urls.get(page, '')).query):
+        # The flow's own address, as it was learned at: the page's first one may have been opened bare. And a one-time code is
+        # typed only once: a flow typing one needs the form that sent it run first, query or not
+        typed_code = any(str(s.get('component') or '').startswith('component:input:') and CODE_WORDS.search(str(s.get('name') or ''))
+                         for s in (self.flows.get(flow_id) or {}).get('steps') or [])
+        if not ((self.flows.get(flow_id) or {}).get('query') or urlsplit(self.urls.get(page, '')).query or typed_code):
             return []
         for row in self.data_flow:
             if row['to_page'] == page and row['from_page'] != page:
@@ -202,7 +206,8 @@ def _access(k: _Knowledge) -> list[TestCase]:
         if any(fact.startswith(('cookie:', 'local:', 'session:')) for fact in made_here):
             made_here.add(SIGNED_IN)  # a flow leaving a session behind is a sign-in, so "signed in" is its own doing too
         browser_needs = [n for n in needs if n.startswith(SESSION_FACTS) and n not in made_here]
-        if claim['type'] == 'state_need' and flow_id in k.flows and claim['status'] != CONTRADICTED and browser_needs:
+        # A flow of the browser's own, like going back, asks the site nothing, so there is nothing for it to refuse
+        if claim['type'] == 'state_need' and flow_id in k.flows and claim['status'] != CONTRADICTED and browser_needs and k.last_control(flow_id):
             cases.append(TestCase(kind=ACCESS, title=f'Needs what it needs: {k.goal(flow_id)} without it', flows=[flow_id],
                                   oracle={'refused': True}, expected=f"Refused without what it needs ({', '.join(browser_needs)})",
                                   evidence=[claim['id']], weight=CONFIRMABLE if claim['status'] == OBSERVED else REVIEW,

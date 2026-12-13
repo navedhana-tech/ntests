@@ -159,7 +159,7 @@ def test_a_write_sent_again_with_no_session_must_be_refused():
 def test_a_sign_in_page_saying_the_email_back_is_no_place_to_read_an_account_back(tmp_path):
     package = _accounts_site(tmp_path)
     register = next(op for op in package.read('behaviour/operations.json') if op['name'] == 'Create account')
-    assert '/signin' in [p for place in register['shows_in'] for p in place['pages']], 'the value was seen there'
+    assert '/signin' not in [p for place in register['shows_in'] for p in place['pages']], 'seen there only as typed into its own form'
     assert not [c for c in build_cases(package) if c.title.startswith('Saved and shown')], 'and no other place lists accounts'
 
 
