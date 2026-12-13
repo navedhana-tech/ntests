@@ -7,9 +7,9 @@
     "quality_profile": "showcase",
     "locale": "en",
     "repository": {
-      "url": "https://local.invalid/ntests.git",
+      "url": "https://github.com/navedhana-tech/ntests.git",
       "link_mode": "local-only",
-      "revision": "3604fda0e79fd00f5b00c8d1b897b831a3c3e55f"
+      "revision": "6275ec33fd2c3e5d1781d2d5ea61d9450888f1ba"
     }
   },
   "components": [
@@ -29,8 +29,8 @@
       "sources": [
         {
           "path": "backend/ntests/cli.py",
-          "line": 409,
-          "end_line": 409,
+          "line": 489,
+          "end_line": 489,
           "label": "main"
         }
       ]
@@ -51,7 +51,7 @@
       "sources": [
         {
           "path": "backend/ntests/secrets.py",
-          "line": 68,
+          "line": 67,
           "end_line": 79
         }
       ]
@@ -86,14 +86,14 @@
       "sources": [
         {
           "path": "apps/desktop/src/api/client.ts",
-          "line": 62,
-          "end_line": 62,
+          "line": 64,
+          "end_line": 64,
           "label": "call()"
         },
         {
           "path": "apps/desktop/src/api/client.ts",
-          "line": 85,
-          "end_line": 85,
+          "line": 87,
+          "end_line": 87,
           "label": "event stream"
         }
       ]
@@ -114,8 +114,8 @@
       "sources": [
         {
           "path": "backend/ntests/desktop.py",
-          "line": 98,
-          "end_line": 98,
+          "line": 126,
+          "end_line": 126,
           "label": "window"
         },
         {
@@ -149,8 +149,8 @@
       "sources": [
         {
           "path": "backend/ntests/api.py",
-          "line": 390,
-          "end_line": 390,
+          "line": 551,
+          "end_line": 551,
           "label": "dispatch"
         },
         {
@@ -184,8 +184,8 @@
       "sources": [
         {
           "path": "backend/ntests/runner.py",
-          "line": 283,
-          "end_line": 283,
+          "line": 416,
+          "end_line": 416,
           "label": "start"
         },
         {
@@ -196,8 +196,8 @@
         },
         {
           "path": "backend/ntests/runner.py",
-          "line": 115,
-          "end_line": 115,
+          "line": 124,
+          "end_line": 124,
           "label": "send welcome/cancel"
         }
       ]
@@ -219,12 +219,12 @@
         {
           "path": "backend/ntests/store.py",
           "line": 17,
-          "end_line": 30
+          "end_line": 39
         },
         {
           "path": "backend/ntests/store.py",
-          "line": 95,
-          "end_line": 95
+          "line": 105,
+          "end_line": 105
         }
       ]
     },
@@ -244,14 +244,14 @@
       "sources": [
         {
           "path": "agents/qa_agents/cli.py",
-          "line": 781,
-          "end_line": 781,
+          "line": 1203,
+          "end_line": 1203,
           "label": "main"
         },
         {
           "path": "agents/qa_agents/events.py",
-          "line": 63,
-          "end_line": 63,
+          "line": 65,
+          "end_line": 65,
           "label": "hello + heartbeat"
         }
       ]
@@ -301,15 +301,15 @@
       "sources": [
         {
           "path": "agents/qa_agents/cli.py",
-          "line": 436,
-          "end_line": 436,
+          "line": 723,
+          "end_line": 723,
           "label": "qa test"
         },
         {
           "path": "agents/qa_agents/functional/runner.py",
-          "line": 393,
-          "end_line": 393,
-          "label": "browser_factory"
+          "line": 615,
+          "end_line": 615,
+          "label": "starts the browser"
         }
       ]
     },
@@ -329,8 +329,14 @@
       "sources": [
         {
           "path": "agents/qa_agents/llm/inference.py",
-          "line": 25,
-          "end_line": 26
+          "line": 24,
+          "end_line": 27
+        },
+        {
+          "path": "agents/qa_agents/llm/chat.py",
+          "line": 69,
+          "end_line": 69,
+          "label": "ainvoke"
         }
       ]
     },
@@ -350,14 +356,14 @@
       "sources": [
         {
           "path": "agents/qa_agents/learning_agent/run.py",
-          "line": 60,
-          "end_line": 83,
+          "line": 70,
+          "end_line": 122,
           "label": "run_once"
         },
         {
           "path": "agents/qa_agents/learning_agent/learning_agent.py",
-          "line": 158,
-          "end_line": 158
+          "line": 102,
+          "end_line": 102
         }
       ]
     },
@@ -365,7 +371,7 @@
       "id": "safety-gate",
       "type": "security",
       "label": "Safety gate",
-      "sublabel": "BrowserActions",
+      "sublabel": "drivers/base.py",
       "pos": [
         860,
         600
@@ -378,14 +384,15 @@
       "sources": [
         {
           "path": "agents/qa_agents/exploration/safety.py",
-          "line": 441,
-          "end_line": 441,
+          "line": 437,
+          "end_line": 437,
           "label": "evaluate_action"
         },
         {
-          "path": "agents/qa_agents/learning_agent/browser_actions.py",
-          "line": 422,
-          "end_line": 441
+          "path": "agents/qa_agents/drivers/base.py",
+          "line": 271,
+          "end_line": 271,
+          "label": "gate"
         },
         {
           "path": "agents/qa_agents/learning_agent/approvals.py",
@@ -396,10 +403,10 @@
       ]
     },
     {
-      "id": "browser-use",
+      "id": "web-driver",
       "type": "backend",
-      "label": "browser-use",
-      "sublabel": "vendored, patched",
+      "label": "Web driver",
+      "sublabel": "Playwright",
       "pos": [
         860,
         740
@@ -410,15 +417,22 @@
       ],
       "sources": [
         {
-          "path": "agents/vendor/browser_use/browser/session.py",
+          "path": "agents/qa_agents/drivers/web_playwright.py",
           "line": 100,
-          "end_line": 100
+          "end_line": 100,
+          "label": "PlaywrightWebDriver"
         },
         {
-          "path": "agents/vendor/browser_use/browser/session.py",
-          "line": 525,
-          "end_line": 526,
-          "label": "ntests patch"
+          "path": "agents/qa_agents/drivers/web_playwright.py",
+          "line": 921,
+          "end_line": 921,
+          "label": "start"
+        },
+        {
+          "path": "agents/qa_agents/drivers/web_checks.py",
+          "line": 257,
+          "end_line": 257,
+          "label": "shared checks"
         }
       ]
     },
@@ -438,8 +452,8 @@
       "sources": [
         {
           "path": "agents/qa_agents/knowledge/memory_graph.py",
-          "line": 133,
-          "end_line": 135
+          "line": 144,
+          "end_line": 144
         }
       ]
     },
@@ -531,15 +545,15 @@
     {
       "id": "allowed",
       "from": "safety-gate",
-      "to": "browser-use",
+      "to": "web-driver",
       "label": "allowed only",
       "variant": "security"
     },
     {
       "id": "drives",
-      "from": "browser-use",
+      "from": "web-driver",
       "to": "website",
-      "label": "CDP"
+      "label": "Playwright"
     },
     {
       "id": "learner-llm",

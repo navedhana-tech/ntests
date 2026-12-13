@@ -10,6 +10,7 @@ The rules, as browser-use has them:
   a pointer, grab or move cursor. A disabled or hidden element does not count.
 - what is dropped: anything 99% inside a link, a button or a button-like element, unless it is a field, a label, itself
   button-like, or has an onclick, an aria-label or a clickable role.
+- what is hidden: anything wholly under something opaque drawn over it, like the page under a modal (its paint order filter).
 - where: the whole page, inside open shadow roots and same-origin iframes.
 """
 
@@ -163,14 +164,34 @@ CONTROLS_JS = r"""() => {
         }
         return '';
     };
+    // browser-use's paint order filter (dom/serializer/paint_order.py): something drawn wholly over a control, opaque (a background
+    // colour, opacity 0.8 or more), hides it, as a modal's backdrop hides the page under it. A page script has no paint order, so
+    // the browser's own hit test says what lies on top, at five points of the control; one off screen is kept, as it can't be told
+    const opaque = c => { const s = style(c); return s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent' && parseFloat(s.opacity || '1') >= 0.8; };
+    const hiddenBehind = e => {
+        const doc = e.ownerDocument, view = doc.defaultView, r = e.getBoundingClientRect();
+        const points = [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]].map(([fx, fy]) => [r.x + fx * r.width, r.y + fy * r.height])
+            .filter(([x, y]) => x >= 0 && y >= 0 && x < view.innerWidth && y < view.innerHeight);
+        if (!points.length) return false;
+        return points.every(([x, y]) => {
+            for (const c of doc.elementsFromPoint(x, y)) {
+                if (c === e || e.contains(c) || c.contains(e) || (c.id || '').startsWith('__ntests')) return false;
+                if (opaque(c)) return true;
+            }
+            return false;
+        });
+    };
     const SKIP_ATTR = new Set(['style']);
     const list = [], out = [];
-    const walk = (root, dx, dy, container, ancestors) => {
+    const walk = (root, dx, dy, container, ancestors, tags, xpath) => {
+        const seenTags = {};
         for (const e of root.children) {
             const tag = tagOf(e);
+            seenTags[tag] = (seenTags[tag] || 0) + 1;
+            const myPath = [...tags, tag], myXpath = xpath + '/' + tag + '[' + seenTags[tag] + ']';
             let box = container;
             if (shown(e) || e.shadowRoot || tag === 'iframe') {
-                if (shown(e) && counts(e)) {
+                if (shown(e) && counts(e) && !hiddenBehind(e)) {
                     const b = bounds(e, dx, dy);
                     if (!(container && !keptInside(e) && inside(b, container))) {
                         const role = roleOf(e), attrs = {};
@@ -180,7 +201,7 @@ CONTROLS_JS = r"""() => {
                         const record = {index: String(list.length), tag_name: tag, role, ax_name: name, text_content: text || name, attributes: attrs,
                             value: 'value' in e && tag !== 'button' && tag !== 'li' ? String(e.value) : '', bounds: [b.x, b.y, b.w, b.h],
                             states: {checked: !!e.checked, enabled: !e.disabled, required: !!e.required, focused: e.ownerDocument.activeElement === e},
-                            backend_id: idOf(e), ancestors: ancestors.slice(), form_id: form ? idOf(form) : null, in_form: !!form, is_interactive: true};
+                            backend_id: idOf(e), ancestors: ancestors.slice(), path: myPath, xpath: myXpath, form_id: form ? idOf(form) : null, in_form: !!form, is_interactive: true};
                         if (tag === 'select') record.options = [...e.options].slice(0, 50).map(o => ({text: clean(o.text), selected: o.selected}));
                         const row = rowOf(e);
                         if (row) record.row_text = row;
@@ -191,20 +212,79 @@ CONTROLS_JS = r"""() => {
                 if (propagates(e) && shown(e)) box = bounds(e, dx, dy);
             }
             const mine = [idOf(e), ...ancestors];
-            if (e.shadowRoot) walk(e.shadowRoot, dx, dy, box, mine);
+            if (e.shadowRoot) walk(e.shadowRoot, dx, dy, box, mine, myPath, myXpath + '/#shadow');
             if (tag === 'iframe' || tag === 'frame') {
                 let doc = null;
                 try { doc = e.contentDocument; } catch (_) { doc = null; }  // another site's frame can't be read from here
-                if (doc && doc.body) { const r = e.getBoundingClientRect(); walk(doc.body, dx + r.x, dy + r.y, null, mine); }
+                if (doc && doc.body) { const r = e.getBoundingClientRect(); walk(doc.body, dx + r.x, dy + r.y, null, mine, [...myPath, 'body'], myXpath + '/body'); }
             }
-            walk(e, dx, dy, box, mine);
+            walk(e, dx, dy, box, mine, myPath, myXpath);
         }
     };
-    if (document.body) walk(document.body, 0, 0, null, [idOf(document.body), idOf(document.documentElement)]);
+    if (document.body) walk(document.body, 0, 0, null, [idOf(document.body), idOf(document.documentElement)], ['html', 'body'], '/html[1]/body[1]');
     window.__ntqNext = next;
     window.__ntqControls = list;
     return JSON.stringify(out);
 }"""
+
+# The same reading kept apart, for finding a control again after the page re-rendered: the controls an agent was shown stay where
+# they were (window.__ntqControls), so their numbers still mean what they meant
+REFIND_JS = CONTROLS_JS.replace('window.__ntqControls = list', 'window.__ntqFresh = list')
+assert REFIND_JS != CONTROLS_JS
+
+# Attributes that say what an element is rather than how it looks this moment, and class words that only say its passing state:
+# browser-use's STATIC_ATTRIBUTES and DYNAMIC_CLASS_PATTERNS (dom/views.py), by which it finds an element again
+STATIC_ATTRIBUTES = frozenset({
+    'class', 'id', 'name', 'type', 'placeholder', 'aria-label', 'title', 'role', 'data-testid', 'data-test', 'data-cy', 'data-selenium',
+    'for', 'required', 'disabled', 'readonly', 'checked', 'selected', 'multiple', 'accept', 'href', 'target', 'rel', 'aria-describedby',
+    'aria-labelledby', 'aria-controls', 'aria-owns', 'aria-live', 'aria-atomic', 'aria-busy', 'aria-disabled', 'aria-hidden',
+    'aria-pressed', 'aria-autocomplete', 'aria-checked', 'aria-selected', 'list', 'tabindex', 'alt', 'src', 'lang', 'itemscope',
+    'itemtype', 'itemprop', 'pseudo', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-placeholder'})
+DYNAMIC_CLASS_WORDS = ('focus', 'hover', 'active', 'selected', 'disabled', 'animation', 'transition', 'loading', 'open', 'closed',
+                       'expanded', 'collapsed', 'visible', 'hidden', 'pressed', 'checked', 'highlighted', 'current', 'entering', 'leaving')
+UNIQUE_ATTRIBUTES = ('id', 'name', 'aria-label', 'data-testid', 'data-test', 'data-cy')
+
+
+def _fingerprint(control: dict[str, Any], stable: bool) -> str:
+    """Where it sits (its tags from the root), what it is (its lasting attributes) and its name, as browser-use hashes an element."""
+    attrs = {}
+    for key, value in (control.get('attributes') or {}).items():
+        if key not in STATIC_ATTRIBUTES:
+            continue
+        if key == 'class' and stable:
+            value = ' '.join(sorted(w for w in str(value).split() if not any(d in w.lower() for d in DYNAMIC_CLASS_WORDS)))
+            if not value:
+                continue
+        attrs[key] = value
+    return f"{'/'.join(control.get('path') or [])}|{''.join(f'{k}={v}' for k, v in sorted(attrs.items()))}|{control.get('ax_name') or ''}"
+
+
+def same_control(old: dict[str, Any], fresh: list[dict[str, Any]]) -> int | None:
+    """Which of a page's controls, read again, is the one read before: browser-use's five levels, strictest first. Its whole
+    fingerprint; the fingerprint without passing class words; its XPath; its name, when one control of its tag has it; a lone
+    id, name or label. None when nothing matches, or when the looser levels match more than one."""
+    if not old.get('path'):
+        return None  # read before paths were noted: nothing to match by
+    # A control in a row, like each row's Delete, is only ever its own row's: once that row is gone, the next row's is not it
+    fresh = [c if (c.get('row_text') or '') == (old.get('row_text') or '') else {} for c in fresh]
+    for stable in (False, True):
+        mark = _fingerprint(old, stable)
+        found = [i for i, c in enumerate(fresh) if _fingerprint(c, stable) == mark]
+        if found:
+            return found[0]
+    found = [i for i, c in enumerate(fresh) if old.get('xpath') and c.get('xpath') == old['xpath'] and c.get('tag_name') == old.get('tag_name')]
+    if found:
+        return found[0]
+    name = old.get('ax_name')
+    found = [i for i, c in enumerate(fresh) if name and c.get('ax_name') == name and c.get('tag_name') == old.get('tag_name')]
+    if len(found) == 1:
+        return found[0]
+    for key in UNIQUE_ATTRIBUTES:
+        value = (old.get('attributes') or {}).get(key)
+        found = [i for i, c in enumerate(fresh) if value and (c.get('attributes') or {}).get(key) == value]
+        if len(found) == 1:
+            return found[0]
+    return None
 
 
 # What else a page shows: its texts, canvases, hidden links, repeated items, structure, entities, widgets and any CAPTCHA

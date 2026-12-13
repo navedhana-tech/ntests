@@ -113,7 +113,7 @@ async def main() -> int:
             print(f'\n=== {len(cases)} cases; planted: {", ".join(sorted(widgets.bugs))} ===', flush=True)
             run_dir = site_dir / 'test_run'
             test_memory = LearningMemory(copy_memory(site_dir, run_dir), HOST)
-            factory = browser_factory(url, test_memory, site_dir, run_dir, headless=args.headless)
+            factory = browser_factory(url, test_memory, site_dir, run_dir, headless=args.headless, pace=args.pace)
             for number, case in enumerate(cases, 1):
                 result = await run_case(case, test_memory, url, factory, out_dir=run_dir, session=number)
                 print(f'--- {case.kind}: {case.title[:90]}\n    {result.status.upper()}: {result.actual[:150]}', flush=True)

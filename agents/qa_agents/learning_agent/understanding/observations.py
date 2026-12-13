@@ -78,8 +78,13 @@ class Observations:
         """Values typed on other pages that this page now shows: (field, page it was typed on). Recorded as data flow."""
         found: dict[tuple[str, str], None] = {}
         lowered = text.lower()
-        for row in self._rows("AND typed != '{}'"):
+        rows = self._rows("AND typed != '{}'")
+        # A value also typed here is this page echoing its own form ("Thanks, <name>"), not the other page's record kept
+        here = {str(v).lower() for row in rows if row['page'] == page for v in row['typed'].values()}
+        for row in rows:
             for field, value in row['typed'].items():
+                if str(value).lower() in here:
+                    continue
                 # As a whole word: a code 555123 inside the phone number 5551234567 is a coincidence of digits, not that code shown
                 if row['page'] != page and len(str(value)) >= MIN_FOLLOWED and re.search(rf'(?<!\w){re.escape(str(value).lower())}(?!\w)', lowered):
                     found[(field, row['page'])] = None

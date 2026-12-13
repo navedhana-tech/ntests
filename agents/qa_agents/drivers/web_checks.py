@@ -13,6 +13,7 @@ import json
 from typing import Any
 
 from qa_agents.drivers.base import AUTOMATION_FAILED, CONTROL_COVERED, CONTROL_NOT_READY, NOT_BY_KEYBOARD, REQUIRED_FIELDS_EMPTY, VALUE_DID_NOT_LAND, ActionResult, landed
+from qa_agents.drivers.cursor import TRANSCRIPT_JS, color_of
 from qa_agents.exploration.safety import SafetyDecisionStatus
 from qa_agents.knowledge.memory_graph import component_id, component_name
 from qa_agents.learning_agent.browser_actions_kinds import action_kind
@@ -54,28 +55,15 @@ _LIVE_STATE_JS = """function() {
         try { invalid = invalid || field.matches(':user-invalid'); } catch (e) {}
         if (!invalid) return '';
         const ids = [field.getAttribute('aria-errormessage'), field.getAttribute('aria-describedby')].join(' ').split(/\\s+/).filter(Boolean);
-        const said = ids.map(id => (document.getElementById(id)?.innerText || '').trim()).filter(Boolean).join(' ');
+        const said = ids.map(id => (field.ownerDocument.getElementById(id)?.innerText || '').trim()).filter(Boolean).join(' ');
         return (field.validationMessage || said || `${(field.labels?.[0]?.innerText || field.name || 'A field').trim()} was marked invalid`).slice(0, 200);
     }
 }"""
 # Outside <body> and letting clicks through, so it isn't read as the site's text and can't get in the way of a click
-_STATUS_JS = """(message) => {
-    let line = document.getElementById('learning-agent-status');
-    if (!line) {
-        line = document.createElement('div');
-        line.id = 'learning-agent-status';
-        line.style.cssText = 'all:initial;position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;'
-            + 'background:rgba(20,20,20,.88);color:#fff;font:13px/1.4 sans-serif;padding:5px 12px;border-radius:6px;max-width:80vw;white-space:nowrap;'
-            + 'overflow:hidden;text-overflow:ellipsis';
-        document.documentElement.appendChild(line);
-    }
-    line.textContent = message;
-    line.style.display = message ? 'block' : 'none';
-    return 'ok';
-}"""
 # The text in a field's own box: the largest container holding this one field and no other, which is where a site puts that
 # field's label and its error, plus what aria-describedby and aria-errormessage point to. Structure only, so any language
 _AROUND_FIELD_JS = """function() {
+    const document = this.ownerDocument;  // its own frame's
     const fields = 'input:not([type=hidden]),select,textarea';
     let box = this;
     // A box holding the form's button is the whole form: in a one-field form, like "Forgot password", climbing to it made the
@@ -143,7 +131,7 @@ _COVER_WAY_OUT_JS = r"""function() {
 }"""
 # Whether the focus is on this element, also inside a shadow root or where the element only holds the focused one
 _HAS_FOCUS_JS = """function() {
-    let active = document.activeElement;
+    let active = this.ownerDocument.activeElement;  // its own frame's: the page's own is the iframe holding it
     while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
     return !!active && (active === this || this.contains(active));
 }"""
@@ -241,6 +229,7 @@ def _typed(value: str) -> str:
     return value
 
 
+TRANSCRIPT_LINES = 5  # the agent's last lines on the page: enough to follow, little enough to keep the site in view
 ACTION_WORDS = {
     'long_press': 'Pressing and holding',
     'scroll_to_end': 'Scrolling to the end of',
@@ -259,6 +248,8 @@ class WebChecks:
 
     status = ''
     show_status_line = False
+    agent = 'agent'  # which agent drives this browser: its name and colour on the page (cursor.AGENT_COLORS)
+    transcript: list[tuple[str, str, str]] = []  # noqa: RUF012 - replaced, never changed in place. The last lines said: agent, colour, words
     flow_intent = 'normal'
     controls: list[dict[str, Any]] = []  # noqa: RUF012 - replaced, never changed in place
     safety_gate: Any = None
@@ -286,13 +277,16 @@ class WebChecks:
     async def show_status(self, message: str) -> None:
         """One short line in the browser saying what's happening. Names of fields only, never what's typed. It can never stop a run."""
         self.status = message[:150]
+        if self.status and (not self.transcript or self.transcript[-1][2] != self.status):
+            self.transcript = [*self.transcript[-(TRANSCRIPT_LINES - 1):], (self.agent, color_of(self.agent), self.status)]
         await self._draw_status(self.status)
 
     async def _draw_status(self, message: str) -> None:
+        """The transcript drawn again, as a new page has lost it; hidden while `message` is empty, as for a screenshot."""
         if not self.show_status_line:
             return
         with contextlib.suppress(Exception):  # a page in the middle of loading has none for a moment
-            await self._page_eval(_STATUS_JS, message)
+            await self._page_eval(TRANSCRIPT_JS, [list(line) for line in self.transcript], not message)
 
     async def _precondition_refusal(self, control: dict[str, Any], sending: bool = True) -> ActionResult | None:
         """The one place every use of a control passes, whoever planned it: the LLM, the agent's rules, or a replay. Pointing at a
@@ -343,7 +337,8 @@ class WebChecks:
 
     async def _focused_field_is_empty(self) -> bool:
         try:
-            answer = await self._page_eval("() => { const e = document.activeElement; return String(!!e && 'value' in e && !String(e.value).trim()); }")
+            answer = await self._page_eval("() => { let e = document.activeElement; while (e && e.contentDocument && e.contentDocument.activeElement) "
+                                           "e = e.contentDocument.activeElement; return String(!!e && 'value' in e && !String(e.value).trim()); }")
         except Exception:
             return False
         return str(answer).lower() == 'true'

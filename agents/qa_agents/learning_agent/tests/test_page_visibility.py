@@ -171,7 +171,7 @@ def test_the_status_line_changes_nothing_the_agent_sees_or_does(kind):
             await actions.show_status('STATUS-LINE-TEXT')
             shown = await actions.read_page()
             live = await current_page(actions)
-            drawn = await live.evaluate("() => document.getElementById('learning-agent-status').textContent")
+            drawn = await live.evaluate("() => document.getElementById('learning-agent-status').dataset.latest")
             fixed = next(c for c in shown.controls if (c.get('attributes') or {}).get('id') == 'bottom-fixed')
             clicked = await actions.use_control(fixed, '', shown.url)
             marked = await live.evaluate("() => document.body.dataset.fixed || ''")

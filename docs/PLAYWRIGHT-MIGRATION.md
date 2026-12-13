@@ -1,6 +1,7 @@
 # Moving the web agents from browser-use to Playwright
 
-Status: **browser-use is removed** (phase 5, 2026-12-12, on `desktop-ui`). Still to do: phase 4's benches that need the local model.
+Status: **browser-use is removed** (phase 5, 2026-12-12, on `desktop-ui`). The fixes the benches called for since are under
+"After phase 5".
 
 ## Why
 
@@ -289,11 +290,95 @@ Started before phase 4 had a release behind it: the old driver was not kept for 
 6. **CI** still runs the agent tests on Windows, the app's own platform. Linux would now work for the browser too, but it
    has not been tried.
 
-Not done:
+Not done at the time (both done since, below):
 - The benches that need the local model: functional, API, interaction and accuracy.
-- The architecture diagram (`docs/architecture/`) still shows browser-use. It is generated, so it needs redrawing.
+- The architecture diagram (`docs/architecture/`) still showed browser-use. It has been redrawn.
 - `drivers/web_playwright.py` is still one module beside `web_checks.py` and `web_read.py`. It was never split into a
   `drivers/web/` package, as nothing needs that yet.
+
+#### After phase 5 (2026-12-12)
+
+The model benches, run once phase 5 was in, found two faults, and both are fixed:
+- **The page reader dropped what the network calls need.** `observe()` gave only the calls since the last page load,
+  without their ids and bodies. The API catalog skips a call with no id, so the API bench learned no endpoints and found
+  0 of 4 bugs. The judges' "added and shown" and "total went up" checks compare calls from before and after an action,
+  which cost the functional admin bench 3 of its 5. The reader now gives every call as recorded, as browser-use did.
+- **Call ids were Python object ids.** Those are reused once a request is freed, so a later call could be taken for one
+  already catalogued. Each call now gets its own number.
+
+browser-use's ways of finding elements that the reader still lacked are now in `web_read.py`:
+- **Finding a control again after the page re-rendered** (`same_control`). A script that redraws a list between reading
+  and acting used to leave the agent with "no longer on the page". The control is now matched in the page as it is, by
+  browser-use's five levels: its whole fingerprint (its tag path, lasting attributes and name), the same without passing
+  class words like `is-focused`, its XPath, its name when one control of its tag has it, and a lone id, name or label.
+  One rule is added: a control in a table row only matches in the same row, so once a row is deleted, the next row's
+  Delete is never pressed in its place.
+- **Paint order** (`hiddenBehind`). A control wholly under something opaque drawn above it, like the page under a modal's
+  backdrop, is left out, as browser-use leaves it out. Hit testing at five points of the control stands in for
+  Chrome's paint order, which a page script can't read.
+
+What a person watching a headed run sees:
+- **Each agent in its own colour** (`cursor.AGENT_COLORS`): learning, functional and each specialist. The colour is used
+  for the pointer and its name tag, a ripple on each press, a box around the control about to be used (named with what
+  it will do), and the agent's lines in the transcript.
+- **A transcript** at the foot of the page: the agent's last five lines, newest in bold. It is the old one-line status,
+  kept as lines.
+- **None of it is seen by the agent.** The pointer, the box and the transcript are hidden for every screenshot, so the
+  model and the visual checks see the site alone. The transcript stays outside the page's body, so it is never read as
+  page text.
+
+Actions a tester uses, added: **forward**, **reload** and **close a tab**. Reload is refused when the page on screen
+answered a form post (`RELOAD_SENDS_THE_FORM_AGAIN`), as reloading sends the form again. The full list is now: click,
+tap, double click, right click, long press, hover, drag, type, clear, keys, select, check, upload, scroll, scroll to the
+end, swipe, back, forward, reload, open a URL, wait, switch tab and close tab. Downloads are kept and dialogs answered
+as they come. The model's own short list (`context_builder.LLM_ACTIONS`) is unchanged: a small model uses those well, and
+every other action is in the driver's `capabilities()` for any agent or replay that needs it.
+
+The benches now take `--pace` (default `fast`, as the baselines ran). A headed run at human pace is several times slower.
+
+CI runs the agent tests on Windows, Linux and macOS. On Linux, `playwright install --with-deps` adds the system
+libraries Chromium needs (such as libasound). The Linux suite passed in WSL Ubuntu (522 passed). macOS has not been run
+locally.
+
+A field inside a same-origin iframe could not be typed into: the focus check read the page's own `activeElement`, which
+is the iframe holding the field, not the field. The checks that run on a control now use the control's own document.
+The interaction bench's feedback form, which sits in an iframe, was never used before this fix.
+
+Bench results with these changes, headed at fast pace, against the browser-use baselines:
+
+| Bench | browser-use | Playwright |
+|---|---|---|
+| API, chain | 4 of 4, 0 false alarms | 4 of 4, 0 false alarms |
+| API, admin | 4 of 4, 0 false alarms | 4 of 4, 0 false alarms |
+| Functional, chain | 7 of 7, 0 false alarms | 7 of 7, 0 false alarms |
+| Functional, admin | 5 of 5, 0 false alarms | 5 of 5, 0 false alarms |
+| Functional, admin, first visit | 5 of 5, 0 false alarms | 5 of 5, 0 false alarms |
+| Interaction, mouse | 20 of 21 widgets used; 16 and 17 of 17 bugs found; 0 false alarms | 19 of 21 used; 16 of 17 found (17 in an earlier run); 0 false alarms |
+| Interaction, keyboard only | 16 of 21 widgets used | 16 of 21 used; 14 of 17 found; 0 false alarms; 4 of 4 mouse-only widgets reported |
+
+The canvas button needs a vision model. The local model for these runs was started without its vision file, so the
+canvas was reported as a coverage gap, as designed, where the baselines ran with vision. That is the one widget fewer
+used, with the keyboard too.
+
+The benches also found three faults in the agents, now fixed, each with a test that fails without its fix:
+
+- A page that echoes its own form ("Thanks for your feedback, <email>") was recorded as showing a value typed on
+  another page, which made "Saved and shown" cases that could not pass. A value also typed on the page itself is no
+  longer taken as another page's record.
+- A flow run after its setup flow (sign up, then confirm with the mailed code) reloaded its own saved address. That
+  address held the `?email=` of an account made during learning, whose code had expired, so the placeholder code was
+  typed and the site answered 422. A flow now reloads the address it is on when that is its page, and does not reload
+  at all when nothing it typed is still in the boxes. And a flow that types a one-time code now always has the form
+  that sent the code run before it, whether or not the page's address names the account. While learning, a code page
+  opened in a new visit had no sign-in waiting for it, so the authenticator code was always refused; the agent now sends
+  the form that leads there first, as a person does.
+- The iframe focus fault described above.
+- At fast pace the pointer reached a control in three jumps, so a menu that opens only on a pointer moving over it
+  (hover intent) opened in 3 of 5 tries. The pointer now lands with a few small moves, as a hand does: 5 of 5.
+- A flow of the browser's own, like going back, was given a "Needs what it needs" case, but it asks the site nothing,
+  so nothing can refuse it. Those cases are now made only for flows that end on a control of the site.
+- Every day of a calendar that the answer left out was its own bug (17 reports for one fault). Answers that leave out
+  what was entered are now one bug per endpoint, as "accepts what it should refuse" already was.
 
 ## Making the driver usable by any agent, for any task
 

@@ -45,6 +45,11 @@ def _site(tmp_path):
     for before in (set(), {'cookie:session', 'signed_in'}):  # failed without the session, worked with it, twice
         memory.state.learn(book.id, 'did_not_work', set(), set())
         memory.state.learn(book.id, 'worked', before | {'cookie:session', 'signed_in'}, before | {'cookie:session', 'signed_in', 'accepted:POST /api/bookings'})
+    memory.add_flow('http://x/', 'Go back to the list', 4, [{'component': None, 'name': 'go_back', 'action': 'go_back'}], 'llm')
+    back = next(f for f in memory.flows() if f.goal == 'Go back to the list')
+    for _ in range(2):  # only ever done signed in: the browser's own Back asks the site nothing, so nothing can refuse it
+        memory.state.learn(back.id, 'did_not_work', set(), set())
+        memory.state.learn(back.id, 'worked', {'cookie:session', 'signed_in'}, {'cookie:session', 'signed_in'})
     memory.data_checks.record(accepted.id, 'refuses', False, 'accepted what it should refuse: Leave Email empty')
     memory.experiments.record(REPEAT, book, 'worked')
     _ran(memory, book, {'note': 'Hello'}, ['POST /api/bookings 201'], reply=['You already have that seat'])
@@ -148,3 +153,9 @@ def test_a_page_whose_address_carries_what_a_form_was_given_runs_that_form_first
     k = _Knowledge(Package())
     assert k.setup_for('confirm') == ['signup']
     assert k.setup_for('search') == [], 'an address with no query carries nothing a form was given'
+    files['structure/routes.json'][0]['url'] = 'http://x/signup/confirm'
+    k = _Knowledge(Package())
+    assert k.setup_for('confirm') == [], 'nothing typed here needs what was just sent'
+    flows[1]['steps'] = [{'component': 'component:input:confirmation code:@confirm', 'name': 'Confirmation code'}, {'component': 'confirm'}]
+    k = _Knowledge(Package())
+    assert k.setup_for('confirm') == ['signup'], 'a one-time code is typed once: the form sending it runs first, query or not'

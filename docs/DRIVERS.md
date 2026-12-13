@@ -27,7 +27,7 @@ driver (`drivers/web_playwright.py` for the web).
   - `attributes` holds the platform's extras. A web control keeps the page's whole record in `attributes['dom']`, so
     nothing is lost.
 - **`Action`** has a `kind` from one shared vocabulary: click, tap, type, clear, key, select, check, scroll, hover, drag,
-  long_press, swipe, back, upload, switch_target, open and wait_for. A driver may also name actions of its own in
+  long_press, swipe, back, forward, reload, close_tab, upload, switch_target, open and wait_for. A driver may also name actions of its own in
   `capabilities()`. The web driver also takes the older action names the planner uses (input, select_dropdown, send_keys,
   navigate, go_back, wait, upload_file) for the shared ones.
 - **`ActionResult`** says whether the action succeeded. If not, it gives what was refused and why, or the error, plus what

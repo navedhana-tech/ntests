@@ -18,7 +18,9 @@ def test_the_pointer_moves_along_an_eased_path_and_presses_inside_the_box():
         cursor.arrived(10, 10)
         path = cursor.path(410, 310)
         assert path[-1] == (410, 310) and all(0 <= x <= 500 and 0 <= y <= 400 for x, y in path)
-    assert len(human.path(800, 600)) >= 8 and len(fast.path(5, 5)) == 3, 'a person-paced pointer takes many small steps'
+    assert len(human.path(800, 600)) >= 8 and len(fast.path(5, 5)) <= 5, 'a person-paced pointer takes many small steps'
+    landing = fast.path(900, 500)[-3:]
+    assert landing[-1] == (900, 500) and all(abs(x - 900) <= 3 and abs(y - 500) <= 1 for x, y in landing), 'lands with small moves, as a hand does'
     assert human.key_pause() > 0 and fast.key_pause() == 0 and fast.settle_pause() == 0
     aims = {Cursor('fast', seed=n).aim() for n in range(5)}
     assert len(aims) > 1 and all(0.3 <= a <= 0.7 and 0.3 <= b <= 0.7 for a, b in aims), 'not always the dead centre'

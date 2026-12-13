@@ -2456,3 +2456,52 @@ def test_a_visit_sent_to_a_page_uses_that_page_before_the_rest_of_the_site(tmp_p
     memory.finish_flow(next(f for f in memory.flows() if f.goal == 'archive a file'), DONE, 'worked')
     assert decide_next_step(memory, 'http://x/home', [], set(), set(), start='http://x/files').flow.goal == 'apply for leave', 'but only once a visit'
     memory.close()
+
+
+class _OpeningBrowser(FakeBrowser):
+    async def open_url(self, url):
+        self.opened = [*getattr(self, 'opened', []), url]
+        return ActionResult(True)
+
+    async def read_page(self):
+        page = await super().read_page()
+        page.url = 'http://x/?email=new%40example.com'  # where the sign-up left off
+        return page
+
+
+def test_a_flow_after_its_setup_starts_where_the_setup_left_off(tmp_path, monkeypatch):
+    """Sign up, then confirm with the mailed code: the confirm page has ?email= of the new account. What sign-up typed is not
+    on this page, so the confirm flow runs here, not from its saved address, which holds an older account's email."""
+    monkeypatch.setattr(LearningAgent, 'SETTLE_SECONDS', 0)
+    confirm = button('Confirm', 'confirm', attributes={'type': 'submit'})
+    browser = _OpeningBrowser([confirm])
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/?email=old%40example.com', 'Confirm', 3, [{'component': component_id(confirm), 'name': 'Confirm'}], 'llm')
+    agent = LearningAgent(browser, memory, LlmAdvisor(None, memory), 'http://x/')
+    agent.actions_left = 10
+    agent.typed_this_flow = {'component:input:email:@create account': 'new@example.com'}
+    asyncio.run(agent._run_flow(memory.flows()[0], asyncio.run(browser.read_page())))
+    assert not getattr(browser, 'opened', []) and browser.used == ['Confirm'], browser.__dict__
+    agent.typed_this_flow = {component_id(confirm): 'x'}
+    asyncio.run(agent._run_flow(memory.flows()[0], asyncio.run(browser.read_page())))
+    assert browser.opened == ['http://x/?email=new%40example.com'], 'boxes still hold what was typed: a fresh load of this address, not the old'
+    memory.close()
+
+
+def test_a_code_page_opened_cold_is_reached_by_the_form_that_sends_the_code(tmp_path):
+    """Sign in, then the authenticator code: opened in a new visit, the code page has no sign-in waiting for it, so the sign-in
+    that went there runs first. A flow typing no code, or a check meant to fail, starts where it is."""
+    memory = LearningMemory(tmp_path, 'site')
+    memory.add_flow('http://x/signin', 'Sign in', 5, [{'component': 'component:input:email:@sign in', 'name': 'Email'},
+                                                      {'component': 'component:button:sign in:', 'name': 'Sign in'}], 'llm')
+    memory.add_flow('http://x/signin/code', 'Verify with the code', 5, [{'component': 'component:input:authenticator code:@verify', 'name': 'Authenticator code'},
+                                                                         {'component': 'component:button:verify:', 'name': 'Verify'}], 'llm')
+    memory.add_flow('http://x/signin/code', 'Go home', 3, [{'component': 'component:a:home:/', 'name': 'Home'}], 'llm')
+    memory.add_flow('http://x/signin/code', 'Use a wrong code', 3, [{'component': 'component:input:authenticator code:@verify', 'name': 'Authenticator code'}],
+                    'structure', '', 'negative')
+    flows = {f.goal: f for f in memory.flows()}
+    memory.observations.record(flows['Sign in'], {}, set(), set(), '/signin/code', [], '', [], 'worked', None)
+    agent = LearningAgent(FakeBrowser([]), memory, LlmAdvisor(None, memory), 'http://x/')
+    assert agent._code_sender(flows['Verify with the code']) == flows['Sign in']
+    assert agent._code_sender(flows['Go home']) is None and agent._code_sender(flows['Use a wrong code']) is None
+    memory.close()

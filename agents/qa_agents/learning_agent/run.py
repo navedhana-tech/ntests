@@ -89,7 +89,7 @@ async def run_once(args: argparse.Namespace, site_dir: Path, host: str, profile:
                 upload_files=args.upload_file,
                 approvals=Approvals(site_dir, wait_seconds=args.ask_before_risky) if getattr(args, 'ask_before_risky', 0) else None,
                 keyboard_only=getattr(args, 'keyboard_only', False), pace=getattr(args, 'pace', None),
-                vision=vision_from_env(),
+                vision=vision_from_env(), agent='learning',
             ), timeout=BROWSER_START_SECONDS)
             break
         except Exception as e:

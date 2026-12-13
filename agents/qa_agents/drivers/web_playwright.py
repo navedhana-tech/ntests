@@ -19,6 +19,7 @@ import asyncio
 import base64
 import contextlib
 import hashlib
+import itertools
 import json
 import tempfile
 import time
@@ -42,7 +43,7 @@ from qa_agents.drivers.base import (
     Driver,
     Screen,
 )
-from qa_agents.drivers.cursor import CURSOR_JS, LONG_TEXT, Cursor
+from qa_agents.drivers.cursor import CURSOR_JS, HIDE_OVERLAY_JS, HIGHLIGHT_JS, LONG_TEXT, Cursor, color_of
 from qa_agents.drivers.web_checks import (
     _AIM_JS,
     _FILES_JS,
@@ -59,7 +60,7 @@ from qa_agents.drivers.web_checks import (
     _typed,
     segment_keys,
 )
-from qa_agents.drivers.web_read import _SURVEY_JS, CONTROLS_JS, LISTENERS_JS, TOO_LITTLE_TEXT, finish_controls
+from qa_agents.drivers.web_read import _SURVEY_JS, CONTROLS_JS, LISTENERS_JS, REFIND_JS, TOO_LITTLE_TEXT, finish_controls, same_control
 from qa_agents.exploration.live_page import collect_page_evidence
 from qa_agents.exploration.safety import SafetyDecisionStatus
 from qa_agents.knowledge.memory_graph import component_name
@@ -90,7 +91,7 @@ BROWSER_USE_NAMES = {'input': 'type', 'select_dropdown': 'select', 'send_keys': 
 ACTIONS = {name: {'params': ['to'] if name == 'drag' else ['value'] if name in ('type', 'key', 'select', 'open', 'wait_for', 'upload', 'scroll', 'swipe', 'switch_target') else [],
                   'needs_control': name in ('click', 'tap', 'type', 'clear', 'select', 'check', 'hover', 'long_press', 'upload', 'drag', 'double_click', 'right_click')}
            for name in ('click', 'tap', 'type', 'clear', 'key', 'select', 'check', 'scroll', 'hover', 'long_press', 'swipe', 'back', 'upload',
-                        'open', 'wait_for', 'drag', 'double_click', 'right_click', 'scroll_to_end', 'switch_target')}
+                        'open', 'wait_for', 'drag', 'double_click', 'right_click', 'scroll_to_end', 'switch_target', 'forward', 'reload', 'close_tab')}
 ACTIONS |= {alias: ACTIONS[name] for alias, name in BROWSER_USE_NAMES.items()}  # the planner and the agents name actions as browser-use did
 SENDS = {'click', 'tap', 'check', 'type', 'clear', 'select', 'upload'}  # what may send a form: waits for its fields
 POINTS = {'hover', 'long_press', 'drag', 'double_click', 'right_click'}  # pointing and holding send nothing, but still need the control ready and uncovered
@@ -107,6 +108,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
         self.allow_forms, self.upload_files = allow_forms, list(upload_files or [])
         self.cursor, self.show_cursor, self.touch = cursor or Cursor('fast'), show_cursor, touch
         self.calls: list[dict[str, Any]] = []
+        self._call_ids = itertools.count(1)
         self.errors_seen: list[str] = []
         self.dialogs: list[str] = []
         self._said: list[str] = []  # what alerts and confirms said since the page was last read: part of the site's reply
@@ -115,6 +117,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
         self.seconds: dict[str, float] = {}
         self.document_headers: dict[str, str] = {}
         self.document_status: int | None = None
+        self.document_method = 'GET'  # how the page on screen was fetched: the answer to a POST is not reloaded
         self._responses: dict[int, Any] = {}
         self._pending: set[Any] = set()
         self._playwright: Any = None
@@ -170,15 +173,17 @@ class PlaywrightWebDriver(WebChecks, Driver):
         if request.resource_type not in CALL_TYPES and not (request.resource_type == 'document' and method != 'GET'):
             return
         body = request.post_data
-        call = {'method': method, 'url': request.url, 'fields': _field_names(body), 'status': None, 'id': str(id(request)), 'at': time.time(),
+        request.ntests_id = str(next(self._call_ids))  # its own number: id() is reused once a request is freed, and the catalog skips ids it saw
+        call = {'method': method, 'url': request.url, 'fields': _field_names(body), 'status': None, 'id': request.ntests_id, 'at': time.time(),
                 'body': body, 'sent_as': request.headers.get('content-type', '')}
         self.calls = [*self.calls[-99:], call]
 
     def _on_response(self, response: Any) -> None:
         request = response.request
         if request.resource_type == 'document' and request.frame == self.page.main_frame:
-            self.document_headers, self.document_status = dict(response.headers), response.status
-        call = next((c for c in reversed(self.calls) if c['id'] == str(id(request))), None)
+            self.document_headers, self.document_status, self.document_method = dict(response.headers), response.status, request.method
+        number = getattr(request, 'ntests_id', None)
+        call = next((c for c in reversed(self.calls) if c['id'] == number), None)
         if call is not None:
             call['status'], call['type'] = response.status, response.headers.get('content-type', '')
             self._responses[int(call['id'])] = response
@@ -249,6 +254,18 @@ class PlaywrightWebDriver(WebChecks, Driver):
             await self.page.bring_to_front()
         return ActionResult(True, content=f'now in {self.page.url}')
 
+    async def close_tab(self) -> ActionResult:
+        """Closes the tab it is in, as a person closes one a link opened, and goes on in the one before. The first tab stays."""
+        if self.page is self.tabs[0]:
+            return ActionResult(False, error='the first tab of the visit stays open')
+        closing = self.page
+        await closing.close()
+        self.tabs = [t for t in self.tabs if t is not closing and not t.is_closed()]
+        self.page = self.tabs[-1]
+        with contextlib.suppress(Exception):
+            await self.page.bring_to_front()
+        return ActionResult(True, content=f'now in {self.page.url}')
+
     async def back_to_first_tab(self) -> None:
         """Closes the tabs and windows the visit opened and goes back to the one it started in, so each flow starts there."""
         first, *opened = self.tabs
@@ -288,14 +305,15 @@ class PlaywrightWebDriver(WebChecks, Driver):
             control.bounds = tuple(record['bounds'])
         said, self._said = self._said, []
         text = '\n'.join([evidence.get('text') or '', *said]).strip()
-        since = self._load_started()
         self.captcha = str(survey.get('captcha') or '')
         details = {'texts': survey.get('texts') or [], 'hard_to_read': bool(survey.get('canvases')) or len(text) < TOO_LITTLE_TEXT,
                    'dialog_open': bool(survey.get('dialog')), 'hidden_links': survey.get('hidden_links') or [],
                    'errors': [*self.errors_seen, *(evidence.get('errors') or [])][-50:], 'items': survey.get('items') or [],
                    'structure': survey.get('structure') or [], 'entities': survey.get('entities') or {}, 'widgets': survey.get('widgets') or [],
                    'downloads': list(self.downloads), 'captcha': self.captcha,
-                   'api_calls': [{k: v for k, v in c.items() if k not in ('body', 'id')} for c in self.calls if c['at'] >= since]}
+                   # Every call kept, with its id and body as browser-use gave them: the API catalog needs both, and a judge
+                   # compares calls before and after an action, including one sent just before the page it led to loaded
+                   'api_calls': [dict(c) for c in self.calls]}
         return Screen(self.page.url, evidence.get('title') or await self.page.title(), text, controls, details=details)
 
     async def _other_sites_frames(self, start: int) -> list[dict[str, Any]]:
@@ -324,9 +342,6 @@ class PlaywrightWebDriver(WebChecks, Driver):
                 found.append(record)
         return found
 
-    def _load_started(self) -> float:
-        return self.seconds.get('page_since', 0.0)
-
     async def _act(self, action: Action) -> ActionResult:
         kind = BROWSER_USE_NAMES.get(action.kind, action.kind)  # the shared checks speak browser-use's names, like perform('input')
         if kind in ('type', 'clear') and action.value.startswith('{'):
@@ -341,7 +356,9 @@ class PlaywrightWebDriver(WebChecks, Driver):
             not_ready = await self._ready_or_cleared(control, action.where, sending=kind in SENDS)
             if not_ready is not None:
                 return not_ready
-            await self.show_status(f"{ACTION_WORDS.get(gate_name, 'Using')} {component_name(control)[:60]}")
+            words = f"{ACTION_WORDS.get(gate_name, 'Using')} {component_name(control)[:60]}"
+            await self.show_status(words)
+            await self._highlight(control, words)
             if self.keyboard_only and kind != 'select' and kind != 'upload':
                 by_keys = {'tap': 'click', 'check': 'click', 'type': 'input', 'clear': 'input'}.get(kind, kind)
                 return await self._by_keyboard(by_keys, control, action.value, action.where)
@@ -396,6 +413,16 @@ class PlaywrightWebDriver(WebChecks, Driver):
             if kind == 'back':
                 await self.page.go_back(wait_until='load')
                 return ActionResult(True)
+            if kind == 'forward':
+                await self.page.go_forward(wait_until='load')
+                return ActionResult(True)
+            if kind == 'reload':
+                self.seconds['page_since'] = time.time()
+                await self.page.reload(wait_until='load')
+                await self.settle()
+                return ActionResult(True)
+            if kind == 'close_tab':
+                return await self.close_tab()
             if kind == 'open':
                 return await self._open(action.value)
             if kind == 'wait_for':
@@ -413,7 +440,20 @@ class PlaywrightWebDriver(WebChecks, Driver):
         if not index.isdigit():
             return None
         frame, local = self._in_frame.get(index, (self.page, int(index)))
-        return (await frame.evaluate_handle('(i) => (window.__ntqControls || [])[i] || null', local)).as_element()
+        element = (await frame.evaluate_handle('(i) => { const e = (window.__ntqControls || [])[i]; return e && e.isConnected ? e : null; }', local)).as_element()
+        return element if element is not None else await self._refind(frame, control or {})
+
+    async def _refind(self, frame: Any, control: dict[str, Any]) -> Any:
+        """A control the page re-rendered since it was read, like a list redrawn by a script, found again in the page as it is now
+        (web_read.same_control). None when it is really gone."""
+        try:
+            fresh = json.loads(await frame.evaluate(REFIND_JS))
+        except Exception:
+            return None
+        found = same_control(control, fresh)
+        if found is None:
+            return None
+        return (await frame.evaluate_handle('(i) => (window.__ntqFresh || [])[i] || null', found)).as_element()
 
     async def _live_state(self, control: dict[str, Any] | None, script: str = _LIVE_STATE_JS, *args: Any) -> Any:
         try:
@@ -543,11 +583,25 @@ class PlaywrightWebDriver(WebChecks, Driver):
         await element.scroll_into_view_if_needed()
         return await element.bounding_box()
 
+    async def _draw_cursor(self, x: float, y: float, pressed: bool) -> None:
+        with contextlib.suppress(Exception):  # a page in the middle of loading has nowhere to draw it
+            await self.page.evaluate(f'([x, y, p, n, c]) => ({CURSOR_JS})(x, y, p, n, c)', [x, y, pressed, self.agent, color_of(self.agent)])
+
+    async def _highlight(self, control: dict[str, Any], words: str) -> None:
+        """A box in the agent's colour around the control it is about to use, named with what it will do, for a person watching."""
+        if not self.show_cursor:
+            return
+        with contextlib.suppress(Exception):
+            element = await self._element(control)
+            box = await element.bounding_box() if element is not None else None
+            if box:
+                await self.page.evaluate(HIGHLIGHT_JS, [box['x'], box['y'], box['width'], box['height'], f'{self.agent}: {words}'[:80], color_of(self.agent)])
+
     async def _move(self, x: float, y: float) -> None:
         for px, py in self.cursor.path(x, y):
             await self.page.mouse.move(px, py)
             if self.show_cursor:
-                await self.page.evaluate(f'([x, y]) => ({CURSOR_JS})(x, y, false)', [px, py])
+                await self._draw_cursor(px, py, False)
             if pause := self.cursor.step_pause():
                 await asyncio.sleep(pause)
         self.cursor.arrived(x, y)
@@ -566,6 +620,8 @@ class PlaywrightWebDriver(WebChecks, Driver):
             if pause := self.cursor.settle_pause():
                 await asyncio.sleep(pause)
             await self.page.mouse.down()
+            if self.show_cursor:
+                await self._draw_cursor(x, y, True)
             await asyncio.sleep(LONG_PRESS_SECONDS if long else 0.02)
             await self.page.mouse.up()
         await self.settle()
@@ -598,7 +654,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
             return ActionResult(True, content='clicked the middle of the canvas: no vision model to find its parts')
         target = self.wanted or component_name(control)
         try:
-            picture = await self.page.screenshot(clip=box)
+            picture = await self._shot(clip=box)
             point = await asyncio.to_thread(self.vision.point, picture, target)
         except Exception as e:
             return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'the vision model did not answer: {e}'[:200])
@@ -690,15 +746,28 @@ class PlaywrightWebDriver(WebChecks, Driver):
             return ActionResult(True, content=f'{path}: put into the field directly')
         return ActionResult(False, refused=AUTOMATION_FAILED, deferred=True, error=f'the file did not land in {component_name(control or {})[:60]}')
 
+    async def _shot(self, **options: Any) -> bytes:
+        """The page as the site draws it: the agent's pointer, highlight and transcript hidden for the moment it is taken, so the
+        LLM and the visual checks never see them."""
+        if not (self.show_cursor or self.show_status_line):
+            return await self.page.screenshot(**options)
+        with contextlib.suppress(Exception):
+            await self.page.evaluate(HIDE_OVERLAY_JS, True)
+        try:
+            return await self.page.screenshot(**options)
+        finally:
+            with contextlib.suppress(Exception):
+                await self.page.evaluate(HIDE_OVERLAY_JS, False)
+
     async def screenshot(self) -> str | None:
         try:
-            return base64.b64encode(await self.page.screenshot()).decode()
+            return base64.b64encode(await self._shot()).decode()
         except Exception:
             return None
 
     async def small_screenshot(self, width: int = 640) -> bytes | None:
         try:
-            return await self.page.screenshot(type='jpeg', quality=55)
+            return await self._shot(type='jpeg', quality=55)
         except Exception:
             return None
 
@@ -843,7 +912,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
             await self.page.evaluate('() => { window.scrollTo({top: 0, left: 0, behavior: "instant"}); return document.fonts ? document.fonts.ready.then(() => 1) : 1; }')
             await asyncio.sleep(0.4)
             masks = json.loads(await self.page.evaluate(MASKS_JS))
-            shot = await self.page.screenshot()
+            shot = await self._shot()
         finally:
             if before:
                 await self.page.set_viewport_size(before)
@@ -921,7 +990,8 @@ def playwright_storage(storage_state: Any) -> dict[str, Any]:
 async def start_playwright_driver(url: str, gate: Any, *, browser: str | None = None, headless: bool = True, device: dict[str, Any] | None = None,
                                   locale: str | None = None, timezone: str | None = None, storage_state: Any = None, keep_session: Any = None,
                                   cdp_url: str | None = None, trace_path: Any = None, allow_forms: bool = False,
-                                  upload_files: list[str] | None = None, downloads_path: Any = None, pace: str | None = None) -> PlaywrightWebDriver:
+                                  upload_files: list[str] | None = None, downloads_path: Any = None, pace: str | None = None,
+                                  agent: str = 'agent') -> PlaywrightWebDriver:
     """A browser of its own on the site: `browser` one of BROWSERS, or with none named the installed Chrome, else Edge, else the
     bundled Chromium. As `device` (width, height, dpr, touch, mobile, user_agent), in `locale` and `timezone` when given.
 
@@ -958,6 +1028,8 @@ async def start_playwright_driver(url: str, gate: Any, *, browser: str | None = 
         driver.attached, driver.keep_session = bool(cdp_url), Path(keep_session) if keep_session is not None else None
         driver.trace_path = Path(trace_path) if trace_path is not None and not cdp_url else None
         driver.downloads_path = Path(downloads_path) if downloads_path is not None else None
+        # A watched run says what it is doing, in the colour of the agent doing it; a headless one has no one to tell
+        driver.agent, driver.show_status_line = agent, not headless
         await driver.guard_page_loads()
         return driver
     except BaseException:

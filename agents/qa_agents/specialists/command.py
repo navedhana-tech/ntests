@@ -114,7 +114,8 @@ async def run_audit(project: Any, args: argparse.Namespace, say=print) -> int:
             faults, gaps, extra, screens = await reach.run(kind, url, gate, screens, project, config, args, session, say)
         else:
             driver = await start_web_driver(url, gate, headless=not getattr(args, 'watch', False), files_dir=run_dir / 'agent_files',
-                                            downloads_path=run_dir / 'agent_files' / 'downloads', storage_state=session if session.exists() else None)
+                                            downloads_path=run_dir / 'agent_files' / 'downloads', storage_state=session if session.exists() else None,
+                                            agent=kind)
             say(f'\n{kind.capitalize()}: {len(screens)} screens of {project.name}')
             extra: dict[str, Any] = {}
             try:

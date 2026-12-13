@@ -22,8 +22,12 @@ jobs:
         run: pyright -p pyrightconfig.json  # pythonPlatform Windows: the app's own platform, whatever the runner's
 
   agents:
-    # Windows, the app's own platform
-    runs-on: windows-latest
+    # Windows, Linux and macOS: the agents must work on each
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
       run:
@@ -36,7 +40,7 @@ jobs:
       - name: Install
         run: |
           pip install -e ".[dev]"
-          python -m playwright install chromium
+          python -m playwright install --with-deps chromium
       - name: Undefined names and syntax
         run: ruff check --select F821,E9 qa_agents/ benches/
       - name: Fast tests (a test stuck for 4 minutes dumps where it waits)
