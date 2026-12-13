@@ -45,6 +45,7 @@ from qa_agents.functional.triage import CONFIRMED, confirm, triage
 from qa_agents.learning_agent import hints
 from qa_agents.learning_agent.knowledge import KnowledgePackage, export
 from qa_agents.learning_agent.learning_memory import LearningMemory
+from qa_agents.learning_agent.lessons import Lessons, harvest_site, turn_on_by_default
 from qa_agents.learning_agent.run import run_once
 from qa_agents.llm.llm_readiness import LlmNotReady, ensure_llm_ready, llm_answers
 from qa_agents.paths import AGENTS_DIR, DATA_HOME, python_path
@@ -339,6 +340,7 @@ async def learn(project: Project, args: argparse.Namespace) -> int:
             export(memory, project.knowledge)
         finally:
             memory.close()
+        harvest_site(memory.path)  # what other sites can use
     console.print()
     events.emit('done', f"Learned over {visits} visit{'s' if visits != 1 else ''}; the knowledge is in {project.knowledge}")
     return cmd_knowledge(argparse.Namespace(name=project.name, view='summary', limit=15))
@@ -937,6 +939,22 @@ def cmd_llm(args: argparse.Namespace) -> int:
     return DONE
 
 
+def cmd_lessons(args: argparse.Namespace) -> int:
+    lessons = Lessons.from_env()
+    if lessons is None:
+        console.print('Lessons are off (NTESTS_LESSONS=off).')
+        return 0
+    try:
+        if args.action == 'rebuild':
+            console.print(f'{lessons.rebuild(DATA_HOME)} answer(s) taken from the site memories under {DATA_HOME}')
+        for what, count in lessons.summary().items():
+            console.print(f'  {what}: {count}')
+        console.print(f'Kept in {lessons.path}')
+    finally:
+        lessons.close()
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     checks = [('Python', sys.version_info >= (3, 11), f'{sys.version.split()[0]} (3.11 or newer needed)')]
     HOME.mkdir(parents=True, exist_ok=True)
@@ -1187,6 +1205,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--quick', action='store_true', help='Skip what opens a browser')
     p = command('llm', 'Start, stop or check the local LLM', cmd_llm)
     p.add_argument('action', choices=['start', 'stop', 'status'])
+    p = command('lessons', 'Show or rebuild what the agents carry from one site to the next', cmd_lessons)
+    p.add_argument('action', choices=['show', 'rebuild'], nargs='?', default='show')
     command('doctor', 'Check that everything needed is in place', cmd_doctor)
     return root
 
@@ -1207,6 +1227,7 @@ def main(argv: list[str] | None = None) -> int:
     default_hook = sys.unraisablehook
     sys.unraisablehook = lambda u: None if 'closed pipe' in str(u.exc_value) else default_hook(u)
     args = parser().parse_args(argv)
+    turn_on_by_default()  # a person's own runs keep and use lessons; the benches don't, unless asked
     if getattr(args, 'json', False):
         events.turn_on()
         events.start(f'qa {args.command}', _version())

@@ -47,6 +47,7 @@ from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.knowledge import export as export_knowledge
 from qa_agents.learning_agent.learning_agent import LearningAgent
 from qa_agents.learning_agent.learning_memory import LearningMemory
+from qa_agents.learning_agent.lessons import harvest_site, turn_on_by_default
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor
 from qa_agents.learning_agent.made_up_password import made_up_password_for
 from qa_agents.learning_agent.prompt_library import load_library
@@ -183,6 +184,7 @@ async def main() -> int:
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[union-attr]
 
+    turn_on_by_default()
     host = urlsplit(args.url).hostname
     if not host:
         parser.error('url must be absolute, like https://www.example.com/')
@@ -200,6 +202,7 @@ async def main() -> int:
         (site_dir / 'llm_prompts.md').write_text(memory.prompts_report(), encoding='utf-8')
         export_knowledge(memory, site_dir / 'website_knowledge')  # what other agents read, without a browser
         memory.close()
+        harvest_site(site_dir / 'site_memory.db')  # what other sites can use
     say(
         'done',
         f'\nEverything learned: {site_dir / "site_memory.db"}; for other agents: {site_dir / "website_knowledge"}',

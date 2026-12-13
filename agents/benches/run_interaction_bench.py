@@ -67,7 +67,9 @@ async def main() -> int:
     parser.add_argument('--pace', choices=['fast', 'human'], default='fast', help="The agent's pointer and typing speed")
     parser.add_argument('--no-bugs', action='store_true', help='Only score using the widgets')
     parser.add_argument('--label', default='')
+    parser.add_argument('--lessons', default='', help='A lessons file to learn with (docs/CROSS-SITE-LESSONS.md); none by default, so runs compare')
     args = parser.parse_args()
+    os.environ['NTESTS_LESSONS'] = args.lessons or 'off'  # whatever the shell says: runs compare only with the same lessons
     chosen = args.widgets or list(WIDGETS)
     if unknown := set(chosen) - set(WIDGETS):
         parser.error(f"not widgets: {', '.join(sorted(unknown))}")

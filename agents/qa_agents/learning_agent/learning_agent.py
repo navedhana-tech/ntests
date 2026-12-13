@@ -18,6 +18,7 @@ from qa_agents.learning_agent.explorer import DEFAULT_IMPORTANCE, EMPTY_FORM_IMP
 from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK
 from qa_agents.learning_agent.judge import Judge
 from qa_agents.learning_agent.learning_memory import LearnedFlow, LearningMemory
+from qa_agents.learning_agent.lessons import Lessons
 from qa_agents.learning_agent.llm_advisor import LlmAdvisor
 from qa_agents.learning_agent.next_step_decider import VisitLoops
 from qa_agents.learning_agent.test_inbox import TestData
@@ -69,6 +70,7 @@ class LearningAgent(Explorer, Executor, Judge):
         self.facts_before: set[str] = set()
         self.signed_in = False
         self.retried_after_conflict: set[str] = set()
+        self.lessons = Lessons.from_env()  # what other sites taught, tried where this site's memory has nothing
         self.outside_data = TestData.from_env()  # codes and links from a test inbox or an authenticator, when the project gave one
         self.one_time_code = ''  # read for the code field of the step running now, typed and forgotten
         self.links_opened: set[str] = set()  # links from the inbox already followed in this visit

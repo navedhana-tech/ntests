@@ -19,6 +19,7 @@ from qa_agents.learning_agent.executor import FIELD_REFUSED, FIELD_VALUE, JOURNE
 from qa_agents.learning_agent.flow_verdict import DID_NOT_WORK, ERROR, GOES_TO_PAGE, SUCCESS, UNCLEAR, WORKED, download_problem, judge_flow, new_downloads, what_happened
 from qa_agents.learning_agent.form_checks import WRONG_PASSWORD
 from qa_agents.learning_agent.learning_memory import DONE, LearnedFlow
+from qa_agents.learning_agent.lessons import tone_key
 from qa_agents.learning_agent.next_step_decider import flow_action
 from qa_agents.learning_agent.task_groups import is_submit_type
 from qa_agents.learning_agent.understanding.data_checks import REFUSES, RELOAD, REORDER, RESULTS, check_reorder, check_results
@@ -350,16 +351,26 @@ class Judge:
 
     def _still_shows_a_reply(self, page: PageView) -> bool:
         """Only replies known to mean success or error count, so a page whose content just changes isn't reloaded before every flow."""
-        return any(self.memory.recall_answer('tone:' + re.sub(r'\d+', '#', line.lower())) in (SUCCESS, ERROR) for line in self._lines(page.text))
+        return any(self._known_tone(tone_key(line)) in (SUCCESS, ERROR) for line in self._lines(page.text))
+
+    def _known_tone(self, key: str) -> str | None:
+        """The tone this site gave a message, else the one other sites agree on. Never written to this site's memory, so a
+        lesson is not counted as this site's own evidence when lessons are harvested."""
+        known = self.memory.recall_answer(key)
+        lessons = getattr(self, 'lessons', None)
+        return known if known is not None or lessons is None else lessons.tone(key)
 
     async def _tone_of(self, messages: list[str], goal: str = '') -> str:
         """Whether the site said it worked or that something was wrong. Each kind of message is asked about once, then known."""
-        keys = {m: 'tone:' + re.sub(r'\d+', '#', m.lower()) for m in messages[: self.MAX_MESSAGES_JUDGED]}
-        unknown = [m for m, key in keys.items() if self.memory.recall_answer(key) is None]
+        keys = {m: tone_key(m) for m in messages[: self.MAX_MESSAGES_JUDGED]}
+        unknown = [m for m, key in keys.items() if self._known_tone(key) is None]
+        for key in keys.values():
+            if self.memory.recall_answer(key) is None and self._known_tone(key) is not None:
+                self.memory.count_activity('tone_from_lesson')  # an LLM call saved, counted to measure lessons
         if unknown and self.advisor.available:
             for message, tone in zip(unknown, await self.advisor.message_tones(unknown, goal) or [], strict=False):
                 self.memory.remember_answer(keys[message], tone)
-        tones = {self.memory.recall_answer(key) for key in keys.values()}
+        tones = {self._known_tone(key) for key in keys.values()}
         return ERROR if ERROR in tones else SUCCESS if SUCCESS in tones else ''
 
     async def _changes_by_itself(self, page: PageView) -> bool:

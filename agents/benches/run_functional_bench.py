@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import tempfile
 from datetime import UTC, datetime
@@ -84,9 +85,11 @@ async def main() -> int:
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--pace', choices=['fast', 'human'], default='fast', help="The agent's pointer and typing speed")
     parser.add_argument('--label', default='')
+    parser.add_argument('--lessons', default='', help='A lessons file to learn with (docs/CROSS-SITE-LESSONS.md); none by default, so runs compare')
     parser.add_argument('--first-visit', action='store_true', help='Plant the bugs before learning, so the site never showed them working')
     parser.add_argument('--requirements', help='A JSON file of what fields must hold, as for qa test --requirements')
     args = parser.parse_args()
+    os.environ['NTESTS_LESSONS'] = args.lessons or 'off'  # whatever the shell says: runs compare only with the same lessons
     site_class, CAUGHT_BY, TESTED_BY = SITES[args.site]
     args.bugs = args.bugs or list(site_class.BUGS)
     if unknown := set(args.bugs) - set(site_class.BUGS):
