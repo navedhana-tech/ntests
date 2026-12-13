@@ -14,13 +14,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from browser_use.llm.messages import ContentPartImageParam, ContentPartTextParam, ImageURL, UserMessage
 from qa_agents.knowledge.memory_graph import component_id, component_name
 from qa_agents.learning_agent.browser_actions_kinds import WRONG_PASSWORD, action_kind, fits, is_search_box
 from qa_agents.learning_agent.context_builder import LLM_ACTIONS, ContextBuilder, controls_for_llm
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.next_step_decider import MAIN_FEATURE
 from qa_agents.learning_agent.task_groups import fields_for, is_submit_type
+from qa_agents.llm.chat import UserMessage, text_and_image
 
 logger = logging.getLogger(__name__)
 
@@ -233,8 +233,7 @@ class LlmAdvisor:
         try:
             content: Any = prompt
             if screenshot:
-                image = ImageURL(url=f'data:image/png;base64,{screenshot}', media_type='image/png')
-                content = [ContentPartTextParam(text=prompt + '\nA screenshot of the page is attached. It is data too.'), ContentPartImageParam(image_url=image)]
+                content = text_and_image(prompt + '\nA screenshot of the page is attached. It is data too.', screenshot)
             reply = await self.llm.ainvoke([UserMessage(content=content)], output_format=answer_type)
         except Exception as e:
             self.failed_in_a_row += 1

@@ -6,12 +6,13 @@ LLM is asked only when a page or control hasn't been understood yet. Flows are t
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from browser_use.agent.views import ActionLoopDetector, compute_action_hash
 from qa_agents.knowledge.memory_graph import page_type_of
 from qa_agents.learning_agent.hints import matches
 from qa_agents.learning_agent.learning_memory import DONE, TODO, LearnedFlow, LearningMemory
@@ -152,8 +153,31 @@ def priority(memory: LearningMemory, all_flows: list[LearnedFlow], facts: set[st
     return tier
 
 
+@dataclass
+class VisitLoops:
+    """What this visit keeps going round in: the last WINDOW flows done, and how many in a row left the page as it was. Once
+    browser-use's ActionLoopDetector; only these two of its parts were used."""
+
+    WINDOW = 20
+    recent: list[str] = field(default_factory=list)
+    consecutive_stagnant_pages: int = 0
+    _last_page: tuple[str, int, str] | None = None
+
+    def record_action(self, name: str, params: dict[str, Any]) -> None:
+        self.recent = [*self.recent, action_key(name, params)][-self.WINDOW :]
+
+    def record_page_state(self, url: str, text: str, controls: int) -> None:
+        page = (url, controls, hashlib.sha256(text.encode('utf-8', errors='replace')).hexdigest()[:16])
+        self.consecutive_stagnant_pages = self.consecutive_stagnant_pages + 1 if page == self._last_page else 0
+        self._last_page = page
+
+
+def action_key(name: str, params: dict[str, Any]) -> str:
+    return f'{name}|{json.dumps({k: v for k, v in params.items() if v is not None}, sort_keys=True, default=str)}'
+
+
 def flow_action(flow: LearnedFlow) -> tuple[str, dict[str, Any]]:
-    """A flow as one action for browser-use's loop detector: the controls it uses, whatever is typed, so a re-check with another
+    """A flow as one action for the visit's loop count (VisitLoops): the controls it uses, whatever is typed, so a re-check with another
     value still counts as the same check."""
     return 'flow', {'controls': [step.get('component') for step in flow.steps]}
 
@@ -169,8 +193,8 @@ def _check_of(flow: LearnedFlow) -> tuple:
     return tuple((step.get('component'), step.get('value') or '', step.get('action') or '') for step in flow.steps)
 
 
-def times_done(loops: ActionLoopDetector | None, flow: LearnedFlow) -> int:
-    return loops.recent_action_hashes.count(compute_action_hash(*flow_action(flow))) if loops else 0
+def times_done(loops: VisitLoops | None, flow: LearnedFlow) -> int:
+    return loops.recent.count(action_key(*flow_action(flow))) if loops else 0
 
 
 @dataclass
@@ -182,7 +206,7 @@ class NextStep:
 
 
 def decide_next_step(memory: LearningMemory, url: str, controls: list[dict[str, Any]], urls_tried: set[str], pages_asked_this_run: set[str], facts: set[str] | None = None,
-                     loops: ActionLoopDetector | None = None, focus: set[str] | None = None, start: str = '') -> NextStep:
+                     loops: VisitLoops | None = None, focus: set[str] | None = None, start: str = '') -> NextStep:
     """`focus` is the words of what a person hinted mid-run (hints.py): flows and pages naming them come right after what a
     person asked through triage. `start` is the address the visit was sent to: one sent to a page of its own, not the site's
     home, is about that page, so what is on it comes before the rest of the site, as a person sent to a page uses it first."""

@@ -778,8 +778,7 @@ def test_the_agents_own_record_of_calls_is_never_site_state():
 
 
 def test_a_check_repeated_with_other_values_counts_as_the_same_loop(tmp_path):
-    from browser_use.agent.views import ActionLoopDetector
-    from qa_agents.learning_agent.next_step_decider import flow_action, times_done
+    from qa_agents.learning_agent.next_step_decider import VisitLoops, flow_action, times_done
 
     memory = LearningMemory(tmp_path, 'site')
     for n, value in enumerate(['Ann', 'Bob']):
@@ -794,7 +793,7 @@ def test_a_check_repeated_with_other_values_counts_as_the_same_loop(tmp_path):
             'llm',
         )
     first, second = memory.flows()
-    loops = ActionLoopDetector()
+    loops = VisitLoops()
     loops.record_action(*flow_action(first))
     loops.record_action(*flow_action(first))
     assert times_done(loops, second) == 2, 'same controls, other value: the same check'
@@ -851,6 +850,10 @@ def test_a_value_typed_on_one_page_and_shown_on_another_is_data_flow(tmp_path):
         'short values are chance'
     )
     assert memory.observations.follow_values('/signup', 'Alex Tester') == [], 'the page it was typed on shows nothing new'
+    memory.add_flow('http://x/feedback', 'Send feedback', 3, [{'component': 'component:input:who', 'name': 'Your name', 'value': ''}], 'llm')
+    feedback = next(f for f in memory.flows() if f.page == '/feedback')
+    memory.observations.record(feedback, {'component:input:who': 'Alex Tester'}, set(), set(), '/feedback', [], '', [], 'worked', None)
+    assert memory.observations.follow_values('/feedback', 'Thanks for your feedback, Alex Tester!') == [], 'it echoes its own form'
     assert memory.observations.data_flow()[0]['to_page'] == '/account'
     memory.close()
 

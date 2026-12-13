@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 
-from browser_use.browser import BrowserProfile, BrowserSession
-from qa_agents.drivers.web import WebDriver
+import pytest
+
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.approvals import Approvals
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
+from qa_agents.tests.web_drivers import DRIVERS, close_browser, current_page, driver_on, open_browser
 
 NOTE = "document.body.dataset.done = (document.body.dataset.done || '') + "
 
@@ -35,14 +36,14 @@ async def _say(folder, answer):
         await asyncio.sleep(0.1)
 
 
-def test_a_risky_action_waits_for_a_person(tmp_path):
+@pytest.mark.parametrize('kind', DRIVERS)
+def test_a_risky_action_waits_for_a_person(tmp_path, kind):
     async def look():
         site = RunningSite(_RiskySite())
         url = site.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False))
-        await session.start()
+        session = await open_browser(kind)
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             page = await actions.read_page()
             named = lambda name: next(c for c in page.controls if c.get('ax_name') == name)
@@ -53,10 +54,10 @@ def test_a_risky_action_waits_for_a_person(tmp_path):
             question = await person
             actions.approvals.wait_seconds = 0.3  # nobody answers this one
             unanswered = await actions.use_control(named('Publish post'), '', page.url)
-            browser_page = await session.get_current_page()
+            browser_page = await current_page(actions)
             return without, allowed, question, unanswered, (await browser_page.evaluate("() => document.body.dataset.done || ''")).split()
         finally:
-            await session.kill()
+            await close_browser(session)
             site.stop()
 
     without, allowed, question, unanswered, done = asyncio.run(look())

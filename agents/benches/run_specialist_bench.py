@@ -27,7 +27,7 @@ SPECIALISTS = ('accessibility', 'speed', 'visual', 'security')
 
 
 async def driver_for(url: str, headless: bool, folder: Path):
-    from qa_agents.drivers.web import start_web_driver
+    from qa_agents.drivers.web_start import start_web_driver
     from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 
     parts = urlsplit(url)

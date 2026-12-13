@@ -52,7 +52,7 @@ STEP_SECONDS = 1800  # a step that takes longer is stopped and reported as such
 
 def run_step(name: str, url: str, command: list[str], workspace: Path, headless: bool, log: Path, forms: bool = False) -> dict:
     env = {**os.environ, 'QA_WORKSPACE': str(workspace), 'QA_PACE_SECONDS': str(PACE_SECONDS), 'PYTHONIOENCODING': 'utf-8',
-           'PYTHONPATH': os.pathsep.join([str(AGENTS), str(AGENTS / 'vendor')])}
+           'PYTHONPATH': str(AGENTS)}
     args = [sys.executable, '-u', '-m', 'qa_agents.cli', command[0], name, *command[1:], '--url', url, '--json']
     if forms:
         args += ['--allow-forms', '--no-accounts']

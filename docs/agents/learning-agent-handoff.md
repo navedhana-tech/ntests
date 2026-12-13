@@ -97,7 +97,7 @@ python agents/benches/run_accuracy_check.py --runs 2 --actions 25 --label my-cha
 ../.venv/Scripts/python -m pytest learning_agent/tests knowledge/tests/test_memory_graph.py -q -p no:cacheprovider
 ```
 
-Other flags: `--vision` (start the LLM with `-Vision`), `--no-prompt-library`, `--allow-scripts`, `--upload-file`, `--headless`. Results are in `../learning_agent_workspace/<host>/` (`site_memory.db`, `site_knowledge.md`, `llm_prompts.md`) and `../accuracy_results.jsonl`. Hosted models work through `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL` and `LOCAL_LLM_API_KEY`.
+Other flags: `--vision` (start the LLM with `-Vision`), `--no-prompt-library`, `--upload-file`, `--headless`. Results are in `../learning_agent_workspace/<host>/` (`site_memory.db`, `site_knowledge.md`, `llm_prompts.md`) and `../accuracy_results.jsonl`. Hosted models work through `LOCAL_LLM_BASE_URL`, `LOCAL_LLM_MODEL` and `LOCAL_LLM_API_KEY`.
 
 ## Latest measured results
 

@@ -22,11 +22,14 @@ jobs:
         run: pyright -p pyrightconfig.json  # pythonPlatform Windows: the app's own platform, whatever the runner's
 
   agents:
-    # Windows, the app's own platform: browser-use's browser sessions never finish closing on a Linux runner
-    runs-on: windows-latest
+    # Windows, Linux and macOS: the agents must work on each
+    strategy:
+      fail-fast: false
+      matrix:
+        # Ubuntu 24.04, not -latest: Playwright 1.57 has no Chromium for 26.04
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
-    env:
-      ANONYMIZED_TELEMETRY: 'false'
     defaults:
       run:
         working-directory: agents
@@ -38,11 +41,18 @@ jobs:
       - name: Install
         run: |
           pip install -e ".[dev]"
-          python -m playwright install chromium
+          python -m playwright install --with-deps chromium
       - name: Undefined names and syntax
         run: ruff check --select F821,E9 qa_agents/ benches/
       - name: Fast tests (a test stuck for 4 minutes dumps where it waits)
-        run: python -m pytest -v -m "not slow" -o faulthandler_timeout=240 qa_agents
+        # Each failing test also as an annotation, which the PR page shows without signing in
+        shell: bash
+        env:
+          COLUMNS: '2000'  # the summary line whole, not cut to the runner's 80 columns
+        run: |
+          set -o pipefail
+          python -m pytest -v -rfE -m "not slow" -o faulthandler_timeout=240 qa_agents | tee pytest.log || {
+            grep -E '^(FAILED|ERROR) ' pytest.log | head -40 | sed 's/^/::error::/'; exit 1; }
       - name: A quick bench (the specialists' judges on planted pages, no model)
         run: python -m pytest -q qa_agents/tests/test_specialists.py qa_agents/tests/test_reach.py -k "not playwright_driver"
 
@@ -84,8 +94,6 @@ jobs:
     # then `ntests gate` on that build. The right verdict is No-go; the bench fails unless the gate says so.
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      ANONYMIZED_TELEMETRY: 'false'
     defaults:
       run:
         working-directory: agents

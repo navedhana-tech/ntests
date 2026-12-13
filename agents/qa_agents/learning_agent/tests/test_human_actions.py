@@ -50,10 +50,10 @@ def test_a_file_field_that_names_its_types_is_checked_with_a_file_of_another_typ
 
 
 def test_the_web_driver_declares_what_a_person_does():
-    from qa_agents.drivers.web import WebDriver
+    from qa_agents.tests.web_drivers import offline_driver
 
-    capabilities = WebDriver(None, None).capabilities()
-    assert {'hover', 'right_click', 'long_press', 'drag', 'scroll_to_end', 'switch', 'upload_file'} <= set(capabilities.actions)
+    capabilities = offline_driver().capabilities()
+    assert {'hover', 'right_click', 'long_press', 'drag', 'scroll_to_end', 'switch_target', 'upload'} <= set(capabilities.actions)
     assert {'tabs', 'downloads', 'uploads', 'iframes', 'shadow_dom', 'infinite_scroll', 'read_back'} <= set(capabilities.signals)
 
 
@@ -61,10 +61,10 @@ def test_keyboard_only_reaches_with_tab_uses_with_keys_and_reports_what_it_canno
     import asyncio
 
     from qa_agents.drivers.base import NOT_BY_KEYBOARD
-    from qa_agents.drivers.web import WebDriver
     from qa_agents.learning_agent.learning_memory import LearningMemory
+    from qa_agents.tests.web_drivers import offline_driver
 
-    driver = WebDriver(None, None)
+    driver = offline_driver()
     driver.keyboard_only = True
     pressed, state = [], {'reachable': True, 'changes_on': 'Enter'}
 
@@ -108,9 +108,9 @@ def test_keyboard_only_opens_a_read_only_picker_by_its_choices_showing_never_by_
     import asyncio
 
     from qa_agents.drivers.base import NOT_BY_KEYBOARD
-    from qa_agents.drivers.web import WebDriver
+    from qa_agents.tests.web_drivers import offline_driver
 
-    driver = WebDriver(None, None)
+    driver = offline_driver()
     driver.keyboard_only = True
     shown = {'count': 3, 'opens_on': None}
     typed = []
@@ -158,8 +158,8 @@ def test_html_alone_proposes_dragging_a_sortable_list_and_opening_a_context_menu
 def test_vision_answers_are_read_as_a_point_and_no_vision_is_a_gap(monkeypatch):
     import asyncio
 
-    from qa_agents.drivers.web import WebDriver
     from qa_agents.llm.vision import NO_VISION_GAP, parse_point, vision_from_env
+    from qa_agents.tests.web_drivers import offline_driver
 
     assert parse_point('{"x": 800, "y": 700, "found": true}') == (0.8, 0.7)
     assert parse_point('<think>hm</think> The button is at (0.25, 0.5).') == (0.25, 0.5)
@@ -169,15 +169,19 @@ def test_vision_answers_are_read_as_a_point_and_no_vision_is_a_gap(monkeypatch):
     monkeypatch.setenv('VISION_LLM_BASE_URL', 'http://127.0.0.1:8080/v1/')
     assert vision_from_env().base_url == 'http://127.0.0.1:8080/v1'
 
-    driver = WebDriver(None, None)
+    driver = offline_driver()
     clicks = []
 
-    async def centre(control):
-        return object(), 10, 20
+    async def element(control):
+        return object()
 
-    async def mouse(cdp, kind, x, y, **_):
-        clicks.append((kind, x, y))
-    driver._centre, driver._mouse = centre, mouse
+    async def box(element):
+        return {'x': 0, 'y': 0, 'width': 20, 'height': 40}
+
+    async def press_at(control, x, y):
+        clicks.append((x, y))
+        return True
+    driver._element, driver._wheel_into_view, driver._press_at = element, box, press_at
     result = asyncio.run(driver._click_by_sight({'tag_name': 'canvas', 'ax_name': 'c'}, 'http://x/game'))
-    assert result.succeeded and clicks[-1] == ('mouseReleased', 10, 20)
+    assert result.succeeded and clicks == [(10, 20)], 'with no vision model, its middle'
     assert driver.take_gaps() == [('http://x/game', NO_VISION_GAP)] and driver.take_gaps() == []

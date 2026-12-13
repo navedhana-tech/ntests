@@ -184,7 +184,7 @@ def command(what: str, args: list[str], cwd: Path, env: dict | None = None, time
 
 
 def code_checks(tests: bool) -> list[Line]:
-    env = {**os.environ, 'PYRIGHT_PYTHON_IGNORE_WARNINGS': '1', 'PYTHONPATH': os.pathsep.join(['.', 'vendor', 'benches'])}
+    env = {**os.environ, 'PYRIGHT_PYTHON_IGNORE_WARNINGS': '1', 'PYTHONPATH': os.pathsep.join(['.', 'benches'])}
     lines = [command('Lint', [sys.executable, '-m', 'ruff', 'check', '.'], REPO),
              command('Type check', [sys.executable, '-m', 'pyright', '-p', 'pyrightconfig.json'], REPO, env)]
     if tests:

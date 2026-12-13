@@ -17,7 +17,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / 'vendor')]  # agents/ and the vendored browser-use
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]  # agents/
 from qa_agents.learning_agent.accuracy_score import score_learning
 from qa_agents.learning_agent.learning_memory import LearningMemory
 from qa_agents.learning_agent.run import run_once
@@ -80,11 +80,11 @@ async def check_site(name: str, args: argparse.Namespace) -> dict:
         actions=args.actions,
         headless=args.headless,
         allow_forms=True,
-        allow_scripts=False,
         upload_file=[],
         vision=False,
         no_prompt_library=args.no_prompt_library,
         allow_test_passwords=args.allow_test_passwords,
+        pace=args.pace,
     )
     by_visit = []  # scored after every visit, so learning shows as a curve and not one number at the end
     try:
@@ -130,6 +130,7 @@ async def main() -> int:
     parser.add_argument('--runs', type=int, default=2)
     parser.add_argument('--actions', type=int, default=25)
     parser.add_argument('--headless', action='store_true')
+    parser.add_argument('--pace', choices=['fast', 'human'], default='fast', help="The agent's pointer and typing speed")
     parser.add_argument(
         '--allow-test-passwords', action='store_true', default=True, help=argparse.SUPPRESS
     )  # the default now, kept so old commands still work

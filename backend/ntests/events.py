@@ -14,7 +14,7 @@ from typing import Any
 from ntests.models import _camel
 
 # The kinds of event, which are also the `type`s an agent may print
-KINDS = ('visit', 'page_opened', 'page_understood', 'flow_started', 'flow_result', 'understood', 'refused', 'surprise', 'experiment',
+KINDS = ('visit', 'page_opened', 'page_understood', 'page_visited', 'flow_started', 'flow_result', 'understood', 'refused', 'surprise', 'experiment',
          'journey', 'overview', 'model', 'error', 'fatal', 'note', 'summary', 'done', 'output', 'finding',
          'approval_needed', 'approval_answered', 'artifact')
 # What the app sent an agent is kept in the run's log after this mark (runner.send). A line an agent prints that starts with it
@@ -35,7 +35,8 @@ class Event:
     replay: bool = False  # for flow_started: whether it is a known flow checked again
     number: int | None = None
     severity: str | None = None  # for a finding: high, medium or low
-    page: str | None = None  # for a finding: where, like /checkout
+    page: str | None = None  # for a finding, or page_visited: where, like /checkout
+    known: bool | None = None  # for page_visited: whether an earlier visit had seen the page
     evidence: str | None = None  # for a finding: what was seen
     next_step: str | None = None  # for a finding: what a tester should do to confirm it
     id: str | None = None  # for approval_needed: the question's id, to answer it

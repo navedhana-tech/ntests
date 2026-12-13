@@ -9,12 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from browser_use.browser import BrowserProfile, BrowserSession
-from qa_agents.drivers.web import WebDriver
 from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
 from qa_agents.learning_agent.flow_verdict import DOWNLOADS_FILE, WORKED, judge_flow, what_happened
 from qa_agents.learning_agent.tests.sector_sites import RunningSite, _page, _Site
 from qa_agents.learning_agent.understanding.widgets import widget_flows
+from qa_agents.tests.web_drivers import DRIVERS, close_browser, current_page, downloaded, driver_on, open_browser
 
 MARK = "document.body.dataset.clicked = (document.body.dataset.clicked || '') + this.id + ' '"
 SORT_BY_POINTER = """
@@ -82,8 +81,9 @@ def _control(page, name):
     return next((c for c in page.controls if name in (c.get('ax_name') or '') or name == (c.get('text_content') or '')), None)
 
 
-@pytest.fixture(scope='module')
-def done(tmp_path_factory):
+@pytest.fixture(scope='module', params=DRIVERS)
+def done(request, tmp_path_factory):
+    kind = request.param
     async def look():
         downloads = tmp_path_factory.mktemp('downloads')
         other = RunningSite(_OtherOrigin())
@@ -91,15 +91,14 @@ def done(tmp_path_factory):
         site.other = other.start()
         running = RunningSite(site)
         url = running.start()
-        session = BrowserSession(browser_profile=BrowserProfile(headless=True, keep_alive=False, downloads_path=downloads))
-        await session.start()
+        session = await open_browser(kind, downloads_path=downloads)
         seen: dict = {}
         try:
-            actions = WebDriver(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
+            actions = driver_on(session, ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'], allow_custom_ports=True)))
             await actions.open_url(url)
             await asyncio.sleep(1)
             page = await actions.read_page()
-            browser_page = await session.get_current_page()
+            browser_page = await current_page(actions)
             order = lambda list_id: browser_page.evaluate(f"() => [...document.querySelectorAll('#{list_id} li')].map(li => li.id).join(' ')")
             seen['widgets'] = page.widgets
             seen['planned'] = widget_flows(page.widgets, page.controls, lambda *a: a)
@@ -124,7 +123,7 @@ def done(tmp_path_factory):
             before = page
             seen['export'] = await actions.use_control(_control(page, 'Export CSV'), '', page.url)
             for _ in range(20):
-                if session.downloaded_files:
+                if downloaded(session):
                     break
                 await asyncio.sleep(0.25)
             after = await actions.read_page()
@@ -139,7 +138,7 @@ def done(tmp_path_factory):
                 seen['partner_click'] = await actions.use_control(seen['partner_control'], '', after.url)
                 await asyncio.sleep(1)
             seen['partner_requested'] = set(other.requested)
-            browser_page = await session.get_current_page()
+            browser_page = await current_page(actions)
             seen['marked'] = await browser_page.evaluate("() => document.body.dataset.clicked || ''")
 
             page = await actions.read_page()
@@ -148,7 +147,7 @@ def done(tmp_path_factory):
             seen['url_after_new_tab'] = await actions.current_url()
             return seen
         finally:
-            await session.kill()
+            await close_browser(session)
             running.stop()
             other.stop()
 

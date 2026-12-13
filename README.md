@@ -8,7 +8,7 @@ apps/desktop/     The screens: React + Vite (src/), built to dist/
 backend/ntests/   The backend in Python: projects, runs, findings, plans, reading what the agents learned; the
                   ntests command (cli.py), its HTTP server (server.py) and the desktop window (desktop.py, pywebview)
 backend/dev/      A fake qa CLI and an example agent, for tests without a browser or a model
-agents/           The Python agents: qa_agents/ (ours) and vendor/browser_use/ (the library they drive)
+agents/           The Python agents (qa_agents/), driving the browser with Playwright
 docs/             ARCHITECTURE.md first, then AGENT_PROTOCOL.md, agents/ and desktop/
 ```
 

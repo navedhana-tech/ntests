@@ -23,7 +23,7 @@ from qa_agents.learning_agent.browser_actions_kinds import action_kind
 
 # One vocabulary for every platform. A driver says in capabilities() which of these it can do
 ACTIONS = ('click', 'tap', 'type', 'clear', 'key', 'select', 'check', 'scroll', 'hover', 'drag', 'long_press', 'swipe', 'back',
-           'upload', 'switch_target', 'open', 'wait_for')
+           'forward', 'reload', 'close_tab', 'upload', 'switch_target', 'open', 'wait_for')
 # Why a driver didn't act, in words every platform shares
 REQUIRED_FIELDS_EMPTY, CONTROL_NOT_READY, CONTROL_COVERED = 'REQUIRED_FIELDS_EMPTY', 'CONTROL_NOT_READY', 'CONTROL_COVERED'
 VALUE_DID_NOT_LAND = 'the value typed did not land in the field: a miss of the tool, not an answer from the site'
@@ -39,6 +39,7 @@ SIGNALS = ('network', 'console', 'app_log', 'dialogs', 'crashes', 'timings')
 # The name the safety gate judges each action by: tapping is clicking, typing is input, whatever the platform
 GATE_NAMES = {'click': 'click', 'tap': 'click', 'long_press': 'click', 'check': 'click', 'type': 'input', 'clear': 'input',
               'select': 'select_dropdown', 'key': 'send_keys', 'open': 'navigate', 'upload': 'upload_file', 'back': 'go_back',
+              'forward': 'go_forward', 'reload': 'reload', 'close_tab': 'close',
               'wait_for': 'wait', 'scroll': 'scroll', 'swipe': 'scroll', 'switch_target': 'switch', 'hover': 'hover', 'drag': 'drag'}
 # The knowledge layer still keys a control by tag and attributes, so a control of another platform is described in those terms
 TAG_OF_ROLE = {'button': 'button', 'link': 'a', 'textbox': 'input', 'searchbox': 'input', 'checkbox': 'input', 'radio': 'input',
@@ -60,7 +61,7 @@ def landed(wanted: str, got: str) -> bool:
 CONTROL_ACTIONS = ('click', 'input', 'select_dropdown')
 # Only read the page, move around it, or use the agent's own folder of files
 NO_SITE_EFFECT_ACTIONS = (
-    'done', 'go_back', 'wait', 'switch', 'close', 'scroll_to_end', 'extract', 'search_page', 'find_elements', 'scroll', 'find_text',
+    'done', 'go_back', 'go_forward', 'wait', 'switch', 'close', 'scroll_to_end', 'extract', 'search_page', 'find_elements', 'scroll', 'find_text',
     'screenshot', 'save_as_pdf', 'dropdown_options', 'write_file', 'replace_file', 'read_file',
 )
 
@@ -185,7 +186,6 @@ class Driver(ABC):
     safety_gate: Any = None  # the ExplorationSafetyGate every action passes
     approvals: Any = None  # set to ask a person before a risky action instead of refusing it
     allow_forms = False
-    allow_scripts = False
     upload_files: list[str] = []  # noqa: RUF012 - each driver sets its own; never changed in place
     flow_intent = 'normal'
     controls: list[dict[str, Any]] = []  # noqa: RUF012 - replaced, never changed in place. the records of the screen read last, as read_page() gave them
@@ -271,6 +271,9 @@ class Driver(ABC):
     # The safety gate, the same for every platform
     async def gate(self, action: Action) -> ActionResult | None:
         name = GATE_NAMES.get(action.kind, action.kind)
+        if name == 'drag':  # both ends meet the rule: the value is the index of the control it is dropped on
+            to = next((c for c in self.controls if str(c.get('index')) == str(action.value)), None)
+            return await self._refusal_or_approval(name, {'to': to}, action.target, action.where)
         key = {'input': 'text', 'navigate': 'url', 'send_keys': 'keys', 'upload_file': 'path', 'wait': 'seconds'}.get(name)
         return await self._refusal_or_approval(name, {key: action.value} if key and action.value else {}, action.target, action.where)
 
@@ -299,11 +302,13 @@ class Driver(ABC):
             if 'enter' in str(params.get('keys')).lower() and not self.allow_forms:
                 return ActionResult(False, refused='ENTER_CAN_SUBMIT_A_FORM', deferred=True)
             decision = self.safety_gate.evaluate_action('input', {'text': params.get('keys')}, {}, url)  # catches card numbers
+        elif action == 'reload':
+            # The answer to a form is sent again when reloaded, as the browser warns a person: only a page fetched plainly is reloaded
+            if str(getattr(self, 'document_method', 'GET')).upper() != 'GET':
+                return ActionResult(False, refused='RELOAD_SENDS_THE_FORM_AGAIN', deferred=True)
+            return None
         elif action == 'upload_file':
             return None if params.get('path') in self.upload_files else ActionResult(False, refused='FILE_NOT_ALLOWED')
-        elif action == 'evaluate':
-            # JavaScript could press anything on the page without the gate seeing it, so people have to turn it on
-            return None if self.allow_scripts else ActionResult(False, refused='SCRIPTS_NOT_ALLOWED')
         elif action in NO_SITE_EFFECT_ACTIONS:
             return None
         else:
