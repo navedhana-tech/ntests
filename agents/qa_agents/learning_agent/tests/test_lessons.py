@@ -33,7 +33,7 @@ def test_a_tone_is_used_once_two_sites_agree_and_not_while_they_disagree(tmp_pat
     assert lessons.tone(tone_key(WRONG)) is None, 'half the sites say otherwise: not a lesson'
     assert lessons.summary() == {'sites': 4, 'tones known': 2, 'tones used': 0}
     text = b''.join(row[0].encode() + row[1].encode() for row in lessons.db.execute('SELECT key, site FROM lessons'))
-    assert b'code' not in text.lower() and b'127' not in text, 'no site text and no host is kept'
+    assert b'code' not in text.lower() and b'127.0.0.1' not in text, 'no site text and no host is kept (hex hashes may hold 127)'
     assert lessons.rebuild(tmp_path) == 5 and lessons.tone(tone_key(WRONG)) is None
     lessons.close()
 

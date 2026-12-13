@@ -568,13 +568,17 @@ class PlaywrightWebDriver(WebChecks, Driver):
         """The wheel turned where the pointer is until the element's middle is on screen, as a person scrolls to it; straight
         to it if the wheel moves something else, like a side panel."""
         view = self.page.viewport_size or {'width': 1280, 'height': 720}
-        for _ in range(6):
+        for _ in range(8):
             box = await element.bounding_box()
             if box is None:
                 return None
             middle = box['y'] + box['height'] / 2
             if 0 <= middle <= view['height']:
-                return await self._still_box(element, box)
+                # On screen while the page glides past it (an earlier scroll still running, on a Mac) isn't on screen yet
+                box = await self._still_box(element, box)
+                if box is None or 0 <= box['y'] + box['height'] / 2 <= view['height']:
+                    return box
+                continue
             x = min(max(self.cursor.x if self.cursor.x is not None else view['width'] / 2, 1), view['width'] - 1)
             y = min(max(self.cursor.y if self.cursor.y is not None else view['height'] / 2, 1), view['height'] - 1)
             await self.page.mouse.move(x, y)
