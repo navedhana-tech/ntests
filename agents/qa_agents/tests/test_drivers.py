@@ -106,3 +106,27 @@ def test_a_control_passed_by_a_page_still_gliding_away_is_scrolled_back_to():
 
     (_, y), height = asyncio.run(aim())
     assert 0 <= y <= height, 'aimed off the screen'
+
+
+def test_a_page_that_jumps_back_to_the_top_while_the_pointer_travels_is_still_pressed_on_the_control():
+    """On a Mac a scroll queued earlier lands late: the page went back to the top between aiming and pressing, and the press
+    hit the empty page where the button had been."""
+    import asyncio
+
+    from qa_agents.drivers.web_playwright import start_playwright_driver
+    from qa_agents.exploration.safety import DomainPolicyConfig, ExplorationSafetyGate
+
+    async def press():
+        driver = await start_playwright_driver('about:blank', ExplorationSafetyGate(DomainPolicyConfig(authorized_hostnames=['127.0.0.1'])))
+        try:
+            await driver.page.set_content(
+                '<div style="height:3000px">x</div><button onclick="document.body.dataset.hit=1">Far</button>'
+                '<script>let jumped=0; addEventListener("mousemove", () => { if (!jumped && scrollY > 0) { jumped=1; scrollTo(0, 0); } });</script>')
+            await driver.read_page()
+            button = next(c for c in driver.controls if c.get('ax_name') == 'Far')
+            await driver.use_control(button, '', driver.page.url)
+            return await driver.page.evaluate('() => document.body.dataset.hit || ""')
+        finally:
+            await driver.close()
+
+    assert asyncio.run(press()) == '1', 'pressed where the button was before the page jumped'

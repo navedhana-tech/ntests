@@ -373,7 +373,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
                 aimed = await self._aim(action.target)
                 if isinstance(aimed, ActionResult):
                     return aimed
-                await self._move(*aimed)
+                aimed = await self._arrive(action.target, *aimed)
                 if kind == 'double_click':
                     await self.page.mouse.dblclick(*aimed)  # two clicks, the second counted as such
                 else:
@@ -396,7 +396,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
                 aimed = await self._aim(action.target)
                 if isinstance(aimed, ActionResult):
                     return aimed
-                await self._move(*aimed)
+                await self._arrive(action.target, *aimed)
                 await asyncio.sleep(self.cursor.settle_pause() + 0.15)  # a menu that opens on pointing waits to see the pointer rest
                 return ActionResult(True)
             if kind == 'key':
@@ -471,7 +471,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
         await self.page.keyboard.press(('Shift+' if modifiers & 8 else '') + name)
 
     async def _press_at(self, control: dict[str, Any], x: float, y: float) -> bool:
-        await self._move(x, y)
+        await self._arrive(control, x, y)
         await self.page.mouse.down()
         await self.page.mouse.up()
         return True
@@ -621,6 +621,20 @@ class PlaywrightWebDriver(WebChecks, Driver):
                 await asyncio.sleep(pause)
         self.cursor.arrived(x, y)
 
+    async def _arrive(self, control: dict[str, Any] | None, x: float, y: float) -> tuple[float, float]:
+        """The pointer moved to (x, y) on the control, and on to where the control is now if the page moved on the way (a scroll
+        queued earlier landing late, as on a Mac): scrolled back to, the point following it. Gives where the pointer is."""
+        element = await self._element(control) if control is not None else None
+        before = await element.bounding_box() if element is not None else None
+        await self._move(x, y)
+        for _ in range(3):
+            now = await self._wheel_into_view(element) if element is not None and before is not None else None
+            if now is None or before is None or (abs(now['x'] - before['x']) < 2 and abs(now['y'] - before['y']) < 2):
+                break
+            x, y, before = x + now['x'] - before['x'], y + now['y'] - before['y'], now
+            await self._move(x, y)
+        return x, y
+
     async def _press(self, control: dict[str, Any] | None, long: bool = False) -> ActionResult:
         aimed = await self._aim(control)
         if isinstance(aimed, ActionResult):
@@ -631,7 +645,7 @@ class PlaywrightWebDriver(WebChecks, Driver):
             self.cursor.arrived(x, y)
             await self.page.touchscreen.tap(x, y)
         else:
-            await self._move(x, y)
+            x, y = await self._arrive(control, x, y)
             if pause := self.cursor.settle_pause():
                 await asyncio.sleep(pause)
             await self.page.mouse.down()
