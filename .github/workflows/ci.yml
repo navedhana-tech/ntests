@@ -26,7 +26,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        # Ubuntu 24.04, not -latest: Playwright 1.57 has no Chromium for 26.04
+        os: [windows-latest, ubuntu-24.04, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -44,7 +45,12 @@ jobs:
       - name: Undefined names and syntax
         run: ruff check --select F821,E9 qa_agents/ benches/
       - name: Fast tests (a test stuck for 4 minutes dumps where it waits)
-        run: python -m pytest -v -m "not slow" -o faulthandler_timeout=240 qa_agents
+        # Each failing test also as an annotation, which the PR page shows without signing in
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pytest -v -rfE -m "not slow" -o faulthandler_timeout=240 qa_agents | tee pytest.log || {
+            grep -E '^(FAILED|ERROR) ' pytest.log | head -40 | sed 's/^/::error::/'; exit 1; }
       - name: A quick bench (the specialists' judges on planted pages, no model)
         run: python -m pytest -q qa_agents/tests/test_specialists.py qa_agents/tests/test_reach.py -k "not playwright_driver"
 
