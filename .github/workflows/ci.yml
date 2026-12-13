@@ -47,6 +47,8 @@ jobs:
       - name: Fast tests (a test stuck for 4 minutes dumps where it waits)
         # Each failing test also as an annotation, which the PR page shows without signing in
         shell: bash
+        env:
+          COLUMNS: '2000'  # the summary line whole, not cut to the runner's 80 columns
         run: |
           set -o pipefail
           python -m pytest -v -rfE -m "not slow" -o faulthandler_timeout=240 qa_agents | tee pytest.log || {

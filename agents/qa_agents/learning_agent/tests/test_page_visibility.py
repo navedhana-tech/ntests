@@ -37,14 +37,20 @@ def seen(request):
             await actions.load_whole_page()
             page = await actions.read_page()
             far = next(c for c in page.controls if (c.get('attributes') or {}).get('id') == 'far-button')
-            clicked = await actions.use_control(far, '', page.url)
             browser_page = await current_page(actions)
+            await browser_page.evaluate('''() => addEventListener('mousedown', (e) => { window.__pressed = [e.clientX, e.clientY,
+                (e.target.id || e.target.tagName), scrollY]; }, true)''')
+            clicked = await actions.use_control(far, '', page.url)
             marked = await browser_page.evaluate("() => document.body.dataset.far || ''")
+            # Where the press landed and where the button was, for a failure seen only on another machine
+            far_where = await browser_page.evaluate('''() => { const r = document.getElementById('far-button').getBoundingClientRect();
+                return {pressed: window.__pressed || null, button: [r.x, r.y, r.width, r.height], scrollY, innerHeight,
+                        engine: navigator.userAgent}; }''')
             nameless_link = next((c for c in page.controls if (c.get('attributes') or {}).get('href') == NAMELESS_LINK_HREF), None)
             nameless_button = next((c for c in page.controls if NAMELESS_BUTTON_CLASS in str((c.get('attributes') or {}).get('class'))), None)
             refusal = actions.action_refusal('click', {'index': 1}, nameless_button, page.url) if nameless_button else None
             return {
-                'page': page, 'ids': {(c.get('attributes') or {}).get('id') for c in page.controls}, 'clicked': clicked, 'marked': marked,
+                'page': page, 'ids': {(c.get('attributes') or {}).get('id') for c in page.controls}, 'clicked': clicked, 'marked': marked, 'far_where': far_where,
                 'nameless_link': nameless_link, 'nameless_button': nameless_button, 'refusal': refusal,
                 'link_refusal': actions.action_refusal('click', {'index': 1}, nameless_link, page.url) if nameless_link else None,
             }
@@ -66,7 +72,7 @@ def test_plain_text_is_seen_as_an_element(seen, text):
 
 
 def test_a_control_far_down_the_page_really_can_be_clicked(seen):
-    assert seen['clicked'].succeeded and seen['marked'] == 'clicked'
+    assert seen['clicked'].succeeded and seen['marked'] == 'clicked', (seen['clicked'], seen['far_where'])
 
 
 def test_nameless_controls_are_kept_but_only_readable_ones_can_be_clicked(seen):
