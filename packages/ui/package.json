@@ -1,0 +1,9 @@
+{
+  "name": "@ntests/ui",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The ntests brand: theme variables and the mascots. Used from source by apps/desktop and apps/admin.",
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./theme.css": "./src/theme.css" },
+  "peerDependencies": { "react": "^19.1.0" }
+}

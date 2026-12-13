@@ -2,7 +2,7 @@ import { Buildings, Certificate, ClockCounterClockwise, Desktop, Gauge, Moon, Si
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { api } from "../api";
 import { adminAccess, useSession, useTheme } from "../session";
-import { Mascot } from "./Mascot";
+import { Mascot } from "@ntests/ui";
 
 const PAGES = [
   { to: "/", label: "Overview", icon: Gauge, end: true },

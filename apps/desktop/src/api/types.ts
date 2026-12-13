@@ -511,3 +511,20 @@ export interface RoleResult { role: string; runId: string; status?: string; at?:
 
 /** Each role's login fields, and what its latest run signed in as it reached. */
 export interface Roles { roles: Record<string, string[]>; results: RoleResult[]; }
+
+/** The app's ntests server account (backend/ntests/account.py, status()). */
+export interface AccountStatus {
+  server: string;
+  signedIn: boolean;
+  deviceId: string | null;
+  orgId: string | null;
+  licence: { state: "none" | "active" | "grace" | "expired"; plan: string | null; seats?: number | null; features: string[]; until: string | null };
+  resultsSync: boolean;
+  updateChannel: string | null;
+  lastSync: string | null;
+  lastError: string | null;
+  signedOut: string | null;
+  pending: { userCode: string; verificationUri: string; interval: number } | null;
+}
+
+export interface SignInStart { userCode: string; verificationUri: string; expiresIn: number; interval: number }

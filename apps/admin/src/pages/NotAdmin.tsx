@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router";
 import { api } from "../api";
-import { Mascot } from "../components/Mascot";
+import { Mascot } from "@ntests/ui";
 import { useSession } from "../session";
 
 export function NotAdmin() {

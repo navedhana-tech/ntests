@@ -2,7 +2,7 @@ import { CheckCircle, Desktop } from "@phosphor-icons/react";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { api, type S } from "../api";
-import { Mascot } from "../components/Mascot";
+import { Mascot } from "@ntests/ui";
 import { ErrorBanner, errorText } from "../components/ui";
 import { useSession } from "../session";
 

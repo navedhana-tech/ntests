@@ -1,7 +1,7 @@
 // Not part of the app: draws the mascots for checking and for making the icon files (see docs/desktop/PLAN.md).
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Mascot, MASCOT_TITLES } from "./components/Mascot";
+import { Mascot, MASCOT_TITLES } from "@ntests/ui";
 const q = new URLSearchParams(location.search);
 const cap = (t: string) => t === "ntests" ? "ntests" : t.replace(/\b\w/g, (c) => c.toUpperCase()).replace("Api", "API");
 const light = q.get("t") === "light";

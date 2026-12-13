@@ -4,7 +4,7 @@ import { Bug, ClipboardList, Factory, Home as HomeIcon, Inbox as InboxIcon, Layo
 import { VIEWS, useViewAsState, type ViewAs } from "./viewAs";
 import { Guide } from "./Guide";
 import { ChevronDown, HelpCircle } from "../icons";
-import { Mascot } from "./Mascot";
+import { Mascot } from "@ntests/ui";
 import { api, onRunUpdate } from "../api/client";
 import type { Health, ProjectSummary } from "../api/types";
 import { atAGlance, useLive, type Live } from "../screens/floor/live";

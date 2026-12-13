@@ -206,6 +206,14 @@ def refresh(body: Refresh, request: Request, db: DB) -> Tokens:
     return tokens
 
 
+@router.post('/v1/device/sign-out', status_code=204)
+def sign_out(device: CurrentDevice, request: Request, db: DB) -> None:
+    """The app signs its own PC out (Settings, Sign out): its tokens stop working, as if an admin had done it."""
+    device.revoked_at = now()
+    audit.record(db, request, 'device.signed_out', device_id=device.id, org_id=device.org_id, target=device.name)
+    db.commit()
+
+
 class HeartbeatIn(BaseModel):
     """Everything a heartbeat may carry. Unknown fields are refused, so nothing else can leak in by accident:
     no URLs, no page text, no test data, no file paths."""

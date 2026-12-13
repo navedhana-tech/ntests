@@ -1,4 +1,5 @@
 # The Python backend (backend/ntests). Run its tests from backend/: python -m pytest ntests/tests
+cryptography>=42  # Ed25519: this PC's key for the ntests server, and checking the licence it signs (account.py)
 keyring==25.*   # logins in the OS keychain; on Windows it brings pywin32-ctypes, which secrets.py uses directly
 pytest
 # The desktop app (python -m ntests.desktop)

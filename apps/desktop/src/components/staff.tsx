@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api/client";
-import { Mascot } from "./Mascot";
+import { Mascot } from "@ntests/ui";
 import { roleOf, STAFF_STATES, type Role, type StaffState } from "../words";
 
 /** The light that says what a staff member is doing: a colour, and always the word too. */

@@ -2,7 +2,7 @@
 // screens and the commands from one address and opens its window with a link carrying the token; `ntests serve` does the
 // same for the screens in a browser (pnpm dev). Desktop-only actions go through the window's bridge (`desktop` below).
 
-import type { BaselineChange, IssueTracker, Roles, SentIssue, About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate, Settings, TriageStatus, Understanding, TestPlan, TestData, ReleaseVerdict, FlakyCase } from "./types";
+import type { AccountStatus, SignInStart, BaselineChange, IssueTracker, Roles, SentIssue, About, Agent, ApiError, Plan, AppNotification, DiskUse, Finding, Health, Observation, Project, ProjectInput, ProjectSummary, Run, RunDetail, RunOptions, RunUpdate, Settings, TriageStatus, Understanding, TestPlan, TestData, ReleaseVerdict, FlakyCase } from "./types";
 
 /** What the desktop window offers the screens (backend/ntests/desktop.py), as pywebview gives it. */
 interface Bridge {
@@ -90,6 +90,12 @@ export function onRunUpdate(handler: (update: RunUpdate) => void): () => void {
 }
 
 export const api = {
+  accountStatus: () => call<AccountStatus>("account_status"),
+  accountStartSignIn: (server: string) => call<SignInStart>("account_start_sign_in", { server }),
+  accountFinishSignIn: () => call<{ status: "pending" | "signed_in" | "denied" | "expired" | "none" }>("account_finish_sign_in"),
+  accountCancelSignIn: () => call<void>("account_cancel_sign_in"),
+  accountSync: () => call<AccountStatus>("account_sync"),
+  accountSignOut: () => call<AccountStatus>("account_sign_out"),
   health: () => call<Health>("health"),
   startModel: (vision = false) => call<void>("start_model", { vision }),
   getSettings: () => call<Settings>("get_settings"),
@@ -169,6 +175,8 @@ export const api = {
 
 /** The desktop window: quitting, hiding to the tray, and the close button pressed while runs go on. */
 export const desktop = {
+  /** Opens a web page in the person's own browser; in a browser tab, a new tab. */
+  openUrl: (url: string) => bridge()?.open_url(url) ?? Promise.resolve(void window.open(url, "_blank", "noopener")),
   quit: (stopRuns: boolean) => bridge()?.quit(stopRuns) ?? Promise.resolve(),
   hideToTray: () => bridge()?.hide_to_tray() ?? Promise.resolve(),
   /** The window says so with an event when its close button is pressed while runs go on. */

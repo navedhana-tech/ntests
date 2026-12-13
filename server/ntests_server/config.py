@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # Where the built admin site lives (apps/admin/dist); served at / when present
     admin_dist: Path = Path(__file__).resolve().parents[2] / 'apps' / 'admin' / 'dist'
     # The address people open to approve a desktop sign-in; shown in the desktop app
-    public_url: str = 'http://localhost:8080'
+    public_url: str = 'http://localhost:8090'
     access_token_minutes: int = 60
     admin_session_hours: int = 12
     refresh_token_days: int = 60

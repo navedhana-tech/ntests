@@ -144,3 +144,11 @@ def test_bad_public_key_is_refused(world):
     pc = FakeDesktop()
     r = pc.http.post('/v1/device/authorize', json={'name': 'x', 'os': 'y', 'public_key': 'not-a-key'})
     assert r.status_code == 400
+
+
+def test_the_app_can_sign_its_own_pc_out(world):
+    pc = FakeDesktop()
+    pc.sign_in(world['acme_dev'], world['acme'].id)
+    assert pc.http.post('/v1/device/sign-out', headers=pc.auth()).status_code == 204
+    assert pc.heartbeat().status_code == 401
+    assert pc.refresh().status_code == 401
